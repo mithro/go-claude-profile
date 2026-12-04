@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -58,6 +59,7 @@ func TestListJSONChromes(t *testing.T) {
 	f.profile("work", "claude@example.com")
 	f.profile("solo", "solo@example.com")
 	f.config(chromesConfig)
+	f.d.UID = os.Getuid() // the fake /proc entries are owned by whoever runs the test
 	discordDir := filepath.Join(f.home, ".config", "chrome-purpose-discord")
 	f.proc("500", "/opt/google/chrome/chrome\x00--user-data-dir="+discordDir+"\x00", "DISPLAY=:3\x00")
 	f.proc("501", "/opt/google/chrome/chrome\x00--type=gpu-process\x00--user-data-dir="+discordDir+"\x00", "DISPLAY=:3\x00")

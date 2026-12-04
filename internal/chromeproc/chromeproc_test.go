@@ -39,7 +39,7 @@ func TestScan(t *testing.T) {
 	writeProc(t, root, "self", "cmdline", "/opt/google/chrome/chrome")
 	writeProc(t, root, "abc", "cmdline", "/opt/google/chrome/chrome")
 
-	got, err := Scan(root)
+	got, err := Scan(root, os.Getuid())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,73 @@ func TestScan(t *testing.T) {
 }
 
 func TestScanMissingRoot(t *testing.T) {
-	if _, err := Scan(filepath.Join(t.TempDir(), "absent")); err == nil {
+	if _, err := Scan(filepath.Join(t.TempDir(), "absent"), os.Getuid()); err == nil {
 		t.Error("Scan of a missing root succeeded")
+	}
+}
+
+func TestScanSwitchForms(t *testing.T) {
+	root := t.TempDir()
+	writeProc(t, root, "200", "cmdline", "chrome", "-type=renderer")
+	writeProc(t, root, "201", "cmdline", "chrome", "-user-data-dir=/h/single", "-remote-debugging-port=9333")
+	writeProc(t, root, "202", "cmdline", "chrome", "--user-data-dir=/h/before", "--", "--type=renderer", "--user-data-dir=/h/after")
+	got, err := Scan(root, os.Getuid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Process{
+		{PID: 201, UserDataDir: "/h/single", DebugPort: 9333},
+		{PID: 202, UserDataDir: "/h/before"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Scan =\n %+v\nwant\n %+v", got, want)
+	}
+}
+
+func TestScanRelativeDirAndSymlinks(t *testing.T) {
+	root := t.TempDir()
+	work := t.TempDir()
+	real := filepath.Join(work, "profiles", "real")
+	if err := os.MkdirAll(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(work, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	writeProc(t, root, "300", "cmdline", "chrome", "--user-data-dir=profiles/real")
+	if err := os.Symlink(work, filepath.Join(root, "300", "cwd")); err != nil {
+		t.Fatal(err)
+	}
+	writeProc(t, root, "301", "cmdline", "chrome", "--user-data-dir=rel/no-cwd")
+	writeProc(t, root, "302", "cmdline", "chrome", "--user-data-dir="+link)
+
+	got, err := Scan(root, os.Getuid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[0].UserDataDir != real || got[1].UserDataDir != "rel/no-cwd" || got[2].UserDataDir != link {
+		t.Fatalf("Scan = %+v", got)
+	}
+	if p, ok := ByUserDataDir(got[:1], link); !ok || p.PID != 300 {
+		t.Errorf("ByUserDataDir(link) over the real dir = %+v, %v", p, ok)
+	}
+	if p, ok := ByUserDataDir(got[2:], real); !ok || p.PID != 302 {
+		t.Errorf("ByUserDataDir(real) over the link = %+v, %v", p, ok)
+	}
+	if _, ok := ByUserDataDir(got[1:2], "rel/no-cwd"); ok {
+		t.Error("ByUserDataDir matched a relative user-data-dir with no known cwd")
+	}
+}
+
+func TestScanOnlyOurUID(t *testing.T) {
+	root := t.TempDir()
+	writeProc(t, root, "400", "cmdline", "chrome", "--user-data-dir=/h/a")
+	got, err := Scan(root, os.Getuid()+1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Errorf("Scan for another uid = %+v, want nothing", got)
 	}
 }

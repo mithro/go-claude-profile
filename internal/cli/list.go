@@ -76,7 +76,7 @@ func cmdList(args []string, d Deps) int {
 	if *asJSON {
 		var procs []chromeproc.Process
 		if len(w.cfg.Chromes) > 0 {
-			if procs, err = chromeproc.Scan(d.ProcRoot); err != nil {
+			if procs, err = chromeproc.Scan(d.ProcRoot, d.UID); err != nil {
 				warn(d, "cannot scan running Chromes: %v", err)
 			}
 		}
