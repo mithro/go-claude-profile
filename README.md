@@ -201,10 +201,10 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
     `claude@example.com` → 220, `claude@example.org` → 204,
     `a@example.com` → 118. Other tools that compute the fallback themselves
     should check these.
-- **Chromes** are agent browsers run by `claude-chrome` (a later part of this
-  project). A Chrome's name uses lower-case letters, digits and dashes,
-  starting with a letter or digit (`tmp` is allowed). Its user-data-dir
-  is derived from the name: `~/.config/chrome-nested-<name>` for an account
+- **Chromes** are agent browsers run by `claude-chrome` (see below; its
+  launcher is a later part of this project). A Chrome's name uses
+  lower-case letters, digits and dashes, starting with a letter or digit
+  (`tmp` is allowed). Its user-data-dir is derived from the name: `~/.config/chrome-nested-<name>` for an account
   Chrome, `~/.config/chrome-purpose-<name>` for a purpose Chrome.
 - **Upgrading.** An older `claude-profile` rejects a config that uses these
   keys, so install the new package on a host before its config gains them.
