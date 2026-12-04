@@ -143,8 +143,8 @@ optional; unknown keys are an error.
 | `chromes.<name>.account` | The Claude account the Chrome's extension is signed in to. | required |
 | `chromes.<name>.purpose` | Makes it a purpose Chrome (one per purpose); without it, it is an account Chrome. | none |
 | `chromes.<name>.hosts` | Purpose Chrome only: bare host names it may reach (plus their subdomains). | no host limit |
-| `chromes.<name>.home` | Purpose Chrome only: its `https://` start page. | none |
-| `chromes.<name>.color` | Overrides the account's colour for this Chrome. | the account's |
+| `chromes.<name>.home` | Purpose Chrome only: its `https://` start page; with `hosts`, on one of them. | none |
+| `chromes.<name>.color` | Purpose Chrome only: overrides the account's colour. An account Chrome always has its account's colour. | the account's |
 | `display.mode` | Where this host's Chromes appear: `auto`, `xephyr` (nest in the current desktop) or `vnc` (claude-chrome's own VNC server). | `auto` |
 | `display.limits` | Limits for each Chrome's scope. | none |
 | `display.vnc_display` | Pins the VNC display number (0 to 99). | lowest free from `:50` |
@@ -202,7 +202,8 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
     `a@example.com` → 118. Other tools that compute the fallback themselves
     should check these.
 - **Chromes** are agent browsers run by `claude-chrome` (a later part of this
-  project). A Chrome's name follows the profile-name rule. Its user-data-dir
+  project). A Chrome's name uses lower-case letters, digits and dashes,
+  starting with a letter or digit (`tmp` is allowed). Its user-data-dir
   is derived from the name: `~/.config/chrome-nested-<name>` for an account
   Chrome, `~/.config/chrome-purpose-<name>` for a purpose Chrome.
 - **Upgrading.** An older `claude-profile` rejects a config that uses these

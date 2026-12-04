@@ -19,8 +19,9 @@ const (
 )
 
 // Chrome is one named agent browser: one user-data-dir run by claude-chrome.
-// An account Chrome sets only Account (and optionally Color); a purpose
-// Chrome sets Purpose and Account, and optionally Hosts, Home and Color.
+// An account Chrome sets only Account; a purpose Chrome sets Purpose and
+// Account, and optionally Hosts, Home (on one of Hosts) and Color, which
+// overrides the account's colour.
 type Chrome struct {
 	Account string         `json:"account"`
 	Purpose string         `json:"purpose"`
@@ -68,24 +69,48 @@ var hostRE = regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-
 
 func validHost(h string) bool { return len(h) <= 253 && hostRE.MatchString(h) }
 
-func validHome(s string) bool {
+// homeHost is an https URL's lower-cased host name; ok is false if s is not
+// an https URL.
+func homeHost(s string) (host string, ok bool) {
 	u, err := url.Parse(s)
-	return err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+		return "", false
+	}
+	return strings.ToLower(u.Hostname()), true
+}
+
+// onHosts reports whether host is one of hosts or a subdomain of one.
+func onHosts(host string, hosts []string) bool {
+	return slices.ContainsFunc(hosts, func(h string) bool { return host == h || strings.HasSuffix(host, "."+h) })
+}
+
+// ValidChromeName reports whether name may name a Chrome: the profile-name
+// pattern. Unlike profiles, "tmp" is allowed.
+func ValidChromeName(name string) error {
+	if !profileNameRE.MatchString(name) {
+		return fmt.Errorf("invalid Chrome name %q: use lower-case letters, digits and dashes, starting with a letter or digit", name)
+	}
+	return nil
 }
 
 func (f *File) validateChromes() error {
 	purposes := map[string]string{}
 	for _, name := range f.ChromeNames() {
 		c := f.Chromes[name]
-		if err := ValidProfileName(name); err != nil {
+		if err := ValidChromeName(name); err != nil {
 			return fmt.Errorf("chromes: %w", err)
 		}
+		c.Account = strings.TrimSpace(c.Account)
+		f.Chromes[name] = c
 		if c.Account == "" {
 			return fmt.Errorf("chromes.%s: account is required", name)
 		}
 		if c.Purpose == "" {
 			if c.Hosts != nil || c.Home != "" {
-				return fmt.Errorf("chromes.%s: hosts and home need purpose (an account Chrome has only account and color)", name)
+				return fmt.Errorf("chromes.%s: hosts and home need purpose (an account Chrome has only account)", name)
+			}
+			if c.Color != nil {
+				return fmt.Errorf("chromes.%s: color is only for a purpose Chrome; an account Chrome has its account's colour, so set it under accounts", name)
 			}
 		} else {
 			if !profileNameRE.MatchString(c.Purpose) {
@@ -103,8 +128,14 @@ func (f *File) validateChromes() error {
 					return fmt.Errorf("chromes.%s: hosts: %q is not a bare host name (lower case, no scheme, port, path or wildcard)", name, h)
 				}
 			}
-			if c.Home != "" && !validHome(c.Home) {
-				return fmt.Errorf("chromes.%s: home %q is not an https URL", name, c.Home)
+			if c.Home != "" {
+				host, ok := homeHost(c.Home)
+				if !ok {
+					return fmt.Errorf("chromes.%s: home %q is not an https URL", name, c.Home)
+				}
+				if c.Hosts != nil && !onHosts(host, c.Hosts) {
+					return fmt.Errorf("chromes.%s: home %q is not on one of its hosts (%s)", name, c.Home, strings.Join(c.Hosts, ", "))
+				}
 			}
 		}
 		if c.Color != nil {

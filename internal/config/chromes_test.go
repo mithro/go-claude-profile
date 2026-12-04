@@ -98,8 +98,13 @@ func TestLoadChromesRejects(t *testing.T) {
 		return chrome(`{"purpose": "p", "account": "a@example.com", ` + extra + `}`)
 	}
 	cases := map[string]struct{ body, want string }{
-		"name":             {`{"chromes": {"Bad": {"account": "a@example.com"}}}`, `chromes: invalid profile name "Bad"`},
-		"reserved name":    {`{"chromes": {"tmp": {"account": "a@example.com"}}}`, `chromes: profile name "tmp" is reserved`},
+		"name":             {`{"chromes": {"Bad": {"account": "a@example.com"}}}`, `chromes: invalid Chrome name "Bad": use lower-case letters, digits and dashes`},
+		"name dot":         {`{"chromes": {"a.b": {"account": "a@example.com"}}}`, `chromes: invalid Chrome name "a.b"`},
+		"blank account":    {chrome(`{"account": "  "}`), "chromes.x: account is required"},
+		"account colour":   {chrome(`{"account": "a@example.com", "color": {"light": "#000000", "dark": "#ffffff", "xterm": 20}}`), "chromes.x: color is only for a purpose Chrome"},
+		"home off hosts":   {purpose(`"hosts": ["discord.com"], "home": "https://notdiscord.com/"`), `chromes.x: home "https://notdiscord.com/" is not on one of its hosts`},
+		"home other host":  {purpose(`"hosts": ["a.com", "b.com"], "home": "https://c.com/"`), `chromes.x: home "https://c.com/" is not on one of its hosts (a.com, b.com)`},
+		"home parent host": {purpose(`"hosts": ["www.a.com"], "home": "https://a.com/"`), `is not on one of its hosts`},
 		"no account":       {chrome(`{}`), "chromes.x: account is required"},
 		"purpose no acct":  {chrome(`{"purpose": "p"}`), "chromes.x: account is required"},
 		"hosts no purpose": {chrome(`{"account": "a@example.com", "hosts": ["a.com"]}`), "chromes.x: hosts and home need purpose"},
@@ -108,8 +113,8 @@ func TestLoadChromesRejects(t *testing.T) {
 		"purpose twice": {`{"chromes": {"b": {"purpose": "d", "account": "a@example.com"}, "a": {"purpose": "d", "account": "a@example.com"}}}`,
 			`chromes: purpose "d" is used by both a and b`},
 		"hosts empty":   {purpose(`"hosts": []`), "chromes.x: hosts is empty"},
-		"color":         {chrome(`{"account": "a@example.com", "color": {"light": "#fff", "dark": "#000000", "xterm": 20}}`), "chromes.x.color: light"},
-		"color missing": {chrome(`{"account": "a@example.com", "color": {"light": "#ffffff", "dark": "#000000"}}`), "chromes.x.color: xterm"},
+		"color":         {purpose(`"color": {"light": "#fff", "dark": "#000000", "xterm": 20}`), "chromes.x.color: light"},
+		"color missing": {purpose(`"color": {"light": "#ffffff", "dark": "#000000"}`), "chromes.x.color: xterm"},
 		"unknown key":   {chrome(`{"account": "a@example.com", "colour": {}}`), `unknown field "colour"`},
 		"profile chrome unknown": {`{"profiles": {"w": {"chromes": ["nope"]}}}`,
 			`profiles.w.chromes: no Chrome named "nope" in chromes`},
@@ -142,7 +147,11 @@ func TestLoadChromesRejects(t *testing.T) {
 
 func TestLoadChromesAccepts(t *testing.T) {
 	for name, body := range map[string]string{
-		"account Chrome with colour": `{"chromes": {"a": {"account": "a@example.com", "color": {"light": "#000000", "dark": "#ffffff", "xterm": 20}}}}`,
+		"purpose Chrome with colour": `{"chromes": {"p": {"purpose": "p", "account": "a@example.com", "color": {"light": "#000000", "dark": "#ffffff", "xterm": 20}}}}`,
+		"Chrome named tmp":           `{"chromes": {"tmp": {"account": "a@example.com"}}}`,
+		"home on a host":             `{"chromes": {"p": {"purpose": "p", "account": "a@example.com", "hosts": ["discord.com"], "home": "https://discord.com/channels/@me"}}}`,
+		"home on a subdomain":        `{"chromes": {"p": {"purpose": "p", "account": "a@example.com", "hosts": ["a.com", "discord.com"], "home": "https://WWW.Discord.com:443/x"}}}`,
+		"home without hosts":         `{"chromes": {"p": {"purpose": "p", "account": "a@example.com", "home": "https://anywhere.example.com/"}}}`,
 		"purpose, no limit":          `{"chromes": {"p": {"purpose": "p", "account": "a@example.com"}}}`,
 		"host forms":                 `{"chromes": {"p": {"purpose": "p", "account": "a@example.com", "hosts": ["localhost", "a-b.example.com", "x1.y2.z3"]}}}`,
 		"same Chrome, two profiles":  `{"chromes": {"a": {"account": "a@example.com"}}, "profiles": {"v": {"chromes": ["a"]}, "w": {"chromes": ["a"]}}}`,
@@ -191,5 +200,15 @@ func TestColourFor(t *testing.T) {
 		if c, src := f.ColourFor(email); src != "fallback" || c != p[5] {
 			t.Errorf("ColourFor(%s) = %v, %q, want %v", email, c, src, p[5])
 		}
+	}
+}
+
+func TestChromeAccountTrimmed(t *testing.T) {
+	f, err := Load(writeConfig(t, `{"chromes": {"a": {"account": " a@example.com\t"}}}`), "/home/u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Chromes["a"].Account; got != "a@example.com" {
+		t.Errorf("Account = %q", got)
 	}
 }
