@@ -85,7 +85,7 @@ Out of scope:
 | Profile ↔ Chrome mapping | Many-to-many. A profile lists its Chromes, and the first is its default. A Chrome may be listed by several profiles |
 | Display, in order of preference | 1. nested in a desktop session that already exists, locally or through Chrome Remote Desktop; 2. (same mechanism) Chrome Remote Desktop's session; 3. a dedicated VNC server started for the purpose |
 | Copy or fresh | Detected per host: copy the user's signed-in Chrome profile for the account if one exists there, else start fresh |
-| Colour in Chrome | Exact. A generated theme extension per account, not Chrome's seed colour (`user_color2`), which Chrome turns into a muted Material palette |
+| Colour in Chrome | Exact. A generated theme extension per account, loaded once per profile with "Load unpacked"; not Chrome's seed colour (`user_color2`), which Chrome turns into a muted Material palette |
 
 ## Config
 
@@ -287,6 +287,27 @@ display's existing Xephyr or VNC server.
   `ssh -L 59NN:localhost:59NN <host>` plus the viewer command. The password
   stays in the file, which the user reads over ssh.
 
+### Filtered session bus
+
+- **The problem.** A nested Chrome shares the user's D-Bus session bus, so
+  its file dialogs (Load unpacked, uploads, Save as) are drawn by
+  `xdg-desktop-portal` on the user's real desktop.
+- **The fix.** Every Chrome gets its own `xdg-dbus-proxy` of the session
+  bus, run with `--filter`, which allows:
+  - `org.freedesktop.secrets`, for the keyring copied profiles need to
+    decrypt their cookies;
+  - only the portal's `org.freedesktop.portal.Settings` calls and signals,
+    for the light/dark preference.
+
+  FileChooser is not reachable, so Chrome falls back to its own GTK dialog
+  inside the nested display.
+- **Lifetime.** The proxy runs in the same scope as Chrome and stops with it.
+- **If the proxy is missing** (it isn't installed everywhere), `start` refuses
+  and gives the install line.
+- **To check.** The integration test confirms that, with Settings allowed,
+  Chrome still falls back to the GTK dialog. If it does not, Settings is
+  dropped too, and Chrome then follows its own light/dark setting.
+
 ### Driving the window without host tools
 
 - Screenshots, clicks and key presses on the nested display are done in Go
@@ -327,12 +348,28 @@ error, shown to the user), never a silent allow.
     `tab_text` and `ntp_background`.
   - Values are derived from `light` and `dark`, with contrast-checked text
     colours.
-- **Open risk.** Google Chrome from about version 137 ignores
-  `--load-extension`. The first step of the work tests the install routes on
-  the current Chrome, in this order:
-  1. `--load-extension`;
-  2. "Load unpacked" once per profile, clicked by the agent in developer mode;
-  3. failing both, the seed-colour prefs, accepting muted colours.
+- **Installing it (spike, 2026-12-05, Google Chrome 156).**
+  - `--load-extension` is ignored, with or without
+    `--disable-features=DisableLoadExtensionCommandLineSwitch`.
+  - "Load unpacked" works and gives the exact colour.
+    - It persists across restarts, also when the page is in dark mode.
+    - Installing takes, in `chrome://extensions`: turn on Developer mode,
+      click Load unpacked, then in the file chooser press Ctrl+L, type the
+      theme directory and click Open.
+    - The agent does this once per profile, with screenshots and clicks, as
+      for any other NEEDS USER step it can do itself.
+  - That file chooser only appears inside the nested display because of the
+    filtered bus (next section). Without it, the dialog opened on the user's
+    own desktop.
+- **Detecting it.**
+  - An unpacked extension's ID is derived from its absolute path: the first
+    32 hex digits of the path's SHA-256, mapped `0-f` → `a-p`.
+  - `start` compares that ID with the profile's `extensions.theme.id`, read
+    from `Preferences` while Chrome is stopped.
+  - It reports `theme: missing` until the two match. A missing theme is a
+    warning, not a failure.
+- **Fallback:** if a profile can't take the extension, the seed-colour prefs
+  (`browser.theme.user_color2`) are written instead, giving muted colours.
 
 ## Hosts
 
@@ -383,7 +420,7 @@ error, shown to the user), never a silent allow.
 
 Each step is its own pull request.
 
-0. **Spike (throwaway):** the theme-extension install routes on the current
+0. **Spike (throwaway, done 2026-12-05):** the theme-extension install routes on the current
    Chrome.
 1. **claude-profile:** config schema; `list`/`which --json`; `run` exporting
    `CLAUDE_CHROMES`; `doctor` checks.
