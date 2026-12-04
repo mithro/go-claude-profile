@@ -1,0 +1,219 @@
+// Package theme makes the theme extension that gives a Chrome its
+// account's exact colour, works out the ID Chrome gives it when it is
+// loaded unpacked, and tells whether a profile uses it.
+//
+// Chrome ignores --load-extension, so the extension is installed once per
+// profile with "Load unpacked" in chrome://extensions; its ID then follows
+// from its directory.
+package theme
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"math"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/mithro/go-claude-profile/internal/colour"
+)
+
+// RGB is a colour as Chrome's theme manifests write it.
+type RGB [3]int
+
+func parse(hex string) (RGB, error) {
+	v, err := colour.ParseHex(hex)
+	if err != nil {
+		return RGB{}, err
+	}
+	return RGB{int(v >> 16), int(v >> 8 & 0xff), int(v & 0xff)}, nil
+}
+
+// mix is a blended toward b by t (0: a, 1: b).
+func mix(a, b RGB, t float64) RGB {
+	var out RGB
+	for i := range out {
+		out[i] = int(math.Round(float64(a[i])*(1-t) + float64(b[i])*t))
+	}
+	return out
+}
+
+func luminance(c RGB) float64 {
+	var l [3]float64
+	for i, v := range c {
+		s := float64(v) / 255
+		if s <= 0.03928 {
+			l[i] = s / 12.92
+		} else {
+			l[i] = math.Pow((s+0.055)/1.055, 2.4)
+		}
+	}
+	return 0.2126*l[0] + 0.7152*l[1] + 0.0722*l[2]
+}
+
+// Contrast is the WCAG contrast ratio of two colours, from 1 to 21.
+func Contrast(a, b RGB) float64 {
+	la, lb := luminance(a), luminance(b)
+	if la < lb {
+		la, lb = lb, la
+	}
+	return (la + 0.05) / (lb + 0.05)
+}
+
+var (
+	black = RGB{0, 0, 0}
+	white = RGB{255, 255, 255}
+)
+
+// TextOn is black or white, whichever reads better on bg.
+func TextOn(bg RGB) RGB {
+	if Contrast(black, bg) >= Contrast(white, bg) {
+		return black
+	}
+	return white
+}
+
+// Manifest is a theme extension's manifest.json.
+type Manifest struct {
+	ManifestVersion int    `json:"manifest_version"`
+	Name            string `json:"name"`
+	Version         string `json:"version"`
+	Description     string `json:"description"`
+	Theme           struct {
+		Colors map[string]RGB `json:"colors"`
+	} `json:"theme"`
+}
+
+// NewManifest is the theme for colour c, named name: the window frame in the
+// light colour (the stronger one, which reads on white), the inactive frame
+// in the dark one, a pale toolbar and new tab page of the same hue, and text
+// in black or white, whichever has the better contrast.
+func NewManifest(name string, c colour.Colour) (Manifest, error) {
+	light, err := parse(c.Light)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("light: %w", err)
+	}
+	dark, err := parse(c.Dark)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("dark: %w", err)
+	}
+	toolbar := mix(light, white, 0.8)
+	m := Manifest{ManifestVersion: 3, Name: "claude-chrome " + name, Version: "1",
+		Description: "The colour of " + name + "'s Chromes, made by claude-chrome."}
+	m.Theme.Colors = map[string]RGB{
+		"frame":                        light,
+		"frame_inactive":               dark,
+		"toolbar":                      toolbar,
+		"tab_text":                     TextOn(toolbar),
+		"tab_background_text":          TextOn(light),
+		"bookmark_text":                TextOn(toolbar),
+		"ntp_background":               mix(light, white, 0.9),
+		"ntp_text":                     TextOn(mix(light, white, 0.9)),
+		"omnibox_background":           white,
+		"omnibox_text":                 black,
+		"toolbar_button_icon":          TextOn(toolbar),
+		"tab_background_text_inactive": TextOn(dark),
+	}
+	return m, nil
+}
+
+var slugRE = regexp.MustCompile(`[^a-z0-9]+`)
+
+// Slug turns an email into a directory name: lower case, runs of other
+// characters as one dash.
+func Slug(email string) string {
+	return strings.Trim(slugRE.ReplaceAllString(strings.ToLower(email), "-"), "-")
+}
+
+// Write writes m to dir/manifest.json, making dir; it leaves an identical
+// file alone. changed reports whether it wrote.
+func Write(dir string, m Manifest) (changed bool, err error) {
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return false, err
+	}
+	data = append(data, '\n')
+	path := filepath.Join(dir, "manifest.json")
+	if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) {
+		return false, nil
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return false, err
+	}
+	tmp := path + ".new"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return false, err
+	}
+	return true, os.Rename(tmp, path)
+}
+
+// ExtensionID is the ID Chrome gives an extension loaded unpacked from dir:
+// the unpacked installer makes the path absolute with symlinks resolved
+// (base::MakeAbsoluteFilePath), then crx_file::id_util::GenerateIdForPath
+// hashes the path's bytes (on Linux, as they are: UTF-8) with SHA-256 and
+// writes the first 16 bytes as 32 hex digits mapped 0-f to a-p.
+func ExtensionID(dir string) (string, error) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	real, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", err
+	}
+	return IDForPath(real), nil
+}
+
+// IDForPath is GenerateIdForPath of an already absolute, resolved path.
+func IDForPath(path string) string {
+	sum := sha256.Sum256([]byte(path))
+	h := hex.EncodeToString(sum[:16])
+	out := make([]byte, len(h))
+	for i := 0; i < len(h); i++ {
+		c := h[i]
+		if c <= '9' {
+			out[i] = 'a' + c - '0'
+		} else {
+			out[i] = 'k' + c - 'a'
+		}
+	}
+	return string(out)
+}
+
+// Theme states.
+const (
+	OK      = "ok"
+	Missing = "missing"
+)
+
+// Status is OK when the profile in udd (its Default profile) uses the
+// theme with this ID, else Missing. It reads Preferences only.
+func Status(udd, id string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(udd, "Default", "Preferences"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return Missing, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var prefs struct {
+		Extensions struct {
+			Theme struct {
+				ID string `json:"id"`
+			} `json:"theme"`
+		} `json:"extensions"`
+	}
+	if err := json.Unmarshal(data, &prefs); err != nil {
+		return "", fmt.Errorf("%s: %w", filepath.Join(udd, "Default", "Preferences"), err)
+	}
+	if prefs.Extensions.Theme.ID == id {
+		return OK, nil
+	}
+	return Missing, nil
+}
