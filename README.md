@@ -205,6 +205,15 @@ Code drives through the Claude in Chrome extension. Its first command:
 - `--json` prints `{"user_data_dirs": [...], "errors": [...],
   "unmatched_running": [...]}`, all three always present. The JSON holds
   Google account addresses: read it through before pasting it anywhere.
+- Differences from the JSON of rcfiles' `chrome-profiles.py`, which `list`
+  replaces: `cdp_port` is a number (null when unknown or 0), not a string;
+  `unmatched_running` is a list of objects with a `user_data_dir` key, not a
+  map keyed by directory; `password_store` is gone, and so are the
+  extension's `account_uuid`, `org_uuid`, `signed_in`, `auth_failure`,
+  `browser_name`, `device_id`, `account_email` and `email_source`, which came
+  from extension storage and site data. Each user-data-dir gains `kind` and
+  `chrome`, and each profile `gaia_name`. NaN, infinities and numbers too
+  large for a double in Chrome's files are read as null.
 
 ## Development
 
