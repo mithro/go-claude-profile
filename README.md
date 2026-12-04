@@ -46,7 +46,7 @@ claude-profile doctor
 ### Build from source
 
 ```
-make build      # ./claude-profile
+make build      # ./claude-profile and ./claude-chrome
 ```
 
 ## Usage
@@ -181,6 +181,30 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
   Each config is `{"name", "profile"}`.
 - `claude-profile run --profile <p> -- --resume <id>` resumes in a known
   profile.
+
+## claude-chrome
+
+The package also installs `claude-chrome`, for the Chrome browsers Claude
+Code drives through the Claude in Chrome extension. Its first command:
+
+| Command | What it does |
+|---|---|
+| `claude-chrome list [--json]` | Every Chrome user-data-dir on this host: its profiles, their Google sign-in and sync state, whether the Claude extension is installed and enabled, the running browser (pid, display, debugging port) and the `SingletonLock` state. |
+
+- It looks in `~/.config/*` (which holds claude-chrome's own
+  `chrome-nested-<name>` and `chrome-purpose-<name>` directories, shown as
+  kind `nested` and `purpose`; everything else is `user`), `~/chrome/*`,
+  `~/.local/share`, `~/.local/state`, `~/snap`, `~/.var/app`, and wherever a
+  running browser's `--user-data-dir` points.
+- It reads only `Local State`, `Preferences`, `Secure Preferences`, the
+  `SingletonLock` link, `DevToolsActivePort` and `/proc`. It never reads
+  extension storage, cookies, saved passwords or tokens, and never starts,
+  signals or attaches to a browser.
+- A directory or file it cannot read is listed under the table (`errors` in
+  the JSON) and the rest is still reported.
+- `--json` prints `{"user_data_dirs": [...], "errors": [...],
+  "unmatched_running": [...]}`, all three always present. The JSON holds
+  Google account addresses: read it through before pasting it anywhere.
 
 ## Development
 

@@ -1,4 +1,4 @@
-# claude-profile developer tasks.
+# claude-profile and claude-chrome developer tasks.
 #
 # Tests keep their temporary files under ./tmp, never the RAM-backed /tmp.
 
@@ -23,6 +23,7 @@ fmt-check:
 
 build: | tmp
 	$(GO) build -o claude-profile ./cmd/claude-profile
+	$(GO) build -o claude-chrome ./cmd/claude-chrome
 
 tmp:
 	mkdir -p tmp

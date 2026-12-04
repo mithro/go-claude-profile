@@ -137,6 +137,9 @@ jobs:
           CGO_ENABLED=0 GOOS=linux go build -trimpath \
             -ldflags "-s -w -X ${GO_MODULE}/internal/cli.Version=${BINARY_VERSION}" \
             -o dist/claude-profile ./cmd/claude-profile
+          CGO_ENABLED=0 GOOS=linux go build -trimpath \
+            -ldflags "-s -w -X ${GO_MODULE}/internal/chromecli.Version=${BINARY_VERSION}" \
+            -o dist/claude-chrome ./cmd/claude-chrome
           curl -fsSL -o "$RUNNER_TEMP/nfpm.deb" \
             "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_$(dpkg --print-architecture).deb"
           sudo dpkg -i "$RUNNER_TEMP/nfpm.deb"
@@ -147,6 +150,7 @@ jobs:
             dpkg-deb -f "built-debs/$suite"/*.deb Package Version Architecture
           done
           cp dist/claude-profile "dist/claude-profile-linux-$ARCH"
+          cp dist/claude-chrome "dist/claude-chrome-linux-$ARCH"
 
       - name: Install test
         env:
@@ -171,7 +175,9 @@ jobs:
                 apt-get update
                 apt-get install -y /debs/*.deb
                 claude-profile --version
-                test "$(claude-profile --version)" = "claude-profile $BINARY_VERSION"'
+                test "$(claude-profile --version)" = "claude-profile $BINARY_VERSION"
+                claude-chrome --version
+                test "$(claude-chrome --version)" = "claude-chrome $BINARY_VERSION"'
             echo "::endgroup::"
           done
 
@@ -215,11 +221,13 @@ jobs:
           path: built-debs/raspbian-forky/*.deb
           if-no-files-found: error
           retention-days: 14
-      - name: Upload the binary
+      - name: Upload the binaries
         uses: actions/upload-artifact@v7
         with:
           name: bin-${{ matrix.arch }}
-          path: dist/claude-profile-linux-${{ matrix.arch }}
+          path: |
+            dist/claude-profile-linux-${{ matrix.arch }}
+            dist/claude-chrome-linux-${{ matrix.arch }}
           if-no-files-found: error
           retention-days: 14
 
@@ -273,7 +281,8 @@ jobs:
       - name: Collect the assets
         run: |
           set -euo pipefail
-          sh packaging/release-assets.sh artifacts release artifacts/bin-*/claude-profile-linux-*
+          sh packaging/release-assets.sh artifacts release \
+            artifacts/bin-*/claude-profile-linux-* artifacts/bin-*/claude-chrome-linux-*
           cat release/SHA256SUMS
       - name: Create the GitHub Release
         env:
