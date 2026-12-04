@@ -1,0 +1,216 @@
+// Package guard is claude-chrome's hook: Claude in Chrome tools are used
+// only with the Chromes `claude-chrome start` granted to the session, and
+// Playwright opens nothing on the user's desktop unless the user confirms.
+//
+// It only compares the call with the grant start wrote: it starts, probes
+// and repairs nothing. It is a port of the dot-claude nested-chrome
+// plugin's guard_browser.py and guard_playwright.py, with the same
+// decisions. It fails closed: on a bug it exits 1 with the error on
+// stderr, and its hooks entries set onFailure: block.
+package guard
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+
+	"github.com/mithro/go-claude-profile/internal/chrome/state"
+)
+
+// Prefix starts every Claude in Chrome tool's name.
+const Prefix = "mcp__claude-in-chrome__"
+
+// ChromesEnv is the session's allowed Chromes, set by claude-profile run.
+const ChromesEnv = "CLAUDE_CHROMES"
+
+// Event is the part of a hook event the guard reads.
+type Event struct {
+	HookEventName string          `json:"hook_event_name"`
+	SessionID     *string         `json:"session_id"`
+	ToolName      string          `json:"tool_name"`
+	ToolInput     json.RawMessage `json:"tool_input"`
+	ToolResponse  json.RawMessage `json:"tool_response"`
+}
+
+// Guard holds what the decisions read.
+type Guard struct {
+	Paths state.Paths
+	// Env is the hook's environment (the session's).
+	Env map[string]string
+	// Playwright judges the Playwright servers; nil skips that rule.
+	Playwright *Playwright
+}
+
+// Decision is a hook's answer; zero when the call goes ahead.
+type Decision struct {
+	Permission string // "deny" or "ask"
+	Reason     string
+}
+
+func deny(format string, args ...any) Decision {
+	return Decision{Permission: "deny", Reason: fmt.Sprintf(format, args...)}
+}
+
+// Run reads one event on in and writes the decision on out. An error is a
+// bug in the guard or a grant it cannot read: the caller must exit 1.
+func (g *Guard) Run(in io.Reader, out io.Writer) error {
+	var ev Event
+	if err := json.NewDecoder(in).Decode(&ev); err != nil {
+		return fmt.Errorf("guard: cannot read the hook event: %w", err)
+	}
+	if ev.HookEventName == "" {
+		return fmt.Errorf("guard: the hook event has no hook_event_name")
+	}
+	d, err := g.Handle(ev)
+	if err != nil || d.Permission == "" {
+		return err
+	}
+	return json.NewEncoder(out).Encode(map[string]any{"hookSpecificOutput": map[string]string{
+		"hookEventName": "PreToolUse", "permissionDecision": d.Permission, "permissionDecisionReason": d.Reason}})
+}
+
+func (g *Guard) sid(ev Event) string {
+	if ev.SessionID == nil {
+		return ""
+	}
+	return *ev.SessionID
+}
+
+// how is what every refusal points to.
+func (g *Guard) how() string {
+	names := ""
+	for _, n := range strings.Split(g.Env[ChromesEnv], ",") {
+		if n = strings.TrimSpace(n); n != "" {
+			if names != "" {
+				names += ", "
+			}
+			names += n
+		}
+	}
+	s := "Run `claude-chrome start NAME`"
+	if names != "" {
+		s += " with one of this session's Chromes (" + names + ")"
+	}
+	return s + ", then select_browser the deviceId it prints. Do not use any other browser."
+}
+
+// Handle decides on one event.
+func (g *Guard) Handle(ev Event) (Decision, error) {
+	sid := g.sid(ev)
+	if ev.HookEventName == "SessionStart" {
+		return Decision{}, g.Paths.SaveGrant(sid, nil)
+	}
+	if !strings.HasPrefix(ev.ToolName, Prefix) {
+		if ev.HookEventName == "PreToolUse" && g.Playwright != nil {
+			return g.Playwright.Decide(ev.ToolName)
+		}
+		return Decision{}, nil
+	}
+	tool := strings.TrimPrefix(ev.ToolName, Prefix)
+	grant, err := g.Paths.LoadGrant(sid)
+	if err != nil {
+		return Decision{}, err
+	}
+	var inp map[string]any
+	if len(ev.ToolInput) > 0 && string(ev.ToolInput) != "null" {
+		if err := json.Unmarshal(ev.ToolInput, &inp); err != nil {
+			return Decision{}, fmt.Errorf("guard: tool_input: %w", err)
+		}
+	}
+	switch ev.HookEventName {
+	case "PreToolUse":
+		return g.before(tool, inp, sid, grant)
+	case "PostToolUse":
+		dev, _ := inp["deviceId"].(string)
+		if tool == "select_browser" && grant != nil && slices.Contains(grant.Devices(), dev) &&
+			strings.HasPrefix(textOf(ev.ToolResponse), "Selected browser") {
+			grant.Selected, grant.SelectedDevice = true, dev
+			return Decision{}, g.Paths.SaveGrant(sid, grant)
+		}
+	}
+	return Decision{}, nil
+}
+
+func (g *Guard) before(tool string, inp map[string]any, sid string, grant *state.Grant) (Decision, error) {
+	if grant == nil {
+		return deny("No Chrome is set up for this session. %s", g.how()), nil
+	}
+	var ids []string
+	for _, c := range grant.All() {
+		if c.Device == "" {
+			continue
+		}
+		if c.Name != "" {
+			ids = append(ids, fmt.Sprintf("%s (%s)", c.Device, c.Name))
+		} else {
+			ids = append(ids, c.Device)
+		}
+	}
+	sel := fmt.Sprintf("Call select_browser with deviceId %s. If that fails: %s", strings.Join(ids, " or "), g.how())
+	switch {
+	case tool == "list_connected_browsers":
+		return Decision{}, nil
+	case tool == "select_browser":
+		dev, _ := inp["deviceId"].(string)
+		if !slices.Contains(grant.Devices(), dev) {
+			return deny("That is not a browser set up for this session. %s", sel), nil
+		}
+		grant.Selected, grant.SelectedDevice = false, "" // until it succeeded
+		return Decision{}, g.Paths.SaveGrant(sid, grant)
+	case tool == "switch_browser" || tool == "browser_batch" && choosesBrowser(inp):
+		return deny("%s must not choose the browser. %s", tool, sel), nil
+	case grant.Selection() == "":
+		return deny("No browser set up for this session is selected. %s", sel), nil
+	}
+	return Decision{}, nil
+}
+
+// choosesBrowser: a batch that selects or switches the browser, or one
+// whose actions cannot be read.
+func choosesBrowser(inp map[string]any) bool {
+	actions, ok := inp["actions"].([]any)
+	if !ok {
+		return true
+	}
+	for _, a := range actions {
+		m, ok := a.(map[string]any)
+		if !ok {
+			return true
+		}
+		name := strings.TrimPrefix(fmt.Sprint(m["name"]), Prefix)
+		if name == "select_browser" || name == "switch_browser" {
+			return true
+		}
+	}
+	return false
+}
+
+// textOf is all text of an MCP result, whichever shape it arrives in.
+func textOf(raw json.RawMessage) string {
+	var v any
+	if len(raw) == 0 || json.Unmarshal(raw, &v) != nil {
+		return ""
+	}
+	return text(v)
+}
+
+func text(v any) string {
+	switch x := v.(type) {
+	case string:
+		return x
+	case map[string]any:
+		if c, ok := x["content"]; ok {
+			return text(c)
+		}
+		return text(x["text"])
+	case []any:
+		parts := make([]string, len(x))
+		for i, e := range x {
+			parts[i] = text(e)
+		}
+		return strings.Join(parts, "\n")
+	}
+	return ""
+}
