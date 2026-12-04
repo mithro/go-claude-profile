@@ -1,0 +1,187 @@
+package state
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"testing"
+	"time"
+)
+
+func testPaths(t *testing.T) Paths {
+	root := t.TempDir()
+	return NewPaths(map[string]string{"HOME": filepath.Join(root, "home"), RuntimeEnv: filepath.Join(root, "run"),
+		"XDG_RUNTIME_DIR": "/must/not/be/used"})
+}
+
+// Tests never see the grants of real sessions: the override wins.
+func TestRuntimeOverride(t *testing.T) {
+	p := testPaths(t)
+	if filepath.Dir(p.GrantsDir()) == "/must/not/be/used" {
+		t.Fatal("XDG_RUNTIME_DIR used despite the override")
+	}
+	q := NewPaths(map[string]string{"HOME": "/h", "XDG_RUNTIME_DIR": "/run/user/1"})
+	if q.GrantsDir() != "/run/user/1/nested-chrome-sessions" || q.DisplayDir() != "/run/user/1/nested-chrome" {
+		t.Errorf("paths %+v", q)
+	}
+	if q.CacheDir("/h/.config/chrome-nested-a") != "/h/.cache/chrome-nested-a" || q.CacheDir("/elsewhere/x") != "" {
+		t.Errorf("CacheDir")
+	}
+	if q.ThemesDir() != "/h/.local/share/claude-chrome/themes" {
+		t.Errorf("ThemesDir %s", q.ThemesDir())
+	}
+}
+
+func TestGrants(t *testing.T) {
+	p := testPaths(t)
+	for _, sid := range []string{"", "../../x", "a/b", "a\n"} {
+		if p.GrantFile(sid) != "" {
+			t.Errorf("GrantFile(%q) names a file", sid)
+		}
+		if g, err := p.LoadGrant(sid); g != nil || err != nil {
+			t.Errorf("LoadGrant(%q) = %v, %v", sid, g, err)
+		}
+	}
+	// A grant as the Python wrote it.
+	if err := MkPrivateDir(p.GrantsDir()); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(p.GrantFile("py"), []byte(`{"dest": "/d/c", "device": "A", "selected": true}`), 0o600)
+	g, err := p.LoadGrant("py")
+	if err != nil || g.Selection() != "A" || !reflect.DeepEqual(g.Devices(), []string{"A"}) {
+		t.Fatalf("python grant: %+v %v", g, err)
+	}
+
+	if err := p.GrantChrome("s", "a", "/d/a", "A"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.GrantChrome("s", "b", "/d/b", "B"); err != nil {
+		t.Fatal(err)
+	}
+	g, _ = p.LoadGrant("s")
+	if g.Device != "B" || g.Selected || !reflect.DeepEqual(g.Devices(), []string{"B", "A"}) {
+		t.Errorf("two Chromes: %+v", g)
+	}
+	// Granting a Chrome again replaces its entry.
+	p.GrantChrome("s", "a", "/d/a", "A2")
+	g, _ = p.LoadGrant("s")
+	if !reflect.DeepEqual(g.Devices(), []string{"A2", "B"}) {
+		t.Errorf("regranted: %+v", g)
+	}
+	g.Selected, g.SelectedDevice = true, "B"
+	p.SaveGrant("s", g)
+	p.GrantChrome("t", "a", "/d/a", "A2")
+
+	// Revoking one Chrome keeps the session's other one, and its selection.
+	if err := p.Revoke("/d/a"); err != nil {
+		t.Fatal(err)
+	}
+	g, _ = p.LoadGrant("s")
+	if g == nil || !reflect.DeepEqual(g.Devices(), []string{"B"}) || g.Selection() != "B" {
+		t.Errorf("after revoke: %+v", g)
+	}
+	if g, _ := p.LoadGrant("t"); g != nil {
+		t.Errorf("t kept %+v", g)
+	}
+	if g, _ := p.LoadGrant("py"); g == nil {
+		t.Error("py's grant of another Chrome went")
+	}
+	if err := p.Revoke(""); err != nil {
+		t.Fatal(err)
+	}
+	for _, sid := range []string{"s", "py"} {
+		if g, _ := p.LoadGrant(sid); g != nil {
+			t.Errorf("%s left after revoking all", sid)
+		}
+	}
+	// An unreadable grant is an error, not "no grant".
+	os.WriteFile(p.GrantFile("bad"), []byte("{"), 0o600)
+	if _, err := p.LoadGrant("bad"); err == nil {
+		t.Error("broken grant read as none")
+	}
+}
+
+func TestAlive(t *testing.T) {
+	p := testPaths(t)
+	proc := Proc{Root: "/proc"}
+	// A real process whose command line carries the mark.
+	cmd := exec.Command("sh", "-c", "sleep 60", "google-chrome")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { cmd.Process.Kill(); cmd.Wait() }()
+	dir := p.DisplayDir()
+	MkPrivateDir(dir)
+	s := &State{Display: 77}
+	if err := proc.Record(dir, s, KeyChrome, cmd.Process.Pid); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(dir)
+	if err != nil || !proc.Alive(got, KeyChrome) {
+		t.Fatalf("not alive: %+v %v", got, err)
+	}
+	if proc.Alive(got, KeyXephyr) {
+		t.Error("xephyr alive")
+	}
+	// Another boot, or another start time: a reused pid.
+	other := *got
+	other.BootID = "other-boot"
+	if proc.Alive(&other, KeyChrome) {
+		t.Error("alive across a reboot")
+	}
+	other = *got
+	other.Starts = map[string]uint64{KeyChrome: got.Starts[KeyChrome] + 1}
+	if proc.Alive(&other, KeyChrome) {
+		t.Error("alive with another start time")
+	}
+	// A state written by a version that recorded pids only.
+	if !proc.Alive(&State{Chrome: cmd.Process.Pid}, KeyChrome) {
+		t.Error("pid-only state")
+	}
+	cmd.Process.Kill()
+	cmd.Wait()
+	if proc.Alive(got, KeyChrome) {
+		t.Error("alive after exit")
+	}
+}
+
+func TestMeta(t *testing.T) {
+	dir := t.TempDir()
+	if m, err := LoadMeta(dir); err != nil || len(m) != 0 {
+		t.Fatalf("%v %v", m, err)
+	}
+	SetMeta(dir, Meta{"profile": nil, "purpose": "discord", "hosts": []any{"discord.com"}})
+	SetMeta(dir, Meta{"device": "D"})
+	m, _ := LoadMeta(dir)
+	if src, known := m.Source(); !known || src != "" || m.Purpose() != "discord" || m.Device() != "D" || m["hosts"] == nil {
+		t.Errorf("meta %v", m)
+	}
+}
+
+func TestLockSerialises(t *testing.T) {
+	p := testPaths(t)
+	l, err := p.TakeLock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan bool)
+	go func() {
+		l2, err := p.TakeLock()
+		if err == nil {
+			l2.Release()
+		}
+		got <- true
+	}()
+	select {
+	case <-got:
+		t.Fatal("second lock taken while the first is held")
+	case <-time.After(300 * time.Millisecond):
+	}
+	l.Release()
+	select {
+	case <-got:
+	case <-time.After(5 * time.Second):
+		t.Fatal("second lock never taken")
+	}
+}
