@@ -178,10 +178,11 @@ const (
 	ColourFromFallback = "fallback"
 )
 
-// ColourFor is an account's colour, and where it came from: the first
-// accounts entry for that email (ignoring case) with a colour, else the
+// ColourFor is an account's colour, and where it came from: the accounts
+// entry for that email (trimmed, ignoring case) if it has a colour, else the
 // fallback palette, which never shares a colour with a configured one.
 func (f *File) ColourFor(email string) (colour.Colour, string) {
+	email = strings.TrimSpace(email)
 	for _, a := range f.Accounts {
 		if a.Color != nil && strings.EqualFold(a.Email, email) {
 			return *a.Color, ColourFromConfig

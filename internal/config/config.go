@@ -62,7 +62,7 @@ type Config struct {
 
 // File is the whole configuration file.
 type File struct {
-	Accounts       []Account          `json:"accounts"`
+	Accounts       Accounts           `json:"accounts"`
 	ClaudePath     string             `json:"claude_path"`
 	TmpDir         string             `json:"tmp_dir"`
 	LinkDir        string             `json:"link_dir"`
