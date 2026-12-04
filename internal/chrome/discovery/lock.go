@@ -124,7 +124,7 @@ func SingletonLock(udd string, b *Browser, r Roots) Lock {
 		// A child (--type=) of some browser is never the holder.
 		inUse := false
 		if raw, err := os.ReadFile(filepath.Join(holder, "cmdline")); err == nil {
-			inUse, _ = ParseCmdline(string(raw), "")
+			inUse = ParseCmdline(string(raw)).Browser
 		}
 		files, ok := openFiles(holder)
 		lockUID, _ := lstatOwner(path)

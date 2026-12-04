@@ -61,9 +61,13 @@ func RunningBrowsers(r Roots) map[string]Browser {
 		if err != nil {
 			continue
 		}
-		isBrowser, opts := ParseCmdline(string(raw), cwd)
-		if !isBrowser {
+		c := ParseCmdline(string(raw))
+		if !c.Browser {
 			continue // renderer, GPU, utility, zygote, crashpad
+		}
+		opts := c.Opts
+		if udd := ResolveUserDataDir(c, cwd); udd != "" {
+			opts["--user-data-dir"] = udd
 		}
 		envRaw, err := os.ReadFile(filepath.Join(p, "environ"))
 		if err != nil {

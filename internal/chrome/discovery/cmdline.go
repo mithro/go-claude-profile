@@ -6,59 +6,100 @@ import (
 	"strings"
 )
 
-// ParseCmdline reads /proc/<pid>/cmdline: whether the process is a browser
-// rather than one of its children (no --type= option), and its --option=value
-// arguments.
+// Cmdline is a parsed /proc/<pid>/cmdline.
+type Cmdline struct {
+	// Browser is whether the process is a browser rather than one of its
+	// children: it has no --type= option.
+	Browser bool
+	// Opts are its --option=value arguments.
+	Opts map[string]string
+	// Spaced is whether the command line was rewritten with spaces.
+	Spaced bool
+}
+
+// ParseCmdline parses /proc/<pid>/cmdline. It does not touch the filesystem.
 //
 // A real argv is NUL separated. Chrome usually rewrites its command line with
 // spaces instead (the browser as well as its children); that form is cut
 // before each " --option", so a value keeps its own spaces but also swallows
-// any positional argument after it, such as a URL. Two values are repaired:
-// the port is cut back to its digits, and --user-data-dir drops trailing
-// words until what is left is a directory. A relative --user-data-dir is
-// taken from cwd, the browser's working directory.
-func ParseCmdline(raw, cwd string) (isBrowser bool, opts map[string]string) {
+// any positional argument after it, such as a URL. The port is cut back to
+// its digits here; ResolveUserDataDir repairs --user-data-dir.
+func ParseCmdline(raw string) Cmdline {
 	raw = strings.TrimRight(raw, "\x00")
-	spaced := !strings.Contains(raw, "\x00")
+	c := Cmdline{Spaced: !strings.Contains(raw, "\x00"), Opts: map[string]string{}}
 	var args []string
-	if spaced {
+	if c.Spaced {
 		args = splitBeforeOptions(raw)
 	} else {
 		args = strings.Split(raw, "\x00")
 	}
-	opts = map[string]string{}
 	for _, a := range args {
 		if k, v, ok := strings.Cut(a, "="); ok && strings.HasPrefix(a, "--") {
-			opts[k] = v
+			c.Opts[k] = v
 		}
 	}
-	if port, ok := opts["--remote-debugging-port"]; ok {
-		opts["--remote-debugging-port"] = leadingDigits(port)
+	if port, ok := c.Opts["--remote-debugging-port"]; ok {
+		c.Opts["--remote-debugging-port"] = leadingDigits(port)
 	}
-	if udd := opts["--user-data-dir"]; udd != "" {
-		candidates := []string{udd}
-		if spaced {
-			words := strings.Split(udd, " ")
-			candidates = candidates[:0]
-			for n := len(words); n > 0; n-- {
-				candidates = append(candidates, strings.Join(words[:n], " "))
-			}
-		}
-		for i, c := range candidates {
-			if !filepath.IsAbs(c) {
-				candidates[i] = filepath.Join(cwd, c)
-			}
-		}
-		opts["--user-data-dir"] = candidates[0]
-		for _, c := range candidates {
-			if st, err := os.Stat(c); err == nil && st.IsDir() {
-				opts["--user-data-dir"] = c
-				break
-			}
-		}
+	_, child := c.Opts["--type"]
+	c.Browser = !child
+	return c
+}
+
+// maxCandidates bounds how many shorter forms of a space separated
+// --user-data-dir are looked for on disk.
+const maxCandidates = 64
+
+// pathMax is Linux's PATH_MAX: no longer path names a directory.
+const pathMax = 4096
+
+// ResolveUserDataDir is c's --user-data-dir ("" when it has none), repaired
+// by looking at the filesystem: from a space separated command line, trailing
+// words are dropped until what is left is a directory (at most maxCandidates
+// tries; the whole value when none is). A relative directory is taken from
+// cwd, the browser's working directory, when that is known.
+func ResolveUserDataDir(c Cmdline, cwd string) string {
+	return resolveUserDataDir(c.Opts["--user-data-dir"], c.Spaced, cwd, isDirectory)
+}
+
+func isDirectory(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && st.IsDir()
+}
+
+func resolveUserDataDir(value string, spaced bool, cwd string, isDir func(string) bool) string {
+	if value == "" {
+		return ""
 	}
-	_, child := opts["--type"]
-	return !child, opts
+	abs := func(p string) string {
+		if filepath.IsAbs(p) || cwd == "" {
+			return p
+		}
+		return filepath.Join(cwd, p)
+	}
+	if !spaced {
+		return abs(value)
+	}
+	cand := value
+	// Words past PATH_MAX cannot be part of the directory's name.
+	for len(cand) > pathMax {
+		i := strings.LastIndexByte(cand[:pathMax+1], ' ')
+		if i <= 0 {
+			return abs(value)
+		}
+		cand = cand[:i]
+	}
+	for n := 0; n < maxCandidates; n++ {
+		if p := abs(cand); isDir(p) {
+			return p
+		}
+		i := strings.LastIndexByte(cand, ' ')
+		if i <= 0 {
+			break
+		}
+		cand = cand[:i]
+	}
+	return abs(value)
 }
 
 // splitBeforeOptions splits s at every run of spaces followed by "--".
