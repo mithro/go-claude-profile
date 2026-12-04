@@ -6,18 +6,28 @@ here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 trap 'rm -r "$work"' EXIT
 a=$work/artifacts
-mkdir -p "$a/debs-trixie-amd64" "$a/debs-raspbian-trixie-armhf" "$a/debs-sid-amd64" "$a/bin"
+mkdir -p "$a/debs-trixie-amd64" "$a/debs-raspbian-trixie-armhf" "$a/debs-sid-amd64"
 echo trixie > "$a/debs-trixie-amd64/pkg_1.0.post5~deb13_amd64.deb"
 echo raspbian > "$a/debs-raspbian-trixie-armhf/pkg_1.0.post5~deb13_armhf.deb"
 echo sid > "$a/debs-sid-amd64/pkg_1.0.post5_amd64.deb"
-echo bin > "$a/bin/pkg-linux-amd64"
+mkdir -p "$a/bin-amd64" "$a/bin-arm64"
+# Each architecture's artifact holds both binaries, as deb.yml uploads them.
+for arch in amd64 arm64; do
+	for bin in claude-profile claude-chrome; do
+		echo "$bin $arch" > "$a/bin-$arch/$bin-linux-$arch"
+	done
+done
 
-sh "$here/release-assets.sh" "$a" "$work/release" "$a/bin/pkg-linux-amd64"
+sh "$here/release-assets.sh" "$a" "$work/release" \
+	"$a"/bin-*/claude-profile-linux-* "$a"/bin-*/claude-chrome-linux-*
 
 cd "$work/release"
 ls -1
 want="SHA256SUMS
-pkg-linux-amd64
+claude-chrome-linux-amd64
+claude-chrome-linux-arm64
+claude-profile-linux-amd64
+claude-profile-linux-arm64
 raspbian-trixie_pkg_1.0.post5.deb13_armhf.deb
 sid_pkg_1.0.post5_amd64.deb
 trixie_pkg_1.0.post5.deb13_amd64.deb"

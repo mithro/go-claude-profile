@@ -46,7 +46,7 @@ claude-profile doctor
 ### Build from source
 
 ```
-make build      # ./claude-profile
+make build      # ./claude-profile and ./claude-chrome
 ```
 
 ## Usage
@@ -201,10 +201,10 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
     `claude@example.com` → 220, `claude@example.org` → 204,
     `a@example.com` → 118. Other tools that compute the fallback themselves
     should check these.
-- **Chromes** are agent browsers run by `claude-chrome` (a later part of this
-  project). A Chrome's name uses lower-case letters, digits and dashes,
-  starting with a letter or digit (`tmp` is allowed). Its user-data-dir
-  is derived from the name: `~/.config/chrome-nested-<name>` for an account
+- **Chromes** are agent browsers run by `claude-chrome` (see below; its
+  launcher is a later part of this project). A Chrome's name uses
+  lower-case letters, digits and dashes, starting with a letter or digit
+  (`tmp` is allowed). Its user-data-dir is derived from the name: `~/.config/chrome-nested-<name>` for an account
   Chrome, `~/.config/chrome-purpose-<name>` for a purpose Chrome.
 - **Upgrading.** An older `claude-profile` rejects a config that uses these
   keys, so install the new package on a host before its config gains them.
@@ -265,6 +265,39 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
     process on this host uses that user-data-dir.
 - `claude-profile run --profile <p> -- --resume <id>` resumes in a known
   profile.
+
+## claude-chrome
+
+The package also installs `claude-chrome`, for the Chrome browsers Claude
+Code drives through the Claude in Chrome extension. Its first command:
+
+| Command | What it does |
+|---|---|
+| `claude-chrome list [--json]` | Every Chrome user-data-dir on this host: its profiles, their Google sign-in and sync state, whether the Claude extension is installed and enabled, the running browser (pid, display, debugging port) and the `SingletonLock` state. |
+
+- It looks in `~/.config/*` (which holds claude-chrome's own
+  `chrome-nested-<name>` and `chrome-purpose-<name>` directories, shown as
+  kind `nested` and `purpose`; everything else is `user`), `~/chrome/*`,
+  `~/.local/share`, `~/.local/state`, `~/snap`, `~/.var/app`, and wherever a
+  running browser's `--user-data-dir` points.
+- It reads only `Local State`, `Preferences`, `Secure Preferences`, the
+  `SingletonLock` link, `DevToolsActivePort` and `/proc`. It never reads
+  extension storage, cookies, saved passwords or tokens, and never starts,
+  signals or attaches to a browser.
+- A directory or file it cannot read is listed under the table (`errors` in
+  the JSON) and the rest is still reported.
+- `--json` prints `{"user_data_dirs": [...], "errors": [...],
+  "unmatched_running": [...]}`, all three always present. The JSON holds
+  Google account addresses: read it through before pasting it anywhere.
+- Differences from the JSON of rcfiles' `chrome-profiles.py`, which `list`
+  replaces: `cdp_port` is a number (null when unknown or 0), not a string;
+  `unmatched_running` is a list of objects with a `user_data_dir` key, not a
+  map keyed by directory; `password_store` is gone, and so are the
+  extension's `account_uuid`, `org_uuid`, `signed_in`, `auth_failure`,
+  `browser_name`, `device_id`, `account_email` and `email_source`, which came
+  from extension storage and site data. Each user-data-dir gains `kind` and
+  `chrome`, and each profile `gaia_name`. NaN, infinities and numbers too
+  large for a double in Chrome's files are read as null.
 
 ## Development
 

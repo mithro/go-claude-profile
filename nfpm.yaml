@@ -1,7 +1,8 @@
 # nfpm packaging config — https://nfpm.goreleaser.com/configuration/
 # VERSION and ARCH are expanded from the environment by nfpm at package time
-# (nfpm does not expand them inside contents[].src, so the binary is always
-# packaged from the fixed path ./dist/claude-profile — build it there first):
+# (nfpm does not expand them inside contents[].src, so the binaries are always
+# packaged from the fixed paths ./dist/claude-profile and ./dist/claude-chrome —
+# build them there first):
 #   VERSION=0.1.post3~deb13 ARCH=amd64 nfpm package -p deb -f nfpm.yaml -t dist/
 # deb.yml gets VERSION from mithro/apt-repo-action's deb-version action.
 name: claude-profile
@@ -20,6 +21,8 @@ description: |
   including the one that owns a --resume session, applies named launch
   presets, runs Claude inside a resource-limited systemd user scope, and
   points its temp files at disk instead of a RAM-backed /tmp.
+  Also ships claude-chrome, which finds the Chrome browsers and profiles on
+  the host (claude-chrome list).
 vendor: mithro
 homepage: https://github.com/mithro/go-claude-profile
 license: Apache-2.0
@@ -28,6 +31,10 @@ depends:
 contents:
   - src: ./dist/claude-profile
     dst: /usr/bin/claude-profile
+    file_info:
+      mode: 0755
+  - src: ./dist/claude-chrome
+    dst: /usr/bin/claude-chrome
     file_info:
       mode: 0755
   - src: ./README.md

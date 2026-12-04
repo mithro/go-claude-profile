@@ -12,6 +12,7 @@ go.work.sum
 
 # Local build output
 /claude-profile
+/claude-chrome
 /dist/
 
 # Worktrees and scratch

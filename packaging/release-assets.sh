@@ -12,6 +12,8 @@
 # character becomes a dot.
 #
 # Usage: release-assets.sh <artifacts-dir> <out-dir> [extra-file...]
+# deb.yml passes the static binaries as the extra files: claude-profile-linux-<arch>
+# and claude-chrome-linux-<arch> for every architecture.
 set -eu
 artifacts=$1
 out=$2
