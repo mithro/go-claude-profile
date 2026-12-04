@@ -177,10 +177,30 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
 
 - **Colours.** An account's `color` has `light` and `dark` (`#rrggbb`, for
   light and dark backgrounds) and `xterm` (an xterm-256 index, 16 to 255);
-  all three are required. An account without one gets a fallback picked by
-  hashing its lower-cased email (FNV-1a) into the xterm colours 141, 204,
-  220, 51, 170 and 118, leaving out any that shares an xterm index or hex
-  value with a configured colour (accounts' and Chromes').
+  all three are required.
+- **Fallback colours.** An account without a colour gets one from this
+  palette, in this order:
+
+  | # | xterm | light | dark |
+  |---|---|---|---|
+  | 0 | 141 | `#7a52cc` | `#af87ff` |
+  | 1 | 204 | `#d6336c` | `#ff5f87` |
+  | 2 | 220 | `#a68a00` | `#ffd700` |
+  | 3 | 51 | `#008b8b` | `#00ffff` |
+  | 4 | 170 | `#a63ca6` | `#d75fd7` |
+  | 5 | 118 | `#4c9900` | `#87ff00` |
+
+  - The start index is the 32-bit FNV-1a hash of the email's UTF-8 bytes,
+    trimmed of surrounding white space and lower-cased, modulo 6.
+  - From there it steps forward, wrapping from 5 to 0, past every entry that
+    shares an xterm index or a hex value (ignoring case) with a configured
+    colour: an account's or a purpose Chrome's. So configuring a colour only
+    moves the accounts whose own entry it took.
+  - If every entry is taken, the start entry is used.
+  - With no colours configured: `me@example.com` → 170,
+    `claude@example.com` → 220, `claude@example.org` → 204,
+    `a@example.com` → 118. Other tools that compute the fallback themselves
+    should check these.
 - **Chromes** are agent browsers run by `claude-chrome` (a later part of this
   project). A Chrome's name follows the profile-name rule. Its user-data-dir
   is derived from the name: `~/.config/chrome-nested-<name>` for an account

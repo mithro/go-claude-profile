@@ -74,23 +74,26 @@ var Palette = []Colour{
 	{Light: "#4c9900", Dark: "#87ff00", Xterm: 118},
 }
 
-// Fallback picks a palette colour for email by its FNV-1a hash (lower-cased,
-// trimmed), skipping every entry that shares an xterm index or a hex value
-// with a taken (configured) colour. If every entry clashes it picks from the
-// whole palette.
+// Fallback picks a palette colour for email. It starts at Palette[i], where
+// i is the 32-bit FNV-1a hash of the trimmed, lower-cased email (as UTF-8
+// bytes) modulo len(Palette), and steps forward (wrapping) past every entry
+// that shares an xterm index or a hex value with a taken (configured)
+// colour. So configuring a colour only moves the accounts whose own entry it
+// took. If every entry clashes, it returns Palette[i].
+//
+// Other consumers (the status line, the usage page) reimplement this; keep
+// it exactly as documented in the README.
 func Fallback(email string, taken []Colour) Colour {
-	var free []Colour
-	for _, p := range Palette {
-		if !slices.ContainsFunc(taken, func(t Colour) bool { return clash(p, t) }) {
-			free = append(free, p)
-		}
-	}
-	if len(free) == 0 {
-		free = Palette
-	}
 	h := fnv.New32a()
 	h.Write([]byte(strings.ToLower(strings.TrimSpace(email))))
-	return free[h.Sum32()%uint32(len(free))]
+	start := int(h.Sum32() % uint32(len(Palette)))
+	for step := range len(Palette) {
+		p := Palette[(start+step)%len(Palette)]
+		if !slices.ContainsFunc(taken, func(t Colour) bool { return clash(p, t) }) {
+			return p
+		}
+	}
+	return Palette[start]
 }
 
 func clash(a, b Colour) bool {

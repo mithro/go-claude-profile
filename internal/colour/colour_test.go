@@ -111,3 +111,46 @@ func TestFallbackAllTaken(t *testing.T) {
 		t.Errorf("fallback with every entry taken = %v", got)
 	}
 }
+
+// Taking one palette entry moves only the emails whose own entry it was.
+func TestFallbackTakingOneMovesOnlyItsOwn(t *testing.T) {
+	for _, taken := range Palette {
+		moved := 0
+		for i := range 200 {
+			email := fmt.Sprintf("user%d@example.com", i)
+			before := Fallback(email, nil)
+			after := Fallback(email, []Colour{taken})
+			if before != taken && after != before {
+				t.Fatalf("taking %d moved %s from %d to %d", taken.Xterm, email, before.Xterm, after.Xterm)
+			}
+			if before == taken {
+				moved++
+			}
+		}
+		if moved == 0 {
+			t.Errorf("no email used %d: the test proves nothing", taken.Xterm)
+		}
+	}
+}
+
+// TestFallbackPinned pins the hash so other-language reimplementations can
+// check themselves against it: FNV-1a 32-bit of the trimmed, lower-cased
+// email, modulo 6, indexes the palette.
+func TestFallbackPinned(t *testing.T) {
+	for email, want := range map[string]int{
+		"me@example.com": 170, " ME@Example.com ": 170, "claude@example.com": 220,
+		"claude@example.org": 204, "a@example.com": 118,
+	} {
+		if got := Fallback(email, nil).Xterm; got != want {
+			t.Errorf("Fallback(%q) = %d, want %d", email, got, want)
+		}
+	}
+	// claude@example.com's own entry (220) taken: the next one, 51.
+	if got := Fallback("claude@example.com", []Colour{Palette[2]}).Xterm; got != 51 {
+		t.Errorf("Fallback(claude@example.com, 220 taken) = %d, want 51", got)
+	}
+	// 118 is the last entry: stepping forward wraps to 141.
+	if got := Fallback("a@example.com", []Colour{Palette[5]}).Xterm; got != 141 {
+		t.Errorf("Fallback(a@example.com, 118 taken) = %d, want 141", got)
+	}
+}
