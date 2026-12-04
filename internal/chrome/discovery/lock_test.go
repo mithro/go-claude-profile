@@ -146,7 +146,7 @@ func TestSingletonLock(t *testing.T) {
 			t.Errorf("%q: %+v", target, got)
 		}
 	}
-	if n := namespacedHolder(7, filepath.Join(chrome, "seven"), w.r.ProcRoot); n != 0 {
+	if n := namespacedHolder(w.r, 7, filepath.Join(chrome, "seven")); n != 0 {
 		t.Errorf("namespacedHolder = %d", n)
 	}
 

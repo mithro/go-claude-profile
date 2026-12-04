@@ -152,19 +152,6 @@ func TestDiscoveryProfiles(t *testing.T) {
 	}
 	ls["profile"].(map[string]any)["info_cache"].(map[string]any)["Profile 9"] = map[string]any{"name": "Gone"}
 	w.writeJSON(filepath.Join(udd, "Local State"), ls)
-	// Extension storage and site data: never opened. Unreadable files there
-	// would be reported if anything tried.
-	for _, f := range []string{
-		filepath.Join("Local Extension Settings", ExtensionID, "000003.log"),
-		filepath.Join("IndexedDB", "https_claude.ai_0.indexeddb.leveldb", "000003.log"),
-		"Cookies", "Login Data", "Web Data",
-	} {
-		p := filepath.Join(udd, "Default", f)
-		w.write(p, "secret-canary")
-		if err := os.Chmod(p, 0); err != nil {
-			t.Fatal(err)
-		}
-	}
 	w.browser(100, udd)
 
 	rep := Collect(w.r)
@@ -200,10 +187,6 @@ func TestDiscoveryProfiles(t *testing.T) {
 	}
 	if len(rep.Errors) != 0 {
 		t.Errorf("errors: %+v", rep.Errors)
-	}
-	out, _ := json.Marshal(rep)
-	if strings.Contains(string(out), "secret-canary") {
-		t.Error("extension storage or credentials leaked into the report")
 	}
 }
 

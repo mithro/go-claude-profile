@@ -33,6 +33,9 @@ type Roots struct {
 	// Owner returns the uid owning path itself (not what a link points to).
 	// Nil means lstat.
 	Owner func(path string) (uid int, ok bool)
+	// Open opens a file for reading; every file discovery reads is opened
+	// through it. Nil means OpenForRead.
+	Open func(path string) (*os.File, error)
 }
 
 func (r Roots) owner(path string) (int, bool) {
@@ -103,7 +106,7 @@ func Collect(r Roots) Report {
 		if b, ok := running[udd]; ok {
 			browser = &b
 		}
-		profiles, ok := describe(udd, browser, problem)
+		profiles, ok := describe(r, udd, browser, problem)
 		if !ok {
 			continue
 		}

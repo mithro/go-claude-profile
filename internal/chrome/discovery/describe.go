@@ -65,25 +65,15 @@ func errText(err error) string {
 // and no problem; one that is there but cannot be read as a JSON object is
 // a problem, so that it is reported rather than taken for "nothing
 // recorded".
-func loadJSON(path string) (map[string]any, string) {
+func loadJSON(r Roots, path string) (map[string]any, string) {
 	name := filepath.Base(path)
-	st, err := os.Stat(path)
+	data, err := r.readFile(path, maxJSONFile, false)
 	if errors.Is(err, fs.ErrNotExist) {
 		if _, lerr := os.Lstat(path); lerr != nil {
 			return nil, ""
 		}
 		return nil, name + ": not a regular file" // a dangling link
 	}
-	if err != nil {
-		return nil, name + ": " + errText(err)
-	}
-	if !st.Mode().IsRegular() { // also keeps a FIFO from blocking the read
-		return nil, name + ": not a regular file"
-	}
-	if st.Size() > maxJSONFile {
-		return nil, name + ": too large to be one of Chrome's files; not read"
-	}
-	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, name + ": " + errText(err)
 	}
@@ -173,8 +163,8 @@ func plain(v any) any {
 // browser's (an Electron app keeps a Local State but no profiles). What
 // could not be read goes to problem, one call per file or profile, and the
 // rest of the directory is still reported.
-func describe(udd string, browser *Browser, problem func(string)) (profiles []Profile, ok bool) {
-	state, p := loadJSON(filepath.Join(udd, "Local State"))
+func describe(r Roots, udd string, browser *Browser, problem func(string)) (profiles []Profile, ok bool) {
+	state, p := loadJSON(r, filepath.Join(udd, "Local State"))
 	if p != "" {
 		problem(p)
 	}
@@ -219,7 +209,7 @@ func describe(udd string, browser *Browser, problem func(string)) (profiles []Pr
 			problem(dir + ": its info_cache entry is not an object")
 			continue
 		}
-		prof := describeProfile(udd, dir, info, func(s string) { problem(dir + "/" + s) })
+		prof := describeProfile(r, udd, dir, info, func(s string) { problem(dir + "/" + s) })
 		prof.WindowsOpen = browser != nil && open[dir]
 		profiles = append(profiles, prof)
 	}
@@ -231,9 +221,9 @@ func escapeGlob(s string) string {
 	return r.Replace(s)
 }
 
-func describeProfile(udd, dir string, info map[string]any, problem func(string)) Profile {
+func describeProfile(r Roots, udd, dir string, info map[string]any, problem func(string)) Profile {
 	path := filepath.Join(udd, dir)
-	prefs, p := loadJSON(filepath.Join(path, "Preferences"))
+	prefs, p := loadJSON(r, filepath.Join(path, "Preferences"))
 	if p != "" {
 		problem(p)
 	}
@@ -258,17 +248,17 @@ func describeProfile(udd, dir string, info map[string]any, problem func(string))
 	}
 	if st, err := os.Stat(path); err == nil && st.IsDir() {
 		out.Exists = true
-		out.ClaudeExtension = extensionState(path, prefs, problem)
+		out.ClaudeExtension = extensionState(r, path, prefs, problem)
 	}
 	return out
 }
 
 // extensionState reads Claude in Chrome's entry in the profile's
 // Preferences (prefs, already loaded) or else Secure Preferences.
-func extensionState(profilePath string, prefs map[string]any, problem func(string)) Extension {
+func extensionState(r Roots, profilePath string, prefs map[string]any, problem func(string)) Extension {
 	entry := dig(prefs, "extensions", "settings", ExtensionID)
 	if !truthy(entry) {
-		secure, p := loadJSON(filepath.Join(profilePath, "Secure Preferences"))
+		secure, p := loadJSON(r, filepath.Join(profilePath, "Secure Preferences"))
 		if p != "" {
 			problem(p)
 		}

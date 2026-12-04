@@ -57,7 +57,7 @@ func RunningBrowsers(r Roots) map[string]Browser {
 			continue
 		}
 		cwd, _ := os.Readlink(filepath.Join(p, "cwd")) // only needed for a relative dir
-		raw, err := os.ReadFile(filepath.Join(p, "cmdline"))
+		raw, err := r.readFile(filepath.Join(p, "cmdline"), maxProcFile, true)
 		if err != nil {
 			continue
 		}
@@ -69,11 +69,11 @@ func RunningBrowsers(r Roots) map[string]Browser {
 		if udd := ResolveUserDataDir(c, cwd); udd != "" {
 			opts["--user-data-dir"] = udd
 		}
-		envRaw, err := os.ReadFile(filepath.Join(p, "environ"))
+		envRaw, err := r.readFile(filepath.Join(p, "environ"), maxProcFile, true)
 		if err != nil {
 			continue
 		}
-		cands = append(cands, candidate{startTime(p), pid, exe, opts, environ(envRaw)})
+		cands = append(cands, candidate{startTime(r, p), pid, exe, opts, environ(envRaw)})
 	}
 	// Oldest first; pids are only the tie-break, since they wrap.
 	sort.Slice(cands, func(i, j int) bool {
@@ -106,7 +106,7 @@ func RunningBrowsers(r Roots) map[string]Browser {
 		if port, ok := c.opts["--remote-debugging-port"]; ok {
 			if !strings.HasPrefix(udd, "?") {
 				// With port 0 Chrome writes the port it really chose here.
-				if d := readDevToolsPort(filepath.Join(udd, "DevToolsActivePort")); d != "" {
+				if d := readDevToolsPort(r, filepath.Join(udd, "DevToolsActivePort")); d != "" {
 					port = d
 				}
 			}
@@ -156,19 +156,12 @@ func environ(raw []byte) map[string]string {
 
 // readDevToolsPort is the leading digits of the file's first line, or "".
 // Only a regular file is read: nothing that would block.
-func readDevToolsPort(path string) string {
-	st, err := os.Stat(path)
-	if err != nil || !st.Mode().IsRegular() {
-		return ""
-	}
-	f, err := os.Open(path)
+func readDevToolsPort(r Roots, path string) string {
+	data, err := r.readFile(path, 64, true)
 	if err != nil {
 		return ""
 	}
-	defer f.Close()
-	buf := make([]byte, 64)
-	n, _ := f.Read(buf)
-	return leadingDigits(string(buf[:n]))
+	return leadingDigits(string(data))
 }
 
 // realpath is path with every symlink resolved, as far as it exists.
@@ -186,8 +179,8 @@ func realpath(path string) string {
 
 // statFields is /proc/<pid>/stat from field 3 (state) on. The name in field
 // 2 may hold spaces and brackets, so the fields are counted from the last ")".
-func statFields(p string) ([]string, error) {
-	raw, err := os.ReadFile(filepath.Join(p, "stat"))
+func statFields(r Roots, p string) ([]string, error) {
+	raw, err := r.readFile(filepath.Join(p, "stat"), maxProcFile, true)
 	if err != nil {
 		return nil, err
 	}
@@ -201,8 +194,8 @@ func statFields(p string) ([]string, error) {
 // startTime is when the process started, in clock ticks since boot; the
 // largest value when it cannot be read, so that a process that is just
 // exiting is never taken for the oldest.
-func startTime(p string) uint64 {
-	f, err := statFields(p)
+func startTime(r Roots, p string) uint64 {
+	f, err := statFields(r, p)
 	if err != nil || len(f) < 20 {
 		return math.MaxUint64
 	}
@@ -216,8 +209,8 @@ func startTime(p string) uint64 {
 // exited reports whether the process at p is gone or is a zombie. A process
 // whose first thread has exited while others run looks like a zombie in
 // stat, and is alive: it still lists its other threads.
-func exited(p string) bool {
-	f, err := statFields(p)
+func exited(r Roots, p string) bool {
+	f, err := statFields(r, p)
 	if errors.Is(err, fs.ErrNotExist) {
 		return true
 	}
@@ -258,8 +251,8 @@ func anyUnder(files []string, dir string) bool {
 
 // nsPids is the NSpid line of /proc/<pid>/status: the process's pid in
 // every pid namespace, outermost first.
-func nsPids(p string) []int {
-	raw, err := os.ReadFile(filepath.Join(p, "status"))
+func nsPids(r Roots, p string) []int {
+	raw, err := r.readFile(filepath.Join(p, "status"), maxProcFile, true)
 	if err != nil {
 		return nil
 	}
@@ -280,10 +273,10 @@ func nsPids(p string) []int {
 // namespacedHolder is the pid here of a process that is pid inside a pid
 // namespace of its own and has files open under udd, or 0. A browser in a
 // sandbox (flatpak) writes its inner pid in the lock.
-func namespacedHolder(pid int, udd string, procRoot string) int {
-	for _, outer := range pids(procRoot) {
-		p := filepath.Join(procRoot, strconv.Itoa(outer))
-		ns := nsPids(p)
+func namespacedHolder(r Roots, pid int, udd string) int {
+	for _, outer := range pids(r.ProcRoot) {
+		p := filepath.Join(r.ProcRoot, strconv.Itoa(outer))
+		ns := nsPids(r, p)
 		if len(ns) < 2 {
 			continue
 		}

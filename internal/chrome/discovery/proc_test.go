@@ -60,7 +60,7 @@ func TestStartTimeAndExited(t *testing.T) {
 	w.mkdir(filepath.Join(w.r.ProcRoot, "7", "task", "7"))
 	w.mkdir(filepath.Join(w.r.ProcRoot, "7", "task", "8"))
 	p := func(pid string) string { return filepath.Join(w.r.ProcRoot, pid) }
-	if got := startTime(p("5")); got != 1234 {
+	if got := startTime(w.r, p("5")); got != 1234 {
 		t.Errorf("startTime = %d", got)
 	}
 	tests := []struct {
@@ -68,7 +68,7 @@ func TestStartTimeAndExited(t *testing.T) {
 		want bool
 	}{{"5", false}, {"6", true}, {"7", false}, {"12345", true}}
 	for _, tc := range tests {
-		if got := exited(p(tc.pid)); got != tc.want {
+		if got := exited(w.r, p(tc.pid)); got != tc.want {
 			t.Errorf("exited(%s) = %v, want %v", tc.pid, got, tc.want)
 		}
 	}
