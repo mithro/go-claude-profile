@@ -1,0 +1,191 @@
+package config
+
+import (
+	"fmt"
+	"maps"
+	"net/url"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/mithro/go-claude-profile/internal/colour"
+)
+
+// The two kinds of Chrome.
+const (
+	ChromeAccount = "account" // belongs to one Claude account
+	ChromePurpose = "purpose" // made for one job, always fresh
+)
+
+// Chrome is one named agent browser: one user-data-dir run by claude-chrome.
+// An account Chrome sets only Account (and optionally Color); a purpose
+// Chrome sets Purpose and Account, and optionally Hosts, Home and Color.
+type Chrome struct {
+	Account string         `json:"account"`
+	Purpose string         `json:"purpose"`
+	Hosts   []string       `json:"hosts"`
+	Home    string         `json:"home"`
+	Color   *colour.Colour `json:"color"`
+}
+
+// Kind is ChromeAccount or ChromePurpose.
+func (c Chrome) Kind() string {
+	if c.Purpose != "" {
+		return ChromePurpose
+	}
+	return ChromeAccount
+}
+
+// UserDataDir is the Chrome's user-data-dir, derived from its name:
+// ~/.config/chrome-nested-<name> for an account Chrome and
+// ~/.config/chrome-purpose-<name> for a purpose Chrome.
+func (c Chrome) UserDataDir(home, name string) string {
+	prefix := "chrome-nested-"
+	if c.Kind() == ChromePurpose {
+		prefix = "chrome-purpose-"
+	}
+	return filepath.Join(home, ".config", prefix+name)
+}
+
+// Display modes.
+const (
+	DisplayAuto   = "auto"
+	DisplayXephyr = "xephyr"
+	DisplayVNC    = "vnc"
+)
+
+var displayModes = []string{DisplayAuto, DisplayXephyr, DisplayVNC}
+
+// Display is this host's setting for where Chromes' windows appear.
+type Display struct {
+	Mode       string `json:"mode"`        // DisplayAuto when unset
+	Limits     Limits `json:"limits"`      // each Chrome scope's limits
+	VNCDisplay *int   `json:"vnc_display"` // nil: the lowest free from :50 up
+}
+
+var hostRE = regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+
+func validHost(h string) bool { return len(h) <= 253 && hostRE.MatchString(h) }
+
+func validHome(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil
+}
+
+func (f *File) validateChromes() error {
+	purposes := map[string]string{}
+	for _, name := range f.ChromeNames() {
+		c := f.Chromes[name]
+		if err := ValidProfileName(name); err != nil {
+			return fmt.Errorf("chromes: %w", err)
+		}
+		if c.Account == "" {
+			return fmt.Errorf("chromes.%s: account is required", name)
+		}
+		if c.Purpose == "" {
+			if c.Hosts != nil || c.Home != "" {
+				return fmt.Errorf("chromes.%s: hosts and home need purpose (an account Chrome has only account and color)", name)
+			}
+		} else {
+			if !profileNameRE.MatchString(c.Purpose) {
+				return fmt.Errorf("chromes.%s: invalid purpose %q: use lower-case letters, digits and dashes", name, c.Purpose)
+			}
+			if other, ok := purposes[c.Purpose]; ok {
+				return fmt.Errorf("chromes: purpose %q is used by both %s and %s; there is one Chrome per purpose", c.Purpose, other, name)
+			}
+			purposes[c.Purpose] = name
+			if c.Hosts != nil && len(c.Hosts) == 0 {
+				return fmt.Errorf("chromes.%s: hosts is empty; leave it out for no host limit", name)
+			}
+			for _, h := range c.Hosts {
+				if !validHost(h) {
+					return fmt.Errorf("chromes.%s: hosts: %q is not a bare host name (lower case, no scheme, port, path or wildcard)", name, h)
+				}
+			}
+			if c.Home != "" && !validHome(c.Home) {
+				return fmt.Errorf("chromes.%s: home %q is not an https URL", name, c.Home)
+			}
+		}
+		if c.Color != nil {
+			if err := c.Color.Validate(); err != nil {
+				return fmt.Errorf("chromes.%s.color: %w", name, err)
+			}
+		}
+	}
+	return nil
+}
+
+func (f *File) validateProfileChromes(profile string, names []string) error {
+	seen := map[string]bool{}
+	for _, n := range names {
+		if _, ok := f.Chromes[n]; !ok {
+			return fmt.Errorf("profiles.%s.chromes: no Chrome named %q in chromes", profile, n)
+		}
+		if seen[n] {
+			return fmt.Errorf("profiles.%s.chromes: %q is listed twice", profile, n)
+		}
+		seen[n] = true
+	}
+	return nil
+}
+
+func (d Display) validate() error {
+	if d.Mode != "" && !slices.Contains(displayModes, d.Mode) {
+		return fmt.Errorf("display.mode: %q is not one of %s", d.Mode, strings.Join(displayModes, ", "))
+	}
+	if err := checkLimits("display.limits", d.Limits); err != nil {
+		return err
+	}
+	if n := d.VNCDisplay; n != nil && (*n < 0 || *n > 99) {
+		return fmt.Errorf("display.vnc_display: %d is not from 0 to 99", *n)
+	}
+	return nil
+}
+
+// ChromeNames lists the Chromes, sorted.
+func (f *File) ChromeNames() []string { return slices.Sorted(maps.Keys(f.Chromes)) }
+
+// ProfileChromes is the Chromes a profile may use, default first; never nil.
+func (f *File) ProfileChromes(profile string) []string {
+	out := slices.Clone(f.Profiles[profile].Chromes)
+	if out == nil {
+		out = []string{}
+	}
+	return out
+}
+
+// ConfiguredColours lists every colour set in the file: the accounts', then
+// the Chromes' by name.
+func (f *File) ConfiguredColours() []colour.Colour {
+	var out []colour.Colour
+	for _, a := range f.Accounts {
+		if a.Color != nil {
+			out = append(out, *a.Color)
+		}
+	}
+	for _, n := range f.ChromeNames() {
+		if c := f.Chromes[n].Color; c != nil {
+			out = append(out, *c)
+		}
+	}
+	return out
+}
+
+// Colour sources.
+const (
+	ColourFromConfig   = "config"
+	ColourFromFallback = "fallback"
+)
+
+// ColourFor is an account's colour, and where it came from: the first
+// accounts entry for that email (ignoring case) with a colour, else the
+// fallback palette, which never shares a colour with a configured one.
+func (f *File) ColourFor(email string) (colour.Colour, string) {
+	for _, a := range f.Accounts {
+		if a.Color != nil && strings.EqualFold(a.Email, email) {
+			return *a.Color, ColourFromConfig
+		}
+	}
+	return colour.Fallback(email, f.ConfiguredColours()), ColourFromFallback
+}
