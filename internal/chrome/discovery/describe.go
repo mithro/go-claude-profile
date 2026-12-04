@@ -1,7 +1,6 @@
 package discovery
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -77,8 +76,8 @@ func loadJSON(r Roots, path string) (map[string]any, string) {
 	if err != nil {
 		return nil, name + ": " + errText(err)
 	}
-	var v any
-	if err := json.Unmarshal(data, &v); err != nil {
+	v, err := decodeJSON(data)
+	if err != nil {
 		return nil, name + ": " + err.Error()
 	}
 	m, ok := v.(map[string]any)
