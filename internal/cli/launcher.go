@@ -90,7 +90,8 @@ func launchClaude(d Deps, o launchOpts) int {
 	plan, err := launch.Build(launch.Request{
 		Env: d.Env, Profile: p, ConfigName: cfgName, Config: c, Args: o.args,
 		Claude: claude, SystemdRun: systemdRun, TmpDir: w.cfg.TmpDir,
-		Limits: w.cfg.SessionLimitsFor(p.Name, cfgName),
+		Limits:  w.cfg.SessionLimitsFor(p.Name, cfgName),
+		Chromes: w.cfg.ProfileChromes(p.Name),
 	})
 	if err != nil {
 		return fail(d, err)

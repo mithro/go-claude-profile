@@ -179,3 +179,20 @@ func TestWhichChromes(t *testing.T) {
 		}
 	}
 }
+
+func TestRunExportsChromes(t *testing.T) {
+	f := newFixture(t)
+	f.profile("default", "claude@example.com")
+	f.profile("work", "claude@example.com")
+	f.config(chromesConfig)
+	for prof, want := range map[string]string{"default": "claude-example-com,discord", "work": "claude-example-com"} {
+		f.execs = nil
+		f.run("claude-profile", "run", "--profile", prof)
+		if len(f.execs) != 1 {
+			t.Fatalf("%s: %d execs; stderr %s", prof, len(f.execs), f.errb)
+		}
+		if got := envOf(f.execs[0].env)["CLAUDE_CHROMES"]; got != want {
+			t.Errorf("%s: CLAUDE_CHROMES = %q, want %q", prof, got, want)
+		}
+	}
+}

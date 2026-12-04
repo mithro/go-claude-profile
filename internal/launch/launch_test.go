@@ -252,3 +252,35 @@ func TestResolveClaudeRejectsConfiguredSelf(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildChromes(t *testing.T) {
+	cases := map[string]struct {
+		chromes   []string
+		inherited string
+		want      string
+		wantSet   bool
+	}{
+		"list":               {[]string{"claude-example-com", "discord"}, "", "claude-example-com,discord", true},
+		"one":                {[]string{"discord"}, "", "discord", true},
+		"replaces inherited": {[]string{"discord"}, "other", "discord", true},
+		"none":               {nil, "", "", false},
+		"none, inherited":    {[]string{}, "other", "", false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := base()
+			r.Chromes = tc.chromes
+			if tc.inherited != "" {
+				r.Env["CLAUDE_CHROMES"] = tc.inherited
+			}
+			plan, err := Build(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, ok := envOf(plan)["CLAUDE_CHROMES"]
+			if ok != tc.wantSet || got != tc.want {
+				t.Errorf("CLAUDE_CHROMES = %q (set %v), want %q (set %v)", got, ok, tc.want, tc.wantSet)
+			}
+		})
+	}
+}
