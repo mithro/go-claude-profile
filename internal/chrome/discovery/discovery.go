@@ -72,6 +72,7 @@ type UserDataDir struct {
 	Kind     string    `json:"kind"`
 	Chrome   string    `json:"chrome,omitempty"`
 	Running  *Browser  `json:"running"`
+	Lock     Lock      `json:"singleton_lock"`
 	Profiles []Profile `json:"profiles"`
 }
 
@@ -108,7 +109,7 @@ func Collect(r Roots) Report {
 		}
 		kind, name := Kind(udd)
 		rep.UserDataDirs = append(rep.UserDataDirs, UserDataDir{Path: udd, Kind: kind, Chrome: name,
-			Running: browser, Profiles: profiles})
+			Running: browser, Lock: SingletonLock(udd, browser, r), Profiles: profiles})
 		known[udd] = true
 	}
 	for udd, b := range running {
