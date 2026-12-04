@@ -1,4 +1,4 @@
-package discovery
+package chromeproc
 
 import (
 	"os"
@@ -120,7 +120,7 @@ func TestResolveUserDataDirBounded(t *testing.T) {
 }
 
 func TestDefaultUserDataDir(t *testing.T) {
-	r := Roots{Home: "/h", ConfigHome: "/h/.config"}
+	home, configHome := "/h", "/h/.config"
 	snap := "/snap/chromium/1/usr/lib/chromium-browser/chrome"
 	tests := []struct {
 		name string
@@ -140,7 +140,7 @@ func TestDefaultUserDataDir(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := DefaultUserDataDir(tc.exe, tc.env, r); got != tc.want {
+			if got := DefaultUserDataDir(tc.exe, tc.env, home, configHome); got != tc.want {
 				t.Errorf("got %q, want %q", got, tc.want)
 			}
 		})

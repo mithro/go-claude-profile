@@ -36,6 +36,9 @@ type Roots struct {
 	// Open opens a file for reading; every file discovery reads is opened
 	// through it. Nil means OpenForRead.
 	Open func(path string) (*os.File, error)
+	// UID is the user whose browser processes are looked at; nil means
+	// this process's own.
+	UID *int
 }
 
 func (r Roots) owner(path string) (int, bool) {

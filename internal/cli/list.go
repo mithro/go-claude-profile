@@ -3,6 +3,7 @@ package cli
 import (
 	"flag"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -77,7 +78,7 @@ func cmdList(args []string, d Deps) int {
 	if *asJSON {
 		var procs []chromeproc.Process
 		if len(w.cfg.Chromes) > 0 {
-			if procs, err = chromeproc.Scan(d.ProcRoot, d.UID); err != nil {
+			if procs, err = chromeproc.Scan(chromeproc.Roots{ProcRoot: d.ProcRoot, UID: d.UID, Home: w.home, ConfigHome: filepath.Join(w.home, ".config")}); err != nil {
 				warn(d, "cannot scan running Chromes: %v", err)
 			}
 		}
@@ -128,7 +129,7 @@ func buildList(w *world, procs []chromeproc.Process) listOutput {
 		co := chromeOut{Name: n, Kind: c.Kind(), Account: c.Account, Purpose: c.Purpose, Hosts: c.Hosts, Home: c.Home,
 			Dir: c.UserDataDir(w.home, n), Color: w.cfg.ChromeColour(n)}
 		if p, ok := chromeproc.ByUserDataDir(procs, co.Dir); ok {
-			co.Running, co.PID, co.Display = true, p.PID, p.Display
+			co.Running, co.PID, co.Display = true, p.PID, p.Display()
 		}
 		out.Chromes = append(out.Chromes, co)
 	}

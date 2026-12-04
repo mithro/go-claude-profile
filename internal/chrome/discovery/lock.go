@@ -66,7 +66,7 @@ func SingletonLock(udd string, b *Browser, r Roots) Lock {
 	path := filepath.Join(udd, "SingletonLock")
 	st, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		if b != nil && !headlessShellExes[filepath.Base(b.Exe)] {
+		if b != nil && !isHeadlessShell(b.Exe) {
 			return result("missing", fmt.Sprintf("browser pid %d is running without one", b.PID))
 		}
 		return result("none", "")
