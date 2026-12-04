@@ -1,0 +1,99 @@
+package chromecli
+
+import (
+	"flag"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/mithro/go-claude-profile/internal/chrome/launcher"
+	"github.com/mithro/go-claude-profile/internal/chrome/state"
+)
+
+func (f *fixture) launchDeps(stdin string) {
+	f.d.Env[state.RuntimeEnv] = filepath.Join(f.home, "run")
+	f.d.Launch = &LaunchDeps{Stdin: strings.NewReader(stdin), UID: 1000, Self: "/usr/bin/claude-chrome", DisplayBase: 70}
+}
+
+func TestHelpHidesInternalCommands(t *testing.T) {
+	f := newFixture(t)
+	Run([]string{"help"}, f.d)
+	out := f.out.String()
+	for _, c := range []string{"start", "status", "check", "stop", "close-chrome", "adopt", "guard", "stop-display"} {
+		if !strings.Contains(out, "  "+c+" ") {
+			t.Errorf("%s missing from help:\n%s", c, out)
+		}
+	}
+	for _, c := range []string{"scope-exec", "clipbridge"} {
+		if strings.Contains(out, c) {
+			t.Errorf("%s in help", c)
+		}
+	}
+}
+
+func TestGuardCommand(t *testing.T) {
+	f := newFixture(t)
+	f.launchDeps(`{"hook_event_name": "PreToolUse", "session_id": "s-1", "tool_name": "mcp__claude-in-chrome__navigate"}`)
+	f.d.Env["CLAUDE_CHROMES"] = "work"
+	if code := Run([]string{"guard"}, f.d); code != 0 {
+		t.Fatalf("%d %s", code, f.errb.String())
+	}
+	if !strings.Contains(f.out.String(), `"permissionDecision":"deny"`) || !strings.Contains(f.out.String(), "claude-chrome start") {
+		t.Errorf("%s", f.out.String())
+	}
+}
+
+func TestGuardCommandFailsClosed(t *testing.T) {
+	f := newFixture(t)
+	f.launchDeps("not json")
+	if code := Run([]string{"guard"}, f.d); code != 1 || !strings.Contains(f.errb.String(), "refused") || f.out.Len() != 0 {
+		t.Errorf("%d %q %q", code, f.out.String(), f.errb.String())
+	}
+}
+
+func TestLauncherUsage(t *testing.T) {
+	for _, args := range [][]string{{"stop"}, {"close-chrome", "x"}, {"adopt", "d"}, {"status", "a", "b"}, {"start", "--nope"}} {
+		f := newFixture(t)
+		f.launchDeps("")
+		if code := Run(args, f.d); code != exitUsage {
+			t.Errorf("%v: %d", args, code)
+		}
+	}
+}
+
+func TestLauncherRefusalExitsOne(t *testing.T) {
+	f := newFixture(t)
+	f.launchDeps("")
+	if code := Run([]string{"stop", "nope"}, f.d); code != 1 || !strings.Contains(f.errb.String(), `no Chrome named "nope"`) {
+		t.Errorf("%d %s", code, f.errb.String())
+	}
+	f.errb.Reset()
+	if code := Run([]string{"close-chrome", "x", "notapid"}, f.d); code != 1 || !strings.Contains(f.errb.String(), "not a number") {
+		t.Errorf("%d %s", code, f.errb.String())
+	}
+}
+
+func TestCustomizeAndStatus(t *testing.T) {
+	f := newFixture(t)
+	f.launchDeps("")
+	f.write(filepath.Join(f.home, ".config", "claude-profile", "config.json"),
+		`{"chromes": {"work": {"account": "a@example.com"}}}`)
+	called := false
+	f.d.Launch.Customize = func(l *launcher.Launcher) { called = true }
+	if code := Run([]string{"status"}, f.d); code != 0 || !called {
+		t.Fatalf("%d %s", code, f.errb.String())
+	}
+	if !strings.Contains(f.out.String(), "work stopped deviceId=- (not made yet)") {
+		t.Errorf("%s", f.out.String())
+	}
+}
+
+func TestInterspersed(t *testing.T) {
+	fs := flag.NewFlagSet("x", flag.ContinueOnError)
+	fresh := fs.Bool("fresh", false, "")
+	pos, _, ok := interspersed(fs, []string{"work", "--fresh", "--", "--not-a-flag"})
+	if !ok || !*fresh || !slices.Equal(pos, []string{"work", "--not-a-flag"}) {
+		t.Errorf("%v %v %v", pos, *fresh, ok)
+	}
+}

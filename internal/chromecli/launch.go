@@ -1,0 +1,301 @@
+package chromecli
+
+import (
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/mithro/go-claude-profile/internal/chrome/busproxy"
+	"github.com/mithro/go-claude-profile/internal/chrome/display"
+	"github.com/mithro/go-claude-profile/internal/chrome/guard"
+	"github.com/mithro/go-claude-profile/internal/chrome/launcher"
+	"github.com/mithro/go-claude-profile/internal/chrome/mcp"
+	"github.com/mithro/go-claude-profile/internal/chrome/prep"
+	"github.com/mithro/go-claude-profile/internal/chrome/state"
+	"github.com/mithro/go-claude-profile/internal/chrome/sys"
+	"github.com/mithro/go-claude-profile/internal/chromeproc"
+	"github.com/mithro/go-claude-profile/internal/config"
+	"github.com/mithro/go-claude-profile/internal/usage"
+	"github.com/mithro/go-claude-profile/internal/x11"
+)
+
+// DefaultDisplayBase is the lowest display number a nested display takes,
+// as in the Python version.
+const DefaultDisplayBase = 40
+
+// LaunchDeps is what the launcher commands need beyond Deps.
+type LaunchDeps struct {
+	Stdin io.Reader
+	UID   int
+	// Self is claude-chrome's own path.
+	Self string
+	// DisplayBase is the lowest display number a new nested display takes.
+	DisplayBase int
+	// Customize, if set, changes the launcher before a command runs (the
+	// integration tests replace Claude Code with fakes there).
+	Customize func(*launcher.Launcher)
+}
+
+// osLaunchDeps are the real process's.
+func osLaunchDeps() *LaunchDeps {
+	self, err := os.Executable()
+	if err == nil {
+		if r, err := filepath.EvalSymlinks(self); err == nil {
+			self = r
+		}
+	} else {
+		self = toolName
+	}
+	return &LaunchDeps{Stdin: os.Stdin, UID: os.Getuid(), Self: self, DisplayBase: DefaultDisplayBase}
+}
+
+func (d Deps) launch() *LaunchDeps {
+	if d.Launch != nil {
+		return d.Launch
+	}
+	return osLaunchDeps()
+}
+
+func (d Deps) envList() []string {
+	out := make([]string, 0, len(d.Env))
+	for k, v := range d.Env {
+		out = append(out, k+"="+v)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// sqlite runs scripts with the sqlite3 program (claude-chrome is a static
+// binary without SQLite of its own).
+func sqlite(e sys.Exec, env []string) prep.SQL {
+	return func(db, script string) (string, error) {
+		path, err := e.LookPath("sqlite3")
+		if err != nil {
+			return "", fmt.Errorf("sqlite3 is not installed, and copying a profile needs it: sudo apt install sqlite3")
+		}
+		r, err := e.Run(sys.Cmd{Argv: []string{path, "-bail", db}, Env: env, Stdin: strings.NewReader(script),
+			Timeout: 5 * time.Minute})
+		if err != nil {
+			return "", err
+		}
+		if r.Code != 0 {
+			return "", fmt.Errorf("%s", strings.TrimSpace(r.Stderr))
+		}
+		return r.Stdout, nil
+	}
+}
+
+// NewLauncher builds the launcher for d.
+func NewLauncher(d Deps) (*launcher.Launcher, error) {
+	ld := d.launch()
+	paths := state.NewPaths(d.Env)
+	cfg, err := config.Load(config.Path(d.Env, paths.Home), paths.Home)
+	if err != nil {
+		return nil, err
+	}
+	e := sys.OS{}
+	proc := state.Proc{Root: d.ProcRoot}
+	warn := func(format string, args ...any) { fmt.Fprintf(d.Stderr, "warning: "+format+"\n", args...) }
+	disp := &display.Host{Exec: e, Proc: proc, Paths: paths, Env: d.Env, Hostname: d.Hostname, UID: ld.UID,
+		Self: ld.Self, DisplayBase: ld.DisplayBase, Exists: display.StatExists,
+		Dial: func(dsp, xauth string) (*x11.Conn, error) {
+			return x11.Dial(dsp, xauth, d.Hostname, 5*time.Second)
+		},
+		PeerUIDs: x11.PeerUIDs, Sleep: time.Sleep, Warn: warn}
+	l := &launcher.Launcher{Cfg: cfg, Paths: paths, Proc: proc, Disp: disp, Exec: e, Env: d.Env,
+		Out: d.Stdout, Err: d.Stderr, Self: ld.Self,
+		SQL: sqlite(e, d.envList()),
+		Ask: launcher.SingletonAsk(paths.Home),
+	}
+	l.MCP = func() (mcp.Client, error) { return mcp.Start(e, l.Claude, disp.EnvList(nil)) }
+	l.OnDisplay = func(n int) []string {
+		ps, _ := chromeproc.Scan(chromeproc.Roots{ProcRoot: d.ProcRoot, UID: ld.UID, Home: paths.Home,
+			ConfigHome: paths.ConfigHome})
+		var out []string
+		for _, p := range ps {
+			if p.Display() != fmt.Sprintf(":%d", n) {
+				continue
+			}
+			known := false
+			for _, name := range cfg.ChromeNames() {
+				if chromeproc.Realpath(cfg.Chromes[name].UserDataDir(paths.Home, name)) == chromeproc.Realpath(p.UserDataDir) {
+					known = true
+				}
+			}
+			if !known {
+				out = append(out, fmt.Sprintf("pid %d on %s", p.PID, p.UserDataDir))
+			}
+		}
+		return out
+	}
+	l.Defaults()
+	if ld.Customize != nil {
+		ld.Customize(l)
+	}
+	return l, nil
+}
+
+// interspersed parses flags that may come before or after the
+// positional arguments; a bare "--" ends them.
+func interspersed(fs *flag.FlagSet, args []string) (pos []string, code int, ok bool) {
+	for {
+		if code, ok := parseFlags(fs, args); !ok {
+			return nil, code, false
+		}
+		args = fs.Args()
+		if len(args) == 0 {
+			return pos, 0, true
+		}
+		if args[0] == "--" {
+			return append(pos, args[1:]...), 0, true
+		}
+		pos, args = append(pos, args[0]), args[1:]
+	}
+}
+
+func launcherCommand(name, summary, use string, npos [2]int, setup func(fs *flag.FlagSet) func(l *launcher.Launcher, pos []string) error) {
+	register(command{name: name, summary: summary, run: func(args []string, d Deps) int {
+		fs := flag.NewFlagSet(name, flag.ContinueOnError)
+		fs.SetOutput(d.Stderr)
+		fs.Usage = func() { fmt.Fprintf(d.Stderr, "usage: %s %s %s\n", toolName, name, use); fs.PrintDefaults() }
+		do := setup(fs)
+		pos, code, ok := interspersed(fs, args)
+		if !ok {
+			return code
+		}
+		if len(pos) < npos[0] || (npos[1] >= 0 && len(pos) > npos[1]) {
+			fs.Usage()
+			return exitUsage
+		}
+		l, err := NewLauncher(d)
+		if err != nil {
+			return fail(d, err)
+		}
+		err = do(l, pos)
+		if err == nil {
+			return exitOK
+		}
+		var ex *launcher.Exit
+		if !asExit(err, &ex) {
+			fmt.Fprintf(d.Stderr, "%s: %v\n", toolName, err)
+		}
+		return launcher.ExitCode(err)
+	}})
+}
+
+func asExit(err error, ex **launcher.Exit) bool {
+	e, ok := err.(*launcher.Exit)
+	if ok {
+		*ex = e
+	}
+	return ok
+}
+
+func first(pos []string) string {
+	if len(pos) == 0 {
+		return ""
+	}
+	return pos[0]
+}
+
+func init() {
+	launcherCommand("start", "start a Chrome (default: the session's first), validate it and grant it to this session",
+		"[NAME] [--fresh | --profile DIR] [--seed-colour] [--timeout SECONDS]", [2]int{0, 1},
+		func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
+			fresh := fs.Bool("fresh", false, "make a missing account Chrome empty instead of copying your Chrome's profile")
+			profile := fs.String("profile", "", "the profile of your Chrome to copy (a directory name, e.g. \"Profile 2\")")
+			seed := fs.Bool("seed-colour", false, "also write Chrome's own colour theme, for profiles that cannot take the theme extension")
+			timeout := fs.Int("timeout", 90, "seconds to wait for the Claude extension to connect")
+			return func(l *launcher.Launcher, pos []string) error {
+				if *fresh && *profile != "" {
+					return usage.Errorf("--fresh and --profile exclude each other")
+				}
+				l.SeedColour = *seed
+				l.Timeout = time.Duration(*timeout) * time.Second
+				return l.Start(first(pos), launcher.CreateOptions{Fresh: *fresh, Profile: *profile})
+			}
+		})
+	launcherCommand("status", "the nested display and each Chrome: process, scope, deviceId, theme, grant", "[NAME]",
+		[2]int{0, 1}, func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
+			return func(l *launcher.Launcher, pos []string) error { return l.Status(first(pos)) }
+		})
+	launcherCommand("check", "validate a running Chrome again and grant it to this session", "[NAME]", [2]int{0, 1},
+		func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
+			return func(l *launcher.Launcher, pos []string) error { return l.Check(first(pos)) }
+		})
+	launcherCommand("stop", "close a Chrome as its X button does; the nested display stays", "NAME", [2]int{1, 1},
+		func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
+			return func(l *launcher.Launcher, pos []string) error { return l.Stop(pos[0]) }
+		})
+	launcherCommand("close-chrome", "what the logout guard runs: close Chrome NAME if it is still PID", "NAME PID",
+		[2]int{2, 2}, func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
+			return func(l *launcher.Launcher, pos []string) error {
+				pid, err := strconv.Atoi(pos[1])
+				if err != nil {
+					return usage.Errorf("PID %q is not a number", pos[1])
+				}
+				return l.CloseChrome(pos[0], pid)
+			}
+		})
+	launcherCommand("adopt", "move an existing user-data-dir in as the purpose Chrome NAME", "DIR NAME [--device ID]",
+		[2]int{2, 2}, func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
+			device := fs.String("device", "", "the deviceId of its Claude extension, if known")
+			return func(l *launcher.Launcher, pos []string) error { return l.Adopt(pos[0], pos[1], *device) }
+		})
+	launcherCommand("setup", "show a running Chrome's setup pages again", "NAME [--forget]", [2]int{1, 1},
+		func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
+			forget := fs.Bool("forget", false, "its extension was reinstalled: learn its deviceId again")
+			return func(l *launcher.Launcher, pos []string) error { return l.Setup(pos[0], *forget) }
+		})
+	launcherCommand("x", "run a command on the nested display with Chrome NAME in front", "NAME -- COMMAND...",
+		[2]int{1, -1}, func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
+			return func(l *launcher.Launcher, pos []string) error { return l.X(pos[0], pos[1:]) }
+		})
+	launcherCommand("stop-display", "close every Chrome on the nested display, then the display", "", [2]int{0, 0},
+		func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
+			return func(l *launcher.Launcher, _ []string) error { return l.StopDisplay() }
+		})
+
+	register(command{name: "guard", summary: "the Claude Code hook: reads a hook event on stdin, writes the decision",
+		run: func(args []string, d Deps) int {
+			ld := d.launch()
+			g := &guard.Guard{Paths: state.NewPaths(d.Env), Env: d.Env,
+				Playwright: guard.RealPlaywright(d.ProcRoot, os.Getppid(), d.Env)}
+			if err := g.Run(ld.Stdin, d.Stdout); err != nil {
+				// Fail closed: Claude Code blocks the call (onFailure: block).
+				fmt.Fprintf(d.Stderr, "%s guard failed, so the call is refused: %v\n", toolName, err)
+				return exitFail
+			}
+			return exitOK
+		}})
+	register(command{name: "clipbridge", run: func(args []string, d Deps) int {
+		if len(args) != 2 {
+			return fail(d, usage.Errorf("usage: %s clipbridge HOST-DISPLAY NESTED-DISPLAY", toolName))
+		}
+		b := &display.Bridge{Exec: sys.OS{}, Env: d.envList(), Host: args[0], Nested: args[1],
+			Exists: display.StatExists, Sleep: time.Sleep}
+		if err := b.Run(); err != nil {
+			return fail(d, err)
+		}
+		return exitOK
+	}})
+	register(command{name: "scope-exec", run: func(args []string, d Deps) int {
+		fs := flag.NewFlagSet("scope-exec", flag.ContinueOnError)
+		fs.SetOutput(d.Stderr)
+		bus := fs.String("bus", "", "the filtered bus socket to make")
+		upstream := fs.String("upstream", "", "the session bus to filter")
+		if code, ok := parseFlags(fs, args); !ok {
+			return code
+		}
+		if *bus == "" || *upstream == "" || fs.NArg() == 0 {
+			return fail(d, usage.Errorf("usage: %s scope-exec --bus SOCKET --upstream ADDRESS -- COMMAND...", toolName))
+		}
+		return fail(d, busproxy.Exec(*upstream, *bus, fs.Args(), d.envList()))
+	}})
+}
