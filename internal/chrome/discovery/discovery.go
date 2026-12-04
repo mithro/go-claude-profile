@@ -13,6 +13,7 @@ package discovery
 
 import (
 	"os"
+	"sort"
 	"syscall"
 )
 
@@ -51,4 +52,72 @@ func lstatOwner(path string) (int, bool) {
 		return 0, false
 	}
 	return int(st.Uid), true
+}
+
+// Report is what Collect found.
+type Report struct {
+	UserDataDirs []UserDataDir `json:"user_data_dirs"`
+	// Errors lists what could not be read; the rest is still reported.
+	Errors []Problem `json:"errors"`
+	// UnmatchedRunning are browsers whose directory is not in UserDataDirs:
+	// it could not be read, or its location is unknown.
+	UnmatchedRunning []RunningOnly `json:"unmatched_running"`
+}
+
+// UserDataDir is one Chrome user-data-dir.
+type UserDataDir struct {
+	Path string `json:"user_data_dir"`
+	// Kind is "nested", "purpose" or "user"; Chrome is the claude-chrome
+	// Chrome's name for the first two (see Kind).
+	Kind     string    `json:"kind"`
+	Chrome   string    `json:"chrome,omitempty"`
+	Running  *Browser  `json:"running"`
+	Profiles []Profile `json:"profiles"`
+}
+
+// Problem is one thing that could not be read.
+type Problem struct {
+	UserDataDir *string `json:"user_data_dir"`
+	Error       string  `json:"error"`
+}
+
+// RunningOnly is a running browser with no entry in UserDataDirs.
+type RunningOnly struct {
+	UserDataDir string `json:"user_data_dir"`
+	Browser
+}
+
+// Collect reports every user-data-dir on the host. It never fails: what
+// cannot be read is listed in Errors.
+func Collect(r Roots) Report {
+	running := RunningBrowsers(r)
+	rep := Report{UserDataDirs: []UserDataDir{}, Errors: []Problem{}, UnmatchedRunning: []RunningOnly{}}
+	known := map[string]bool{}
+	for _, udd := range userDataDirs(r, running) {
+		problem := func(msg string) {
+			u := udd
+			rep.Errors = append(rep.Errors, Problem{UserDataDir: &u, Error: msg})
+		}
+		var browser *Browser
+		if b, ok := running[udd]; ok {
+			browser = &b
+		}
+		profiles, ok := describe(udd, browser, problem)
+		if !ok {
+			continue
+		}
+		kind, name := Kind(udd)
+		rep.UserDataDirs = append(rep.UserDataDirs, UserDataDir{Path: udd, Kind: kind, Chrome: name,
+			Running: browser, Profiles: profiles})
+		known[udd] = true
+	}
+	for udd, b := range running {
+		if !known[udd] {
+			rep.UnmatchedRunning = append(rep.UnmatchedRunning, RunningOnly{UserDataDir: udd, Browser: b})
+		}
+	}
+	sort.Slice(rep.UnmatchedRunning, func(i, j int) bool {
+		return rep.UnmatchedRunning[i].UserDataDir < rep.UnmatchedRunning[j].UserDataDir
+	})
+	return rep
 }
