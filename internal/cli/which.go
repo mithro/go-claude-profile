@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -121,11 +122,13 @@ func whichPID(d Deps, w *world, pid int) (whichRow, error) {
 }
 
 // whichRow describes profile p: its directory, account, Chromes and the
-// account's colour (none when the profile is not logged in).
+// account's colour.
 func (w *world) whichRow(p profile.Profile) whichRow {
 	row := whichRow{Profile: p.Name, ConfigDir: p.Dir, Account: p.Account, Chromes: w.cfg.ProfileChromes(p.Name)}
-	if p.Account != "" {
-		c, _ := w.cfg.ColourFor(p.Account)
+	// A profile that is not logged in still has the colour of the account
+	// config.json expects it to be.
+	if acct := cmp.Or(p.Account, p.Expected); acct != "" {
+		c, _ := w.cfg.ColourFor(acct)
 		row.Color = &c
 	}
 	return row

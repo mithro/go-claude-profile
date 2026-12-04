@@ -242,8 +242,9 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
 - `claude-profile which --json <uuid|name|pid>` prints a list of
   objects. `profile`, `config_dir` and `account` are always present (an empty
   string when unknown), and so is `chromes` (the profile's Chromes, possibly
-  empty); `color` (`{light, dark, xterm}`, the account's colour) is present
-  when the account is known; `session_id`, `transcript` and `pid` are
+  empty); `color` (`{light, dark, xterm}`) is the colour of the account the
+  profile is logged in to, or of its configured `account` when it is not
+  logged in, and is absent when neither is known; `session_id`, `transcript` and `pid` are
   omitted when empty. `pid` appears only for a PID lookup, `transcript` only for a
   UUID or name lookup.
 - `claude-profile list --json` prints `{"accounts", "account_details",
@@ -257,7 +258,8 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
     non-empty.
   - Each config is `{"name", "profile"}`.
   - Each Chrome has `name`, `kind` (`account` or `purpose`), `account`,
-    `dir` (its user-data-dir) and `running` always; `purpose`, `hosts` and
+    `dir` (its user-data-dir), `color` (a purpose Chrome's own colour, else
+    its account's) and `running` always; `purpose`, `hosts` and
     `home` when set; and `pid` and `display` while a Chrome browser
     process on this host uses that user-data-dir.
 - `claude-profile run --profile <p> -- --resume <id>` resumes in a known

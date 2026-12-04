@@ -106,16 +106,17 @@ func TestListJSONChromes(t *testing.T) {
 		t.Errorf("profiles' chromes = %q, want %q", chromesOf, want)
 	}
 
+	claudeColour := map[string]any{"light": "#eb6834", "dark": "#f07a4a", "xterm": float64(208)}
 	var chromes []map[string]any
 	if err := json.Unmarshal(raw["chromes"], &chromes); err != nil {
 		t.Fatal(err)
 	}
 	want := []map[string]any{
 		{"name": "claude-example-com", "kind": "account", "account": "claude@example.com",
-			"dir": filepath.Join(f.home, ".config", "chrome-nested-claude-example-com"), "running": false},
+			"dir": filepath.Join(f.home, ".config", "chrome-nested-claude-example-com"), "running": false, "color": claudeColour},
 		{"name": "discord", "kind": "purpose", "account": "claude@example.com", "purpose": "discord",
 			"hosts": []any{"discord.com", "discordapp.com", "discord.gg"}, "home": "https://discord.com/channels/@me",
-			"dir": discordDir, "running": true, "pid": float64(500), "display": ":3"},
+			"dir": discordDir, "running": true, "pid": float64(500), "display": ":3", "color": claudeColour},
 	}
 	if !reflect.DeepEqual(chromes, want) {
 		t.Errorf("chromes =\n %v\nwant\n %v", chromes, want)
@@ -248,5 +249,57 @@ func TestDoctorConfig(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestListJSONChromeColour(t *testing.T) {
+	f := newFixture(t)
+	f.profile("default", "me@example.com")
+	f.config(`{"accounts": [{"email": "claude@example.com", "color": {"light": "#eb6834", "dark": "#f07a4a", "xterm": 208}}],
+		"chromes": {
+			"a": {"account": "claude@example.com"},
+			"b": {"account": "me@example.com"},
+			"p": {"purpose": "p", "account": "claude@example.com", "color": {"light": "#2a78d6", "dark": "#3987e5", "xterm": 39}}}}`)
+	if got := f.run("claude-profile", "list", "--json"); got != exitOK {
+		t.Fatalf("exit %d: %s", got, f.errb)
+	}
+	var out listOutput
+	if err := json.Unmarshal(f.out.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	meColour, _ := f.loadConfig().ColourFor("me@example.com")
+	want := map[string]colour.Colour{
+		"a": {Light: "#eb6834", Dark: "#f07a4a", Xterm: 208},
+		"b": meColour,
+		"p": {Light: "#2a78d6", Dark: "#3987e5", Xterm: 39},
+	}
+	for _, c := range out.Chromes {
+		if c.Color != want[c.Name] {
+			t.Errorf("chrome %s colour = %v, want %v", c.Name, c.Color, want[c.Name])
+		}
+	}
+	if len(out.Chromes) != 3 {
+		t.Errorf("chromes = %+v", out.Chromes)
+	}
+}
+
+func TestWhichColourOfExpectedAccount(t *testing.T) {
+	f := newFixture(t)
+	f.profile("default", "me@example.com")
+	out := f.profile("out", "")
+	f.config(`{"accounts": [{"email": "claude@example.org", "color": {"light": "#2a78d6", "dark": "#3987e5", "xterm": 39}}],
+		"profiles": {"out": {"account": "claude@example.org"}}}`)
+	f.write(filepath.Join(f.root, "proc", "4244", "environ"), "CLAUDE_CONFIG_DIR="+out+"\x00", 0o644)
+	if got := f.run("claude-profile", "which", "--json", "4244"); got != exitOK {
+		t.Fatalf("exit %d: %s", got, f.errb)
+	}
+	var rows []whichRow
+	if err := json.Unmarshal(f.out.Bytes(), &rows); err != nil {
+		t.Fatal(err)
+	}
+	want := whichRow{Profile: "out", ConfigDir: out, PID: 4244, Chromes: []string{},
+		Color: &colour.Colour{Light: "#2a78d6", Dark: "#3987e5", Xterm: 39}}
+	if len(rows) != 1 || !reflect.DeepEqual(rows[0], want) {
+		t.Errorf("which = %+v, want %+v", rows, want)
 	}
 }

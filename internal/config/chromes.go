@@ -221,3 +221,14 @@ func (f *File) ColourFor(email string) (colour.Colour, string) {
 	}
 	return colour.Fallback(email, f.ConfiguredColours()), ColourFromFallback
 }
+
+// ChromeColour is a Chrome's effective colour: a purpose Chrome's own color,
+// else its account's (ColourFor).
+func (f *File) ChromeColour(name string) colour.Colour {
+	c := f.Chromes[name]
+	if c.Color != nil {
+		return *c.Color
+	}
+	col, _ := f.ColourFor(c.Account)
+	return col
+}
