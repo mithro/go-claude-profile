@@ -26,15 +26,19 @@ func cmdDoctor(args []string, d Deps) int {
 		return fail(d, usage.Errorf("doctor takes no arguments"))
 	}
 	w, err := load(d)
-	if err != nil {
-		// A config this binary cannot read is a failed check, not the end of
-		// the report: unknown keys usually mean the config was written for a
-		// newer claude-profile.
+	var cerr configError
+	switch {
+	case errors.As(err, &cerr):
+		// A config this binary cannot read is a failed check. An unknown key
+		// usually means the config was written for a newer claude-profile.
 		fmt.Fprintf(d.Stdout, "FAIL  config: %v\n", err)
-		if config.IsUnknownField(err) {
-			fmt.Fprintf(d.Stdout, "      the config uses keys this %s (%s) doesn't know; upgrade the %s package\n", toolName, Version, toolName)
+		if key, ok := config.UnknownField(err); ok {
+			fmt.Fprintf(d.Stdout, "      the config uses a key this %s (%s) doesn't know (%q): "+
+				"a newer %s's key, or a typo; upgrade the package or fix the key\n", toolName, Version, key, toolName)
 		}
 		return exitFail
+	case err != nil:
+		return fail(d, err)
 	}
 	failed := false
 	check := func(name string, err error) {
@@ -83,6 +87,9 @@ func cmdDoctor(args []string, d Deps) int {
 	for _, name := range w.cfg.ChromeNames() {
 		c := w.cfg.Chromes[name]
 		check("chrome "+name+" ("+c.Account+")", checkChromeAccount(w, name, c))
+		if !knownAccount(w, c.Account) {
+			fmt.Fprintf(d.Stdout, "warn  chrome %s: its account %s is neither in accounts nor logged in to any profile\n", name, c.Account)
+		}
 	}
 	if failed {
 		return exitFail
@@ -153,4 +160,11 @@ func checkSlices(d Deps, w *world) error {
 		return errors.New("out of date; run claude-profile setup install")
 	}
 	return nil
+}
+
+// knownAccount reports whether email is in accounts or logged in to a profile.
+func knownAccount(w *world, email string) bool {
+	match := func(a string) bool { return strings.EqualFold(strings.TrimSpace(a), email) }
+	return slices.ContainsFunc(w.cfg.AccountEmails(), match) ||
+		slices.ContainsFunc(w.profiles, func(p profile.Profile) bool { return match(p.Account) })
 }

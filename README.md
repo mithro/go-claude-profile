@@ -58,7 +58,7 @@ make build      # ./claude-profile
 | `claude-profile which [--json] <session-uuid \| session-name \| pid>` | The profile, config directory and account that own a session or a running Claude. |
 | `claude-profile new [--account EMAIL] NAME` | Create `~/.claude-NAME` and run Claude's own login in it. |
 | `claude-profile setup install \| status \| uninstall` | Per-user files: slice units, the temp-dir cleanup rule, config symlinks. |
-| `claude-profile doctor` | Check that launching will work, that the config loads, and that each Chrome matches its profiles' accounts. |
+| `claude-profile doctor` | Check that launching will work, that the config loads, and that each Chrome matches its profiles' accounts (with a warning for a Chrome whose account is neither in `accounts` nor logged in to any profile). |
 
 Invoked under any other name, the binary is a launcher and passes every
 argument to Claude. If the name is a config's name, that config is used.
@@ -208,7 +208,8 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
   Chrome, `~/.config/chrome-purpose-<name>` for a purpose Chrome.
 - **Upgrading.** An older `claude-profile` rejects a config that uses these
   keys, so install the new package on a host before its config gains them.
-  `claude-profile doctor` says so when it meets a key it doesn't know.
+  `claude-profile doctor` names a key it doesn't know: a newer
+  claude-profile's key, or a typo.
 
 ## How it works
 

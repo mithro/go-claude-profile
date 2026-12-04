@@ -284,3 +284,29 @@ func TestBuildChromes(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildConfigEnvOverridesChromes(t *testing.T) {
+	cases := map[string]struct {
+		chromes []string
+		cfg     config.Config
+		want    string
+	}{
+		"env wins":                  {[]string{"a"}, config.Config{Env: map[string]string{"CLAUDE_CHROMES": "b"}}, "b"},
+		"env_default when none":     {nil, config.Config{EnvDefault: map[string]string{"CLAUDE_CHROMES": "b"}}, "b"},
+		"env_default loses to list": {[]string{"a"}, config.Config{EnvDefault: map[string]string{"CLAUDE_CHROMES": "b"}}, "a"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := base()
+			r.Chromes = tc.chromes
+			r.ConfigName, r.Config = "c", &tc.cfg
+			plan, err := Build(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := envOf(plan)["CLAUDE_CHROMES"]; got != tc.want {
+				t.Errorf("CLAUDE_CHROMES = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
