@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/mithro/go-claude-profile/internal/chromeproc"
+	"github.com/mithro/go-claude-profile/internal/colour"
 	"github.com/mithro/go-claude-profile/internal/menu"
 	"github.com/mithro/go-claude-profile/internal/usage"
 )
@@ -15,24 +17,46 @@ func init() {
 }
 
 type listOutput struct {
-	Accounts []string     `json:"accounts"`
-	Profiles []profileOut `json:"profiles"`
-	Configs  []configOut  `json:"configs"`
+	Accounts       []string     `json:"accounts"`
+	AccountDetails []accountOut `json:"account_details"`
+	Profiles       []profileOut `json:"profiles"`
+	Configs        []configOut  `json:"configs"`
+	Chromes        []chromeOut  `json:"chromes"`
+}
+
+type accountOut struct {
+	Email       string        `json:"email"`
+	Color       colour.Colour `json:"color"`
+	ColorSource string        `json:"color_source"`
 }
 
 type profileOut struct {
-	Name            string `json:"name"`
-	Dir             string `json:"dir"`
-	Default         bool   `json:"default"`
-	Account         string `json:"account"`
-	ExpectedAccount string `json:"expected_account,omitempty"`
-	LoggedIn        bool   `json:"logged_in"`
-	Note            string `json:"note,omitempty"`
+	Name            string   `json:"name"`
+	Dir             string   `json:"dir"`
+	Default         bool     `json:"default"`
+	Account         string   `json:"account"`
+	ExpectedAccount string   `json:"expected_account,omitempty"`
+	LoggedIn        bool     `json:"logged_in"`
+	Note            string   `json:"note,omitempty"`
+	Chromes         []string `json:"chromes"`
 }
 
 type configOut struct {
 	Name    string `json:"name"`
 	Profile string `json:"profile"`
+}
+
+type chromeOut struct {
+	Name    string   `json:"name"`
+	Kind    string   `json:"kind"`
+	Account string   `json:"account"`
+	Purpose string   `json:"purpose,omitempty"`
+	Hosts   []string `json:"hosts,omitempty"`
+	Home    string   `json:"home,omitempty"`
+	Dir     string   `json:"dir"`
+	Running bool     `json:"running"`
+	PID     int      `json:"pid,omitempty"`
+	Display string   `json:"display,omitempty"`
 }
 
 func cmdList(args []string, d Deps) int {
@@ -50,7 +74,13 @@ func cmdList(args []string, d Deps) int {
 		return fail(d, err)
 	}
 	if *asJSON {
-		return writeJSON(d, buildList(w))
+		var procs []chromeproc.Process
+		if len(w.cfg.Chromes) > 0 {
+			if procs, err = chromeproc.Scan(d.ProcRoot); err != nil {
+				warn(d, "cannot scan running Chromes: %v", err)
+			}
+		}
+		return writeJSON(d, buildList(w, procs))
 	}
 	for _, g := range menu.Build(w.profiles, w.cfg) {
 		fmt.Fprintln(d.Stdout, g.Heading)
@@ -63,8 +93,10 @@ func cmdList(args []string, d Deps) int {
 	return exitOK
 }
 
-func buildList(w *world) listOutput {
-	out := listOutput{Accounts: []string{}, Profiles: []profileOut{}, Configs: []configOut{}}
+// buildList assembles list --json; procs are the running Chrome browsers.
+func buildList(w *world, procs []chromeproc.Process) listOutput {
+	out := listOutput{Accounts: []string{}, AccountDetails: []accountOut{}, Profiles: []profileOut{},
+		Configs: []configOut{}, Chromes: []chromeOut{}}
 	seen := map[string]bool{}
 	add := func(a string) {
 		if k := strings.ToLower(a); a != "" && !seen[k] {
@@ -79,12 +111,25 @@ func buildList(w *world) listOutput {
 		add(a)
 	}
 	slices.SortFunc(out.Accounts, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
+	for _, a := range out.Accounts {
+		c, src := w.cfg.ColourFor(a)
+		out.AccountDetails = append(out.AccountDetails, accountOut{Email: a, Color: c, ColorSource: src})
+	}
 	for _, p := range w.profiles {
 		out.Profiles = append(out.Profiles, profileOut{Name: p.Name, Dir: p.Dir, Default: p.Default, Account: p.Account,
-			ExpectedAccount: p.Expected, LoggedIn: p.Account != "", Note: p.Note})
+			ExpectedAccount: p.Expected, LoggedIn: p.Account != "", Note: p.Note, Chromes: w.cfg.ProfileChromes(p.Name)})
 	}
 	for _, n := range w.cfg.ConfigNames() {
 		out.Configs = append(out.Configs, configOut{Name: n, Profile: w.cfg.Configs[n].Profile})
+	}
+	for _, n := range w.cfg.ChromeNames() {
+		c := w.cfg.Chromes[n]
+		co := chromeOut{Name: n, Kind: c.Kind(), Account: c.Account, Purpose: c.Purpose, Hosts: c.Hosts, Home: c.Home,
+			Dir: c.UserDataDir(w.home, n)}
+		if p, ok := chromeproc.ByUserDataDir(procs, co.Dir); ok {
+			co.Running, co.PID, co.Display = true, p.PID, p.Display
+		}
+		out.Chromes = append(out.Chromes, co)
 	}
 	return out
 }
