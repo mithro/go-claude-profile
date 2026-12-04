@@ -58,7 +58,7 @@ make build      # ./claude-profile
 | `claude-profile which [--json] <session-uuid \| session-name \| pid>` | The profile, config directory and account that own a session or a running Claude. |
 | `claude-profile new [--account EMAIL] NAME` | Create `~/.claude-NAME` and run Claude's own login in it. |
 | `claude-profile setup install \| status \| uninstall` | Per-user files: slice units, the temp-dir cleanup rule, config symlinks. |
-| `claude-profile doctor` | Check that launching will work. |
+| `claude-profile doctor` | Check that launching will work, that the config loads, and that each Chrome matches its profiles' accounts. |
 
 Invoked under any other name, the binary is a launcher and passes every
 argument to Claude. If the name is a config's name, that config is used.
@@ -122,7 +122,7 @@ optional; unknown keys are an error.
 
 | Key | Meaning | Default |
 |---|---|---|
-| `accounts` | Accounts the menu always shows, even with no profile. | none |
+| `accounts` | Accounts the menu always shows, even with no profile. Each entry is an email, or `{"email", "color"}` (see below). | none |
 | `claude_path` | The real `claude` binary. | first `claude` on `PATH` that isn't this program |
 | `tmp_dir` | Claude's temp directory (`CLAUDE_CODE_TMPDIR`, `TMPDIR`). Must be on disk, and `<tmp_dir>/claude-<uid>` at most 44 bytes. | `~/.claude-tmp` |
 | `link_dir` | Where `setup install` puts one symlink per config. | `~/bin` |
@@ -132,6 +132,7 @@ optional; unknown keys are an error.
 | `profiles.<name>.account` | The account this profile should be logged into; a mismatch is a warning. | none |
 | `profiles.<name>.slice_limits` | Limits for all of the profile's sessions together. | none |
 | `profiles.<name>.session_limits` | Per-session overrides for this profile. | none |
+| `profiles.<name>.chromes` | The Chromes this profile's sessions may use, by name; the first is the default. Each must exist in `chromes`; a Chrome may be listed by several profiles. | none |
 | `configs.<name>.profile` | The profile the config launches in. | required |
 | `configs.<name>.args` | Arguments placed before the user's. | none |
 | `configs.<name>.env` / `env_default` | Variables always set / set only when unset. | none |
@@ -139,9 +140,54 @@ optional; unknown keys are an error.
 | `configs.<name>.require_env` | Variables that must be set, or the launch fails. | none |
 | `configs.<name>.name_arg` | `{"env", "prefix"}`: when `env` is unset, the first argument is NAME, `env=prefix+NAME`, and `--name prefix+NAME` is added. | none |
 | `configs.<name>.session_limits` | Per-session overrides for this config. | none |
+| `chromes.<name>.account` | The Claude account the Chrome's extension is signed in to. | required |
+| `chromes.<name>.purpose` | Makes it a purpose Chrome (one per purpose); without it, it is an account Chrome. | none |
+| `chromes.<name>.hosts` | Purpose Chrome only: bare host names it may reach (plus their subdomains). | no host limit |
+| `chromes.<name>.home` | Purpose Chrome only: its `https://` start page. | none |
+| `chromes.<name>.color` | Overrides the account's colour for this Chrome. | the account's |
+| `display.mode` | Where this host's Chromes appear: `auto`, `xephyr` (nest in the current desktop) or `vnc` (claude-chrome's own VNC server). | `auto` |
+| `display.limits` | Limits for each Chrome's scope. | none |
+| `display.vnc_display` | Pins the VNC display number (0 to 99). | lowest free from `:50` |
 
 Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
 `MemorySwapMax` and `TasksMax`, with systemd's syntax.
+
+### Colours and Chromes
+
+```json
+{
+  "accounts": [
+    "me@example.com",
+    {"email": "claude@example.com",
+     "color": {"light": "#eb6834", "dark": "#f07a4a", "xterm": 208}}
+  ],
+  "profiles": {
+    "default": {"account": "claude@example.com",
+                "chromes": ["claude-example-com", "discord"]}
+  },
+  "chromes": {
+    "claude-example-com": {"account": "claude@example.com"},
+    "discord": {"purpose": "discord", "account": "claude@example.com",
+                "hosts": ["discord.com", "discordapp.com", "discord.gg"],
+                "home": "https://discord.com/channels/@me"}
+  },
+  "display": {"mode": "auto", "limits": {"CPUQuota": "25%", "MemoryMax": "2G"}}
+}
+```
+
+- **Colours.** An account's `color` has `light` and `dark` (`#rrggbb`, for
+  light and dark backgrounds) and `xterm` (an xterm-256 index, 16 to 255);
+  all three are required. An account without one gets a fallback picked by
+  hashing its lower-cased email (FNV-1a) into the xterm colours 141, 204,
+  220, 51, 170 and 118, leaving out any that shares an xterm index or hex
+  value with a configured colour (accounts' and Chromes').
+- **Chromes** are agent browsers run by `claude-chrome` (a later part of this
+  project). A Chrome's name follows the profile-name rule. Its user-data-dir
+  is derived from the name: `~/.config/chrome-nested-<name>` for an account
+  Chrome, `~/.config/chrome-purpose-<name>` for a purpose Chrome.
+- **Upgrading.** An older `claude-profile` rejects a config that uses these
+  keys, so install the new package on a host before its config gains them.
+  `claude-profile doctor` says so when it meets a key it doesn't know.
 
 ## How it works
 
@@ -168,17 +214,31 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
 
 ## For other tools
 
-- Every wrapped Claude has `CLAUDE_PROFILE=<name>` in its environment.
+- Every wrapped Claude has `CLAUDE_PROFILE=<name>` in its environment, and
+  `CLAUDE_CHROMES=<name>,<name>…` (the profile's Chromes, default first)
+  when the profile lists any. `run` only passes the names; it starts no
+  Chrome.
 - `claude-profile which --json <uuid|name|pid>` prints a list of
   objects. `profile`, `config_dir` and `account` are always present (an empty
-  string when unknown); `session_id`, `transcript` and `pid` are omitted when
-  empty. `pid` appears only for a PID lookup, `transcript` only for a
+  string when unknown), and so is `chromes` (the profile's Chromes, possibly
+  empty); `color` (`{light, dark, xterm}`, the account's colour) is present
+  when the account is known; `session_id`, `transcript` and `pid` are
+  omitted when empty. `pid` appears only for a PID lookup, `transcript` only for a
   UUID or name lookup.
-- `claude-profile list --json` prints
-  `{"accounts": [...], "profiles": [...], "configs": [...]}`, all three
-  always present. Each profile has `name`, `dir`, `default`, `account` and
-  `logged_in` always, and `expected_account` and `note` only when non-empty.
-  Each config is `{"name", "profile"}`.
+- `claude-profile list --json` prints `{"accounts", "account_details",
+  "profiles", "configs", "chromes"}`, all always present.
+  - `accounts` is a list of emails.
+  - `account_details` has one
+    `{"email", "color": {"light", "dark", "xterm"}, "color_source"}` per
+    account, in the same order; `color_source` is `config` or `fallback`.
+  - Each profile has `name`, `dir`, `default`, `account`, `logged_in` and
+    `chromes` always, and `expected_account` and `note` only when
+    non-empty.
+  - Each config is `{"name", "profile"}`.
+  - Each Chrome has `name`, `kind` (`account` or `purpose`), `account`,
+    `dir` (its user-data-dir) and `running` always; `purpose`, `hosts` and
+    `home` when set; and `pid` and `display` while a Chrome browser
+    process on this host uses that user-data-dir.
 - `claude-profile run --profile <p> -- --resume <id>` resumes in a known
   profile.
 
