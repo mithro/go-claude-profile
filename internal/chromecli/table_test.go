@@ -210,3 +210,44 @@ func TestNotesAreCleaned(t *testing.T) {
 		t.Errorf("no cleaned note in\n%s", out)
 	}
 }
+
+// The running column flags a lock only when it is abnormal, link text
+// cannot add a line, and nothing offers to clean a lock up.
+func TestLockFlags(t *testing.T) {
+	f := newFixture(t)
+	f.host() // a live lock on google-chrome, a stale one on chrome-nested-alpha
+	f.lockDir("hostile", "x\nFORGED NOTE\x1b[2J\x07 | -9", true)
+	if got := f.run("list"); got != exitOK {
+		t.Fatalf("exit %d", got)
+	}
+	out := f.out.String()
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, "google-chrome") && strings.Contains(line, "pid 100") && strings.Contains(line, "lock") {
+			t.Errorf("a live lock is flagged: %q", line)
+		}
+		if strings.HasPrefix(line, "FORGED") {
+			t.Errorf("link text added a line: %q", line)
+		}
+	}
+	if strings.ContainsAny(out, "\x1b\x07") {
+		t.Errorf("raw escape in %q", out)
+	}
+	if !strings.Contains(out, "no, lock: other host") || !strings.Contains(out, "x FORGED NOTE [2J  | -9") {
+		t.Errorf("hostile lock not shown cleaned:\n%s", out)
+	}
+	for _, word := range []string{"rm ", "remove", "delete", "clean up"} {
+		if strings.Contains(strings.ToLower(out), word) {
+			t.Errorf("offers to %q:\n%s", word, out)
+		}
+	}
+}
+
+func TestOSDepsHostname(t *testing.T) {
+	want, err := os.Hostname()
+	if err != nil {
+		t.Skip(err)
+	}
+	if got := OSDeps().Hostname; got != want {
+		t.Errorf("hostname %q, want %q", got, want)
+	}
+}
