@@ -196,3 +196,55 @@ func TestRunExportsChromes(t *testing.T) {
 		}
 	}
 }
+
+func TestDoctorConfig(t *testing.T) {
+	const upgrade = "upgrade the claude-profile package"
+	discord := `"discord": {"purpose": "discord", "account": "claude@example.org"}`
+	cases := map[string]struct {
+		config   string
+		code     int
+		want     []string
+		dontWant []string
+	}{
+		"unknown key": {`{"chromez": {}}`, exitFail,
+			[]string{`FAIL  config: `, `unknown field "chromez"`, "the config uses keys this claude-profile (dev) doesn't know; " + upgrade}, nil},
+		"unknown key in account": {`{"accounts": [{"email": "a@example.com", "colour": {}}]}`, exitFail,
+			[]string{`unknown field "colour"`, upgrade}, nil},
+		"unknown Chrome": {`{"profiles": {"work": {"chromes": ["nope"]}}}`, exitFail,
+			[]string{`FAIL  config: `, `profiles.work.chromes: no Chrome named "nope" in chromes`}, []string{upgrade}},
+		"malformed colour": {`{"accounts": [{"email": "a@example.com", "color": {"light": "#12", "dark": "#000000", "xterm": 20}}]}`, exitFail,
+			[]string{`FAIL  config: `, `accounts[0].color: light: "#12" is not a #rrggbb colour`}, []string{upgrade}},
+		"Chrome account differs from configured": {`{"profiles": {"work": {"account": "claude@example.com", "chromes": ["discord"]}}, "chromes": {` + discord + `}}`, exitFail,
+			[]string{"FAIL  chrome discord (claude@example.org): its account is claude@example.org, but profile work is claude@example.com"}, nil},
+		"Chrome account differs from logged in": {`{"profiles": {"work": {"chromes": ["discord"]}}, "chromes": {` + discord + `}}`, exitFail,
+			[]string{"FAIL  chrome discord (claude@example.org): its account is claude@example.org, but profile work is claude@example.com"}, nil},
+		"Chrome account matches": {`{"profiles": {"work": {"account": "Claude@Example.org", "chromes": ["discord"]}}, "chromes": {` + discord + `}}`, exitFail,
+			[]string{"ok    chrome discord (claude@example.org)"}, []string{"FAIL  chrome"}},
+		"Chrome in no profile": {`{"chromes": {` + discord + `}}`, exitOK,
+			[]string{"ok    chrome discord (claude@example.org)"}, nil},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.profile("default", "me@example.com")
+			f.profile("work", "claude@example.com")
+			f.write(filepath.Join(f.root, "cgroup", "user.slice", "user-1000.slice", "user@1000.service", "cgroup.controllers"), "cpu memory pids\n", 0o644)
+			f.run("claude-profile", "setup", "install")
+			f.config(tc.config)
+			f.run("claude-profile", "setup", "install")
+			if got := f.run("claude-profile", "doctor"); got != tc.code {
+				t.Errorf("doctor: exit %d, want %d:\n%s%s", got, tc.code, f.out, f.errb)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(f.out.String(), w) {
+					t.Errorf("doctor output lacks %q:\n%s", w, f.out)
+				}
+			}
+			for _, w := range tc.dontWant {
+				if strings.Contains(f.out.String(), w) {
+					t.Errorf("doctor output has %q:\n%s", w, f.out)
+				}
+			}
+		})
+	}
+}

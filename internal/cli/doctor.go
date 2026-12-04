@@ -3,11 +3,13 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/mithro/go-claude-profile/internal/config"
 	"github.com/mithro/go-claude-profile/internal/launch"
 	"github.com/mithro/go-claude-profile/internal/managed"
 	"github.com/mithro/go-claude-profile/internal/profile"
@@ -25,7 +27,14 @@ func cmdDoctor(args []string, d Deps) int {
 	}
 	w, err := load(d)
 	if err != nil {
-		return fail(d, err)
+		// A config this binary cannot read is a failed check, not the end of
+		// the report: unknown keys usually mean the config was written for a
+		// newer claude-profile.
+		fmt.Fprintf(d.Stdout, "FAIL  config: %v\n", err)
+		if config.IsUnknownField(err) {
+			fmt.Fprintf(d.Stdout, "      the config uses keys this %s (%s) doesn't know; upgrade the %s package\n", toolName, Version, toolName)
+		}
+		return exitFail
 	}
 	failed := false
 	check := func(name string, err error) {
@@ -71,10 +80,40 @@ func cmdDoctor(args []string, d Deps) int {
 		}
 		check("config "+name, err)
 	}
+	for _, name := range w.cfg.ChromeNames() {
+		c := w.cfg.Chromes[name]
+		check("chrome "+name+" ("+c.Account+")", checkChromeAccount(w, name, c))
+	}
 	if failed {
 		return exitFail
 	}
 	return exitOK
+}
+
+// checkChromeAccount compares a Chrome's account with that of every profile
+// listing it: the profile's configured account, else the one it is logged in
+// to. A session can only use a browser signed in to its own account.
+func checkChromeAccount(w *world, name string, c config.Chrome) error {
+	var bad []string
+	for _, pn := range slices.Sorted(maps.Keys(w.cfg.Profiles)) {
+		pc := w.cfg.Profiles[pn]
+		if !slices.Contains(pc.Chromes, name) {
+			continue
+		}
+		acct := pc.Account
+		if acct == "" {
+			if p, ok := profile.Find(w.profiles, pn); ok {
+				acct = p.Account
+			}
+		}
+		if acct != "" && !strings.EqualFold(acct, c.Account) {
+			bad = append(bad, fmt.Sprintf("profile %s is %s", pn, acct))
+		}
+	}
+	if len(bad) > 0 {
+		return fmt.Errorf("its account is %s, but %s", c.Account, strings.Join(bad, "; "))
+	}
+	return nil
 }
 
 func hasProfile(ps []profile.Profile, name string) bool {
