@@ -60,6 +60,7 @@ func TestWhichJSONKeys(t *testing.T) {
 	f.write(filepath.Join(f.root, "proc", "4242", "environ"), "CLAUDE_CONFIG_DIR="+work+"\x00", 0o644)
 	f.write(filepath.Join(work, "sessions", "4242.json"), `{"pid":4242,"sessionId":"`+sid+`"}`, 0o644)
 	f.write(filepath.Join(f.root, "proc", "77", "environ"), "HOME=/h\x00", 0o644)
+	f.write(filepath.Join(f.root, "proc", "999", "environ"), "CLAUDE_CONFIG_DIR=/elsewhere\x00", 0o644)
 
 	decode := func(arg string) map[string]any {
 		t.Helper()
@@ -76,9 +77,10 @@ func TestWhichJSONKeys(t *testing.T) {
 		arg  string
 		want []string
 	}{
-		{sid, []string{"account", "config_dir", "profile", "session_id", "transcript"}},
-		{"4242", []string{"account", "config_dir", "pid", "profile", "session_id"}},
-		{"77", []string{"account", "config_dir", "pid", "profile"}}, // no registry entry: session_id omitted
+		{sid, []string{"account", "chromes", "color", "config_dir", "profile", "session_id", "transcript"}},
+		{"4242", []string{"account", "chromes", "color", "config_dir", "pid", "profile", "session_id"}},
+		{"77", []string{"account", "chromes", "color", "config_dir", "pid", "profile"}}, // no registry entry: session_id omitted
+		{"999", []string{"account", "chromes", "config_dir", "pid", "profile"}},         // unknown profile: no account, no color
 	}
 	for _, tc := range cases {
 		if got := keys(decode(tc.arg)); !reflect.DeepEqual(got, tc.want) {

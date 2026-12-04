@@ -166,6 +166,13 @@ func warn(d Deps, format string, a ...any) {
 	fmt.Fprintf(d.Stderr, "%s: warning: %s\n", toolName, fmt.Sprintf(format, a...))
 }
 
+// configError is a failure to read or validate config.json, as opposed to
+// the other ways load can fail. It is still a usage error.
+type configError struct{ err error }
+
+func (e configError) Error() string { return e.err.Error() }
+func (e configError) Unwrap() error { return e.err }
+
 // world is the configuration and the discovered profiles.
 type world struct {
 	home     string
@@ -180,7 +187,7 @@ func load(d Deps) (*world, error) {
 	}
 	cfg, err := config.Load(config.Path(d.Env, home), home)
 	if err != nil {
-		return nil, usage.Errorf("%v", err)
+		return nil, configError{usage.Errorf("%v", err)}
 	}
 	ps, err := profile.Discover(home, cfg)
 	if err != nil {

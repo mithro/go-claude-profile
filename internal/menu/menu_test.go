@@ -20,7 +20,7 @@ func fixture() ([]profile.Profile, *config.File) {
 		{Name: "west-corp", Dir: "/h/.claude-west-corp", Account: "c@example.com", Expected: "w@example.com"},
 	}
 	cfg := &config.File{
-		Accounts: []string{"w@example.com", "ME@example.com"},
+		Accounts: []config.Account{{Email: "w@example.com"}, {Email: "ME@example.com"}},
 		Configs: map[string]config.Config{
 			"claude-ac":             {Profile: "west-corp"},
 			"claude-ac-coordinator": {Profile: "west-corp"},

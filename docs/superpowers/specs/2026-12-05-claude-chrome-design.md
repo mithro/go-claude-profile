@@ -1,0 +1,439 @@
+# claude-chrome: design
+
+Date: 2026-12-05. Status: approved section by section in conversation,
+awaiting review of this document.
+
+## Purpose
+
+Claude Code drives a browser through the Claude in Chrome extension. Each
+browser the extension connects is a *device* with its own `deviceId`. The
+browser list is per Claude account: `claude --claude-in-chrome-mcp` only shows
+browsers whose extension is signed in to the same account as the session.
+
+Today a Python tool, `nested_chrome.py`, in the dot-claude `nested-chrome`
+plugin, runs agent-only Chromes in a nested Xephyr display on one laptop. It:
+
+- copies the user's Chrome profile for an account, or creates a fresh
+  single-purpose profile limited to a few hosts;
+- validates the extension and records the `deviceId` for the session that
+  started it;
+- uses two PreToolUse hooks so a session only drives the browser recorded
+  for it;
+- closes Chrome gracefully, including at logout.
+
+A separate read-only script, `chrome-profiles.py`, reports every Chrome
+user-data-dir on a host, which browser runs on each, and the sign-in state.
+
+Three problems are left:
+
+- **One host.** It only works where there is a local desktop to nest Xephyr
+  in. The other machines are a desktop reached through Chrome Remote Desktop,
+  an arm64 router, a headless server and a future cloud VM.
+- **claude-profile knows nothing about browsers.** A profile cannot say which
+  Chrome it uses, and a session started under one account cannot use a
+  browser validated under another.
+- **No shared colour per account.** The terminal status line, the usage
+  page and the Chrome themes each pick colours their own way, and two of
+  them disagree.
+
+This design moves the browser tooling into this repository as a second binary,
+`claude-chrome`, and extends claude-profile's config to carry, per account, a
+colour and, per profile, the Chromes it may use.
+
+## Vocabulary
+
+Profile, account and config keep their meaning from the claude-profile design.
+New terms:
+
+- **Chrome** (capitalised, as a noun): one named agent browser, meaning one
+  user-data-dir run by `claude-chrome`. It is one of two kinds.
+  - **Account Chrome**: belongs to one Claude account. Its Claude extension is
+    signed in to that account. It may start as a copy of the user's own
+    Chrome profile for that account.
+  - **Purpose Chrome**: made for one job (for example `discord`). Always
+    fresh, never a copy. Exactly one per purpose. It may be limited to a list
+    of hosts.
+- **Display**: the X display a Chrome's window appears on.
+- **Grant**: the record that a session may drive a given Chrome, with that
+  Chrome's `deviceId`.
+
+## Scope
+
+In scope:
+
+- the config schema;
+- the `claude-profile` changes;
+- the `claude-chrome` binary (discovery, launcher, guard, theme);
+- the per-host display rule;
+- per-account colours and their consumers;
+- the switch of the dot-claude plugin to the binary.
+
+Out of scope:
+
+- automating logins: magic links, passwords and 2FA stay with the user;
+- syncing configuration between hosts;
+- the cloud VM's provisioning.
+
+## Decisions taken
+
+| Question | Decision |
+|---|---|
+| Where per-account settings live | claude-profile's `config.json`, exposed by `claude-profile list --json` |
+| Where the code lives | This repository: Python discovery and launcher are ported to Go. The merged Python version stays in use until the Go one passes its test checklist |
+| Binary layout | A second binary, `claude-chrome`, built from this repository and shipped in the same `.deb` |
+| What `claude-profile run` does with Chromes | Binds only: passes the allowed Chrome names to the session. Nothing starts until the session needs a browser |
+| Profile ↔ Chrome mapping | Many-to-many. A profile lists its Chromes, and the first is its default. A Chrome may be listed by several profiles |
+| Display, in order of preference | 1. nested in a desktop session that already exists, locally or through Chrome Remote Desktop; 2. (same mechanism) Chrome Remote Desktop's session; 3. a dedicated VNC server started for the purpose |
+| Copy or fresh | Detected per host: copy the user's signed-in Chrome profile for the account if one exists there, else start fresh |
+| Colour in Chrome | Exact. A generated theme extension per account, loaded once per profile with "Load unpacked"; not Chrome's seed colour (`user_color2`), which Chrome turns into a muted Material palette |
+
+## Config
+
+`~/.config/claude-profile/config.json` gains three things. The file is per host,
+so `display` is a host setting.
+
+```json
+{
+  "accounts": [
+    "me@example.com",
+    {"email": "claude@example.com",
+     "color": {"light": "#eb6834", "dark": "#f07a4a", "xterm": 208}},
+    {"email": "claude@example.org",
+     "color": {"light": "#2a78d6", "dark": "#3987e5", "xterm": 39}}
+  ],
+  "profiles": {
+    "default": {"account": "claude@example.com",
+                "chromes": ["claude-example-com", "discord"]},
+    "work":    {"account": "claude@example.com",
+                "chromes": ["claude-example-com"]}
+  },
+  "chromes": {
+    "claude-example-com": {"account": "claude@example.com"},
+    "discord": {"purpose": "discord", "account": "claude@example.com",
+                "hosts": ["discord.com", "discordapp.com", "discord.gg"],
+                "home": "https://discord.com/channels/@me"}
+  },
+  "display": {"mode": "auto", "limits": {"CPUQuota": "25%", "MemoryMax": "2G"}}
+}
+```
+
+### `accounts`
+
+- Each entry is either an email string, as today, or an object.
+- `color.light` and `color.dark` are `#rrggbb`.
+- `color.xterm` is an xterm-256 index from 16 to 255.
+- All three are required when `color` is present.
+- An account without a colour gets a fallback chosen by hashing its email.
+  The fallback palette shares no colour with any configured one.
+
+### `profiles.<name>.chromes`
+
+- A list of Chrome names, each of which must exist in `chromes`.
+- The first is the profile's default.
+- The same Chrome name may appear under several profiles.
+
+### `chromes.<name>`
+
+- The name follows the profile-name rule.
+- Exactly one of two shapes:
+  - an account Chrome: `account` only;
+  - a purpose Chrome: `purpose`, plus optional `hosts` and `home`.
+- A purpose Chrome also names the `account` its extension signs in to,
+  because the browser list is per account.
+- `hosts` turns on the host limit. Chrome may then reach only those hosts,
+  their subdomains, and the fixed base hosts Claude and the extension need.
+- `color` is optional. It overrides the account's colour for a purpose Chrome.
+- User-data-dirs are derived from the name, not configured:
+  - account Chrome: `~/.config/chrome-nested-<name>`;
+  - purpose Chrome: `~/.config/chrome-purpose-<name>`.
+
+  These are the directories the Python version already uses, so running
+  Chromes carry over unchanged.
+
+### `display`
+
+- `mode` is one of:
+  - `auto` (the default);
+  - `xephyr`: always nest in the current desktop, and fail if there is none;
+  - `vnc`: always use claude-chrome's own VNC server.
+- `limits` holds systemd properties for each Chrome's scope, from the same
+  allowed list as `session_limits`.
+- `vnc_display` optionally pins the VNC display number. Otherwise the lowest
+  free display from `:50` up is used.
+
+### Compatibility
+
+- The loader rejects unknown fields (`DisallowUnknownFields`). An older
+  `claude-profile` therefore refuses a config that uses these keys.
+- So the new package goes on a host before that host's config gains the keys.
+  `claude-profile doctor` reports a config newer than the binary.
+
+## `claude-profile` changes
+
+### `list --json`
+
+- `accounts` stays a list of strings, because existing readers depend on it.
+- A new `account_details` list holds
+  `{email, color: {light, dark, xterm}, color_source: "config" | "fallback"}`
+  for every account.
+- Each profile gains `chromes`.
+- A new top-level `chromes` lists each Chrome with:
+  - kind;
+  - account;
+  - hosts;
+  - user-data-dir;
+  - whether it is running on this host, with its pid and display.
+
+### `which --json`
+
+The profile's `chromes` and its account's colour are added.
+
+### `run`
+
+- Exports `CLAUDE_CHROMES=<comma-separated names>` from the profile's list,
+  default first.
+- An empty list exports nothing.
+- Nothing is started.
+
+### `doctor`
+
+Adds checks:
+
+- the config uses keys this binary doesn't know;
+- a profile names an unknown Chrome;
+- a Chrome's `account` differs from that of a profile that lists it;
+- a colour is malformed.
+
+## `claude-chrome`
+
+| Command | Does |
+|---|---|
+| `list [--json]` | Discovery: every user-data-dir on the host, its profiles, sign-in and sync state, running browser (pid, display, debugging port), lock state, and whether it is a `claude-chrome` Chrome. Replaces `chrome-profiles.py`. Never reads extension storage, cookies or credentials |
+| `start [NAME]` | Makes NAME (default: first of `CLAUDE_CHROMES`) run and be validated, then grants it to the calling session |
+| `status [NAME]` | Process, display, scope, grant and `deviceId` state |
+| `check [NAME]` | Re-validates the extension and refreshes the grant |
+| `stop NAME` / `close-chrome NAME PID` | Graceful close (WM_DELETE_WINDOW, then SIGTERM); the second form is the logout guard's |
+| `adopt DIR NAME` | Moves an existing single-purpose user-data-dir in as a purpose Chrome |
+| `guard` | Hook entry point: reads the PreToolUse JSON on stdin, writes the decision |
+| `doctor` | Per-host checklist of what each display mode needs, with the install line |
+
+### `start`
+
+1. **Name check.** If `CLAUDE_CHROMES` is set, NAME must be in it. If it is
+   unset (a session not started through claude-profile), any configured
+   Chrome whose `account` is the session's account is allowed.
+2. **Account check.** The session's account comes from `claude auth status`,
+   run with the caller's environment so it follows `CLAUDE_CONFIG_DIR`. It
+   must equal the Chrome's `account`. Otherwise refuse and name both accounts.
+   This fixes today's failure mode, where validation runs against the wrong
+   account and times out.
+3. **Running already?** Reuse it. A purpose Chrome running without its host
+   limit is refused as wrongly set up.
+4. **Create if missing.**
+   - Account Chrome: if `list` finds a user profile on this host signed in to
+     the account's Google identity and not in use, copy it. The copy is
+     scrubbed of sync state as today.
+   - Purpose Chrome, or no such profile: create it fresh. The first use will
+     need a login (NEEDS USER).
+5. **Prepare** (only while Chrome is stopped):
+   - write the purpose prefs and the host limit;
+   - write the theme extension (see Colours).
+6. **Pick the display** (see below), then launch Chrome:
+   - in a `systemd-run --user --scope` with `display.limits`;
+   - with the logout guard unit, as today;
+   - with no remote-debugging port.
+7. **Validate.** Compare `list_connected_browsers` before and after the
+   extension connects, through `claude --claude-in-chrome-mcp` with the
+   caller's environment. That gives the `deviceId`.
+8. **Grant.** Write `$XDG_RUNTIME_DIR/nested-chrome-sessions/<session-id>.json`
+   with `{name, deviceId}`. This is the Python version's directory and format,
+   so grants survive the switch.
+
+Exit codes:
+
+- 0: ready;
+- 1: refused, with the fix in the message;
+- 2: NEEDS USER.
+
+### Display choice (`auto`)
+
+1. The calling environment has a usable `DISPLAY`: it answers, it is ours
+   (checked with SO_PEERCRED), and it is not one of claude-chrome's own
+   Xephyr or VNC displays. That means a desktop session exists, either a
+   local one or Chrome Remote Desktop's virtual session. Start, or reuse, a
+   Xephyr on it, as today.
+2. Otherwise, look for an existing graphical session of this user:
+   - a `loginctl` session of type x11 with its display;
+   - Chrome Remote Desktop's session display, read from its process
+     environment.
+
+   Use it the same way.
+3. Otherwise, start claude-chrome's own Xtigervnc (below).
+
+One display hosts every Chrome on the host. Chromes on that display reuse the
+display's existing Xephyr or VNC server.
+
+### Own VNC server
+
+- `Xtigervnc :N -localhost=1 -rfbport 59NN -nolisten tcp -SecurityTypes VncAuth`,
+  with a password file (mode 0600) and an `-auth` file holding a fresh
+  MIT-MAGIC-COOKIE-1.
+- A missing or empty auth file is a hard error. Xtigervnc otherwise accepts
+  every local client.
+- Before connecting, every client checks with SO_PEERCRED that the display's
+  sockets (abstract and filesystem) belong to our uid.
+- It runs as a user unit, with a window manager, like Xephyr today.
+- On NEEDS USER, `start` prints the exact line for the user:
+  `ssh -L 59NN:localhost:59NN <host>` plus the viewer command. The password
+  stays in the file, which the user reads over ssh.
+
+### Filtered session bus
+
+- **The problem.** A nested Chrome shares the user's D-Bus session bus, so
+  its file dialogs (Load unpacked, uploads, Save as) are drawn by
+  `xdg-desktop-portal` on the user's real desktop.
+- **The fix.** Every Chrome gets its own `xdg-dbus-proxy` of the session
+  bus, run with `--filter`, which allows:
+  - `org.freedesktop.secrets`, for the keyring copied profiles need to
+    decrypt their cookies;
+  - only the portal's `org.freedesktop.portal.Settings` calls and signals,
+    for the light/dark preference.
+
+  FileChooser is not reachable, so Chrome falls back to its own GTK dialog
+  inside the nested display.
+- **Lifetime.** The proxy runs in the same scope as Chrome and stops with it.
+- **If the proxy is missing** (it isn't installed everywhere), `start` refuses
+  and gives the install line.
+- **To check.** The integration test confirms that, with Settings allowed,
+  Chrome still falls back to the GTK dialog. If it does not, Settings is
+  dropped too, and Chrome then follows its own light/dark setting.
+
+### Driving the window without host tools
+
+- Screenshots, clicks and key presses on the nested display are done in Go
+  over the X protocol: XTEST for input, GetImage for capture.
+- So hosts need no `xdotool` or `import`.
+- Agents still do their own clicking. Only login secrets, 2FA, CAPTCHAs,
+  permission prompts and a yes for account access go to the user.
+
+### Guard
+
+`claude-chrome guard` replaces both Python hooks. For each browser tool call:
+
+- **No grant for the session:** deny. The reason names the command, for
+  example ``run `claude-chrome start` (default claude-example-com; also
+  allowed: discord)``.
+- **Grant exists:** allow only calls aimed at a granted `deviceId`.
+  `select_browser`/`switch_browser` to any other device is denied.
+- Playwright tools keep the existing rule.
+
+The hook never starts Chrome: it must stay fast.
+
+On a bug, the guard prints a traceback to stderr and exits 1 (a non-blocking
+error, shown to the user), never a silent allow.
+
+## Colours
+
+- One source: `claude-profile list --json` → `account_details[].color`.
+- Consumers, each with a built-in fallback when claude-profile is missing or
+  fails:
+  - the terminal status line (`statusline-email.py`), using `xterm`;
+  - the usage page, using `light`/`dark`;
+  - the usage tracker's own Chromes;
+  - every `claude-chrome` Chrome, through the theme extension.
+- **Theme extension.**
+  - Generated per account (and per purpose Chrome with its own colour) into
+    `~/.local/share/claude-chrome/themes/<name>/`.
+  - It is a `manifest.json` theme with `frame`, `frame_inactive`, `toolbar`,
+    `tab_text` and `ntp_background`.
+  - Values are derived from `light` and `dark`, with contrast-checked text
+    colours.
+- **Installing it (spike, 2026-12-05, Google Chrome 156).**
+  - `--load-extension` is ignored, with or without
+    `--disable-features=DisableLoadExtensionCommandLineSwitch`.
+  - "Load unpacked" works and gives the exact colour.
+    - It persists across restarts, also when the page is in dark mode.
+    - Installing takes, in `chrome://extensions`: turn on Developer mode,
+      click Load unpacked, then in the file chooser press Ctrl+L, type the
+      theme directory and click Open.
+    - The agent does this once per profile, with screenshots and clicks, as
+      for any other NEEDS USER step it can do itself.
+  - That file chooser only appears inside the nested display because of the
+    filtered bus (next section). Without it, the dialog opened on the user's
+    own desktop.
+- **Detecting it.**
+  - An unpacked extension's ID is derived from its absolute path: the first
+    32 hex digits of the path's SHA-256, mapped `0-f` → `a-p`.
+  - `start` compares that ID with the profile's `extensions.theme.id`, read
+    from `Preferences` while Chrome is stopped.
+  - It reports `theme: missing` until the two match. A missing theme is a
+    warning, not a failure.
+- **Fallback:** if a profile can't take the extension, the seed-colour prefs
+  (`browser.theme.user_color2`) are written instead, giving muted colours.
+
+## Hosts
+
+| Host kind | Desktop to nest in | Chrome profiles there | Expected mode |
+|---|---|---|---|
+| Laptop with a local desktop | yes | user's own | Xephyr in the desktop; copies |
+| Desktop reached through Chrome Remote Desktop | Chrome Remote Desktop session | user's own | Xephyr in that session; copies; needs Xephyr installed |
+| arm64 router, no GPU | none (another tool's VNC on `:42`) | none | own VNC on another display; fresh; tight limits |
+| Headless server | none | stale copies only | own VNC; fresh |
+| Cloud VM (later) | none | none | own VNC; fresh |
+
+`claude-chrome doctor` reports, per host, what the chosen mode is missing.
+
+## Error handling
+
+- Every refusal names its fix. No retries hidden inside commands.
+- A Chrome that is wrongly set up is refused, not repaired, while it runs.
+  Settings change only while it is stopped.
+- Validation that times out leaves Chrome running and exits 2, with the
+  display access line.
+- Discovery that meets an unreadable or locked directory reports it and
+  carries on.
+
+## Testing
+
+- **Checklist.** The 136 Python tests are the port checklist. Each maps to a
+  Go test or is marked obsolete, with the reason.
+- **Unit tests,** table-driven:
+  - config parsing, including old string-only `accounts` and unknown keys;
+  - colour handling: hex parsing, xterm range, fallback palette disjointness,
+    the theme manifest;
+  - display choice, with faked environment, sessions and sockets;
+  - guard decisions, from recorded hook JSON fixtures;
+  - copy scrubbing, purpose rules, `adopt` refusals, host-limit arguments.
+- **Integration on the laptop:**
+  - real Xephyr and Chrome with a throwaway fresh profile in a test
+    directory: launch, graceful close, logout guard;
+  - own-VNC mode on a test display, including the refusal with an empty
+    auth file.
+- **Real extension validation** only against the already signed-in Chromes,
+  with the user's agreement.
+- **Per host:** `doctor`, then start and close a throwaway fresh Chrome
+  (amd64 and arm64).
+- **Parity:** Python and Go `status` side by side on the laptop before the
+  plugin switches.
+
+## Order of work
+
+Each step is its own pull request.
+
+0. **Spike (throwaway, done 2026-12-05):** the theme-extension install routes on the current
+   Chrome.
+1. **claude-profile:** config schema; `list`/`which --json`; `run` exporting
+   `CLAUDE_CHROMES`; `doctor` checks.
+2. **Colour consumers:** the status line, then the usage tracker. The latter
+   is done by the session that owns it.
+3. **`claude-chrome list`;** `chrome-profiles.py` then points to it.
+4. **The `claude-chrome` launcher and guard** in Xephyr mode on the laptop.
+   The dot-claude plugin's hooks call it, and the Python launcher is removed.
+5. **Chrome Remote Desktop and own-VNC modes,** then installation host by
+   host:
+   - Xephyr on the Chrome Remote Desktop host;
+   - an apt proxy remap for this repository on the router, before the
+     package;
+   - the headless server;
+   - the second router when it is back online;
+   - the cloud VM later.

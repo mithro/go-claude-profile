@@ -17,6 +17,10 @@ import (
 	"github.com/mithro/go-claude-profile/internal/usage"
 )
 
+// ChromesEnv names the Chromes a session may use, comma-separated, default
+// first. claude-chrome reads it; claude-profile starts no Chrome.
+const ChromesEnv = "CLAUDE_CHROMES"
+
 // NoCgroupEnv, set to 1, runs Claude without a new scope.
 const NoCgroupEnv = "CLAUDE_PROFILE_NO_CGROUP"
 
@@ -31,6 +35,9 @@ type Request struct {
 	SystemdRun string         // systemd-run's path; "" runs Claude directly
 	TmpDir     string
 	Limits     config.Limits // the session scope's limits
+	// Chromes are the profile's Chromes, default first; exported as
+	// CLAUDE_CHROMES.
+	Chromes []string
 }
 
 // Plan is the command to exec.
@@ -85,6 +92,12 @@ func Build(r Request) (Plan, error) {
 	env["CLAUDE_PROFILE"] = r.Profile.Name
 	env["CLAUDE_CODE_TMPDIR"] = r.TmpDir
 	env["TMPDIR"] = r.TmpDir
+	// A session of another profile must not pass its list on.
+	if len(r.Chromes) > 0 {
+		env[ChromesEnv] = strings.Join(r.Chromes, ",")
+	} else {
+		delete(env, ChromesEnv)
+	}
 	maps.Copy(env, c.Env)
 	for k, v := range c.EnvDefault {
 		if env[k] == "" {
