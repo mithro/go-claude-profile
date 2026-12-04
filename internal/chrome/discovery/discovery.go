@@ -50,6 +50,11 @@ func lstatOwner(path string) (int, bool) {
 	if err != nil {
 		return 0, false
 	}
+	return statOwner(fi)
+}
+
+// statOwner is the uid that owns what fi describes.
+func statOwner(fi os.FileInfo) (int, bool) {
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok {
 		return 0, false

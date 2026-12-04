@@ -89,11 +89,16 @@ func SingletonLock(udd string, b *Browser, r Roots) Lock {
 	if i >= 0 {
 		host, pidText = target[:i], target[i+1:]
 	}
-	pid, perr := strconv.Atoi(pidText)
-	if host == "" || perr != nil || pid <= 0 || strings.TrimLeft(pidText, "0123456789") != "" {
+	pidName := strings.TrimLeft(pidText, "0")
+	if host == "" || pidName == "" || strings.TrimLeft(pidText, "0123456789") != "" {
 		return result("malformed", fmt.Sprintf("%q is not <hostname>-<pid>", target))
 	}
-	out.Hostname, out.PID = &host, &pid
+	out.Hostname = &host
+	// A number too large for an int names no process: PID stays nil.
+	pid, perr := strconv.Atoi(pidName)
+	if perr == nil {
+		out.PID = &pid
+	}
 	if host != r.Hostname {
 		return result("other_host", fmt.Sprintf("it names %s, a process on another host, so whether it "+
 			"is still running cannot be told from here", target))
@@ -101,21 +106,21 @@ func SingletonLock(udd string, b *Browser, r Roots) Lock {
 	// A browser in its own pid namespace (flatpak) writes the pid it has in
 	// there; the kernel lists every one of its pids.
 	if b != nil {
-		pids := append([]int{b.PID}, nsPids(r, filepath.Join(r.ProcRoot, strconv.Itoa(b.PID)))...)
-		for _, p := range pids {
-			if p == pid {
+		own := append([]int{b.PID}, nsPids(r, filepath.Join(r.ProcRoot, strconv.Itoa(b.PID)))...)
+		for _, p := range own {
+			if out.PID != nil && p == pid {
 				alive(true)
 				return result("live", "")
 			}
 		}
 	}
-	holder := filepath.Join(r.ProcRoot, strconv.Itoa(pid))
+	holder := filepath.Join(r.ProcRoot, pidName)
 	_, lerr := os.Lstat(holder)
-	isAlive := lerr == nil && !exited(r, holder)
+	isAlive := out.PID != nil && lerr == nil && !exited(r, holder)
 	held := false
 	var what string
 	if !isAlive {
-		what = fmt.Sprintf("pid %d is not running", pid)
+		what = fmt.Sprintf("pid %s is not running", pidName)
 	} else {
 		exe, err := os.Readlink(filepath.Join(holder, "exe"))
 		if err != nil {
@@ -127,13 +132,13 @@ func SingletonLock(udd string, b *Browser, r Roots) Lock {
 			inUse = ParseCmdline(string(raw)).Browser
 		}
 		files, ok := openFiles(holder)
-		lockUID, _ := lstatOwner(path)
-		holderUID, hasOwner := r.owner(holder)
+		lockUID, lockOK := statOwner(st)
+		holderUID, holderOK := r.owner(holder)
 		switch {
 		case !ok && exited(r, holder):
 			isAlive = false // it went while being looked at
-			what = fmt.Sprintf("pid %d is not running", pid)
-		case !ok && hasOwner && holderUID != lockUID:
+			what = fmt.Sprintf("pid %s is not running", pidName)
+		case !ok && lockOK && holderOK && holderUID != lockUID:
 			// After a reboot an old lock's number often belongs to some
 			// system process.
 			what = fmt.Sprintf("pid %d is another user's process, which cannot have made this lock", pid)
@@ -152,7 +157,7 @@ func SingletonLock(udd string, b *Browser, r Roots) Lock {
 		return result("mismatch", fmt.Sprintf("it names %s, but the browser on this directory is pid %d and %s",
 			target, b.PID, what))
 	}
-	if !held {
+	if !held && out.PID != nil {
 		if outer := namespacedHolder(r, pid, udd); outer != 0 {
 			alive(true)
 			return result("held", fmt.Sprintf("it names %s, which is pid %d as seen inside its own pid namespace, "+

@@ -90,6 +90,9 @@ func TestSingletonLock(t *testing.T) {
 		}
 		return lstatOwner(p)
 	}
+	unknownOwner := w.r
+	unknownOwner.Owner = func(p string) (int, bool) { return 0, false }
+	dir("overflow", h+"99999999999999999999")
 	ip := func(n int) *int { return &n }
 	tests := []struct {
 		name, dir string
@@ -121,6 +124,8 @@ func TestSingletonLock(t *testing.T) {
 		{"first thread exited", "threads", w.r, "held", lockHost, ip(430), boolp(true), ""},
 		{"known browser plus another holder", "heldbrowser", w.r, "mismatch", lockHost, ip(610), boolp(true), "pid 600"},
 		{"regular file", "file", w.r, "malformed", "", nil, nil, "not a symbolic link"},
+		{"an owner that cannot be told is not another user", "hidden", unknownOwner, "held", lockHost, ip(410), boolp(true), "could not be inspected"},
+		{"a pid too large for any process is stale", "overflow", w.r, "stale", lockHost, nil, boolp(false), "pid 99999999999999999999 is not running"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
