@@ -1,0 +1,591 @@
+package launcher
+
+import (
+	"bytes"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/mithro/go-claude-profile/internal/chrome/display"
+	"github.com/mithro/go-claude-profile/internal/chrome/mcp"
+	"github.com/mithro/go-claude-profile/internal/chrome/state"
+	"github.com/mithro/go-claude-profile/internal/chrome/sys"
+	"github.com/mithro/go-claude-profile/internal/chrome/sys/systest"
+	"github.com/mithro/go-claude-profile/internal/config"
+	"github.com/mithro/go-claude-profile/internal/x11"
+)
+
+// world is a host with fakes for everything outside the process: Chrome,
+// Xephyr and the bridge are stand-in processes, Claude Code's browser MCP
+// server lists a Chrome's device while its stand-in runs and its extension
+// is logged in, and systemd and claude are answered.
+type world struct {
+	t        *testing.T
+	l        *Launcher
+	exec     *systest.Exec
+	root     string
+	out, err bytes.Buffer
+
+	mu       sync.Mutex
+	account  string
+	files    map[string]bool
+	loggedIn map[string]bool // Chrome name -> its extension is logged in
+	broken   map[string]bool // its device drives another Chrome
+	strays   []mcp.Device    // other browsers connected to Claude Code
+	hung     bool
+	asked    []string
+	active   []string // active user units
+	tabs     map[string][]int
+	next     int
+}
+
+func dest(home, name string, c config.Chrome) string { return c.UserDataDir(home, name) }
+
+func newWorld(t *testing.T) *world {
+	root := t.TempDir()
+	w := &world{t: t, exec: systest.New(t), root: root, account: "a@example.com", files: map[string]bool{},
+		loggedIn: map[string]bool{}, broken: map[string]bool{}, tabs: map[string][]int{}, next: 100}
+	env := map[string]string{"HOME": filepath.Join(root, "home"), state.RuntimeEnv: filepath.Join(root, "run"),
+		"XDG_RUNTIME_DIR": filepath.Join(root, "run"), "DISPLAY": ":0", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/fake/bus",
+		SessionEnv: "sess-1", "TMPDIR": filepath.Join(root, "tmp")}
+	paths := state.NewPaths(env)
+	cfg := &config.File{Chromes: map[string]config.Chrome{
+		"work":  {Account: "a@example.com"},
+		"chat":  {Account: "a@example.com", Purpose: "chat", Hosts: []string{"chat.example.org"}},
+		"other": {Account: "b@example.org"},
+	}}
+	w.exec.Answer = w.answer
+	w.exec.OnSpawn = func(c sys.Cmd) error {
+		for i, a := range c.Argv {
+			if a == "Xephyr" {
+				w.mu.Lock()
+				w.files[x11.SocketDir+"/X"+strings.TrimPrefix(c.Argv[i+1], ":")] = true
+				w.mu.Unlock()
+			}
+		}
+		return nil
+	}
+	proc := state.Proc{Root: "/proc"}
+	quick := func(d time.Duration) { time.Sleep(min(d, 2*time.Millisecond)) }
+	disp := &display.Host{Exec: w.exec, Proc: proc, Paths: paths, Env: env, UID: 1000, Self: "/usr/bin/claude-chrome",
+		DisplayBase: 70,
+		Exists:      func(p string) bool { w.mu.Lock(); defer w.mu.Unlock(); return w.files[p] },
+		Dial:        func(string, string) (*x11.Conn, error) { return nil, errors.New("no X in unit tests") },
+		Answers: func(d, _ string) error {
+			if d == ":0" {
+				return nil
+			}
+			return errors.New("refused")
+		},
+		PeerUIDs:  func(n int) map[string]int { return map[string]int{"@": 1000} },
+		WindowsOf: func(n, pid int) []uint32 { return []uint32{1} },
+		Sleep:     quick,
+		Warn:      func(string, ...any) {},
+	}
+	w.l = &Launcher{Cfg: cfg, Paths: paths, Proc: proc, Disp: disp, Exec: w.exec, Env: env, Out: &w.out, Err: &w.err,
+		Self: "/usr/bin/claude-chrome", Claude: "claude",
+		MCP: func() (mcp.Client, error) { return &fakeMCP{w}, nil },
+		Ask: func(dest string, _ time.Duration, args ...string) bool {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			w.asked = append(w.asked, args...)
+			return !w.hung
+		},
+		Clock:   mcp.Clock{Now: time.Now, Sleep: quick},
+		Timeout: 300 * time.Millisecond, IdentifyWait: 300 * time.Millisecond, IdentifyPoll: 5 * time.Millisecond,
+		FindPoll: 5 * time.Millisecond, TabTimeout: 150 * time.Millisecond, HungAfter: time.Millisecond,
+		GuardPrefix: "claude-chrome-test-close-",
+	}
+	w.l.Defaults()
+	return w
+}
+
+func (w *world) answer(c sys.Cmd) sys.Result {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	a := strings.Join(c.Argv, " ")
+	switch {
+	case a == "claude auth status":
+		if w.account == "" {
+			return sys.Result{Stdout: `{"loggedIn": false}`, Code: 1}
+		}
+		return sys.Result{Stdout: fmt.Sprintf(`{"loggedIn": true, "email": %q}`, w.account)}
+	case strings.HasPrefix(a, "systemctl --user -q is-active "):
+		if slices.Contains(w.active, c.Argv[len(c.Argv)-1]) {
+			return sys.Result{}
+		}
+		return sys.Result{Code: 3}
+	}
+	return sys.Result{}
+}
+
+func (w *world) chrome(name string) Chrome {
+	c, err := w.l.chrome(name)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return c
+}
+
+// devices are what the fake MCP server lists now.
+func (w *world) devices() []mcp.Device {
+	w.mu.Lock()
+	out := slices.Clone(w.strays)
+	w.mu.Unlock()
+	for _, n := range w.l.Cfg.ChromeNames() {
+		w.mu.Lock()
+		in := w.loggedIn[n]
+		w.mu.Unlock()
+		if in && w.l.running(w.chrome(n)) != nil {
+			out = append(out, mcp.Device{ID: "dev-" + n, ConnectedAt: 1})
+		}
+	}
+	return out
+}
+
+type fakeMCP struct{ w *world }
+
+func (f *fakeMCP) Close() {}
+
+func (f *fakeMCP) Call(name string, a map[string]any) (string, error) {
+	w := f.w
+	switch name {
+	case "list_connected_browsers":
+		b, _ := json.Marshal(w.devices())
+		return string(b), nil
+	case "select_browser":
+		return "ok", nil
+	}
+	dev, _ := a["deviceId"].(string)
+	_ = dev
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	switch name {
+	case "tabs_context_mcp":
+		if a["createIfEmpty"] == true {
+			w.open()
+		}
+	case "tabs_create_mcp":
+		w.open()
+	case "tabs_close_mcp":
+		w.tabs["x"] = nil
+	}
+	var avail []map[string]int
+	for _, t := range w.tabs["x"] {
+		avail = append(avail, map[string]int{"tabId": t})
+	}
+	b, _ := json.Marshal(map[string]any{"availableTabs": avail})
+	return string(b), nil
+}
+
+// open opens a tab in the Chrome of the selected device: the one that was
+// probed last is the only one the tests select, so every running Chrome
+// that is not broken records it.
+func (w *world) open() {
+	w.next++
+	w.tabs["x"] = append(w.tabs["x"], w.next)
+	for _, n := range w.l.Cfg.ChromeNames() {
+		if w.broken[n] {
+			continue
+		}
+		d := filepath.Join(dest(w.l.Paths.Home, n, w.l.Cfg.Chromes[n]), "Default", "Sessions")
+		if !exists(filepath.Dir(d)) || os.MkdirAll(d, 0o700) != nil {
+			continue
+		}
+		os.WriteFile(filepath.Join(d, "Session_1"), binary.LittleEndian.AppendUint32([]byte("s"), uint32(w.next)), 0o600)
+	}
+}
+
+func (w *world) chromeSpawns() []systest.Spawned {
+	var out []systest.Spawned
+	for _, s := range w.exec.Spawned {
+		if slices.Contains(s.Cmd.Argv, "scope-exec") {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func (w *world) start(name string, o CreateOptions) error {
+	w.out.Reset()
+	w.err.Reset()
+	return w.l.Start(name, o)
+}
+
+func (w *world) grant() *state.Grant {
+	g, err := w.l.Paths.LoadGrant("sess-1")
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return g
+}
+
+func TestStartNewChromeNeedsUser(t *testing.T) {
+	w := newWorld(t)
+	err := w.start("work", CreateOptions{})
+	if ExitCode(err) != 2 || !strings.Contains(err.Error(), "NEEDS USER: work") {
+		t.Fatalf("%v", err)
+	}
+	if !slices.Equal(w.asked, []string{LoginPage, OptionsPage}) {
+		t.Errorf("pages %v", w.asked)
+	}
+	c := w.chrome("work")
+	st := w.l.running(c)
+	if st == nil || !st.SetupPages {
+		t.Fatalf("not left running for the user: %+v", st)
+	}
+	if w.grant() != nil {
+		t.Error("granted before it works")
+	}
+	// Asked again, the pages are not opened a second time.
+	w.asked = nil
+	if err := w.start("work", CreateOptions{}); ExitCode(err) != 2 || len(w.asked) != 1 || w.asked[0] != "--no-startup-window" {
+		t.Errorf("%v %v", err, w.asked)
+	}
+}
+
+func TestStartIdentifiesValidatesAndGrants(t *testing.T) {
+	w := newWorld(t)
+	w.loggedIn["work"] = true
+	w.strays = []mcp.Device{{ID: "users-own", ConnectedAt: 1}}
+	if err := w.start("work", CreateOptions{}); err != nil {
+		t.Fatalf("%v\n%s\n%s", err, w.out.String(), w.err.String())
+	}
+	if !strings.Contains(w.out.String(), "deviceId=dev-work") || !strings.Contains(w.out.String(), "theme: missing") {
+		t.Errorf("%s", w.out.String())
+	}
+	if !strings.Contains(w.err.String(), "Load unpacked") {
+		t.Errorf("no theme hint: %s", w.err.String())
+	}
+	c := w.chrome("work")
+	if m, _ := state.LoadMeta(c.Dest); m.Device() != "dev-work" {
+		t.Errorf("meta %v", m)
+	}
+	g := w.grant()
+	if g == nil || g.Name != "work" || g.Device != "dev-work" || g.Dest != c.Dest {
+		t.Errorf("grant %+v", g)
+	}
+	// Learning its ID restarts it once.
+	if n := len(w.chromeSpawns()); n != 2 {
+		t.Errorf("%d launches", n)
+	}
+	// Running and working: reused.
+	if err := w.start("work", CreateOptions{}); err != nil || len(w.chromeSpawns()) != 2 {
+		t.Errorf("%v %d", err, len(w.chromeSpawns()))
+	}
+}
+
+func TestStartCommandLine(t *testing.T) {
+	w := newWorld(t)
+	w.loggedIn["chat"] = true
+	if err := w.start("chat", CreateOptions{}); err != nil {
+		t.Fatalf("%v %s", err, w.err.String())
+	}
+	argv := w.chromeSpawns()[0].Cmd.Argv
+	joined := strings.Join(argv, " ")
+	for _, want := range []string{"systemd-run --user --scope", "/usr/bin/claude-chrome scope-exec --bus " +
+		filepath.Join(w.l.Paths.BusDir(), "bus-chat") + " --upstream unix:path=/fake/bus -- google-chrome",
+		"--user-data-dir=" + w.chrome("chat").Dest, "chat.example.org"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing %q in %s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "remote-debugging") {
+		t.Error("debugging port")
+	}
+	env := w.chromeSpawns()[0].Cmd.Env
+	if !slices.Contains(env, "DISPLAY=:70") || slices.ContainsFunc(env, func(s string) bool { return strings.HasPrefix(s, "WAYLAND_DISPLAY=") }) {
+		t.Errorf("env %v", env)
+	}
+	if m, _ := state.LoadMeta(w.chrome("chat").Dest); m.Purpose() != "chat" {
+		t.Errorf("meta %v", m)
+	}
+}
+
+func TestLogoutGuard(t *testing.T) {
+	w := newWorld(t)
+	w.loggedIn["work"] = true
+	if err := w.start("work", CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	st := w.l.running(w.chrome("work"))
+	var guard []string
+	for _, c := range w.exec.Ran {
+		if c.Argv[0] == "systemd-run" {
+			guard = c.Argv
+		}
+	}
+	j := strings.Join(guard, " ")
+	if !strings.Contains(j, fmt.Sprintf("--unit=claude-chrome-test-close-%d", st.Chrome)) ||
+		!strings.Contains(j, fmt.Sprintf("ExecStop=/usr/bin/claude-chrome close-chrome work %d", st.Chrome)) {
+		if w.l.Proc.Unit(st.Chrome) != "" {
+			t.Errorf("%s", j)
+		}
+	}
+	// One already running (the Python's included) is never restarted.
+	w.exec.Ran = nil
+	w.active = []string{fmt.Sprintf("nested-chrome-close-%d", st.Chrome)}
+	w.l.ensureLogoutGuard(w.chrome("work"), st)
+	for _, c := range w.exec.Ran {
+		if c.Argv[0] == "systemd-run" {
+			t.Errorf("guard installed twice: %v", c.Argv)
+		}
+	}
+}
+
+func TestStartRefusals(t *testing.T) {
+	t.Run("not one of the session's Chromes", func(t *testing.T) {
+		w := newWorld(t)
+		w.l.Env[ChromesEnv] = "chat"
+		err := w.start("work", CreateOptions{})
+		if ExitCode(err) != 1 || !strings.Contains(err.Error(), "CLAUDE_CHROMES=chat") {
+			t.Errorf("%v", err)
+		}
+	})
+	t.Run("the default is the first of CLAUDE_CHROMES", func(t *testing.T) {
+		w := newWorld(t)
+		w.l.Env[ChromesEnv] = "chat,work"
+		w.loggedIn["chat"] = true
+		if err := w.start("", CreateOptions{}); err != nil || !strings.Contains(w.out.String(), "deviceId=dev-chat") {
+			t.Errorf("%v %s", err, w.out.String())
+		}
+	})
+	t.Run("another account's Chrome", func(t *testing.T) {
+		w := newWorld(t)
+		err := w.start("other", CreateOptions{})
+		if ExitCode(err) != 1 || !strings.Contains(err.Error(), "b@example.org") || !strings.Contains(err.Error(), "a@example.com") {
+			t.Errorf("%v", err)
+		}
+		if len(w.exec.Spawned) != 0 {
+			t.Error("spawned")
+		}
+	})
+	t.Run("not logged in", func(t *testing.T) {
+		w := newWorld(t)
+		w.account = ""
+		if err := w.start("work", CreateOptions{}); ExitCode(err) != 1 || !strings.Contains(err.Error(), "not logged in") {
+			t.Errorf("%v", err)
+		}
+	})
+	t.Run("unknown name", func(t *testing.T) {
+		w := newWorld(t)
+		if err := w.start("nope", CreateOptions{}); ExitCode(err) != 1 || !strings.Contains(err.Error(), "chat, other, work") {
+			t.Errorf("%v", err)
+		}
+	})
+	t.Run("no xdg-dbus-proxy", func(t *testing.T) {
+		w := newWorld(t)
+		w.exec.Missing = []string{"xdg-dbus-proxy"}
+		if err := w.start("work", CreateOptions{}); ExitCode(err) != 1 || !strings.Contains(err.Error(), "sudo apt install xdg-dbus-proxy") {
+			t.Errorf("%v", err)
+		}
+	})
+	t.Run("a purpose Chrome is never a copy", func(t *testing.T) {
+		w := newWorld(t)
+		if err := w.start("chat", CreateOptions{Profile: "Default"}); ExitCode(err) != 1 {
+			t.Errorf("%v", err)
+		}
+	})
+	t.Run("vnc mode is not yet supported", func(t *testing.T) {
+		w := newWorld(t)
+		w.l.Cfg.Display.Mode = config.DisplayVNC
+		if err := w.start("work", CreateOptions{}); err == nil || !strings.Contains(err.Error(), display.NotYet) {
+			t.Errorf("%v", err)
+		}
+	})
+	t.Run("the user's Chrome holds the profile to copy", func(t *testing.T) {
+		w := newWorld(t)
+		chrome := w.l.Paths.UserChromeDir()
+		os.MkdirAll(filepath.Join(chrome, "Default"), 0o700)
+		os.WriteFile(filepath.Join(chrome, "Local State"), []byte(`{"profile":{"info_cache":{"Default":{"name":"P","user_name":"a@example.com"}}}}`), 0o600)
+		os.WriteFile(filepath.Join(chrome, "Default", "Preferences"), []byte(`{"account_info":[{"account_id":"1","email":"a@example.com"}],"google":{"services":{"account_id":"1"}}}`), 0o600)
+		os.Symlink("host-1", filepath.Join(chrome, "SingletonLock"))
+		err := w.start("work", CreateOptions{})
+		if ExitCode(err) != 1 || !strings.Contains(err.Error(), "--fresh") {
+			t.Errorf("%v", err)
+		}
+		if exists(w.chrome("work").Dest) || exists(w.chrome("work").Dest+".partial") {
+			t.Error("profile left")
+		}
+		// --fresh makes an empty one instead.
+		if err := w.start("work", CreateOptions{Fresh: true}); ExitCode(err) != 2 {
+			t.Errorf("%v", err)
+		}
+		if m, _ := state.LoadMeta(w.chrome("work").Dest); m["profile"] != nil {
+			t.Errorf("meta %v", m)
+		}
+	})
+}
+
+func TestWrongSetupIsLeftAlone(t *testing.T) {
+	w := newWorld(t)
+	c := w.chrome("work")
+	ds, err := w.l.Disp.Ensure(config.DisplayAuto, 10, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(c.Dest, 0o700)
+	pid, _ := w.exec.StandIn("google-chrome", "--user-data-dir="+c.Dest, "--remote-debugging-port=9222")
+	st := &state.State{Account: c.C.Account, Display: ds.Display}
+	if err := w.l.Proc.Record(c.Dest, st, state.KeyChrome, pid); err != nil {
+		t.Fatal(err)
+	}
+	err = w.start("work", CreateOptions{})
+	if ExitCode(err) != 1 || !strings.Contains(err.Error(), "wrong setup") {
+		t.Errorf("%v", err)
+	}
+	if w.l.running(c) == nil {
+		t.Error("stopped")
+	}
+}
+
+func TestHungChromeIsRestarted(t *testing.T) {
+	w := newWorld(t)
+	w.loggedIn["work"] = true
+	if err := w.start("work", CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	before := w.l.running(w.chrome("work")).Chrome
+	w.broken["work"] = true
+	w.hung = true
+	err := w.start("work", CreateOptions{})
+	if ExitCode(err) != 2 {
+		t.Fatalf("%v", err)
+	}
+	after := w.l.running(w.chrome("work"))
+	if after == nil || after.Chrome == before {
+		t.Errorf("not restarted: %d %+v", before, after)
+	}
+	if !strings.Contains(w.out.String(), "hung") {
+		t.Errorf("%s", w.out.String())
+	}
+}
+
+func TestStopAndCloseChrome(t *testing.T) {
+	w := newWorld(t)
+	w.loggedIn["work"] = true
+	if err := w.start("work", CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	c := w.chrome("work")
+	st := w.l.running(c)
+	if err := w.l.CloseChrome("work", st.Chrome+1); err != nil || w.l.running(c) == nil {
+		t.Errorf("closed another pid's Chrome: %v", err)
+	}
+	if err := w.l.Stop("work"); err != nil {
+		t.Fatal(err)
+	}
+	if w.l.running(c) != nil || w.grant() != nil {
+		t.Error("still running or granted")
+	}
+	if _, ok := w.l.Disp.ServerDisplay(); !ok {
+		t.Error("display stopped")
+	}
+	if err := w.l.Stop("work"); ExitCode(err) != 1 {
+		t.Errorf("%v", err)
+	}
+	if err := w.l.StopDisplay(); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := w.l.Disp.ServerDisplay(); ok {
+		t.Error("display left")
+	}
+}
+
+func TestStatus(t *testing.T) {
+	w := newWorld(t)
+	w.loggedIn["chat"] = true
+	if err := w.start("chat", CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	w.out.Reset()
+	w.l.Status("")
+	out := w.out.String()
+	for _, want := range []string{"display :70 running, clipboard bridge running", "deviceId=dev-chat theme: missing only chat.example.org granted",
+		"other stopped deviceId=- (not made yet)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in\n%s", want, out)
+		}
+	}
+}
+
+func TestCheck(t *testing.T) {
+	w := newWorld(t)
+	if err := w.l.Check("work"); ExitCode(err) != 1 || !strings.Contains(err.Error(), "not running") {
+		t.Errorf("%v", err)
+	}
+	w.loggedIn["work"] = true
+	w.start("work", CreateOptions{})
+	w.out.Reset()
+	if err := w.l.Check("work"); err != nil || !strings.Contains(w.out.String(), "deviceId=dev-work") {
+		t.Errorf("%v %s", err, w.out.String())
+	}
+	w.broken["work"] = true
+	if err := w.l.Check("work"); ExitCode(err) != 1 || w.grant() != nil {
+		t.Errorf("%v %+v", err, w.grant())
+	}
+}
+
+func TestAdopt(t *testing.T) {
+	w := newWorld(t)
+	udd := func(name string) string {
+		d := filepath.Join(w.root, name)
+		os.MkdirAll(filepath.Join(d, "Default"), 0o700)
+		os.WriteFile(filepath.Join(d, "Default", "Preferences"), []byte("{}"), 0o600)
+		return d
+	}
+	if err := w.l.Adopt(udd("a"), "work", ""); ExitCode(err) != 1 || !strings.Contains(err.Error(), "account Chrome") {
+		t.Errorf("%v", err)
+	}
+	os.MkdirAll(filepath.Join(w.l.Paths.UserChromeDir(), "Default"), 0o700)
+	if err := w.l.Adopt(w.l.Paths.UserChromeDir(), "chat", ""); ExitCode(err) != 1 || !strings.Contains(err.Error(), "your own Chrome") {
+		t.Errorf("%v", err)
+	}
+	if err := w.l.Adopt(filepath.Join(w.root, "home"), "chat", ""); ExitCode(err) != 1 {
+		t.Errorf("a parent of the user's Chrome: %v", err)
+	}
+	os.MkdirAll(filepath.Join(w.root, "empty"), 0o700)
+	if err := w.l.Adopt(filepath.Join(w.root, "empty"), "chat", ""); ExitCode(err) != 1 || !strings.Contains(err.Error(), "not a Chrome") {
+		t.Errorf("%v", err)
+	}
+	busy := udd("busy")
+	os.Symlink("host-1", filepath.Join(busy, "SingletonLock"))
+	if err := w.l.Adopt(busy, "chat", ""); ExitCode(err) != 1 || !strings.Contains(err.Error(), "in use") {
+		t.Errorf("%v", err)
+	}
+	src := udd("mine")
+	if err := w.l.Adopt(src, "chat", "dev-x"); err != nil {
+		t.Fatal(err)
+	}
+	c := w.chrome("chat")
+	if exists(src) || !exists(filepath.Join(c.Dest, "Default", "Preferences")) {
+		t.Error("not moved")
+	}
+	if m, _ := state.LoadMeta(c.Dest); m.Device() != "dev-x" || m.Purpose() != "chat" {
+		t.Errorf("%v", m)
+	}
+	if err := w.l.Adopt(udd("again"), "chat", ""); ExitCode(err) != 1 || !strings.Contains(err.Error(), "exists already") {
+		t.Errorf("%v", err)
+	}
+}
+
+func TestExitCode(t *testing.T) {
+	if ExitCode(nil) != 0 || ExitCode(refuse("x")) != 1 || ExitCode(&NeedsUser{}) != 2 || ExitCode(&Exit{7}) != 7 ||
+		ExitCode(errors.New("x")) != 1 {
+		t.Error("wrong")
+	}
+}
+
+func TestParseAuthStatus(t *testing.T) {
+	if parseAuthStatus(`{"loggedIn":true,"email":"a@example.com"}`) != "a@example.com" || parseAuthStatus("Logged in") != "" {
+		t.Error("wrong")
+	}
+}

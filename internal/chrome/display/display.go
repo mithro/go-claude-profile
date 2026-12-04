@@ -53,6 +53,8 @@ type Host struct {
 	Answers func(display, xauthority string) error
 	// PeerUIDs is x11.PeerUIDs.
 	PeerUIDs func(n int) map[string]int
+	// WindowsOf, if set, replaces looking Chrome's windows up over X.
+	WindowsOf func(n, pid int) []uint32
 	// Sleep waits; tests make it instant.
 	Sleep func(time.Duration)
 	// Warn reports something the user should know.
@@ -369,6 +371,9 @@ const ChromeClass = "google-chrome"
 
 // Windows lists the viewable windows of Chrome pid on nested display n.
 func (h *Host) Windows(n, pid int) []uint32 {
+	if h.WindowsOf != nil {
+		return h.WindowsOf(n, pid)
+	}
 	c, err := h.nested(n)
 	if err != nil {
 		return nil

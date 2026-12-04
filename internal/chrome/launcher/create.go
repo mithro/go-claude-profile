@@ -1,0 +1,297 @@
+package launcher
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/mithro/go-claude-profile/internal/chrome/prep"
+	"github.com/mithro/go-claude-profile/internal/chrome/state"
+	"github.com/mithro/go-claude-profile/internal/chrome/sys"
+	"github.com/mithro/go-claude-profile/internal/chrome/theme"
+	"github.com/mithro/go-claude-profile/internal/colour"
+)
+
+// CreateOptions choose how a missing account Chrome is made.
+type CreateOptions struct {
+	Fresh   bool   // empty, even if a user profile of the account exists
+	Profile string // the user profile to copy, e.g. "Profile 2"
+}
+
+func exists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
+}
+
+// source picks the user profile an account Chrome is copied from; "" for
+// fresh.
+func (l *Launcher) source(c Chrome, o CreateOptions) (prep.UserProfile, bool, error) {
+	if c.C.Purpose != "" || o.Fresh {
+		return prep.UserProfile{}, false, nil
+	}
+	chromeDir := l.Paths.UserChromeDir()
+	profiles, err := prep.UserProfiles(chromeDir)
+	if err != nil {
+		return prep.UserProfile{}, false, refuse("cannot read your Chrome's profiles (%v); pass --fresh for an empty profile", err)
+	}
+	var p prep.UserProfile
+	var ok bool
+	if o.Profile != "" {
+		for _, q := range profiles {
+			if q.Dir == o.Profile {
+				p, ok = q, true
+			}
+		}
+		if !ok {
+			return p, false, refuse("your Chrome has no profile %q; `claude-chrome list` shows them", o.Profile)
+		}
+	} else {
+		p, ok, err = prep.Pick(c.C.Account, profiles)
+		if err != nil {
+			return p, false, refuse("%v; pass --profile DIR to choose one, or --fresh for an empty profile", err)
+		}
+		if !ok {
+			return p, false, nil
+		}
+	}
+	// A copy taken while Chrome writes the profile can catch a database
+	// mid-write and lose logins.
+	if exists(filepath.Join(chromeDir, "SingletonLock")) {
+		return p, false, refuse("your Chrome is running on %s, which holds %s's profile %q to copy; close it and "+
+			"run this again, or pass --fresh for an empty profile", chromeDir, c.C.Account, p.Dir)
+	}
+	return p, true, nil
+}
+
+// create makes c's user-data-dir: a copy of a user profile, scrubbed of its
+// Chrome sign-in identity, or an empty one. It is built beside the final
+// name and renamed, so a failed copy never leaves a half profile that the
+// next start would reuse, nor one that holds sign-in tokens.
+func (l *Launcher) create(c Chrome, o CreateOptions) (err error) {
+	src, copying, err := l.source(c, o)
+	if err != nil {
+		return err
+	}
+	tmp := c.Dest + ".partial"
+	if err := os.RemoveAll(tmp); err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			os.RemoveAll(tmp) // it may still hold sign-in tokens
+		}
+	}()
+	if err := os.MkdirAll(filepath.Dir(tmp), 0o755); err != nil {
+		return err
+	}
+	if err := os.Mkdir(tmp, 0o700); err != nil {
+		return err
+	}
+	meta := state.Meta{"profile": nil}
+	if copying {
+		l.say("copying profile %q (%s) -> %s", src.Dir, src.Name, c.Dest)
+		if err := prep.CopyProfile(filepath.Join(l.Paths.UserChromeDir(), src.Dir), tmp); err != nil {
+			return err
+		}
+		if err := prep.ScrubIdentity(tmp, l.SQL); err != nil {
+			return refuse("%v", err)
+		}
+		if err := prep.PruneExtensions(tmp); err != nil {
+			return err
+		}
+		meta["profile"] = src.Dir
+	} else if err := os.Mkdir(filepath.Join(tmp, "Default"), 0o700); err != nil {
+		return err
+	}
+	if err := prep.HardenPrefs(tmp, c.Dest, c.purpose(), nil); err != nil {
+		return err
+	}
+	if err := prep.InstallNativeHost(tmp, l.Paths.UserChromeDir()); err != nil {
+		return err
+	}
+	if c.C.Purpose != "" {
+		meta["purpose"] = c.C.Purpose
+	}
+	if err := state.SetMeta(tmp, meta); err != nil {
+		return err
+	}
+	return os.Rename(tmp, c.Dest)
+}
+
+// themeDir is where c's theme extension is: its account's, or its own when
+// a purpose Chrome has its own colour.
+func (l *Launcher) themeDir(c Chrome) (string, string, colour.Colour) {
+	if c.C.Color != nil {
+		return filepath.Join(l.Paths.ThemesDir(), "purpose-"+c.Name), c.Name, *c.C.Color
+	}
+	col, _ := l.Cfg.ColourFor(c.C.Account)
+	return filepath.Join(l.Paths.ThemesDir(), theme.Slug(c.C.Account)), c.C.Account, col
+}
+
+// writeTheme writes c's theme extension and returns its directory and ID.
+func (l *Launcher) writeTheme(c Chrome) (dir, id string, err error) {
+	dir, label, col := l.themeDir(c)
+	m, err := theme.NewManifest(label, col)
+	if err != nil {
+		return "", "", err
+	}
+	if _, err := theme.Write(dir, m); err != nil {
+		return "", "", err
+	}
+	id, err = theme.ExtensionID(dir)
+	return dir, id, err
+}
+
+// prepare writes, while c's Chrome is stopped, everything a start needs.
+func (l *Launcher) prepare(c Chrome) error {
+	if err := prep.DropSession(c.Dest); err != nil {
+		return err
+	}
+	var seed *prep.SeedColour
+	if l.SeedColour {
+		_, _, col := l.themeDir(c)
+		seed = &prep.SeedColour{Hex: col.Light}
+	}
+	if err := prep.HardenPrefs(c.Dest, c.Dest, c.purpose(), seed); err != nil {
+		return err
+	}
+	if err := prep.InstallNativeHost(c.Dest, l.Paths.UserChromeDir()); err != nil {
+		return err
+	}
+	warnings, err := prep.EnsureClaudeExt(c.Dest, l.Paths.UserChromeDir())
+	if err != nil {
+		return err
+	}
+	for _, w := range warnings {
+		l.warn("%s", w)
+	}
+	if _, _, err := l.writeTheme(c); err != nil {
+		l.warn("could not write the theme extension: %v", err)
+	}
+	return nil
+}
+
+// sessionBus is the session bus the filtered proxy connects to.
+func (l *Launcher) sessionBus() (string, error) {
+	if a := l.Env["DBUS_SESSION_BUS_ADDRESS"]; a != "" {
+		return a, nil
+	}
+	if rt := l.Env["XDG_RUNTIME_DIR"]; rt != "" && exists(filepath.Join(rt, "bus")) {
+		return "unix:path=" + filepath.Join(rt, "bus"), nil
+	}
+	return "", refuse("there is no session bus (DBUS_SESSION_BUS_ADDRESS is unset): run claude-chrome from a desktop session")
+}
+
+// needProxy refuses when xdg-dbus-proxy is missing: without it a Chrome's
+// file dialogs open on the user's own desktop.
+func (l *Launcher) needProxy() error {
+	if _, err := l.Exec.LookPath("xdg-dbus-proxy"); err != nil {
+		return refuse("xdg-dbus-proxy is not installed, and without it a Chrome's file dialogs open on your own " +
+			"desktop instead of the nested display: sudo apt install xdg-dbus-proxy")
+	}
+	return nil
+}
+
+// busSocket is c's filtered session-bus socket.
+func (l *Launcher) busSocket(c Chrome) string { return filepath.Join(l.Paths.BusDir(), "bus-"+c.Name) }
+
+// launch starts Chrome on c's user-data-dir, making it if it does not
+// exist, and returns its state once its window is up.
+func (l *Launcher) launch(c Chrome, o CreateOptions) (*state.State, error) {
+	old, err := state.Load(c.Dest)
+	if err != nil {
+		return nil, err
+	}
+	if old != nil {
+		l.stopChrome(c.Dest, old) // it had exited; clear what it left
+	}
+	if _, err := os.Stat(c.Dest); errors.Is(err, fs.ErrNotExist) {
+		if err := l.create(c, o); err != nil {
+			return nil, err
+		}
+	}
+	if err := l.prepare(c); err != nil {
+		return nil, err
+	}
+	upstream, err := l.sessionBus()
+	if err != nil {
+		return nil, err
+	}
+	disp, err := l.Disp.Ensure(l.Cfg.Display.Mode, l.Width, l.Height)
+	if err != nil {
+		return nil, err
+	}
+	st := &state.State{Account: c.C.Account, Display: disp.Display, BootID: l.Proc.Boot(), Starts: map[string]uint64{}}
+	before, err := l.devices()
+	if err != nil {
+		return nil, err
+	}
+	st.DevicesBefore = before
+	if err := state.MkPrivateDir(l.Paths.BusDir()); err != nil {
+		return nil, err
+	}
+	w, h := l.Disp.Size(disp.Display, l.Width, l.Height)
+	chrome := append([]string{l.Chrome}, prep.ChromeArgs(c.Dest, w, h, c.C.Hosts)...)
+	if c.C.Home != "" {
+		chrome = append(chrome, c.C.Home)
+	}
+	inner := append([]string{l.Self, "scope-exec", "--bus", l.busSocket(c), "--upstream", upstream, "--"}, chrome...)
+	cmd := l.Disp.Scoped(inner, l.Cfg.Display.Limits, "Chrome "+c.Name)
+	// Without WAYLAND_DISPLAY (and with --ozone-platform=x11) Chrome
+	// cannot open its window on a Wayland desktop instead of the nested one.
+	env := l.Disp.EnvList(map[string]string{"WAYLAND_DISPLAY": "", "DISPLAY": fmt.Sprintf(":%d", disp.Display),
+		"XAUTHORITY": ""})
+	pid, err := l.Exec.Spawn(sys.Cmd{Argv: cmd, Env: env}, filepath.Join(c.Dest, "chrome.log"))
+	if err != nil {
+		return nil, err
+	}
+	if err := l.Proc.Record(c.Dest, st, state.KeyChrome, pid); err != nil {
+		return nil, err
+	}
+	for i := 0; ; i++ {
+		if i == 60 {
+			return nil, refuse("Chrome did not open its window; see %s, then run `claude-chrome stop %s`",
+				filepath.Join(c.Dest, "chrome.log"), c.Name)
+		}
+		l.Clock.Sleep(500 * time.Millisecond)
+		if !l.Proc.Alive(st, state.KeyChrome) {
+			l.stopChrome(c.Dest, st)
+			return nil, refuse("Chrome exited; see %s", filepath.Join(c.Dest, "chrome.log"))
+		}
+		if len(l.Disp.Windows(disp.Display, pid)) > 0 {
+			break
+		}
+	}
+	l.ensureLogoutGuard(c, st)
+	return st, nil
+}
+
+// devices lists the connected browsers, for telling a new one apart.
+func (l *Launcher) devices() ([]state.Seen, error) {
+	cl, err := l.MCP()
+	if err != nil {
+		return nil, err
+	}
+	defer cl.Close()
+	ds, err := mcpList(cl)
+	if err != nil {
+		return nil, err
+	}
+	var out []state.Seen
+	for _, d := range ds {
+		out = append(out, state.Seen{ID: d.ID, At: d.ConnectedAt})
+	}
+	return out, nil
+}
+
+// onNestedDisplay says why a running Chrome is not where it should be, or "".
+func (l *Launcher) onNestedDisplay(st *state.State) string {
+	n, ok := l.Disp.ServerDisplay()
+	if !ok || st.Display != n {
+		return "it is not on the nested display"
+	}
+	return ""
+}
