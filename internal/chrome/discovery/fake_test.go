@@ -74,6 +74,8 @@ type proc struct {
 	state        string // "" is S
 	start        int    // start time in clock ticks
 	noFD         bool   // fd/ cannot be listed (another user's)
+	noCwd        bool   // cwd cannot be read
+	noStat       bool   // stat cannot be read (it is exiting)
 	fds          []string
 }
 
@@ -88,7 +90,9 @@ func (w *world) process(pid int, p proc) {
 		}
 	}
 	w.symlink(p.exe, filepath.Join(dir, "exe"))
-	w.symlink(w.r.Home, filepath.Join(dir, "cwd"))
+	if !p.noCwd {
+		w.symlink(w.r.Home, filepath.Join(dir, "cwd"))
+	}
 	w.write(filepath.Join(dir, "cmdline"), p.cmdline)
 	w.write(filepath.Join(dir, "environ"), p.environ)
 	w.write(filepath.Join(dir, "status"), "Name:\tx\n"+p.status)
@@ -97,6 +101,9 @@ func (w *world) process(pid int, p proc) {
 		state = "S"
 	}
 	// The name may hold anything, brackets and spaces included.
+	if p.noStat {
+		return
+	}
 	w.write(filepath.Join(dir, "stat"),
 		fmt.Sprintf("%d (a) b) %s 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 %d 0 0", pid, state, p.start))
 }

@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -71,5 +72,65 @@ func TestStartTimeAndExited(t *testing.T) {
 		if got := exited(w.r, p(tc.pid)); got != tc.want {
 			t.Errorf("exited(%s) = %v, want %v", tc.pid, got, tc.want)
 		}
+	}
+}
+
+func TestRunningBrowserKeys(t *testing.T) {
+	w := newWorld(t)
+	chrome := "/opt/google/chrome/chrome"
+	// After the pid counter wraps, a `chrome URL` helper can have the lower pid.
+	w.process(90, proc{exe: chrome, cmdline: chrome + " https://example.invalid/", start: 999})
+	w.process(4000000, proc{exe: chrome, cmdline: chrome, start: 5})
+	// One whose stat cannot be read (it is exiting) is not taken for the oldest.
+	w.process(50, proc{exe: chrome, cmdline: chrome + " https://example.invalid/x", noStat: true})
+	// A relative directory and no readable working directory.
+	w.process(700, proc{exe: chrome, cmdline: chrome + "\x00--user-data-dir=rel/dir\x00", noCwd: true, start: 7})
+	// A relative directory taken from the working directory (the home).
+	w.process(710, proc{exe: chrome, cmdline: chrome + "\x00--user-data-dir=rel/other\x00", start: 7})
+	// A browser whose default directory is not known.
+	w.process(720, proc{exe: "/opt/other/chrome", cmdline: "/opt/other/chrome\x00", start: 7})
+	// A DevToolsActivePort that is not a number is ignored.
+	pw := filepath.Join(w.r.Home, "pw")
+	w.write(filepath.Join(pw, "DevToolsActivePort"), "\xff\xfe\n")
+	w.process(800, proc{exe: chrome, cmdline: chrome + "\x00--remote-debugging-port=0\x00--user-data-dir=" + pw + "\x00", start: 8})
+
+	got := map[string]int{}
+	for udd, b := range RunningBrowsers(w.r) {
+		got[udd] = b.PID
+		if b.CDPPort != nil {
+			t.Errorf("%s: cdp port %d", udd, *b.CDPPort)
+		}
+	}
+	want := map[string]int{
+		filepath.Join(w.r.ConfigHome, "google-chrome"): 4000000,
+		"?relative:rel/dir:700":                        700,
+		filepath.Join(w.r.Home, "rel", "other"):        710,
+		"?unknown-default-for:/opt/other/chrome:720":   720,
+		pw: 800,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v\nwant %v", got, want)
+	}
+}
+
+// A running browser whose directory has no readable profile list is still
+// reported: unmatched, or with no profiles.
+func TestRunningOnUnreadableDirectory(t *testing.T) {
+	w := newWorld(t)
+	nothing := filepath.Join(w.r.ConfigHome, "nothing")
+	w.write(filepath.Join(nothing, "Local State"), `{"profile": `)
+	allbad := filepath.Join(w.r.ConfigHome, "allbad")
+	w.write(filepath.Join(allbad, "Local State"), `{"profile": {"info_cache": {"Default": null}}}`)
+	w.browser(77, nothing)
+	w.browser(78, allbad)
+	rep := Collect(w.r)
+	if len(rep.UnmatchedRunning) != 1 || rep.UnmatchedRunning[0].PID != 77 {
+		t.Errorf("unmatched = %+v", rep.UnmatchedRunning)
+	}
+	if d := find(t, rep, allbad); d.Running == nil || d.Running.PID != 78 || len(d.Profiles) != 0 {
+		t.Errorf("allbad = %+v", d)
+	}
+	if len(rep.Errors) != 2 {
+		t.Errorf("errors = %+v", rep.Errors)
 	}
 }
