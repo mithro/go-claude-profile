@@ -90,7 +90,7 @@ func Build(profiles []profile.Profile, cfg *config.File) []Group {
 		groups = append(groups, g)
 	}
 	pinned := map[string]bool{}
-	for _, acct := range cfg.Accounts {
+	for _, acct := range cfg.AccountEmails() {
 		key := strings.ToLower(acct)
 		if _, ok := byAccount[key]; ok || pinned[key] {
 			continue

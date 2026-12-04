@@ -44,6 +44,8 @@ type Profile struct {
 	Account       string `json:"account"`
 	SliceLimits   Limits `json:"slice_limits"`
 	SessionLimits Limits `json:"session_limits"`
+	// Chromes are the Chromes the profile may use; the first is its default.
+	Chromes []string `json:"chromes"`
 }
 
 // Config is a named set of launch arguments.
@@ -60,7 +62,7 @@ type Config struct {
 
 // File is the whole configuration file.
 type File struct {
-	Accounts       []string           `json:"accounts"`
+	Accounts       Accounts           `json:"accounts"`
 	ClaudePath     string             `json:"claude_path"`
 	TmpDir         string             `json:"tmp_dir"`
 	LinkDir        string             `json:"link_dir"`
@@ -69,6 +71,8 @@ type File struct {
 	SessionLimits  Limits             `json:"session_limits"`
 	Profiles       map[string]Profile `json:"profiles"`
 	Configs        map[string]Config  `json:"configs"`
+	Chromes        map[string]Chrome  `json:"chromes"`
+	Display        Display            `json:"display"`
 }
 
 var (
@@ -120,6 +124,15 @@ func Load(path, home string) (*File, error) {
 }
 
 func (f *File) validate() error {
+	if err := f.validateAccounts(); err != nil {
+		return err
+	}
+	if err := f.validateChromes(); err != nil {
+		return err
+	}
+	if err := f.Display.validate(); err != nil {
+		return err
+	}
 	if err := checkLimits("session_limits", f.SessionLimits); err != nil {
 		return err
 	}
@@ -128,6 +141,9 @@ func (f *File) validate() error {
 			return fmt.Errorf("profiles: %w", err)
 		}
 		if err := checkLimits("profiles."+name+".slice_limits", p.SliceLimits); err != nil {
+			return err
+		}
+		if err := f.validateProfileChromes(name, p.Chromes); err != nil {
 			return err
 		}
 		if err := checkLimits("profiles."+name+".session_limits", p.SessionLimits); err != nil {
@@ -188,6 +204,9 @@ func checkLimits(where string, l Limits) error {
 func (f *File) finish(home string) {
 	if f.TmpDir == "" {
 		f.TmpDir = DefaultTmpDir
+	}
+	if f.Display.Mode == "" {
+		f.Display.Mode = DisplayAuto
 	}
 	if f.LinkDir == "" {
 		f.LinkDir = DefaultLinkDir

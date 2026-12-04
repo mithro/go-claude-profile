@@ -77,11 +77,11 @@ func TestListJSONKeys(t *testing.T) {
 	if err := json.Unmarshal(f.out.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := keys(out), []string{"accounts", "configs", "profiles"}; !reflect.DeepEqual(got, want) {
+	if got, want := keys(out), []string{"account_details", "accounts", "chromes", "configs", "profiles"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("top-level keys = %q, want %q", got, want)
 	}
 	profs := out["profiles"].([]any)
-	base := []string{"account", "default", "dir", "logged_in", "name"}
+	base := []string{"account", "chromes", "default", "dir", "logged_in", "name"}
 	if got := keys(profs[0].(map[string]any)); !reflect.DeepEqual(got, base) {
 		t.Errorf("default profile keys = %q, want %q", got, base)
 	}
