@@ -7,8 +7,6 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
-	"text/tabwriter"
-	"unicode"
 
 	"github.com/mithro/go-claude-profile/internal/chrome/discovery"
 	"github.com/mithro/go-claude-profile/internal/usage"
@@ -66,24 +64,6 @@ var lockNotes = map[string]string{
 	"unreadable": "SingletonLock could not be read: %s.",
 }
 
-// clean is s as one line any terminal can take: a control character becomes
-// a space, and bytes that are not UTF-8 a "?".
-func clean(s string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
-		}
-		return r
-	}, strings.ToValidUTF8(s, "?"))
-}
-
-func tilde(path, home string) string {
-	if path == home || strings.HasPrefix(path, home+"/") {
-		return "~" + path[len(home):]
-	}
-	return path
-}
-
 func or(s *string, dflt string) string {
 	if s == nil {
 		return dflt
@@ -92,17 +72,8 @@ func or(s *string, dflt string) string {
 }
 
 func printTable(w io.Writer, rep discovery.Report, home string) {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	row := func(cells ...string) {
-		for i := range cells {
-			cells[i] = clean(cells[i])
-			if cells[i] == "" {
-				cells[i] = " "
-			}
-		}
-		fmt.Fprintln(tw, strings.Join(cells, "\t"))
-	}
-	row("KIND", "USER-DATA-DIR", "PROFILE", "NAME", "CHROME ACCOUNT", "SYNC", "RUNNING", "WINDOWS", "CLAUDE EXT")
+	tilde := newTilde(home)
+	rows := [][]string{{"KIND", "USER-DATA-DIR", "PROFILE", "NAME", "CHROME ACCOUNT", "SYNC", "RUNNING", "WINDOWS", "CLAUDE EXT"}}
 	missing := 0
 	for _, d := range rep.UserDataDirs {
 		run := "no"
@@ -128,49 +99,35 @@ func printTable(w io.Writer, rep discovery.Report, home string) {
 				missing++
 				continue
 			}
-			sync := "-"
-			if p.Sync != nil {
-				sync = map[bool]string{true: "on", false: "off"}[*p.Sync]
-			}
-			win := ""
-			if d.Running != nil {
-				win = map[bool]string{true: "open", false: "-"}[p.WindowsOpen]
-			}
-			ext := "-"
-			if e := p.ClaudeExtension; e.Installed {
-				ext = or(e.Version, "?")
-				if e.Enabled != nil && !*e.Enabled {
-					ext += " disabled"
-				}
-			}
-			k, dir, r := kind, tilde(d.Path, home), run
+			k, dir, r := kind, tilde(d.Path), run
 			if !first {
 				k, dir, r = "", "", ""
 			}
 			first = false
-			row(k, dir, p.Dir, or(p.Name, ""), or(p.ChromeSignin, "-"), sync, r, win, ext)
+			rows = append(rows, []string{k, dir, p.Dir, or(p.Name, ""), or(p.ChromeSignin, "-"), syncCell(p.Sync), r,
+				windowsCell(d.Running != nil, p.WindowsOpen), extensionCell(p.ClaudeExtension)})
 		}
 	}
-	_ = tw.Flush()
+	writeRows(w, rows)
 
 	var notes []string
 	if missing > 0 {
 		notes = append(notes, fmt.Sprintf("%d profile(s) listed in a Local State but missing on disk were left out (see --json).", missing))
 	}
-	notes = append(notes, lockNoteLines(rep, home)...)
+	notes = append(notes, lockNoteLines(rep, tilde)...)
 	for _, e := range rep.Errors {
 		where := ""
 		if e.UserDataDir != nil {
-			where = tilde(*e.UserDataDir, home) + ": "
+			where = tilde(*e.UserDataDir) + ": "
 		}
 		notes = append(notes, "Could not read "+where+e.Error)
 	}
 	for _, u := range rep.UnmatchedRunning {
-		notes = append(notes, fmt.Sprintf("Running Chrome with no readable profile list: pid %d %s", u.PID, tilde(u.UserDataDir, home)))
+		notes = append(notes, fmt.Sprintf("Running Chrome with no readable profile list: pid %d %s", u.PID, tilde(u.UserDataDir)))
 	}
 	for _, d := range rep.UserDataDirs {
 		if d.Running != nil && !anyExists(d) {
-			notes = append(notes, fmt.Sprintf("Running Chrome with no readable profile: pid %d %s", d.Running.PID, tilde(d.Path, home)))
+			notes = append(notes, fmt.Sprintf("Running Chrome with no readable profile: pid %d %s", d.Running.PID, tilde(d.Path)))
 		}
 	}
 	if len(notes) > 0 {
@@ -178,6 +135,62 @@ func printTable(w io.Writer, rep discovery.Report, home string) {
 		for _, n := range notes {
 			fmt.Fprintln(w, clean(n))
 		}
+	}
+}
+
+func syncCell(on *bool) string {
+	switch {
+	case on == nil:
+		return "-"
+	case *on:
+		return "on"
+	}
+	return "off"
+}
+
+func windowsCell(running, open bool) string {
+	switch {
+	case !running:
+		return ""
+	case open:
+		return "open"
+	}
+	return "-"
+}
+
+func extensionCell(e discovery.Extension) string {
+	if !e.Installed {
+		return "-"
+	}
+	cell := or(e.Version, "?")
+	if e.Enabled != nil && !*e.Enabled {
+		cell += " disabled"
+	}
+	return cell
+}
+
+// writeRows writes cleaned cells in columns two spaces apart, padded by
+// display width, with no trailing spaces.
+func writeRows(w io.Writer, rows [][]string) {
+	var widths []int
+	for _, row := range rows {
+		for i := range row {
+			row[i] = clean(row[i])
+			if i >= len(widths) {
+				widths = append(widths, 0)
+			}
+			widths[i] = max(widths[i], width(row[i]))
+		}
+	}
+	for _, row := range rows {
+		var b strings.Builder
+		for i, c := range row {
+			b.WriteString(c)
+			if i < len(row)-1 {
+				b.WriteString(strings.Repeat(" ", widths[i]-width(c)+2))
+			}
+		}
+		fmt.Fprintln(w, strings.TrimRight(b.String(), " "))
 	}
 }
 
@@ -195,7 +208,7 @@ func anyExists(d discovery.UserDataDir) bool {
 // leaves behind, share one line once there is more than one: the running
 // column already says which directories they are. A directory with no row
 // in the table keeps its own line.
-func lockNoteLines(rep discovery.Report, home string) []string {
+func lockNoteLines(rep discovery.Report, tilde func(string) string) []string {
 	type note struct {
 		countable bool
 		line      string
@@ -211,7 +224,7 @@ func lockNoteLines(rep discovery.Report, home string) []string {
 		if countable {
 			counted++
 		}
-		notes = append(notes, note{countable, tilde(d.Path, home) + ": " + fmt.Sprintf(format, or(d.Lock.Detail, ""))})
+		notes = append(notes, note{countable, tilde(d.Path) + ": " + fmt.Sprintf(format, or(d.Lock.Detail, ""))})
 	}
 	var out []string
 	for _, n := range notes {
