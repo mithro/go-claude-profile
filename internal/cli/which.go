@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 
+	"github.com/mithro/go-claude-profile/internal/colour"
 	"github.com/mithro/go-claude-profile/internal/profile"
 	"github.com/mithro/go-claude-profile/internal/resume"
 	"github.com/mithro/go-claude-profile/internal/usage"
@@ -19,12 +20,14 @@ func init() {
 }
 
 type whichRow struct {
-	Profile    string `json:"profile"`
-	ConfigDir  string `json:"config_dir"`
-	Account    string `json:"account"`
-	SessionID  string `json:"session_id,omitempty"`
-	Transcript string `json:"transcript,omitempty"`
-	PID        int    `json:"pid,omitempty"`
+	Profile    string         `json:"profile"`
+	ConfigDir  string         `json:"config_dir"`
+	Account    string         `json:"account"`
+	SessionID  string         `json:"session_id,omitempty"`
+	Transcript string         `json:"transcript,omitempty"`
+	PID        int            `json:"pid,omitempty"`
+	Chromes    []string       `json:"chromes"`
+	Color      *colour.Colour `json:"color,omitempty"`
 }
 
 func cmdWhich(args []string, d Deps) int {
@@ -59,7 +62,9 @@ func cmdWhich(args []string, d Deps) int {
 		}
 		for _, h := range hits {
 			p, _ := profile.Find(w.profiles, h.Profile)
-			rows = append(rows, whichRow{Profile: p.Name, ConfigDir: p.Dir, Account: p.Account, SessionID: h.SessionID, Transcript: h.Transcript})
+			row := w.whichRow(p)
+			row.SessionID, row.Transcript = h.SessionID, h.Transcript
+			rows = append(rows, row)
 		}
 	}
 	if *asJSON {
@@ -100,9 +105,10 @@ func whichPID(d Deps, w *world, pid int) (whichRow, error) {
 		p, ok = profile.ByDir(w.profiles, dir)
 	}
 	if !ok {
-		return whichRow{ConfigDir: dir, PID: pid}, nil
+		return whichRow{ConfigDir: dir, PID: pid, Chromes: []string{}}, nil
 	}
-	row := whichRow{Profile: p.Name, ConfigDir: p.Dir, Account: p.Account, PID: pid}
+	row := w.whichRow(p)
+	row.PID = pid
 	if data, err := os.ReadFile(filepath.Join(p.Dir, "sessions", strconv.Itoa(pid)+".json")); err == nil {
 		var e struct {
 			SessionID string `json:"sessionId"`
@@ -112,4 +118,15 @@ func whichPID(d Deps, w *world, pid int) (whichRow, error) {
 		}
 	}
 	return row, nil
+}
+
+// whichRow describes profile p: its directory, account, Chromes and the
+// account's colour (none when the profile is not logged in).
+func (w *world) whichRow(p profile.Profile) whichRow {
+	row := whichRow{Profile: p.Name, ConfigDir: p.Dir, Account: p.Account, Chromes: w.cfg.ProfileChromes(p.Name)}
+	if p.Account != "" {
+		c, _ := w.cfg.ColourFor(p.Account)
+		row.Color = &c
+	}
+	return row
 }

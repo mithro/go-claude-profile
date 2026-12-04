@@ -151,3 +151,31 @@ func TestListWarnsWhenProcUnreadable(t *testing.T) {
 }
 
 func bytesContains(b []byte, s string) bool { return strings.Contains(string(b), s) }
+
+func TestWhichChromes(t *testing.T) {
+	f := newFixture(t)
+	f.profile("default", "claude@example.com")
+	work := f.profile("work", "Claude@example.com")
+	solo := f.profile("solo", "solo@example.com")
+	f.config(chromesConfig)
+	f.write(filepath.Join(f.root, "proc", "4242", "environ"), "CLAUDE_CONFIG_DIR="+work+"\x00", 0o644)
+	f.write(filepath.Join(f.root, "proc", "4243", "environ"), "CLAUDE_CONFIG_DIR="+solo+"\x00", 0o644)
+	cfg := f.loadConfig()
+	soloColour, _ := cfg.ColourFor("solo@example.com")
+	for pid, want := range map[string]whichRow{
+		"4242": {Profile: "work", ConfigDir: work, Account: "Claude@example.com", PID: 4242, Chromes: []string{"claude-example-com"},
+			Color: &colour.Colour{Light: "#eb6834", Dark: "#f07a4a", Xterm: 208}},
+		"4243": {Profile: "solo", ConfigDir: solo, Account: "solo@example.com", PID: 4243, Chromes: []string{}, Color: &soloColour},
+	} {
+		if got := f.run("claude-profile", "which", "--json", pid); got != exitOK {
+			t.Fatalf("exit %d: %s", got, f.errb)
+		}
+		var rows []whichRow
+		if err := json.Unmarshal(f.out.Bytes(), &rows); err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 1 || !reflect.DeepEqual(rows[0], want) {
+			t.Errorf("which %s = %+v, want %+v", pid, rows, want)
+		}
+	}
+}
