@@ -60,7 +60,7 @@ type Config struct {
 
 // File is the whole configuration file.
 type File struct {
-	Accounts       []string           `json:"accounts"`
+	Accounts       []Account          `json:"accounts"`
 	ClaudePath     string             `json:"claude_path"`
 	TmpDir         string             `json:"tmp_dir"`
 	LinkDir        string             `json:"link_dir"`
@@ -120,6 +120,9 @@ func Load(path, home string) (*File, error) {
 }
 
 func (f *File) validate() error {
+	if err := f.validateAccounts(); err != nil {
+		return err
+	}
 	if err := checkLimits("session_limits", f.SessionLimits); err != nil {
 		return err
 	}

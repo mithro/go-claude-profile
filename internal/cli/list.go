@@ -75,7 +75,7 @@ func buildList(w *world) listOutput {
 	for _, p := range w.profiles {
 		add(p.Account)
 	}
-	for _, a := range w.cfg.Accounts {
+	for _, a := range w.cfg.AccountEmails() {
 		add(a)
 	}
 	slices.SortFunc(out.Accounts, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
