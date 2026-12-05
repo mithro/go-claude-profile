@@ -115,19 +115,26 @@ all again). A running session is listed but cannot be picked.
 
 - **`--move`** keeps the session ID. Everything is copied to the destination
   first and removed from the source only once that succeeded, so a failure
-  part-way leaves the session where it was.
+  part-way leaves the session where it was, and takes the partial copy away
+  again: the session is never left in two profiles under one ID.
 - **`--copy`** forks: the source is untouched and the destination gets the
   session under a new ID, which the command prints. The two then diverge.
 - With a session named, one of the two is required; neither is the default.
 - `--from` is needed only when the session is found in more than one
-  profile. `--dry-run` lists every path that would be transferred.
+  profile. `--dry-run` lists every path that would be transferred (for a
+  copy, with an example of the new ID: the real one is picked when it runs).
 - **Verified before it is reported.** After copying, both sides are read
   again and compared: the same files, each one's content (for a fork, the
   source's with the new session ID in its `sessionId` fields), mode and
   time, each symlink's target, and the prompt-history lines. Only then is a
   move's source removed, and the result says what was checked:
   `verified: 128 files, 96.3 MiB, identical to the source`. If anything
-  differs the command fails, lists the differences, and removes nothing.
+  differs the command fails, lists the differences, removes nothing from
+  the source and removes the copy it made. A fork's records are also read
+  as JSON, to see that none still carries the old ID.
+- **A move checks the source once more before removing it.** If the session
+  was started while it was being copied, or any of its files was written
+  after it was compared, the source stays and the copy is removed.
 
 What travels is everything Claude Code keeps under the session's ID: the
 transcript (messages, the session's name, mode and permission mode), its
@@ -136,15 +143,27 @@ checkpoints (`file-history`), todos and tasks, uploads, the debug log, and
 the session's lines of the prompt history. File modes and times are kept,
 so `claude --resume` lists it where it was.
 
-It refuses, changing nothing, when the session is running (exit it first),
-or when the destination already has a session with that ID or any of its
-files. Nothing at the destination is overwritten.
+It refuses, changing nothing, when:
+
+- the session is running (exit it first). The registry of running sessions
+  is read in every profile, since one profile can reach another's
+  transcript through a symlink; an entry it cannot make sense of counts as
+  running while its process is alive.
+- the destination already has a session with that ID, or any of its files.
+  Nothing at the destination is overwritten, and a failed migration removes
+  only what it created itself.
+- a directory the session would go into at the destination is a symlink
+  into the source profile: the session would not leave it.
 
 Limits:
 
 - A moved session's prompt-history lines are added to the destination's
   `history.jsonl` but stay in the source's too: other sessions append to
-  that file, so it is not rewritten.
+  that file, so it is not rewritten. For the same reason they stay in the
+  destination's when a migration fails after adding them. A session moved
+  back finds its lines there and does not add them twice.
+- A symlink inside the session's files is recreated as it is, so one with an
+  absolute path into the source profile still points there.
 - Paths recorded inside the transcript, such as where a large tool result
   was saved, still name the source profile's directory (and, for a fork, the
   old session ID).
@@ -156,7 +175,8 @@ Limits:
   It also warns when the destination is not logged in, including a login
   that has expired (it asks `claude auth status`), and says how to log it in.
 - A fork's records carry the new ID in their `sessionId` fields; message
-  text is copied byte for byte.
+  text is copied byte for byte, and so are the user's own files (uploads
+  and rewind checkpoints) and persisted tool results.
 
 ## Profiles and accounts
 

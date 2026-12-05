@@ -99,26 +99,45 @@ For the fork's identity:
 
 - `internal/migrate` plans and applies; `internal/cli/migrate.go` is the
   command.
-- **Plan.** List the paths above that exist. Refuse if any destination path
-  exists, or if the destination profile already has a transcript with the
-  target ID in any project.
-- **Running check.** A `sessions/*.json` entry in the source profile naming
-  the session, whose `pid` is alive in `/proc` with the same start time as
-  the entry's `procStart`, means running.
+- **Plan.** List the paths above that exist (by reading directories, not
+  with glob patterns: a profile's path may hold `[`, `*` or `?`). Refuse if
+  any destination path exists, or if the destination profile already has a
+  transcript with the target ID in any project. Refuse too if the existing
+  part of a destination path resolves, through symlinks, into the source
+  profile: a fork would land beside its original. A link to anywhere else
+  (another disk) is followed.
+- **Running check.** A `sessions/*.json` entry naming the session, whose
+  `pid` is alive in `/proc` with the same start time as the entry's
+  `procStart`, means running. Every profile's registry is read, since a
+  Claude of one profile can have another's transcript open through a
+  symlink. The check errs towards running, because the mistake the other
+  way deletes what a running Claude is writing: an entry whose fields have
+  another type, or that is not JSON, counts for every session ID in it
+  while its process (named by the file if need be) is alive, and so does a
+  start time that cannot be read from `/proc`.
 - **Apply.** Copy each path (files created exclusively, symlinks recreated,
-  modes and mtimes kept), then append the prompt-history lines to the
-  destination's `history.jsonl` in one write. On a copy failure, remove what
-  was created.
+  modes set explicitly so the umask does not narrow them, mtimes kept), then
+  append the prompt-history lines to the destination's `history.jsonl` in
+  one write, starting a new line if the file does not end one. Every path
+  created is recorded, and a failure removes those and nothing else: a path
+  that something else created meanwhile is not Apply's to remove.
 - **Fork rewriting.** The top-level name of each path gets the new ID. In
-  `.jsonl` and `.json` files outside `tool-results/`, the byte sequences
-  `"sessionId":"<old>"` and `"session_id":"<old>"` get the new ID. Those
-  sequences, with unescaped quotes, only occur as JSON structure, never
-  inside a string, so message text and signed thinking blocks are unchanged
-  and key order is kept.
-- **Move.** After a successful apply, remove the source paths, and the project
-  directory if that emptied it. The source's
+  `.jsonl` and `.json` files, a `"sessionId"` or `"session_id"` key whose
+  value is `"<old>"` gets the new ID, however the JSON is spaced. With their
+  unescaped quotes these only occur as JSON structure, never inside a
+  string, so message text and signed thinking blocks are unchanged and key
+  order is kept. Not rewritten: `tool-results/` (tool output), and
+  `uploads/` and `file-history/` (the user's own files).
+- **Move.** After a successful apply and verification, check again that the
+  session is not running and that no source file has changed since it was
+  compared (size, mtime, and the set of files); then remove the source
+  paths, and the project directory if that emptied it. The source's
   `history.jsonl` lines stay: other sessions append to that file, and
-  rewriting it would race with them.
+  rewriting it would race with them. A move does not add lines the
+  destination already has, so a session moved back does not duplicate them.
+- **Undo.** If verification fails, or a move's second check does, the
+  recorded paths are removed from the destination again, so the session is
+  never in two profiles under one ID. The appended history lines stay.
 - **Warnings.** The destination profile is not logged in: it names no
   account in `.claude.json`, or `claude auth status` run in it says
   `"loggedIn": false` (an expired login leaves the account's name behind, so
@@ -158,7 +177,13 @@ Asked for on 5 December 2026: show that a migration is complete.
   file's SHA-256 (the source's taken through the same ID rewrite the copy
   used), mode and mtime, every symlink's target, and that the destination's
   `history.jsonl` holds the session's lines. Any difference fails the
-  command with the first ten listed, and the source is left alone.
+  command with the first ten listed, the source is left alone and the copy
+  is removed. An mtime may differ by what a coarser filesystem drops (down
+  to 2 s).
+- The digest shares the rewriting code with the copy, so it cannot catch a
+  mistake in it. For a fork, each rewritten file is therefore also parsed as
+  JSON, and a `sessionId` or `session_id` field at any depth that still
+  holds the old ID is a difference.
 - Success prints the count: `verified: N files, SIZE, identical to the
   source`; `--json` has `verified: {files, bytes}`.
 - Whether the real Claude Code resumes a migrated session cannot be shown by
