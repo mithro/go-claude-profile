@@ -102,9 +102,11 @@ func TestNothingSetUpNamesTheDefaultChrome(t *testing.T) {
 		"work": {Account: "a@example.com"},
 		"home": {Account: "b@example.org"},
 		"chat": {Account: "a@example.com", Purpose: "chat"},
+		"work-dev": {Account: "a@example.com", CDP: true},
 	}}
 	r := w.event("navigate", map[string]any{})
-	if !strings.Contains(r, "Run `claude-chrome start`") || !strings.Contains(r, "home, work") || strings.Contains(r, "chat") ||
+	if !strings.Contains(r, "Run `claude-chrome start`") || !strings.Contains(r, "home, work;") || strings.Contains(r, "chat") ||
+		strings.Contains(r, "work-dev") || !strings.Contains(r, "CDP Chrome") ||
 		!strings.Contains(r, "account") {
 		t.Errorf("%q", r)
 	}
