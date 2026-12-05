@@ -25,7 +25,7 @@ const toolName = "claude-chrome"
 const (
 	exitOK    = 0
 	exitFail  = 1
-	exitUsage = 2
+	exitUsage = 64 // EX_USAGE; 2 means NEEDS USER (launcher.ExitCode)
 )
 
 // Deps is everything the program touches outside its own memory.
@@ -37,6 +37,8 @@ type Deps struct {
 	ProcRoot string
 	// Hostname is this host's name.
 	Hostname string
+	// Launch is what the launcher commands need; nil means the real ones.
+	Launch *LaunchDeps
 }
 
 // OSDeps returns the real process's dependencies.
@@ -99,9 +101,12 @@ func printHelp(w io.Writer) {
 	cs := append([]command(nil), commands...)
 	sort.Slice(cs, func(i, j int) bool { return cs[i].name < cs[j].name })
 	for _, c := range cs {
-		fmt.Fprintf(w, "  %-10s %s\n", c.name, c.summary)
+		if c.summary == "" {
+			continue // internal: run by claude-chrome itself
+		}
+		fmt.Fprintf(w, "  %-13s %s\n", c.name, c.summary)
 	}
-	fmt.Fprintf(w, "  %-10s %s\n  %-10s %s\n", "help", "show this help", "version", "print the version")
+	fmt.Fprintf(w, "  %-13s %s\n  %-13s %s\n", "help", "show this help", "version", "print the version")
 }
 
 // fail prints err and returns the exit status for it.

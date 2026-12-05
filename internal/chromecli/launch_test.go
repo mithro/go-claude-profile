@@ -1,0 +1,173 @@
+package chromecli
+
+import (
+	"flag"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/mithro/go-claude-profile/internal/chrome/launcher"
+	"github.com/mithro/go-claude-profile/internal/chrome/state"
+	"github.com/mithro/go-claude-profile/internal/chrome/sys/systest"
+)
+
+func (f *fixture) launchDeps(stdin string) {
+	f.d.Env[state.RuntimeEnv] = filepath.Join(f.home, "run")
+	f.d.Launch = &LaunchDeps{Stdin: strings.NewReader(stdin), UID: 1000, Self: "/usr/bin/claude-chrome", DisplayBase: 70}
+}
+
+func TestHelpHidesInternalCommands(t *testing.T) {
+	f := newFixture(t)
+	Run([]string{"help"}, f.d)
+	out := f.out.String()
+	for _, c := range []string{"start", "status", "check", "stop", "close-chrome", "adopt", "guard", "stop-display"} {
+		if !strings.Contains(out, "  "+c+" ") {
+			t.Errorf("%s missing from help:\n%s", c, out)
+		}
+	}
+	for _, c := range []string{"scope-exec", "clipbridge"} {
+		if strings.Contains(out, c) {
+			t.Errorf("%s in help", c)
+		}
+	}
+}
+
+func TestGuardCommand(t *testing.T) {
+	f := newFixture(t)
+	f.launchDeps(`{"hook_event_name": "PreToolUse", "session_id": "s-1", "tool_name": "mcp__claude-in-chrome__navigate"}`)
+	f.d.Env["CLAUDE_CHROMES"] = "work"
+	if code := Run([]string{"guard"}, f.d); code != 0 {
+		t.Fatalf("%d %s", code, f.errb.String())
+	}
+	if !strings.Contains(f.out.String(), `"permissionDecision":"deny"`) || !strings.Contains(f.out.String(), "claude-chrome start") {
+		t.Errorf("%s", f.out.String())
+	}
+}
+
+func TestGuardCommandFailsClosed(t *testing.T) {
+	f := newFixture(t)
+	f.launchDeps("not json")
+	if code := Run([]string{"guard"}, f.d); code != 1 || !strings.Contains(f.errb.String(), "refused") || f.out.Len() != 0 {
+		t.Errorf("%d %q %q", code, f.out.String(), f.errb.String())
+	}
+}
+
+// Usage errors exit 64 (EX_USAGE), whether the flag parser, the argument
+// count or the command itself finds them; 2 is kept for NEEDS USER.
+func TestLauncherUsage(t *testing.T) {
+	for _, args := range [][]string{{"stop"}, {"close-chrome", "x"}, {"adopt", "d"}, {"status", "a", "b"}, {"start", "--nope"},
+		{"start", "--fresh", "--profile", "Default"}, {"close-chrome", "x", "notapid"}, {"x", "a"}, {"x", "a", "--"}} {
+		f := newFixture(t)
+		f.launchDeps("")
+		if code := Run(args, f.d); code != 64 || f.errb.Len() == 0 {
+			t.Errorf("%v: %d %q", args, code, f.errb.String())
+		}
+	}
+	for _, args := range [][]string{{"clipbridge"}, {"scope-exec"}} {
+		f := newFixture(t)
+		f.launchDeps("")
+		if code := Run(args, f.d); code != 64 {
+			t.Errorf("%v: %d", args, code)
+		}
+	}
+}
+
+func TestLauncherRefusalExitsOne(t *testing.T) {
+	f := newFixture(t)
+	f.launchDeps("")
+	if code := Run([]string{"stop", "nope"}, f.d); code != 1 || !strings.Contains(f.errb.String(), `no Chrome named "nope"`) {
+		t.Errorf("%d %s", code, f.errb.String())
+	}
+}
+
+func TestCustomizeAndStatus(t *testing.T) {
+	f := newFixture(t)
+	f.launchDeps("")
+	f.write(filepath.Join(f.home, ".config", "claude-profile", "config.json"),
+		`{"chromes": {"work": {"account": "a@example.com"}}}`)
+	called := false
+	f.d.Launch.Customize = func(l *launcher.Launcher) { called = true }
+	if code := Run([]string{"status"}, f.d); code != 0 || !called {
+		t.Fatalf("%d %s", code, f.errb.String())
+	}
+	if !strings.Contains(f.out.String(), "work stopped deviceId=- (not made yet)") {
+		t.Errorf("%s", f.out.String())
+	}
+}
+
+func TestInterspersed(t *testing.T) {
+	fs := flag.NewFlagSet("x", flag.ContinueOnError)
+	fresh := fs.Bool("fresh", false, "")
+	pos, _, ok := interspersed(fs, []string{"work", "--fresh", "--", "--not-a-flag"})
+	if !ok || !*fresh || !slices.Equal(pos, []string{"work", "--not-a-flag"}) {
+		t.Errorf("%v %v %v", pos, *fresh, ok)
+	}
+}
+
+// The logout guard runs close-chrome --dir, which must work even when
+// config.json is gone or broken by then.
+func TestCloseChromeDirWithoutConfig(t *testing.T) {
+	f := newFixture(t)
+	f.launchDeps("")
+	f.write(filepath.Join(f.home, ".config", "claude-profile", "config.json"), "{broken")
+	if code := Run([]string{"close-chrome", "work", "123"}, f.d); code != 1 {
+		t.Errorf("without --dir: %d", code)
+	}
+	f.errb.Reset()
+	dir := filepath.Join(f.home, ".config", "chrome-nested-work")
+	if code := Run([]string{"close-chrome", "--dir", dir, "work", "123"}, f.d); code != 0 {
+		t.Errorf("with --dir: %d %s", code, f.errb.String())
+	}
+}
+
+// The launcher's InUse judge: a running browser or a live (or unjudgeable)
+// SingletonLock holds a directory; a stale lock does not.
+func TestInUseJudge(t *testing.T) {
+	root := t.TempDir()
+	proc := filepath.Join(root, "proc")
+	udd := filepath.Join(root, "udd")
+	if err := os.MkdirAll(proc, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(udd, 0o700)
+	judge := inUse(proc, "thishost", 1000, filepath.Join(root, "home"), filepath.Join(root, "home", ".config"))
+	if why := judge(udd); why != "" {
+		t.Errorf("no lock: %q", why)
+	}
+	lock := filepath.Join(udd, "SingletonLock")
+	os.Symlink("thishost-999999", lock)
+	if why := judge(udd); why != "" {
+		t.Errorf("stale lock: %q", why)
+	}
+	os.Remove(lock)
+	os.Symlink("otherhost-5", lock)
+	if why := judge(udd); !strings.Contains(why, "other_host") {
+		t.Errorf("another host's lock: %q", why)
+	}
+}
+
+// sqlite3 reads no ~/.sqliterc: -init /dev/null.
+func TestSQLiteIgnoresRC(t *testing.T) {
+	e := systest.New(t)
+	if _, err := sqlite(e, nil)("/p/Web Data", "select 1;"); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.Ran) != 1 || !slices.Equal(e.Ran[0].Argv, []string{"/usr/bin/sqlite3", "-init", "/dev/null", "-bail", "/p/Web Data"}) {
+		t.Errorf("%v", e.Ran)
+	}
+}
+
+// clipbridge takes each display's Xauthority; it ends at once when the
+// nested display does not exist.
+func TestClipbridgeFlags(t *testing.T) {
+	f := newFixture(t)
+	f.launchDeps("")
+	if code := Run([]string{"clipbridge", "--host-xauthority", "/h/auth", "--nested-xauthority", "/n/auth", ":0", ":9999"}, f.d); code != 0 {
+		t.Errorf("%d %s", code, f.errb.String())
+	}
+	if code := Run([]string{"clipbridge", "--nested-xauthority", "/n/auth", ":0"}, f.d); code != 64 {
+		t.Errorf("%d", code)
+	}
+}

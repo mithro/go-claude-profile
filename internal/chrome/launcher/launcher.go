@@ -1,0 +1,276 @@
+// Package launcher runs the Chromes that Claude Code drives: it starts,
+// validates, grants, reports, stops and adopts them. It is a port of the
+// dot-claude nested-chrome plugin's nested_chrome.py, with Chromes named in
+// claude-profile's config.json.
+//
+// Other sessions may be using any Chrome that runs: a running Chrome is
+// never closed except by stop, close-chrome, stop-display or the restart of
+// one proven hung, and its settings change only while it is stopped.
+package launcher
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/mithro/go-claude-profile/internal/chrome/display"
+	"github.com/mithro/go-claude-profile/internal/chrome/mcp"
+	"github.com/mithro/go-claude-profile/internal/chrome/prep"
+	"github.com/mithro/go-claude-profile/internal/chrome/state"
+	"github.com/mithro/go-claude-profile/internal/chrome/sys"
+	"github.com/mithro/go-claude-profile/internal/config"
+)
+
+// ChromesEnv names the Chromes the session may use, default first; set by
+// claude-profile run.
+const ChromesEnv = "CLAUDE_CHROMES"
+
+// SessionEnv is the Claude Code session's id.
+const SessionEnv = "CLAUDE_CODE_SESSION_ID"
+
+// OptionsPage is the Claude extension's settings page, where it logs in.
+const OptionsPage = "chrome-extension://" + prep.ClaudeExt + "/options.html"
+
+// LoginPage is where a new Chrome logs in to Claude.
+const LoginPage = "https://claude.ai/login"
+
+// Refused is an error whose message names the fix: exit status 1.
+type Refused struct{ Msg string }
+
+func (e *Refused) Error() string { return e.Msg }
+
+func refuse(format string, args ...any) error { return &Refused{fmt.Sprintf(format, args...)} }
+
+// NeedsUser is a Chrome left running for the user (or the agent) to finish
+// setting up: exit status 2.
+type NeedsUser struct{ Msg string }
+
+func (e *NeedsUser) Error() string { return e.Msg }
+
+// ExitCode maps an error from the launcher to claude-chrome's exit status:
+// 0 ready, 1 refused, 2 NEEDS USER.
+func ExitCode(err error) int {
+	var nu *NeedsUser
+	var ex *Exit
+	switch {
+	case err == nil:
+		return 0
+	case errors.As(err, &nu):
+		return 2
+	case errors.As(err, &ex):
+		return ex.Code
+	}
+	return 1
+}
+
+// Launcher holds everything the commands touch.
+type Launcher struct {
+	Cfg   *config.File
+	Paths state.Paths
+	Proc  state.Proc
+	Disp  *display.Host
+	Exec  sys.Exec
+	// Env is the caller's environment.
+	Env      map[string]string
+	In       io.Reader // x's command's stdin
+	Out, Err io.Writer
+	// Self is claude-chrome's own path, run by scopes and the logout guard.
+	Self string
+	// Claude is the claude program.
+	Claude string
+	// Chrome is the Chrome program.
+	Chrome string
+	// MCP starts a client of Claude Code's browser MCP server.
+	MCP func() (mcp.Client, error)
+	// SQL runs SQLite scripts for the identity scrub.
+	SQL prep.SQL
+	// Ask hands a command line to the running Chrome over its own socket;
+	// false if it does not answer within timeout.
+	Ask   func(dest string, timeout time.Duration, args ...string) bool
+	Clock mcp.Clock
+	// OnDisplay lists running browsers on nested display n that are not
+	// configured Chromes (by user-data-dir).
+	OnDisplay func(n int) []string
+	// InUse says why a browser holds user-data-dir udd (one runs on it, or
+	// its SingletonLock is live), "" when none does: a stale lock left by a
+	// crash is not in use.
+	InUse func(udd string) string
+
+	// Timeout is how long to wait for the extension to connect.
+	Timeout time.Duration
+	// HungAfter is how long a Chrome may not answer on its own socket
+	// before it counts as hung.
+	HungAfter time.Duration
+	// IdentifyWait and IdentifyPoll pace learning a new Chrome's deviceId.
+	IdentifyWait, IdentifyPoll time.Duration
+	// IdentifiedTimeout is the least time a newly identified Chrome gets
+	// to prove its ID.
+	IdentifiedTimeout time.Duration
+	// FindPoll and TabTimeout pace validation.
+	FindPoll, TabTimeout time.Duration
+	// CloseTimeout is how long a graceful close may take.
+	CloseTimeout time.Duration
+	// GuardPrefix names the logout guard units (with the Chrome's pid).
+	GuardPrefix string
+	// Width and Height are a new nested display's size.
+	Width, Height int
+	// SeedColour writes Chrome's seed-colour theme instead of relying on
+	// the theme extension, for profiles that cannot take it.
+	SeedColour bool
+}
+
+// Defaults fills unset timings and sizes with the Python's.
+func (l *Launcher) Defaults() {
+	if l.InUse == nil {
+		// Without a judge, any lock counts.
+		l.InUse = func(udd string) string {
+			if _, err := os.Lstat(filepath.Join(udd, "SingletonLock")); err == nil {
+				return "it has a SingletonLock"
+			}
+			return ""
+		}
+	}
+	set := func(d *time.Duration, v time.Duration) {
+		if *d == 0 {
+			*d = v
+		}
+	}
+	set(&l.Timeout, 90*time.Second)
+	set(&l.HungAfter, 30*time.Second)
+	set(&l.IdentifyWait, 60*time.Second)
+	set(&l.IdentifyPoll, time.Second)
+	set(&l.IdentifiedTimeout, 20*time.Second)
+	set(&l.FindPoll, 2*time.Second)
+	set(&l.TabTimeout, 20*time.Second)
+	set(&l.CloseTimeout, 10*time.Second)
+	if l.GuardPrefix == "" {
+		l.GuardPrefix = "claude-chrome-close-"
+	}
+	if l.Width == 0 {
+		l.Width, l.Height = 1500, 950
+	}
+	if l.Chrome == "" {
+		l.Chrome = "google-chrome"
+	}
+	if l.Claude == "" {
+		l.Claude = "claude"
+	}
+	if l.Clock.Now == nil {
+		l.Clock = mcp.RealClock
+	}
+}
+
+func (l *Launcher) say(format string, args ...any) { fmt.Fprintf(l.Out, format+"\n", args...) }
+
+func (l *Launcher) warn(format string, args ...any) {
+	fmt.Fprintf(l.Err, "warning: "+format+"\n", args...)
+}
+
+// Chrome is one configured Chrome.
+type Chrome struct {
+	Name string
+	C    config.Chrome
+	Dest string // its user-data-dir
+}
+
+func (c Chrome) purpose() prep.Purpose {
+	if c.C.Purpose == "" {
+		return prep.Purpose{}
+	}
+	return prep.Purpose{Name: c.C.Purpose}
+}
+
+// chrome is the configured Chrome name.
+func (l *Launcher) chrome(name string) (Chrome, error) {
+	c, ok := l.Cfg.Chromes[name]
+	if !ok {
+		known := strings.Join(l.Cfg.ChromeNames(), ", ")
+		if known == "" {
+			known = "none"
+		}
+		return Chrome{}, refuse("there is no Chrome named %q in %s (chromes: %s); add it there first",
+			name, config.Path(l.Env, l.Paths.Home), known)
+	}
+	return Chrome{Name: name, C: c, Dest: c.UserDataDir(l.Paths.Home, name)}, nil
+}
+
+// allowed is CLAUDE_CHROMES, default first; nil when unset.
+func (l *Launcher) allowed() []string {
+	v, ok := l.Env[ChromesEnv]
+	if !ok {
+		return nil
+	}
+	var out []string
+	for _, n := range strings.Split(v, ",") {
+		if n = strings.TrimSpace(n); n != "" {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// SessionAccount is the Claude account of the calling session, from
+// `claude auth status` run with the caller's environment (so it follows
+// CLAUDE_CONFIG_DIR).
+func (l *Launcher) SessionAccount() (string, error) {
+	r, err := l.Exec.Run(sys.Cmd{Argv: []string{l.Claude, "auth", "status"}, Env: l.Disp.EnvList(nil),
+		Timeout: 30 * time.Second})
+	if err != nil {
+		return "", refuse("cannot run %s auth status: %v", l.Claude, err)
+	}
+	email := parseAuthStatus(r.Stdout)
+	if r.Code != 0 || email == "" {
+		return "", refuse("this session is not logged in to Claude (claude auth status: %s); log in, then run it again",
+			strings.TrimSpace(r.Stdout+r.Stderr))
+	}
+	return email, nil
+}
+
+// pick is the Chrome start, check and status work on: name if given,
+// else the session's default.
+func (l *Launcher) pick(name, account string) (Chrome, error) {
+	allowed := l.allowed()
+	if name == "" {
+		if len(allowed) > 0 {
+			name = allowed[0]
+		} else {
+			var mine []string
+			for _, n := range l.Cfg.ChromeNames() {
+				if c := l.Cfg.Chromes[n]; strings.EqualFold(c.Account, account) && c.Purpose == "" {
+					mine = append(mine, n)
+				}
+			}
+			if len(mine) == 0 {
+				return Chrome{}, refuse("no Chrome of %s is configured; add one under chromes in %s, or name one", account,
+					config.Path(l.Env, l.Paths.Home))
+			}
+			name = mine[0]
+		}
+	}
+	c, err := l.chrome(name)
+	if err != nil {
+		return Chrome{}, err
+	}
+	if allowed != nil && !slices.Contains(allowed, name) {
+		return Chrome{}, refuse("%s is not one of this session's Chromes (%s=%s); start one of those, or start "+
+			"Claude through a claude-profile profile that lists %s", name, ChromesEnv, strings.Join(allowed, ","), name)
+	}
+	return c, nil
+}
+
+// checkAccount refuses a Chrome of another account than the session's:
+// validation would run against the wrong browser list and time out.
+func checkAccount(c Chrome, account string) error {
+	if !strings.EqualFold(c.C.Account, account) {
+		return refuse("%s belongs to %s, but this session is logged in to Claude as %s; start a Chrome of %s, or run "+
+			"this from a session of %s", c.Name, c.C.Account, account, account, c.C.Account)
+	}
+	return nil
+}
+
+func (l *Launcher) sid() string { return l.Env[SessionEnv] }

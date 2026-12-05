@@ -1,0 +1,90 @@
+package prep
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/mithro/go-claude-profile/internal/config"
+)
+
+// BaseHosts are allowed in every host-limited Chrome (config.BaseHosts).
+var BaseHosts = config.BaseHosts
+
+// HostLimit is the switches that let Chrome reach only hosts (and their
+// subdomains) and BaseHosts directly; the rest goes to a proxy that does not
+// exist. Port 9 is privileged, so no program of the user's can listen there.
+// It covers IP addresses, and loopback too. Nil without hosts.
+func HostLimit(hosts []string) []string {
+	if len(hosts) == 0 {
+		return nil
+	}
+	allowed := []string{"<-loopback>"}
+	for _, h := range append(slices.Clone(hosts), BaseHosts...) {
+		allowed = append(allowed, h, "*."+h)
+	}
+	return []string{"--proxy-server=socks5://127.0.0.1:9", "--proxy-bypass-list=" + strings.Join(allowed, ";")}
+}
+
+// ChromeArgs is the Chrome command line for user-data-dir dest, without the
+// program: window size and position, and the host limit. It never has a
+// remote-debugging port: that port has no password, and Chrome tells every
+// site it is automated.
+func ChromeArgs(dest string, width, height int, hosts []string) []string {
+	args := []string{"--user-data-dir=" + dest, "--profile-directory=Default",
+		"--ozone-platform=x11", "--disable-sync", "--allow-browser-signin=false",
+		"--no-first-run", "--no-default-browser-check", "--hide-crash-restore-bubble", "--disable-default-apps",
+		"--window-position=0,0", fmt.Sprintf("--window-size=%d,%d", width, height)}
+	return append(args, HostLimit(hosts)...)
+}
+
+// WrongSetup says why a running Chrome with these arguments cannot be
+// reused for dest with hosts, or "". It looks at the real command line,
+// not at what was recorded.
+// HomeChanged compares the home a running Chrome was started with (its
+// https argument, as ChromeArgs' caller appends it) with home, the one
+// config.json names now. old is the one it was started with, "" for none.
+func HomeChanged(running []string, home string) (old string, changed bool) {
+	for _, a := range running {
+		if strings.HasPrefix(a, "https://") {
+			old = a
+			break
+		}
+	}
+	return old, old != home
+}
+
+func WrongSetup(running []string, dest string, hosts []string) string {
+	have := map[string]bool{}
+	for _, a := range running {
+		for _, w := range strings.Fields(a) {
+			have[w] = true
+		}
+	}
+	var missing []string
+	for _, a := range ChromeArgs(dest, 1, 1, hosts) {
+		if !strings.HasPrefix(a, "--window-") && !have[a] {
+			missing = append(missing, a)
+		}
+	}
+	if len(missing) > 0 {
+		slices.Sort(missing)
+		return "it runs without " + strings.Join(missing, ", ")
+	}
+	var extra []string
+	want := map[string]bool{}
+	for _, a := range HostLimit(hosts) {
+		want[a] = true
+	}
+	for a := range have {
+		if strings.HasPrefix(a, "--remote-debugging") || strings.HasPrefix(a, "--enable-automation") ||
+			(strings.HasPrefix(a, "--proxy-") && !want[a]) {
+			extra = append(extra, a)
+		}
+	}
+	if len(extra) > 0 {
+		slices.Sort(extra)
+		return "it runs with " + strings.Join(extra, ", ")
+	}
+	return ""
+}

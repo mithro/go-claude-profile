@@ -19,5 +19,6 @@ go.work.sum
 .worktrees/
 .superpowers/
 tmp/
+_tmp/
 __pycache__/
 .env

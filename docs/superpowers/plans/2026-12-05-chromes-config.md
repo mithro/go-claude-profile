@@ -21,7 +21,7 @@
 - `list --json` keeps `accounts` as a list of strings.
 - Fallback palette xterm values: 141, 204, 220, 51, 170, 118 (the status line's existing list).
 - `run` exports `CLAUDE_CHROMES` only; it starts nothing.
-- Tests run only through `make test` (TMPDIR=./tmp); never `/tmp`. `gofmt -w` every changed file.
+- Tests run only through `make test` (TMPDIR=./_tmp); never `/tmp`. `gofmt -w` every changed file.
 - Public repository: example emails only (`me@example.com`, `claude@example.com`, `claude@example.org`), no real host names or home paths.
 - Every commit message ends with a blank line then:
 

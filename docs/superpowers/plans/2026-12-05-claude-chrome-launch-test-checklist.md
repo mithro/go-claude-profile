@@ -1,0 +1,267 @@
+# claude-chrome launcher and guard: test checklist
+
+Every test of the dot-claude nested-chrome plugin (`test_nested_chrome.py`,
+`hooks/test_guard_browser.py`, `hooks/test_guard_playwright.py`, as on its
+main branch), and where its case is covered in Go. Unit tests use fakes
+(`internal/chrome/sys/systest`, a fake MCP server, stand-in processes);
+`TestLive` (build tag `chromelive`, `make test-chrome-live`) runs the real
+programs on private displays.
+
+Abbreviations: `launcher` is `internal/chrome/launcher`, `prep`
+`internal/chrome/prep`, `mcp` `internal/chrome/mcp`, `display`
+`internal/chrome/display`, `state` `internal/chrome/state`, `guard`
+`internal/chrome/guard`, `live` `internal/chromecli/live_test.go`.
+
+## test_nested_chrome.py
+
+### Pick (which user profile a copy is made from)
+
+| Python | Go |
+|---|---|
+| signed_in_profile_wins_over_name | prep `TestPick` |
+| name_used_when_nothing_signed_in | prep `TestPick` |
+| name_of_profile_signed_in_as_someone_else_is_refused | prep `TestPick` |
+| account_read_from_preferences | prep `TestPick/account from Preferences is reported` |
+| secondary_google_account_is_not_the_profile_account | prep `TestPick` |
+| ambiguous | prep `TestPick`; the refusal names `--profile DIR`/`--fresh` (launcher `source`) |
+| no_preferences_file | prep `TestPick/no Preferences file` |
+
+### Extension, InstallExtension, Whitelist
+
+| Python | Go |
+|---|---|
+| enabled, disabled_by_user | prep `TestClaudeExtState` |
+| user_disabled_is_enabled | prep `TestInstallExtension/user-disabled is enabled` |
+| copy_does_not_take_the_extensions_device_id_and_login | prep `TestPruneExtensions/the copy does not take the extension's device ID and login` |
+| integrity_hash_of_changed_entry_dropped_others_kept | prep `TestInstallExtension/integrity hash of the changed entry dropped, others kept` |
+| chromes_own_disable_reasons_kept_and_reported | prep `TestInstallExtension/Chrome's own disable reasons kept and reported`; launcher `extDisabled` reports them |
+| missing_is_installed_enabled_from_donor | prep `TestInstallExtension/missing is installed, enabled, from the donor` |
+| donor_login_and_runtime_state_not_copied | prep `TestInstallExtension/donor's login and runtime state not copied` |
+| donor_disabled_by_user_still_serves | prep `TestInstallExtension/donor disabled by the user still serves` |
+| donor_disabled_by_chrome_is_not_used | prep `TestInstallExtension/donor disabled by Chrome is not used` |
+| path_outside_the_extension_dir_is_not_copied | prep `TestInstallExtension/a path outside the extension dir is not copied` |
+| start_enables_it_in_an_existing_nested_profile | prep `TestInstallExtension` (EnsureClaudeExt runs on every start, launcher `prepare`) |
+| no_chrome_profiles_at_all | prep `TestInstallExtension/no Chrome profiles at all`; `live` (a fresh profile without a donor warns and goes on) |
+| only_whitelisted_and_component_extensions_kept | prep `TestPruneExtensions/only whitelisted and component extensions kept` |
+
+### CleanStart, Harden, Scrub
+
+| Python | Go |
+|---|---|
+| every_start_drops_tabs_and_crash_state | prep `TestHardenPrefs/every start drops tabs and crash state` |
+| flags | prep `TestChromeArgs` |
+| no_restore_bubble_from_the_running_source_profile | prep `TestChromeArgs` (`--hide-crash-restore-bubble`), `TestHardenPrefs` (exit_type) |
+| no_identity_bytes_left_anywhere | prep `TestScrub/no identity bytes left anywhere` (real sqlite3) |
+| site_data_kept | prep `TestScrub/site data kept` |
+| source_untouched | prep `TestScrub/source untouched` |
+| unreadable_database_aborts | prep `TestScrub/unreadable database aborts` |
+| corrupt_preferences_aborts | prep `TestScrub/corrupt Preferences aborts` |
+| start_aborts_before_launch_and_leaves_no_copy | launcher `TestStartChecklist/a scrub failure leaves no copy and launches nothing` (sqlite3 fails: no profile, no `.partial`, no Chrome started); `TestStartRefusals/the user's Chrome holds the profile to copy` |
+| launch_flags_disable_sync_and_signin | prep `TestChromeArgs` |
+
+### Cdp
+
+| Python | Go |
+|---|---|
+| off_by_default, opt_in, fixed_port_opts_in, status_lists_cdp_off | Not ported: claude-chrome has no debugging port at all (spec). prep `TestChromeArgs`, launcher `TestStartCommandLine` and `live` check that none is passed; prep `TestWrongSetup` refuses a Chrome running with one |
+
+### Validate, Identify, Check
+
+| Python | Go |
+|---|---|
+| returns_the_new_device | mcp `TestFind/returns the new device` |
+| profile_with_a_known_id_touches_only_that_id | mcp `TestFind/a profile with a known ID touches only that ID` |
+| other_devices_are_never_touched | mcp `TestFind/other devices are never touched` |
+| device_of_another_chrome_is_refused_and_its_tab_closed | mcp `TestFind/a device of another Chrome is refused and its tab closed` |
+| never_loads_or_reads_a_page | mcp `TestFind/never loads or reads a page` |
+| own_tab_closed_and_existing_tabs_left | mcp `TestFind/own tab closed, existing tabs left` |
+| default_left_on_the_working_chrome | mcp `TestFind/the default is left on the working Chrome` |
+| default_put_back_if_it_does_not_work | mcp `TestFind/the default is put back if it does not work` |
+| id_that_goes_and_returns_with_the_chrome | mcp `TestIdentify/the ID that goes and returns with the Chrome`; `live` (a real close and relaunch) |
+| nothing_new_leaves_the_chrome_alone | mcp `TestIdentify/nothing new leaves the Chrome alone` |
+| stranger_that_connected_meanwhile_is_not_taken_for_ours | mcp `TestIdentify/a stranger that connected meanwhile is not taken for ours` |
+| two_that_go_is_ambiguous | mcp `TestIdentify/two that go is ambiguous` |
+| chrome_is_started_again_even_if_unidentified | mcp `TestIdentify/a stranger that connected meanwhile…` (checks the relaunch) |
+| one_that_goes_but_does_not_return | mcp `TestIdentify/one that goes but does not return` |
+| known_ids_are_never_candidates | mcp `TestIdentify/known IDs are never candidates` |
+| identified_once_then_remembered | launcher `TestStartIdentifiesValidatesAndGrants` (second start: no restart); `live` |
+| id_that_turns_out_not_to_be_ours_is_not_kept | launcher `TestIdentity/an ID that turns out not to be ours is not kept` |
+
+### Isolation
+
+| Python | Go |
+|---|---|
+| tests_cannot_touch_the_grants_of_real_sessions | state `TestRuntimeOverride`: `CLAUDE_CHROME_RUNTIME_DIR` moves every record; all tests set it to a temporary directory |
+
+### PurposeProfile
+
+| Python | Go |
+|---|---|
+| keeps_session_cookies_and_saved_passwords | prep `TestHardenPrefs/purpose keeps session cookies and saved passwords` |
+| autofill_translate_and_suggestions_off | prep `TestHardenPrefs/purpose: autofill, translate and suggestions off` |
+| theme_colour | prep `TestHardenPrefs/seed colour only when asked` (`start --seed-colour`); the colour itself is now the theme extension: theme `TestManifest` |
+| no_colour_leaves_the_theme_alone | prep `TestHardenPrefs/seed colour only when asked` |
+| general_profiles_unchanged | prep `TestHardenPrefs/account Chromes keep the defaults` |
+| settings_survive_and_are_checked | Settings live in config.json now (claude-profile's config tests); launcher `TestStartCommandLine` (hosts reach the command line) |
+| limited_to_its_hosts | prep `TestChromeArgs`; launcher `TestStartCommandLine` |
+| hosts_are_checked, home_must_be_allowed | config validation of `chromes` (PR B, internal/config) |
+| home_is_opened_on_launch_only_if_set | launcher `TestIdentity/the home page is opened on launch only if set` |
+
+### LogoutGuard
+
+| Python | Go |
+|---|---|
+| stops_before_the_unit_chrome_really_runs_in_and_the_display | launcher `TestLogoutGuard` (After= the Chrome's scope, the Xephyr's and graphical-session.target, BindsTo= the Chrome's, read from a faked /proc/PID/cgroup); `live` |
+| installed_once_per_chrome | launcher `TestLogoutGuard` (an active guard, the Python's included, is never reinstalled) |
+| names_the_chrome_by_pid_so_that_it_never_closes_the_next_one | launcher `TestLogoutGuard` (unit named by pid and a hash of the directory; ExecStop carries the pid and `--dir`), `TestCloseChromeByDir` |
+| close_chrome_only_if_it_is_still_that_one | launcher `TestStopAndCloseChrome`; `live` (`systemctl --user stop` of the guard closes Chrome through close-chrome) |
+| runs_a_copy_that_a_plugin_update_cannot_remove | Not ported: the guard runs the installed claude-chrome binary, which a package upgrade replaces in place |
+| spawned_programs_outlive_the_terminal | display `TestEnsure/without systemd, no scope` (scope command line); `live` (real scopes) |
+| without_systemd_no_scope | display `TestEnsure/without systemd, no scope` |
+| without_systemd_start_still_works | launcher `ensureLogoutGuard` warns instead of failing (no unit test of its own) |
+
+### InNested
+
+| Python | Go |
+|---|---|
+| x_runs_on_the_nested_display_with_that_chrome_raised | launcher `Launcher.X` (no unit test of its own; `live` drives the nested display the same way) |
+
+### Server (the nested display)
+
+| Python | Go |
+|---|---|
+| started_once_and_reused | display `TestEnsure/started once and reused` |
+| dead_bridge_restarted_without_a_new_window | display `TestEnsure/a dead bridge is restarted without a new window` |
+| stopping_a_browser_leaves_the_server | display `TestEnsure/stopping a browser leaves the server`; launcher `TestStopAndCloseChrome` |
+| window_searched_by_this_chromes_pid | x11 `TestFindAndClose` (windows by pid and class) |
+
+### Slots (start's choices)
+
+Account Chromes have one fixed user-data-dir now (`chrome-nested-<name>`),
+so the Python's numbered instances (`-2`, `-3`, ...) and CDP instances are
+gone: a Chrome that cannot be reused is refused, never routed around.
+
+| Python | Go |
+|---|---|
+| running_is_returned | launcher `TestStartIdentifiesValidatesAndGrants` (reuse) |
+| none_exists_creates_first | launcher `TestStartNewChromeNeedsUser` |
+| stopped_profile_started_before_a_new_one_is_made | launcher `TestStartChecklist/a stopped Chrome is started again, not made anew` |
+| wrong_setup_left_running_and_a_new_profile_made | Changed: left running and refused (one dir per Chrome): launcher `TestWrongSetupIsLeftAlone` |
+| wrong_one_skipped_right_one_returned | Not applicable (one dir per Chrome) |
+| cdp_gets_its_own_profile, cdp_instance_not_used_without_cdp, cdp_instance_reused_with_cdp | Not ported: no CDP |
+| not_responding_is_not_routed_around | launcher `TestRepair/an answering Chrome is never restarted` |
+| recovers_by_itself_on_second_look | launcher `TestRepair/it recovers by itself on the second look` |
+| suspended_process_is_resumed | launcher `TestRepair/a suspended process is resumed` |
+| lost_window_is_reopened | launcher `TestRepair/a lost window is reopened` |
+| hung_chrome_is_restarted_on_its_own_profile | launcher `TestHungChromeIsRestarted` |
+| answering_chrome_is_never_restarted | launcher `TestRepair/an answering Chrome is never restarted` |
+| hung_chrome_with_the_wrong_setup_is_left_alone | launcher `TestWrongSetupIsLeftAlone` (refused before any repair) |
+| logged_out_raises_the_window_and_opens_the_login | launcher `TestStartChecklist/a logged-out Chrome is raised with its pages` |
+| new_profile_opens_claude_ai_then_the_extension_in_front | launcher `TestStartNewChromeNeedsUser` |
+| asking_again_does_not_open_the_pages_again | launcher `TestStartNewChromeNeedsUser`, `TestRepair/a logged-out Chrome is raised with its settings page, once` |
+| setup_opens_the_pages_again | launcher `TestRepair/setup opens the pages again` |
+| working_second_chrome_returned_when_first_needs_a_login | Not applicable (one dir per Chrome; every Chrome is started by name) |
+| working_chrome_gets_no_pages_and_is_not_raised | launcher `TestStartChecklist/a working Chrome gets no pages and is not raised` |
+| start_grants_the_browser_to_the_calling_session | launcher `TestStartIdentifiesValidatesAndGrants`; `live` |
+| failed_start_revokes_the_grant | launcher `TestGrantRecords/a failed start revokes only that Chrome's grant` |
+| stop_deletes_the_records_of_that_chrome_only | launcher `TestGrantRecords/stop deletes the records of that Chrome only` |
+| stop_display_deletes_all_records | launcher `TestGrantRecords/stop-display closes every Chrome and deletes all records` |
+| forget_deletes_the_records | launcher `TestGrantRecords/forget refuses while connected, then deletes the records` |
+| refresh_deletes_the_records | Not ported: no `--refresh`; a Chrome is remade by stopping it and deleting its dir |
+| restarting_a_hung_chrome_keeps_other_sessions_records | launcher `TestGrantRecords/restarting a hung Chrome keeps other sessions' records` |
+| purpose_gets_its_own_chrome, general_start_never_gets_a_purpose_chrome | launcher `TestStartChecklist/without CLAUDE_CHROMES the default is the account Chrome, never a purpose one`, `TestStartRefusals/the default is the first of CLAUDE_CHROMES` |
+| stopped_purpose_profile_is_started | launcher `TestStartCommandLine` |
+| unknown_purpose_is_not_created_by_accident, purpose_created_when_asked | Changed: a purpose Chrome exists when it is in config.json; launcher `TestStartRefusals/unknown name` |
+| purpose_with_wrong_setup_gets_no_second_profile | launcher `TestWrongSetupIsLeftAlone` |
+| purpose_is_never_a_copy_refreshed_or_debugged | launcher `TestStartRefusals/a purpose Chrome is never a copy` |
+| chrome_running_without_its_host_limit_is_refused | prep `TestWrongSetup`; launcher `TestWrongSetupIsLeftAlone` |
+| settings_are_not_silently_ignored_while_it_runs | prep `TestWrongSetup` (changed hosts make a running Chrome wrongly set up) |
+| settings_need_a_purpose | config validation (PR B) |
+| status_shows_the_host_limit | launcher `TestStatus` |
+| odd_purpose_names_refused | config `ValidChromeName` (PR B) |
+| hung_purpose_chrome_restarted_on_its_own_profile | launcher `TestHungChromeIsRestarted` (same code for both kinds) |
+| purpose_login_missing_asks_the_user | launcher `TestStartNewChromeNeedsUser` (same code) |
+| purpose_ids_are_never_taken_for_a_general_profile | launcher `others` passes every other Chrome's ID as known; mcp `TestIdentify/known IDs are never candidates` |
+| status_and_stop_know_purpose_chromes | launcher `TestStatus` |
+| stop_closes_windows_before_signalling | `live` (graceful close keeps the theme) and display `CloseWindows`; x11 `TestFindAndClose` (WM_DELETE_WINDOW) |
+| stop_display_closes_every_chrome_first | launcher `TestStopAndCloseChrome`, `TestGrantRecords/stop-display…` |
+| a_reused_chrome_gets_its_guard | launcher `report` installs it on every success; `TestLogoutGuard` |
+| adopt_moves_the_profile_and_keeps_its_id | launcher `TestAdopt` |
+| adopt_refuses_a_profile_in_use | launcher `TestAdopt` |
+| adopt_refuses_to_overwrite | launcher `TestAdopt` |
+| adopt_refuses_the_users_own_chrome_and_non_profiles | launcher `TestAdopt` |
+| device_id_kept_with_the_profile | launcher `TestStartIdentifiesValidatesAndGrants` (meta) |
+| never_logged_in_asks_the_user_instead_of_piling_up_profiles | launcher `TestStartNewChromeNeedsUser` (second start reuses it) |
+| new_one_not_logged_in_exits_2_and_stays_running | launcher `TestStartNewChromeNeedsUser` |
+| asked_source_must_match | launcher `sourceMatches`; `TestStartRefusals/the user's Chrome holds the profile to copy` |
+| refresh_of_a_running_profile_refused | Not ported: no `--refresh` |
+| mcp_server_failure_starts_nothing | launcher `TestIdentity/the browser MCP server failing starts no Chrome` |
+| second_start_waits_for_the_first | state `TestLockSerialises` |
+| stop_needs_a_name_when_several_run | chromecli `TestLauncherUsage` (stop always needs NAME) |
+| other_accounts_instances_ignored | launcher `TestStartRefusals/another account's Chrome` |
+
+## test_guard_browser.py → guard `guard_test.go`
+
+| Python | Go |
+|---|---|
+| nothing_set_up_refuses_and_names_the_skill | `TestNothingSetUpRefusesAndNamesTheCommand` (names `claude-chrome start` and CLAUDE_CHROMES) |
+| listing_allowed_once_set_up | `TestListingAllowedOnceSetUp` |
+| set_up_but_not_selected_refuses_and_names_the_id | `TestSetUpButNotSelectedRefusesAndNamesTheID` |
+| selected_allows | `TestSelectedAllows` |
+| selecting_another_id_refused | `TestSelectingAnotherIDRefused` |
+| refused_select_does_not_undo_the_selection | `TestRefusedSelectDoesNotUndoTheSelection` |
+| select_that_never_answers_does_not_count | `TestSelectThatNeverAnswersDoesNotCount` |
+| select_that_fails_does_not_count | `TestSelectThatFailsDoesNotCount` |
+| select_result_as_plain_string | `TestSelectResultAsPlainString` (+ `TestSelectResultAsContentObject`) |
+| late_result_of_another_id_does_not_count | `TestLateResultOfAnotherIDDoesNotCount` |
+| switch_browser_always_refused | `TestSwitchBrowserAlwaysRefused` |
+| batch_may_not_choose_the_browser | `TestBatchMayNotChooseTheBrowser` |
+| batch_that_cannot_be_read_refused | `TestBatchThatCannotBeReadRefused` |
+| new_start_needs_a_new_select | `TestNewStartNeedsANewSelect` |
+| record_is_for_one_session | `TestRecordIsForOneSession` |
+| odd_session_ids_refused | `TestOddSessionIDsRefused` |
+| chrome_being_dead_is_not_the_hooks_business | **Changed on purpose:** a selected Chrome that no longer runs is refused, from its state file and /proc only (`TestDeadSelectedChromeRefused`, `TestChromeAlive`) |
+| session_start_deletes_only_its_own_record | `TestSessionStartDeletesOnlyItsOwnRecord` |
+| other_tools_untouched | `TestOtherToolsUntouched` |
+| refusal_reaches_the_model | `TestRefusalReachesTheModel`; chromecli `TestGuardCommand` |
+| bug_blocks | `TestBugIsAnError`; chromecli `TestGuardCommandFailsClosed` (exit 1, not 2: see the PR) |
+| unreadable_record_blocks | `TestUnreadableRecordIsAnError` |
+| missing_or_broken_grants_module_blocks | Not applicable: one binary, no module to lose |
+| hook_does_not_load_the_launcher | `TestStartsNoProcess`; `guard` starts nothing, and reads config.json only to name the Chromes in a refusal (`TestNothingSetUpNamesTheDefaultChrome`) |
+| hooks_json | Not in this repo (hooks wiring is PR D); README shows the entries |
+| (new) | `TestSeveralChromes`, `TestAPythonGrantIsHonoured`, `TestPostWritesNothing` |
+
+## test_guard_playwright.py → guard `playwright_test.go`
+
+| Python | Go |
+|---|---|
+| virtual_displays_allowed | `TestVirtualDisplaysAllowed` |
+| desktop_or_unknown_display_asks | `TestDesktopOrUnknownDisplayAsks` |
+| no_display_at_all_asks | `TestNoDisplayAtAllAsks` |
+| wayland_socket_asks_even_with_a_virtual_display | `TestWaylandSocketAsksEvenWithAVirtualDisplay` |
+| wayland_session_asks_as_chrome_tries_the_default_socket | `TestWaylandSessionAsks` |
+| empty_wayland_variable_is_no_wayland | `TestEmptyWaylandVariableIsNoWayland` |
+| headless_allowed | `TestHeadlessAllowed` |
+| attaching_to_a_running_browser_asks | `TestAttachingToARunningBrowserAsks` |
+| confirmed_browser_already_open_does_not_ask_again | `TestConfirmedBrowserAlreadyOpenDoesNotAskAgain` |
+| each_server_judged_on_its_own | `TestEachServerJudgedOnItsOwn` |
+| server_not_found_asks | `TestServerNotFoundAsks` |
+| any_of_several_candidates_on_the_desktop_asks | `TestAnyOfSeveralCandidatesOnTheDesktopAsks` |
+| closing_never_asks | `TestClosingNeverAsks` |
+| ask_reaches_the_user, other_tools_untouched | `TestPlaywrightThroughRun` |
+| bug_blocks | `TestBrokenClaudeJSONIsAnError`; chromecli `TestGuardCommandFailsClosed` |
+| real_process_tree | `TestRealProcessTree` |
+| hooks_json_fails_closed | Not in this repo (PR D) |
+
+## Live (`make test-chrome-live`)
+
+`internal/x11` `TestLiveXvfb` and `internal/chromecli` `TestLive`: private
+Xvfb from :70 up with a cookie, a private dbus-daemon with
+xdg-desktop-portal and its GTK backend, a fresh profile under ./_tmp, real
+Xephyr, clipboard bridge (dummy strings), xdg-dbus-proxy, Chrome, scopes and
+logout guard unit. Checked: filtered bus and scope, no debugging port, the
+grant, the bridge both ways, Load unpacked's chooser inside the nested
+display and not on the desktop, `theme: ok` after loading the theme (so the
+derived extension ID matches Chrome's), graceful close, the guard unit
+removed with its Chrome and closing Chrome when stopped, and stop-display.
+Only Claude Code is faked.

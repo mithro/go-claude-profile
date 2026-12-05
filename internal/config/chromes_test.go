@@ -129,10 +129,13 @@ func TestLoadChromesRejects(t *testing.T) {
 		"display not obj":  {`{"display": "auto"}`, "cannot unmarshal"},
 		"chromes not list": {`{"profiles": {"w": {"chromes": "a"}}}`, "cannot unmarshal"},
 	}
-	for _, h := range []string{"https://a.com", "a.com:443", "a.com/x", "*.a.com", "A.com", "", "-a.com", "a..com", "a.com.", "a_b.com", strings.Repeat("a", 64) + ".com"} {
+	for _, h := range []string{"https://a.com", "a.com:443", "a.com/x", "*.a.com", "A.com", "", "-a.com", "a..com", "a.com.", "a_b.com", strings.Repeat("a", 64) + ".com",
+		// A dotted name with a letter-initial top-level label, as nested_chrome.py
+		// required: no single labels, IP literals or localhost.
+		"localhost", "com", "127.0.0.1", "10.0.0.1", "a.1com", "a.c", "a.com-"} {
 		cases["host "+h] = struct{ body, want string }{purpose(`"hosts": ["ok.example.com", "` + h + `"]`), fmt.Sprintf("chromes.x: hosts: %q is not a bare host name", h)}
 	}
-	for _, u := range []string{"http://a.com/", "a.com", "https:///x", "https://u@a.com/", "://x"} {
+	for _, u := range []string{"http://a.com/", "a.com", "https:///x", "https://u@example.com/", "://x"} {
 		cases["home "+u] = struct{ body, want string }{purpose(`"home": "` + u + `"`), fmt.Sprintf("chromes.x: home %q is not an https URL", u)}
 	}
 	for name, tc := range cases {
@@ -152,8 +155,9 @@ func TestLoadChromesAccepts(t *testing.T) {
 		"home on a host":             `{"chromes": {"p": {"purpose": "p", "account": "a@example.com", "hosts": ["discord.com"], "home": "https://discord.com/channels/@me"}}}`,
 		"home on a subdomain":        `{"chromes": {"p": {"purpose": "p", "account": "a@example.com", "hosts": ["a.com", "discord.com"], "home": "https://WWW.Discord.com:443/x"}}}`,
 		"home without hosts":         `{"chromes": {"p": {"purpose": "p", "account": "a@example.com", "home": "https://anywhere.example.com/"}}}`,
+		"home on a base host":        `{"chromes": {"p": {"purpose": "p", "account": "a@example.com", "hosts": ["discord.com"], "home": "https://claude.ai/new"}}}`,
 		"purpose, no limit":          `{"chromes": {"p": {"purpose": "p", "account": "a@example.com"}}}`,
-		"host forms":                 `{"chromes": {"p": {"purpose": "p", "account": "a@example.com", "hosts": ["localhost", "a-b.example.com", "x1.y2.z3"]}}}`,
+		"host forms":                 `{"chromes": {"p": {"purpose": "p", "account": "a@example.com", "hosts": ["a-b.example.com", "x1.y2.z3", "a.co", "1.example.com"]}}}`,
 		"same Chrome, two profiles":  `{"chromes": {"a": {"account": "a@example.com"}}, "profiles": {"v": {"chromes": ["a"]}, "w": {"chromes": ["a"]}}}`,
 	} {
 		if _, err := Load(writeConfig(t, body), "/home/u"); err != nil {

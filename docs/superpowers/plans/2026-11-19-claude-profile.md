@@ -21,7 +21,7 @@
 - Default session limits: `MemoryHigh=6G`, `MemoryMax=8G`, `MemorySwapMax=2G`, `TasksMax=4096`. Allowed limit names: `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`, `MemorySwapMax`, `TasksMax`.
 - Default `tmp_dir` `~/.claude-tmp`; `<tmp_dir>/claude-<uid>` must be at most 44 bytes and not on tmpfs.
 - Managed-file marker (first line of every file the tool owns): `# Managed by claude-profile, which rewrites this file. Delete this line to keep your own edits.`
-- **Never write to `/tmp`.** Run tests only through `make test` / `make test-live`, which set `TMPDIR` and `GOTMPDIR` to `./tmp`. Never redirect stderr to `/dev/null`.
+- **Never write to `/tmp`.** Run tests only through `make test` / `make test-live`, which set `TMPDIR` and `GOTMPDIR` to `./_tmp`. Never redirect stderr to `/dev/null`.
 - Run `gofmt -w` on every Go file you create or change before running the tests; `make fmt-check` (and CI) fail on unformatted code. The code in this plan is correct but its column alignment is not guaranteed to be gofmt's.
 - If code in this plan fails to compile or a test in it is wrong, fix it in the obvious minimal way, keep the behaviour the spec and the task describe, and say what you changed in the task's commit message.
 - Work happens in the worktree `~/github/mithro/go-claude-profile/.worktrees/initial` on branch `initial` (created in Task 1). Commit at the end of every task; every commit message ends with:
@@ -38,7 +38,7 @@
 
 ```
 go.mod                               module, Go version
-Makefile                             test (TMPDIR=./tmp), test-live, vet, fmt-check, build
+Makefile                             test (TMPDIR=./_tmp), test-live, vet, fmt-check, build
 LICENSE                              Apache-2.0 (copied from go-tmux-saver)
 README.md                            user documentation, Install section per apt-repo-action
 nfpm.yaml                            Debian package definition
@@ -103,7 +103,7 @@ go 1.26.6
 ```make
 # claude-profile developer tasks.
 #
-# Tests keep their temporary files under ./tmp, never the RAM-backed /tmp.
+# Tests keep their temporary files under ./_tmp, never the RAM-backed /tmp.
 
 GO ?= go
 export TMPDIR := $(CURDIR)/tmp
@@ -5572,7 +5572,7 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
 ## Development
 
 ```
-make test        # unit tests; temp files go to ./tmp, never /tmp
+make test        # unit tests; temp files go to ./_tmp, never /tmp
 make test-live   # also starts real systemd user scopes
 make vet fmt-check
 ```

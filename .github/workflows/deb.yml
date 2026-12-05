@@ -48,6 +48,8 @@ jobs:
       # asset naming on every build (see packaging/release-assets.sh).
       - name: Release asset names
         run: sh packaging/release-assets-test.sh
+      - name: Release asset test fails safely
+        run: sh packaging/release-assets-test-test.sh
 
   # One job per architecture: the static binary is built once, then packaged
   # for each of its suites, since ~deb<R> gives every suite its own version.
@@ -70,7 +72,8 @@ jobs:
           - {arch: arm64, goarch: arm64, goarm: "", runner: ubuntu-24.04-arm, platform: linux/arm64,
              suites: [trixie, forky, sid]}
           # ARMv6 (GOARM=6), so the one armhf binary also runs on Raspbian's
-          # ARMv6 Raspberry Pis. The arm64 runners execute armhf natively.
+          # ARMv6 Raspberry Pis. Not every arm64 runner can execute 32-bit
+          # code, so the install test registers QEMU for it too.
           - {arch: armhf, goarch: arm, goarm: "6", runner: ubuntu-24.04-arm, platform: linux/arm/v7,
              suites: [trixie, forky, sid, raspbian-trixie, raspbian-forky]}
           # No riscv64 runner: its install test runs under QEMU.
@@ -158,11 +161,15 @@ jobs:
           PLATFORM: ${{ matrix.platform }}
           SUITES: ${{ join(matrix.suites, ' ') }}
           BINARY_VERSION: ${{ steps.v-sid.outputs.version }}
+          # Pinned by digest, as it runs privileged: qemu-v10.2.3-68.
+          BINFMT: tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
         run: |
           set -euo pipefail
-          if [ "$ARCH" = riscv64 ]; then
-            docker run --privileged --rm tonistiigi/binfmt --install riscv64
-          fi
+          case "$ARCH" in
+            riscv64) docker run --privileged --rm "$BINFMT" --install riscv64 ;;
+            # Some arm64 runners have no AArch32: "exec format error".
+            armhf) docker run --privileged --rm "$BINFMT" --install arm ;;
+          esac
           for suite in $SUITES; do
             # A Raspbian suite's package is tested in Debian armhf of the same
             # codename: it is the same ARMv6 binary.

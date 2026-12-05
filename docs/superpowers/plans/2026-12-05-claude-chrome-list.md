@@ -26,7 +26,7 @@ injectable. `internal/chromecli` is the command line, shaped like
 - "Discovery that meets an unreadable or locked directory reports it and
   carries on": every problem is an entry in `errors`; exit status stays 0.
 - Read only: never start, signal or attach to a browser; never change a lock.
-- Tests build fake trees under `t.TempDir()` (the Makefile sets `TMPDIR=./tmp`);
+- Tests build fake trees under `t.TempDir()` (the Makefile sets `TMPDIR=./_tmp`);
   fixtures are written by the tests, with example.com/example.org addresses.
 - No personal details (emails, host names, `/home/<user>`) anywhere in the repo.
 - `make test vet fmt-check` and `sh packaging/release-assets-test.sh` pass.

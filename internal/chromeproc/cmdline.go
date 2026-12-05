@@ -1,4 +1,4 @@
-package discovery
+package chromeproc
 
 import (
 	"os"
@@ -8,10 +8,14 @@ import (
 
 // Cmdline is a parsed /proc/<pid>/cmdline.
 type Cmdline struct {
+	// Argv0 is the first argument: the program as it was started.
+	Argv0 string
 	// Browser is whether the process is a browser rather than one of its
 	// children: it has no --type= option.
 	Browser bool
-	// Opts are its --option=value arguments.
+	// Opts are its --option=value arguments, keyed "--option"; Chrome also
+	// takes -option=value, which is keyed the same way. Nothing after a bare
+	// "--" is an option: Chrome takes the rest as URLs.
 	Opts map[string]string
 	// Spaced is whether the command line was rewritten with spaces.
 	Spaced bool
@@ -33,13 +37,30 @@ func ParseCmdline(raw string) Cmdline {
 	} else {
 		args = strings.Split(raw, "\x00")
 	}
-	for _, a := range args {
-		if k, v, ok := strings.Cut(a, "="); ok && strings.HasPrefix(a, "--") {
-			c.Opts[k] = v
+	if len(args) > 0 {
+		c.Argv0 = args[0]
+		if c.Spaced {
+			// A rewritten command line has lost where the program's own
+			// name ended; its first word is the best guess.
+			c.Argv0, _, _ = strings.Cut(c.Argv0, " ")
 		}
+		args = args[1:]
+	}
+	for _, a := range args {
+		if a == "--" || strings.HasPrefix(a, "-- ") {
+			break
+		}
+		k, v, ok := strings.Cut(a, "=")
+		if !ok || !strings.HasPrefix(k, "-") || k == "-" || k == "--" {
+			continue
+		}
+		if !strings.HasPrefix(k, "--") {
+			k = "-" + k
+		}
+		c.Opts[k] = v
 	}
 	if port, ok := c.Opts["--remote-debugging-port"]; ok {
-		c.Opts["--remote-debugging-port"] = leadingDigits(port)
+		c.Opts["--remote-debugging-port"] = LeadingDigits(port)
 	}
 	_, child := c.Opts["--type"]
 	c.Browser = !child
@@ -102,7 +123,25 @@ func resolveUserDataDir(value string, spaced bool, cwd string, isDir func(string
 	return abs(value)
 }
 
-// splitBeforeOptions splits s at every run of spaces followed by "--".
+// singleDash are the switches also looked for in their -switch= form in a
+// space separated command line. Only these: a run of spaces followed by
+// any "-" is too common inside a value.
+var singleDash = []string{"-type=", "-user-data-dir=", "-remote-debugging-port="}
+
+func optionAt(s string) bool {
+	if strings.HasPrefix(s, "--") {
+		return true
+	}
+	for _, p := range singleDash {
+		if strings.HasPrefix(s, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// splitBeforeOptions splits s at every run of spaces followed by "--" or by
+// one of singleDash.
 func splitBeforeOptions(s string) []string {
 	var parts []string
 	start := 0
@@ -114,7 +153,7 @@ func splitBeforeOptions(s string) []string {
 		for j < len(s) && s[j] == ' ' {
 			j++
 		}
-		if strings.HasPrefix(s[j:], "--") {
+		if optionAt(s[j:]) {
 			parts = append(parts, s[start:i])
 			start = j
 		}
@@ -123,7 +162,8 @@ func splitBeforeOptions(s string) []string {
 	return append(parts, s[start:])
 }
 
-func leadingDigits(s string) string {
+// LeadingDigits is the run of ASCII digits s starts with.
+func LeadingDigits(s string) string {
 	n := 0
 	for n < len(s) && s[n] >= '0' && s[n] <= '9' {
 		n++
@@ -147,35 +187,35 @@ var defaultDirs = []struct{ prefix, base, rel string }{
 // DefaultUserDataDir is the directory a browser run from exe uses without
 // --user-data-dir, given its environment env, or "" when not known. A
 // browser's environment usually reads empty (Chrome's rewritten command line
-// overruns it); then this tool's own home and config home from r are used,
-// which is right for a browser of the same user.
-func DefaultUserDataDir(exe string, env map[string]string, r Roots) string {
+// overruns it); then this tool's own home and config home are used, which is
+// right for a browser of the same user.
+func DefaultUserDataDir(exe string, env map[string]string, home, configHome string) string {
 	for _, d := range defaultDirs {
 		if !strings.HasPrefix(exe, d.prefix) {
 			continue
 		}
 		if d.base == "config" {
-			return filepath.Join(configHome(env, r), d.rel)
+			return filepath.Join(configDir(env, configHome), d.rel)
 		}
 		// A snap sees a private $HOME; these name the directories it really uses.
 		if c := env["SNAP_USER_COMMON"]; c != "" {
 			return filepath.Join(c, filepath.Base(d.rel))
 		}
-		home := env["SNAP_REAL_HOME"]
-		if home == "" {
-			home = r.Home
+		h := env["SNAP_REAL_HOME"]
+		if h == "" {
+			h = home
 		}
-		return filepath.Join(home, d.rel)
+		return filepath.Join(h, d.rel)
 	}
 	return ""
 }
 
-func configHome(env map[string]string, r Roots) string {
+func configDir(env map[string]string, configHome string) string {
 	if c := env["XDG_CONFIG_HOME"]; c != "" {
 		return c
 	}
 	if h := env["HOME"]; h != "" {
 		return filepath.Join(h, ".config")
 	}
-	return r.ConfigHome
+	return configHome
 }
