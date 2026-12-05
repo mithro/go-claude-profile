@@ -142,7 +142,7 @@ optional; unknown keys are an error.
 | `configs.<name>.session_limits` | Per-session overrides for this config. | none |
 | `chromes.<name>.account` | The Claude account the Chrome's extension is signed in to. | required |
 | `chromes.<name>.purpose` | Makes it a purpose Chrome (one per purpose); without it, it is an account Chrome. | none |
-| `chromes.<name>.hosts` | Purpose Chrome only: bare host names it may reach (plus their subdomains). | no host limit |
+| `chromes.<name>.hosts` | Purpose Chrome only: dotted host names it may reach (plus their subdomains); no single labels such as `localhost`, no IP addresses. | no host limit |
 | `chromes.<name>.home` | Purpose Chrome only: its `https://` start page; with `hosts`, on one of them. | none |
 | `chromes.<name>.color` | Purpose Chrome only: overrides the account's colour. An account Chrome always has its account's colour. | the account's |
 | `display.mode` | Where this host's Chromes appear: `auto`, `xephyr` (nest in the current desktop) or `vnc` (claude-chrome's own VNC server). | `auto` |
@@ -422,6 +422,32 @@ error on stderr, so the entries need `onFailure: block`:
   }
 }
 ```
+
+#### Moving from nested_chrome.py
+
+claude-chrome finds a Chrome the Python version made by its directory, so
+config.json has to describe each one exactly:
+
+- **Names equal the directory suffixes.** `~/.config/chrome-nested-<name>`
+  is the account Chrome `<name>`, a second instance included
+  (`chrome-nested-claude-example-com-2` is the Chrome
+  `claude-example-com-2`). `~/.config/chrome-purpose-<purpose>` is a
+  purpose Chrome whose name and `purpose` are both `<purpose>`.
+- **Hosts identical, in the same order.** The host limit is compared with
+  the running Chrome's switches as text; another order reads as a wrong
+  setup, and `start` refuses to reuse that Chrome.
+- **The filtered bus and the cookie come with a restart.** A Chrome the
+  Python started keeps the unfiltered session bus (and its Xephyr takes
+  clients without a cookie) until it is stopped and started again with
+  claude-chrome.
+- **The theme reads `theme: missing`** until the theme extension is loaded
+  once, as `start` explains.
+- **Turn the Python plugin's hooks off.** Its guard knows one Chrome per
+  grant; claude-chrome's grants can hold several, so running both guards
+  refuses calls one of them should allow.
+- **`--refresh` is gone.** To copy a profile again, stop the Chrome, move
+  its directory aside, and `start` it (with `--profile` to pick the
+  profile).
 
 ## Development
 
