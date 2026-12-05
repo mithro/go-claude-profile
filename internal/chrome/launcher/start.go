@@ -460,12 +460,13 @@ func (l *Launcher) ensureLogoutGuard(c Chrome, st *state.State) {
 		return // restarting it would close Chrome
 	}
 	// The Python version's, if it closes this Chrome: its name has only the
-	// pid, so it is checked to be for this Chrome, not another of that pid.
+	// pid, so it is checked to be for this Chrome, not another of that pid:
+	// its ExecStop names the directory's base name (chrome-nested-<name>).
 	py := fmt.Sprintf("nested-chrome-close-%d", pid)
 	if l.unitActive(py) {
 		r, err := l.Exec.Run(sys.Cmd{Argv: []string{"systemctl", "--user", "show", "-p", "ExecStop", "--value", py},
 			Env: l.Disp.EnvList(nil)})
-		if err == nil && r.Code == 0 && strings.Contains(r.Stdout, fmt.Sprintf(" close-chrome %s %d ", c.Name, pid)) {
+		if err == nil && r.Code == 0 && strings.Contains(r.Stdout, fmt.Sprintf(" close-chrome %s %d ", filepath.Base(c.Dest), pid)) {
 			return
 		}
 	}

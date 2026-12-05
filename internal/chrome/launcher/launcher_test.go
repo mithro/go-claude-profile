@@ -433,13 +433,13 @@ func TestLogoutGuard(t *testing.T) {
 	py := fmt.Sprintf("nested-chrome-close-%d", st.Chrome)
 	w.active = []string{py}
 	w.execStop = map[string]string{py: fmt.Sprintf("{ path=/usr/bin/python3 ; argv[]=/usr/bin/python3 -I x/nested_chrome.py "+
-		"--account a@example.com close-chrome work %d ; ignore_errors=no }", st.Chrome)}
+		"--account a@example.com close-chrome chrome-nested-work %d ; ignore_errors=no }", st.Chrome)}
 	w.l.ensureLogoutGuard(c, st)
 	if len(w.guardRuns()) != 0 {
 		t.Error("guard installed beside the Python's")
 	}
 	// An unrelated unit that has the same pid in its name does not count.
-	w.execStop = map[string]string{py: fmt.Sprintf("{ argv[]=/usr/bin/python3 -I x/nested_chrome.py close-chrome chat %d }", st.Chrome)}
+	w.execStop = map[string]string{py: fmt.Sprintf("{ argv[]=/usr/bin/python3 -I x/nested_chrome.py close-chrome chrome-purpose-chat %d ; ignore_errors=no }", st.Chrome)}
 	w.l.ensureLogoutGuard(c, st)
 	if len(w.guardRuns()) != 1 {
 		t.Error("an unrelated unit was taken for the guard")
