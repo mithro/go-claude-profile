@@ -52,6 +52,10 @@ func (s oneWindow) Keymap() (*x11.Keymap, error) {
 func (s oneWindow) Capture(x, y, w, h int) (*image.RGBA, error) {
 	return image.NewRGBA(image.Rect(0, 0, w, h)), nil
 }
+func (s oneWindow) GrabServer() error             { return nil }
+func (s oneWindow) UngrabServer() error           { return nil }
+func (s oneWindow) PointerState() (uint16, error) { return 0, nil }
+func (s oneWindow) Activate(uint32) error         { return nil }
 
 // The driving commands act only on a running Chrome on the nested display,
 // which must be this user's.

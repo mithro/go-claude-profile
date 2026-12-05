@@ -31,6 +31,10 @@ type Screen interface {
 	FakeMotion(x, y int) error
 	Keymap() (*x11.Keymap, error)
 	Capture(x, y, w, h int) (*image.RGBA, error)
+	GrabServer() error
+	UngrabServer() error
+	PointerState() (uint16, error)
+	Activate(w uint32) error
 }
 
 // Window is one viewable top-level window of a nested display.
@@ -139,100 +143,303 @@ func top(s Screen, pid int) (Window, error) {
 	return Window{}, fmt.Errorf("Chrome (pid %d) has no window on the nested display", pid)
 }
 
+// raiseWait is how long a window manager gets to restack a window that
+// was asked to come to the top, in steps of raiseStep.
+const (
+	raiseStep  = 50 * time.Millisecond
+	raiseTries = 10
+)
+
+// covering is the first window of another client above t that overlaps
+// it, in ws (topmost first).
+func covering(ws []Window, t Window) (Window, bool) {
+	for _, w := range ws {
+		if w.frame == t.frame {
+			break
+		}
+		if w.PID != t.PID && w.fx < t.fx+t.fw && t.fx < w.fx+w.fw && w.fy < t.fy+t.fh && t.fy < w.fy+w.fh {
+			return w, true
+		}
+	}
+	return Window{}, false
+}
+
 // Screenshot captures nested display n, or with window only Chrome pid's
-// topmost window.
+// topmost window. That window is raised first; with window, it is
+// captured only once no other client's window covers any of it, under a
+// server grab so that nothing moves over it meanwhile.
 func (h *Host) Screenshot(n, pid int, window bool) (img *image.RGBA, err error) {
 	err = h.withScreen(n, func(s Screen) error {
-		x, y := 0, 0
-		w, ht := s.Size()
-		if window {
-			t, err := top(s, pid)
-			if err != nil {
+		t, err := top(s, pid)
+		if err != nil {
+			return err
+		}
+		if err := s.Activate(t.ID); err != nil {
+			return err
+		}
+		if !window {
+			h.Sleep(raiseStep)
+			w, ht := s.Size()
+			img, err = s.Capture(0, 0, w, ht)
+			return err
+		}
+		var over Window
+		for try := 0; try < raiseTries; try++ {
+			if try > 0 {
+				h.Sleep(raiseStep)
+			}
+			if err := s.GrabServer(); err != nil {
 				return err
 			}
-			x, y, w, ht = t.X, t.Y, t.W, t.H
+			img, over, err = captureUncovered(s, pid)
+			if uerr := ungrab(s); err == nil {
+				err = uerr
+			}
+			if err != nil || img != nil {
+				return err
+			}
 		}
-		img, err = s.Capture(x, y, w, ht)
-		return err
+		return fmt.Errorf("this Chrome's window stays covered by another client's window (pid %d, %q); not captured",
+			over.PID, over.Title)
 	})
 	return img, err
+}
+
+// captureUncovered captures Chrome pid's topmost window, or returns the
+// window that covers it.
+func captureUncovered(s Screen, pid int) (*image.RGBA, Window, error) {
+	ws, err := topLevels(s)
+	if err != nil {
+		return nil, Window{}, err
+	}
+	i := slices.IndexFunc(ws, func(w Window) bool { return w.PID == pid })
+	if i < 0 {
+		return nil, Window{}, fmt.Errorf("Chrome (pid %d) has no window on the nested display", pid)
+	}
+	if w, ok := covering(ws, ws[i]); ok {
+		return nil, w, nil
+	}
+	t := ws[i]
+	img, err := s.Capture(t.X, t.Y, t.W, t.H)
+	return img, Window{}, err
+}
+
+func ungrab(s Screen) error {
+	if err := s.UngrabServer(); err != nil {
+		return err
+	}
+	return s.Sync()
+}
+
+// heldNames names the modifier bits that change what a key or a click
+// does. Num Lock (Mod2) does not matter for the keys typed.
+var heldNames = []struct {
+	bit  uint16
+	name string
+}{
+	{x11.ShiftMask, "Shift"}, {x11.LockMask, "Caps Lock"}, {x11.ControlMask, "Control"}, {x11.Mod1Mask, "Alt"},
+	{x11.Mod3Mask, "Mod3"}, {x11.Mod4Mask, "Super"}, {x11.Mod5Mask, "AltGr"},
+}
+
+// notHeld refuses when a modifier is held, Caps Lock is on or a pointer
+// button is down on the nested display (someone using a viewer, or keys
+// left down): what is sent would arrive changed.
+func notHeld(s Screen) error {
+	m, err := s.PointerState()
+	if err != nil {
+		return err
+	}
+	var on []string
+	for _, h := range heldNames {
+		if m&h.bit != 0 {
+			on = append(on, h.name)
+		}
+	}
+	if m&x11.ButtonsMask != 0 {
+		on = append(on, "a pointer button")
+	}
+	if len(on) > 0 {
+		return fmt.Errorf("%s is held down (or on) on the nested display; nothing was sent. Release it there "+
+			"(a VNC viewer, or `claude-chrome key` of that key)", strings.Join(on, ", "))
+	}
+	return nil
+}
+
+// driver sends input to one connection, keeping track of the keys and
+// buttons it holds down so that they are released if anything fails.
+type driver struct {
+	s       Screen
+	keys    []byte
+	buttons []byte
+}
+
+func (d *driver) key(code byte, down bool) error {
+	if err := d.s.FakeKey(code, down); err != nil {
+		return err
+	}
+	if down {
+		d.keys = append(d.keys, code)
+	} else if i := slices.Index(d.keys, code); i >= 0 {
+		d.keys = slices.Delete(d.keys, i, i+1)
+	}
+	return nil
+}
+
+func (d *driver) button(n byte, down bool) error {
+	if err := d.s.FakeButton(n, down); err != nil {
+		return err
+	}
+	if down {
+		d.buttons = append(d.buttons, n)
+	} else if i := slices.Index(d.buttons, n); i >= 0 {
+		d.buttons = slices.Delete(d.buttons, i, i+1)
+	}
+	return nil
+}
+
+// grabbed runs check and then send with the server grabbed, so that no
+// other client (a window popping up, a focus change) gets in between.
+func (d *driver) grabbed(check, send func() error) error {
+	if err := d.s.GrabServer(); err != nil {
+		return err
+	}
+	err := check()
+	if err == nil {
+		err = send()
+	}
+	if uerr := ungrab(d.s); err == nil {
+		err = uerr
+	}
+	return err
+}
+
+// drive runs f with a driver on nested display n, after checking that no
+// modifier or button is held. Should f fail with keys or buttons down,
+// they are released on a new connection (the old one may be broken).
+func (h *Host) drive(n int, f func(s Screen, d *driver) error) error {
+	var d *driver
+	err := h.withScreen(n, func(s Screen) error {
+		if err := notHeld(s); err != nil {
+			return err
+		}
+		d = &driver{s: s}
+		return f(s, d)
+	})
+	if err != nil && d != nil && (len(d.keys) > 0 || len(d.buttons) > 0) {
+		if rerr := h.withScreen(n, func(s Screen) error {
+			for i := len(d.keys) - 1; i >= 0; i-- {
+				s.FakeKey(d.keys[i], false)
+			}
+			for _, b := range d.buttons {
+				s.FakeButton(b, false)
+			}
+			return s.Sync()
+		}); rerr != nil {
+			err = fmt.Errorf("%w (and releasing the keys held down failed: %v)", err, rerr)
+		}
+	}
+	return err
 }
 
 // Click clicks pointer button at x,y of nested display n (with relative,
 // of Chrome pid's topmost window). The point must be on one of that
 // Chrome's windows, which then gets the input focus: a click never lands
-// on another client.
+// on another client. The check and the click run under one server grab.
 func (h *Host) Click(n, pid, x, y, button int, relative bool) error {
 	if button < 1 || button > 9 {
 		return fmt.Errorf("there is no pointer button %d (1 left, 2 middle, 3 right, 4/5 wheel)", button)
 	}
-	return h.withScreen(n, func(s Screen) error {
-		if relative {
-			t, err := top(s, pid)
+	return h.drive(n, func(s Screen, d *driver) error {
+		var target uint32
+		check := func() error {
+			if relative {
+				t, err := top(s, pid)
+				if err != nil {
+					return err
+				}
+				x, y = x+t.X, y+t.Y
+			}
+			sw, sh := s.Size()
+			if x < 0 || y < 0 || x >= sw || y >= sh {
+				return fmt.Errorf("%d,%d is off the %dx%d nested display", x, y, sw, sh)
+			}
+			ws, err := topLevels(s)
 			if err != nil {
 				return err
 			}
-			x, y = x+t.X, y+t.Y
-		}
-		sw, sh := s.Size()
-		if x < 0 || y < 0 || x >= sw || y >= sh {
-			return fmt.Errorf("%d,%d is off the %dx%d nested display", x, y, sw, sh)
-		}
-		ws, err := topLevels(s)
-		if err != nil {
-			return err
-		}
-		i := slices.IndexFunc(ws, func(w Window) bool {
-			return x >= w.fx && y >= w.fy && x < w.fx+w.fw && y < w.fy+w.fh
-		})
-		if i < 0 {
-			return fmt.Errorf("there is no window at %d,%d; `claude-chrome windows` lists them", x, y)
-		}
-		if w := ws[i]; w.PID != pid {
-			return fmt.Errorf("%d,%d is on another client's window (pid %d, %q), not this Chrome's; not clicked", x, y,
-				w.PID, w.Title)
-		}
-		if err := s.SetFocus(ws[i].ID); err != nil {
-			return err
-		}
-		for _, f := range []func() error{
-			func() error { return s.FakeMotion(x, y) },
-			func() error { return s.FakeButton(byte(button), true) },
-			func() error { return s.FakeButton(byte(button), false) },
-		} {
-			if err := f(); err != nil {
-				return err
+			i := slices.IndexFunc(ws, func(w Window) bool {
+				return x >= w.fx && y >= w.fy && x < w.fx+w.fw && y < w.fy+w.fh
+			})
+			if i < 0 {
+				return fmt.Errorf("there is no window at %d,%d; `claude-chrome windows` lists them", x, y)
 			}
+			if w := ws[i]; w.PID != pid {
+				return fmt.Errorf("%d,%d is on another client's window (pid %d, %q), not this Chrome's; not clicked",
+					x, y, w.PID, w.Title)
+			}
+			target = ws[i].ID
+			return nil
 		}
-		return s.Sync()
+		return d.grabbed(check, func() error {
+			for _, f := range []func() error{
+				func() error { return s.SetFocus(target) },
+				func() error { return s.FakeMotion(x, y) },
+				func() error { return d.button(byte(button), true) },
+				func() error { return d.button(byte(button), false) },
+			} {
+				if err := f(); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
 	})
+}
+
+// hasFocus is whether one of Chrome pid's windows has the keyboard focus.
+func hasFocus(s Screen, pid int) (bool, error) {
+	f, err := s.Focus()
+	if err != nil {
+		return false, err
+	}
+	if f <= 1 {
+		return false, nil
+	}
+	if _, p := client(s, f, 2); p == pid {
+		return true, nil
+	}
+	for w, d := f, 0; w > 1 && w != s.Root() && d < 16; d++ {
+		if s.PID(w) == pid {
+			return true, nil
+		}
+		if w, err = s.Parent(w); err != nil {
+			break
+		}
+	}
+	return false, nil
 }
 
 // focusChrome gives Chrome pid the keyboard, unless one of its windows
 // has it already (a dialog the agent clicked, say).
 func focusChrome(s Screen, pid int) error {
-	f, err := s.Focus()
-	if err != nil {
+	if ok, err := hasFocus(s, pid); ok || err != nil {
 		return err
-	}
-	if f > 1 {
-		if _, p := client(s, f, 2); p == pid {
-			return nil
-		}
-		for w, d := f, 0; w > 1 && w != s.Root() && d < 16; d++ {
-			if s.PID(w) == pid {
-				return nil
-			}
-			if w, err = s.Parent(w); err != nil {
-				break
-			}
-		}
 	}
 	t, err := top(s, pid)
 	if err != nil {
 		return err
 	}
-	return s.SetFocus(t.ID)
+	if err := s.SetFocus(t.ID); err != nil {
+		return err
+	}
+	return s.Sync()
+}
+
+// focusMoved is the error when Chrome pid lost the keyboard focus after
+// done of total key presses.
+func focusMoved(done, total int, what string) error {
+	return fmt.Errorf("the keyboard focus moved away from this Chrome after %d of %d %s; nothing more was sent",
+		done, total, what)
 }
 
 type stroke struct {
@@ -242,12 +449,14 @@ type stroke struct {
 
 // Type types text into Chrome pid on nested display n. Every character is
 // looked up first: text with one the keyboard cannot type is refused
-// before any key is pressed.
+// before any key is pressed. Each character is sent under a server grab
+// after checking that this Chrome still has the focus; the first time it
+// has not, typing stops.
 func (h *Host) Type(n, pid int, text string) error {
 	if r := []rune(text); len(r) > MaxType {
 		return fmt.Errorf("the text has %d characters; at most %d are typed at once", len(r), MaxType)
 	}
-	return h.withScreen(n, func(s Screen) error {
+	return h.drive(n, func(s Screen, d *driver) error {
 		km, err := s.Keymap()
 		if err != nil {
 			return err
@@ -272,11 +481,14 @@ func (h *Host) Type(n, pid int, text string) error {
 		if err := focusChrome(s, pid); err != nil {
 			return err
 		}
-		for _, k := range plan {
-			if err := press(s, shift, k); err != nil {
-				return err
+		for i, k := range plan {
+			check := func() error {
+				if ok, err := hasFocus(s, pid); !ok || err != nil {
+					return orElse(err, focusMoved(i, len(plan), "characters"))
+				}
+				return nil
 			}
-			if err := s.Sync(); err != nil {
+			if err := d.grabbed(check, func() error { return press(d, shift, k) }); err != nil {
 				return err
 			}
 			h.Sleep(8 * time.Millisecond)
@@ -285,14 +497,22 @@ func (h *Host) Type(n, pid int, text string) error {
 	})
 }
 
-func press(s Screen, shift byte, k stroke) error {
+// orElse is err, or else alt.
+func orElse(err, alt error) error {
+	if err != nil {
+		return err
+	}
+	return alt
+}
+
+func press(d *driver, shift byte, k stroke) error {
 	steps := []func() error{
-		func() error { return s.FakeKey(k.code, true) },
-		func() error { return s.FakeKey(k.code, false) },
+		func() error { return d.key(k.code, true) },
+		func() error { return d.key(k.code, false) },
 	}
 	if k.shift {
-		steps = append([]func() error{func() error { return s.FakeKey(shift, true) }}, steps...)
-		steps = append(steps, func() error { return s.FakeKey(shift, false) })
+		steps = append([]func() error{func() error { return d.key(shift, true) }}, steps...)
+		steps = append(steps, func() error { return d.key(shift, false) })
 	}
 	for _, f := range steps {
 		if err := f(); err != nil {
@@ -311,7 +531,7 @@ func combo(km *x11.Keymap, spec string) ([]byte, error) {
 	for i, p := range parts {
 		last := i == len(parts)-1
 		if p == "" || (!last && !modifiers[strings.ToLower(p)]) {
-			return nil, fmt.Errorf("%q is not a key combination (as ctrl+l, shift+Tab, Return)", spec)
+			return nil, fmt.Errorf("%q is not a key combination (as ctrl+l, shift+Tab, Return; plus for +)", spec)
 		}
 		sym, ok := x11.KeysymNamed(p)
 		if !ok {
@@ -326,7 +546,9 @@ func combo(km *x11.Keymap, spec string) ([]byte, error) {
 			if !ok {
 				return nil, fmt.Errorf("%q: the nested display's keyboard has no Shift key", spec)
 			}
-			codes = append(codes, s)
+			if !slices.Contains(codes, s) {
+				codes = append(codes, s)
+			}
 		}
 		codes = append(codes, code)
 	}
@@ -334,12 +556,14 @@ func combo(km *x11.Keymap, spec string) ([]byte, error) {
 }
 
 // Keys presses each key combination (ctrl+l, Return, ...) in Chrome pid
-// on nested display n, in turn; all are checked before the first.
+// on nested display n, in turn; all are checked before the first. Each
+// combination is sent under a server grab after checking that this Chrome
+// still has the focus; the first time it has not, nothing more is sent.
 func (h *Host) Keys(n, pid int, combos []string) error {
 	if len(combos) == 0 {
 		return errors.New("no keys given")
 	}
-	return h.withScreen(n, func(s Screen) error {
+	return h.drive(n, func(s Screen, d *driver) error {
 		km, err := s.Keymap()
 		if err != nil {
 			return err
@@ -355,18 +579,27 @@ func (h *Host) Keys(n, pid int, combos []string) error {
 		if err := focusChrome(s, pid); err != nil {
 			return err
 		}
-		for _, codes := range plans {
-			for _, c := range codes {
-				if err := s.FakeKey(c, true); err != nil {
-					return err
+		for i, codes := range plans {
+			check := func() error {
+				if ok, err := hasFocus(s, pid); !ok || err != nil {
+					return orElse(err, focusMoved(i, len(plans), "key combinations"))
 				}
+				return nil
 			}
-			for i := len(codes) - 1; i >= 0; i-- {
-				if err := s.FakeKey(codes[i], false); err != nil {
-					return err
+			send := func() error {
+				for _, c := range codes {
+					if err := d.key(c, true); err != nil {
+						return err
+					}
 				}
+				for j := len(codes) - 1; j >= 0; j-- {
+					if err := d.key(codes[j], false); err != nil {
+						return err
+					}
+				}
+				return nil
 			}
-			if err := s.Sync(); err != nil {
+			if err := d.grabbed(check, send); err != nil {
 				return err
 			}
 			h.Sleep(50 * time.Millisecond)

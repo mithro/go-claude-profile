@@ -19,6 +19,19 @@ type fakeScreen struct {
 	focus  uint32
 	events []string
 	closed bool
+	// order is the root's children, bottom first (nil: 10, 20, 30, 40).
+	order []uint32
+	// stuck: Activate does not raise (a window manager that refuses).
+	stuck bool
+	// mask is the modifiers and buttons held.
+	mask uint16
+	// grabbed counts GrabServer minus UngrabServer; grabs counts GrabServer.
+	grabbed, grabs int
+	// onKey runs after each key event; failKey fails the key event with
+	// this number (1 the first).
+	onKey   func(f *fakeScreen, n int)
+	keys    int
+	failKey int
 }
 
 var fakeGeo = map[uint32][4]int{10: {0, 0, 800, 600}, 11: {0, 0, 800, 600}, 20: {600, 400, 200, 200},
@@ -37,6 +50,9 @@ func (f *fakeScreen) SetFocus(w uint32) error {
 func (f *fakeScreen) Children(w uint32) ([]uint32, error) {
 	switch w {
 	case 1:
+		if f.order != nil {
+			return slices.Clone(f.order), nil
+		}
 		return []uint32{10, 20, 30, 40}, nil
 	case 10:
 		return []uint32{11}, nil
@@ -67,10 +83,39 @@ func (f *fakeScreen) Geometry(w uint32) (int, int, int, int, error) {
 	return g[0], g[1], g[2], g[3], nil
 }
 func (f *fakeScreen) FakeKey(code byte, down bool) error {
+	f.keys++
+	if f.keys == f.failKey {
+		return errors.New("connection lost")
+	}
+	if down && f.grabbed != 1 {
+		f.events = append(f.events, "key outside a server grab")
+	}
 	f.events = append(f.events, fmt.Sprintf("key %d %v", code, down))
+	if f.onKey != nil {
+		f.onKey(f, f.keys)
+	}
+	return nil
+}
+func (f *fakeScreen) GrabServer() error             { f.grabbed++; f.grabs++; return nil }
+func (f *fakeScreen) UngrabServer() error           { f.grabbed--; return nil }
+func (f *fakeScreen) PointerState() (uint16, error) { return f.mask, nil }
+func (f *fakeScreen) Activate(w uint32) error {
+	f.events = append(f.events, fmt.Sprintf("activate %d", w))
+	if f.stuck {
+		return nil
+	}
+	if w == 11 {
+		w = 10
+	}
+	o, _ := f.Children(1)
+	o = slices.DeleteFunc(o, func(x uint32) bool { return x == w })
+	f.order = append(o, w)
 	return nil
 }
 func (f *fakeScreen) FakeButton(n byte, down bool) error {
+	if down && f.grabbed != 1 {
+		f.events = append(f.events, "button outside a server grab")
+	}
 	f.events = append(f.events, fmt.Sprintf("button %d %v", n, down))
 	return nil
 }
@@ -234,10 +279,106 @@ func TestScreenshot(t *testing.T) {
 	if err != nil || img.Bounds().Dx() != 300 {
 		t.Errorf("%v %v", img.Bounds(), err)
 	}
-	if !slices.Equal(f.events, []string{"capture 0,0 1000x700", "capture 100,100 300x200"}) {
+	if !slices.Equal(f.events, []string{"activate 30", "capture 0,0 1000x700", "activate 30", "capture 100,100 300x200"}) {
 		t.Errorf("%v", f.events)
 	}
 	if _, err := h.Screenshot(50, 99, true); err == nil || !strings.Contains(err.Error(), "no window") {
 		t.Errorf("%v", err)
+	}
+}
+
+// Input goes only to the Chrome that has the focus, checked under a server
+// grab before every character or combination: when the focus moves to
+// another client mid-run, nothing more is sent.
+func TestInputStopsWhenFocusMoves(t *testing.T) {
+	t.Run("type", func(t *testing.T) {
+		h, f := driveHost(t)
+		f.onKey = func(f *fakeScreen, n int) {
+			if n == 2 {
+				f.focus = 20 // another client takes the focus
+			}
+		}
+		err := h.Type(50, 42, "aaaa")
+		if err == nil || !strings.Contains(err.Error(), "after 1 of 4") {
+			t.Errorf("%v", err)
+		}
+		want := []string{"focus 30", "key 8 true", "key 8 false"}
+		if !slices.Equal(f.events, want) || f.grabbed != 0 {
+			t.Errorf("%v grabbed %d", f.events, f.grabbed)
+		}
+	})
+	t.Run("key", func(t *testing.T) {
+		h, f := driveHost(t)
+		f.focus = 11
+		f.onKey = func(f *fakeScreen, n int) {
+			if n == 4 {
+				f.focus = 20
+			}
+		}
+		err := h.Keys(50, 42, []string{"ctrl+l", "Return"})
+		if err == nil || !slices.Equal(f.events, []string{"key 11 true", "key 12 true", "key 12 false", "key 11 false"}) {
+			t.Errorf("%v %v", err, f.events)
+		}
+	})
+	t.Run("every character has its own grab", func(t *testing.T) {
+		h, f := driveHost(t)
+		f.focus = 11
+		if err := h.Type(50, 42, "aaa"); err != nil || f.grabs != 3 || f.grabbed != 0 ||
+			slices.ContainsFunc(f.events, func(e string) bool { return strings.Contains(e, "outside") }) {
+			t.Errorf("%v grabs %d grabbed %d %v", err, f.grabs, f.grabbed, f.events)
+		}
+	})
+}
+
+// A failure while a key or button is down releases it on a new connection.
+func TestStuckKeysReleased(t *testing.T) {
+	h, f := driveHost(t)
+	f.focus = 11
+	f.failKey = 2 // Shift is down, then the a fails
+	if err := h.Type(50, 42, "A"); err == nil {
+		t.Fatal("no error")
+	}
+	if !slices.Equal(f.events, []string{"key 10 true", "key 10 false"}) {
+		t.Errorf("%v", f.events)
+	}
+}
+
+// Held modifiers, Caps Lock or a held button would change what arrives:
+// refused before anything is sent. Num Lock is fine.
+func TestHeldModifiersRefused(t *testing.T) {
+	for _, tc := range []struct {
+		mask uint16
+		want string
+	}{{x11.ShiftMask, "Shift"}, {x11.LockMask, "Caps Lock"}, {x11.ControlMask, "Control"}, {0x100, "button"}} {
+		h, f := driveHost(t)
+		f.focus = 11
+		f.mask = tc.mask
+		for _, err := range []error{h.Type(50, 42, "a"), h.Keys(50, 42, []string{"Return"}), h.Click(50, 42, 5, 5, 1, false)} {
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("%#x: %v", tc.mask, err)
+			}
+		}
+		if len(f.events) != 0 {
+			t.Errorf("sent %v", f.events)
+		}
+	}
+	h, f := driveHost(t)
+	f.focus = 11
+	f.mask = x11.Mod2Mask
+	if err := h.Type(50, 42, "a"); err != nil {
+		t.Errorf("Num Lock: %v", err)
+	}
+}
+
+func TestScreenshotWindowCovered(t *testing.T) {
+	h, f := driveHost(t)
+	f.order = []uint32{30, 10, 20} // another client's window over the main one
+	f.stuck = true
+	if _, err := h.Screenshot(50, 42, true); err == nil || !strings.Contains(err.Error(), "Someone else") {
+		t.Errorf("%v", err)
+	}
+	f.stuck = false
+	if img, err := h.Screenshot(50, 42, true); err != nil || img.Bounds().Dx() != 800 {
+		t.Errorf("%v %v", img, err)
 	}
 }
