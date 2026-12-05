@@ -571,11 +571,16 @@ claude-chrome cdp work-dev eval --tab 3D51... -- '-1 * 2'   # an expression star
   158), which some sites refuse or challenge; another reason to keep it
   apart from the Chrome the extension drives.
 - **Output.** `eval` prints the value as JSON (`returnByValue`), a string
-  in quotes included: use `.json()` in the page or `jq -r .` on the output
-  for raw text. `undefined` is `null`; NaN, Infinity, -0 and BigInts are
-  their text as a JSON string; DOM nodes and functions do not survive the
-  trip. A promise needs `--await`: without it `eval` exits 1 ("the
-  expression returned a promise: add --await") instead of printing `{}`.
+  in quotes included. For a JSON response, `r.json()` in the page gives
+  the object itself instead of its text as one quoted string; for raw
+  text, pipe the output through `jq -r .`. `undefined` is `null`; NaN,
+  Infinity, -0 and BigInts are their text as a JSON string; DOM nodes and
+  functions do not survive the trip. A promise needs `--await`: without it
+  `eval` exits 1 ("the expression returned a promise: add --await")
+  instead of printing `{}`. By then the expression has already run, so
+  rerunning it with `--await` repeats its side effects: a POST `fetch`
+  is sent twice. Give `--await` the first time to anything that returns
+  a promise.
   An expression starting with `-` must follow `--`, or it is read as a
   flag. With several tabs, `--tab ID` or `--url-match REGEX` (the first
   whose URL matches) says which one; with one, it is used.
@@ -603,7 +608,7 @@ something required is missing or fails.
 | `google-chrome` | `google-chrome-stable` (Google's apt repository) | always |
 | `xdg-dbus-proxy` | `sudo apt install xdg-dbus-proxy` | always |
 | a systemd user manager and session bus | `sudo apt install systemd dbus-user-session` | always |
-| `claude` | Claude Code | always |
+| `claude` (on PATH, else `~/.local/bin/claude` or `~/.claude/local/claude`, where Claude Code installs itself; `doctor` prints the path found) | Claude Code | always |
 | `Xephyr` | `sudo apt install xserver-xephyr` | nested in a desktop |
 | `xclip` | `sudo apt install xclip` | nested in a desktop (clipboard bridge) |
 | `Xtigervnc` | `sudo apt install tigervnc-standalone-server` | own VNC display |

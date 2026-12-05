@@ -125,7 +125,7 @@ func newLauncher(d Deps, cfg *config.File) *launcher.Launcher {
 		SQL: sqlite(e, d.envList()),
 		Ask: launcher.SingletonAsk(paths.Home),
 	}
-	l.MCP = func() (mcp.Client, error) { return mcp.Start(e, l.Claude, disp.EnvList(nil)) }
+	l.MCP = func() (mcp.Client, error) { return mcp.Start(e, l.ClaudeProgram(), disp.EnvList(nil)) }
 	l.OnDisplay = func(n int) []string {
 		ps, _ := chromeproc.Scan(chromeproc.Roots{ProcRoot: d.ProcRoot, UID: ld.UID, Home: paths.Home,
 			ConfigHome: paths.ConfigHome})

@@ -21,7 +21,8 @@ import (
 // back under the client's, so an answer that arrives after its client left
 // is dropped rather than read by the next one as the answer to its own
 // request of the same id. Target sessions a client attached are detached
-// when it leaves, and their events reach only that client.
+// when it leaves, and their events reach only that client; a session
+// whose attach is answered only after its client left is detached then.
 type Broker struct {
 	ToChrome   io.Writer // Chrome's fd 3
 	FromChrome io.Reader // Chrome's fd 4
@@ -118,9 +119,15 @@ func (b *Broker) serve(conn *net.UnixConn, gen int64) {
 	b.gen, b.conn, b.sessions = 0, nil, nil
 	b.mu.Unlock()
 	for s := range sessions {
-		msg, _ := json.Marshal(map[string]any{"method": "Target.detachFromTarget", "params": map[string]string{"sessionId": s}})
-		b.toChrome(msg, pending{}) // its answer has no client
+		b.detach(s)
 	}
+}
+
+// detach asks Chrome to detach session; its answer has no client and is
+// dropped.
+func (b *Broker) detach(session string) {
+	msg, _ := json.Marshal(map[string]any{"method": "Target.detachFromTarget", "params": map[string]string{"sessionId": session}})
+	b.toChrome(msg, pending{})
 }
 
 // forward sends one client request to Chrome under a new id, or answers a
@@ -138,8 +145,8 @@ func (b *Broker) forward(conn *net.UnixConn, raw []byte, gen int64) error {
 	if err := json.Unmarshal(m["method"], &method); err != nil || method == "" {
 		return errors.New("a request needs a method")
 	}
-	if why := b.refusal(method, m); why != "" {
-		out, _ := json.Marshal(map[string]any{"id": m["id"], "error": map[string]any{"code": -32601,
+	if why, code := b.refusal(method, m); why != "" {
+		out, _ := json.Marshal(map[string]any{"id": m["id"], "error": map[string]any{"code": code,
 			"message": "claude-chrome's CDP broker refuses " + method + ": " + why}})
 		return b.toClient(conn, out)
 	}
@@ -202,20 +209,31 @@ func (b *Broker) readChrome() {
 		b.mu.Lock()
 		conn := b.conn
 		var out []byte
+		orphan := ""
 		switch {
 		case f.ID != nil:
 			p, ok := b.pending[*f.ID]
 			delete(b.pending, *f.ID)
-			if !ok || p.gen == 0 || p.gen != b.gen {
+			if !ok || p.gen == 0 {
 				break
 			}
+			var session string
 			if p.attach {
 				var res struct {
 					SessionID string `json:"sessionId"`
 				}
-				if json.Unmarshal(f.Result, &res) == nil && res.SessionID != "" {
-					b.sessions[res.SessionID] = true
+				if json.Unmarshal(f.Result, &res) == nil {
+					session = res.SessionID
 				}
+			}
+			if p.gen != b.gen {
+				// Its client left: the answer is dropped, and a session
+				// it made is detached.
+				orphan = session
+				break
+			}
+			if session != "" {
+				b.sessions[session] = true
 			}
 			var m map[string]json.RawMessage
 			json.Unmarshal(raw, &m)
@@ -234,6 +252,12 @@ func (b *Broker) readChrome() {
 			}
 		}
 		b.mu.Unlock()
+		if orphan != "" {
+			b.Log("detaching session %s, attached for a client that has left", orphan)
+			// Not from this goroutine: Chrome may be blocked writing to
+			// it while the pipe to Chrome is full.
+			go b.detach(orphan)
+		}
 		if out != nil && conn != nil {
 			b.toClient(conn, out)
 		}
@@ -320,39 +344,51 @@ var Allowed = map[string]bool{
 	"Runtime.evaluate": true, "Runtime.callFunctionOn": true, "Runtime.releaseObjectGroup": true,
 }
 
-// refusal says why the current client may not call method as m asks, ""
-// when it may.
-func (b *Broker) refusal(method string, m map[string]json.RawMessage) string {
+// JSON-RPC error codes the broker answers a refused request with.
+const (
+	codeMethodNotFound = -32601 // a method it does not allow
+	codeInvalidParams  = -32602 // an allowed method, asked as it does not allow
+)
+
+// refusal says why the current client may not call method as m asks, and
+// the error code to answer with; "" when it may.
+func (b *Broker) refusal(method string, m map[string]json.RawMessage) (string, int) {
 	if !Allowed[method] {
 		return "only Target.getTargets, Target.attachToTarget, Target.detachFromTarget, Runtime.evaluate, " +
-			"Runtime.callFunctionOn and Runtime.releaseObjectGroup are allowed"
+			"Runtime.callFunctionOn and Runtime.releaseObjectGroup are allowed", codeMethodNotFound
 	}
+	why := func(s string) (string, int) { return s, codeInvalidParams }
 	var session string
 	if s, ok := m["sessionId"]; ok && json.Unmarshal(s, &session) != nil {
-		return "sessionId is not a string"
+		return why("sessionId is not a string")
 	}
-	var params struct {
-		Flatten   bool   `json:"flatten"`
-		SessionID string `json:"sessionId"`
-	}
+	var params map[string]json.RawMessage
 	if p, ok := m["params"]; ok && json.Unmarshal(p, &params) != nil {
-		return "params is not an object"
+		return why("params is not an object")
+	}
+	var flatten bool
+	if f, ok := params["flatten"]; ok && json.Unmarshal(f, &flatten) != nil {
+		return why("params.flatten is not a boolean")
+	}
+	var target string
+	if s, ok := params["sessionId"]; ok && json.Unmarshal(s, &target) != nil {
+		return why("params.sessionId is not a string")
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if strings.HasPrefix(method, "Runtime.") {
 		if !b.sessions[session] {
-			return "it needs the sessionId of a tab this client attached"
+			return why("it needs the sessionId of a tab this client attached")
 		}
-		return ""
+		return "", 0
 	}
 	switch {
 	case session != "":
-		return "Target methods go to the browser, without a sessionId"
-	case method == "Target.attachToTarget" && !params.Flatten:
-		return "it needs flatten: true"
-	case method == "Target.detachFromTarget" && !b.sessions[params.SessionID]:
-		return "it needs the sessionId of a tab this client attached"
+		return why("Target methods go to the browser, without a sessionId")
+	case method == "Target.attachToTarget" && !flatten:
+		return why("it needs flatten: true")
+	case method == "Target.detachFromTarget" && !b.sessions[target]:
+		return why("it needs the sessionId of a tab this client attached")
 	}
-	return ""
+	return "", 0
 }

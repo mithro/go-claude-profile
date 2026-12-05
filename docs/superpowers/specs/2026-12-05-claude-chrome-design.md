@@ -394,15 +394,22 @@ to replace `nested_chrome.py --cdp/--port` and `cdp_eval.py`.
   client set up (any domain's enable, auto-attach, target discovery, a
   browser-target session, Fetch interception, emulation, download
   behaviour: a list that is never complete), the broker allows only the
-  methods the two commands use and answers every other with an error:
+  methods the two commands use and answers every other with an error
+  (-32601; -32602 for an allowed method asked with params it refuses):
   Target.getTargets, Target.attachToTarget (flatten: true),
   Target.detachFromTarget (of a session the client attached), and
   Runtime.evaluate, Runtime.callFunctionOn and Runtime.releaseObjectGroup
   (only in a session the client attached). Target methods take no
   sessionId. The sessions a client attached are detached when it leaves,
-  and only their events reach it. So the only state that outlives a
-  client is what JavaScript did in the page (globals, navigation, timers,
-  storage), as for any script there. A stale socket is replaced at launch and removed by `stop`;
+  and only their events reach it. An attach still in flight when its
+  client leaves is detached when Chrome answers it (the answer itself is
+  dropped, and so is the detach's): such a session outlives its client
+  only until Chrome answers the attach. Events sent in that session reach
+  no one, but browser-level events about it (without a sessionId, such
+  as Target.detachedFromTarget when it is detached) reach whichever
+  client is connected then. Apart from that, the only state that
+  outlives a client is what JavaScript did in the page (globals,
+  navigation, timers, storage), as for any script there. A stale socket is replaced at launch and removed by `stop`;
   anything else at that path is refused.
 - **Client.** `cdp NAME tabs` (Target.getTargets, pages only) and `cdp
   NAME eval [--tab ID | --url-match RE] [--await] EXPR|-`
@@ -410,6 +417,7 @@ to replace `nested_chrome.py --cdp/--port` and `cdp_eval.py`.
   with returnByValue and awaitPromise; without, Runtime.evaluate by
   reference in an object group, because returnByValue turns a promise into
   `{}` and drops its subtype: a promise then exits 1 with "add --await",
+  saying the expression already ran so a rerun repeats its side effects,
   and an object is read by value with Runtime.callFunctionOn; the group is
   released; then Target.detachFromTarget). The expression is evaluated
   once either way. It refuses unless the session

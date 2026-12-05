@@ -398,3 +398,80 @@ func TestBrokerAllowsOnlyItsMethods(t *testing.T) {
 		}
 	}
 }
+
+// An attach answered after its client left still made a session in
+// Chrome: the broker detaches it rather than leave it to the next client.
+func TestBrokerDetachesLateAttach(t *testing.T) {
+	var mu sync.Mutex
+	var held map[string]any
+	r := newRig(t, func(m map[string]any) []string {
+		if m["method"] == "Target.attachToTarget" {
+			mu.Lock()
+			held = m
+			mu.Unlock()
+			return nil
+		}
+		return echo(m)
+	})
+	a := r.dial()
+	a.send(`{"id": 1, "method": "Target.attachToTarget", "params": {"targetId": "T", "flatten": true}}`)
+	waitUntil(t, func() bool { mu.Lock(); defer mu.Unlock(); return held != nil })
+	a.c.Close()
+	b := r.dial()
+	defer b.c.Close()
+	// The second client is served (so the first has left) before the
+	// attach is answered.
+	b.send(`{"id": 1, "method": "Target.getTargets"}`)
+	b.recv()
+	mu.Lock()
+	r.chrome.send(reply(held, `{"sessionId":"S7"}`))
+	mu.Unlock()
+	waitUntil(t, func() bool {
+		for _, m := range r.chrome.sent() {
+			if m["method"] == "Target.detachFromTarget" {
+				return m["params"].(map[string]any)["sessionId"] == "S7"
+			}
+		}
+		return false
+	})
+	// The detach's answer is not passed to the second client, nor are
+	// the orphaned session's events.
+	r.chrome.send(`{"method": "Runtime.consoleAPICalled", "sessionId": "S7", "params": {}}`)
+	b.send(`{"id": 2, "method": "Target.getTargets"}`)
+	if m := b.recv(); m["id"].(float64) != 2 {
+		t.Fatalf("the second client got %v", m)
+	}
+}
+
+// A method that is not allowed is -32601 (method not found); an allowed
+// one asked with params the broker refuses is -32602 (invalid params),
+// and a wrongly typed field is named.
+func TestBrokerRefusalCodes(t *testing.T) {
+	r := newRig(t, echo)
+	c := r.dial()
+	defer c.c.Close()
+	for _, tc := range []struct {
+		req  string
+		code float64
+		says string
+	}{
+		{`{"id": 1, "method": "Browser.close"}`, -32601, "are allowed"},
+		{`{"id": 2, "method": "Target.attachToTarget", "params": {"targetId": "T"}}`, -32602, "flatten: true"},
+		{`{"id": 3, "method": "Target.attachToTarget", "params": {"targetId": "T", "flatten": "yes"}}`, -32602, "params.flatten is not a boolean"},
+		{`{"id": 4, "method": "Target.detachFromTarget", "params": {"sessionId": 7}}`, -32602, "params.sessionId is not a string"},
+		{`{"id": 5, "method": "Target.getTargets", "params": [1]}`, -32602, "params is not an object"},
+		{`{"id": 6, "method": "Runtime.evaluate", "sessionId": 7}`, -32602, "sessionId is not a string"},
+		{`{"id": 7, "method": "Runtime.evaluate", "sessionId": "S9"}`, -32602, "a tab this client attached"},
+		{`{"id": 8, "method": "Target.getTargets", "sessionId": "S9"}`, -32602, "without a sessionId"},
+	} {
+		c.send(tc.req)
+		m := c.recv()
+		e, _ := m["error"].(map[string]any)
+		if e == nil || e["code"] != tc.code || !strings.Contains(e["message"].(string), tc.says) {
+			t.Errorf("%s: %v", tc.req, m)
+		}
+	}
+	if len(r.chrome.sent()) != 0 {
+		t.Fatalf("Chrome got %v", r.chrome.sent())
+	}
+}

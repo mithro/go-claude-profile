@@ -11,6 +11,7 @@ import (
 	"github.com/mithro/go-claude-profile/internal/chrome/launcher"
 	"github.com/mithro/go-claude-profile/internal/chrome/state"
 	"github.com/mithro/go-claude-profile/internal/chrome/sys/systest"
+	"github.com/mithro/go-claude-profile/internal/config"
 )
 
 func (f *fixture) launchDeps(stdin string) {
@@ -195,5 +196,33 @@ func TestDoctorCommand(t *testing.T) {
 		if strings.HasPrefix(c, "claude") || strings.Contains(c, "apt") {
 			t.Errorf("ran %s", c)
 		}
+	}
+}
+
+// The browser MCP server is started from the claude FindClaude finds,
+// here ~/.local/bin/claude with nothing on PATH (as over a
+// non-interactive ssh). The stand-in records how it was run and exits.
+func TestMCPRunsTheClaudeFound(t *testing.T) {
+	f := newFixture(t)
+	f.launchDeps("")
+	bin := filepath.Join(f.home, ".local", "bin")
+	f.mkdir(bin)
+	f.mkdir(filepath.Join(f.home, "empty"))
+	f.d.Env["PATH"] = filepath.Join(f.home, "empty")
+	// The process's own PATH too: a claude not found must fail to start,
+	// never reach a real one.
+	t.Setenv("PATH", f.d.Env["PATH"])
+	ran := filepath.Join(f.home, "ran")
+	script := "#!/bin/sh\necho \"$0 $*\" > '" + ran + "'\n"
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	l := newLauncher(f.d, &config.File{})
+	if c, err := l.MCP(); err == nil {
+		c.Close()
+	}
+	got, err := os.ReadFile(ran)
+	if want := filepath.Join(bin, "claude") + " --claude-in-chrome-mcp\n"; err != nil || string(got) != want {
+		t.Fatalf("ran %q (%v), want %q", got, err, want)
 	}
 }

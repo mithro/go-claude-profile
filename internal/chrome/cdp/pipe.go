@@ -15,12 +15,16 @@ import (
 
 // Wrap prepares argv (Chrome, with --remote-debugging-pipe) to be exec'd
 // by the calling process with its DevTools pipe served on socket: it
-// starts `self cdp-broker --socket SOCKET` holding the broker's ends of
-// two pipes as its fds 3 and 4, waits for the socket, and returns the
-// command line to exec in place of argv, which moves Chrome's ends to fds
-// 3 and 4 with /bin/bash (dash takes only one-digit descriptors;
-// google-chrome is itself a bash script), and the descriptors it leaves open for that
-// command (to be closed by a caller that does not exec it).
+// starts `self cdp-broker --socket SOCKET --ready-fd 5` holding the
+// broker's ends of two pipes as its fds 3 and 4, waits (up to ready) for
+// the broker to write "ready" on its fd 5, which it does once the socket
+// listens (anything else there, or the broker exiting first, is an
+// error), and returns the command line to exec in place of argv, which
+// moves Chrome's ends to fds 3 and 4 with /bin/bash (dash takes only
+// one-digit descriptors; google-chrome is itself a bash script), and the
+// descriptors it leaves open for that command (to be closed by a caller
+// that does not exec it). Neither that command nor the caller keeps the
+// readiness pipe.
 //
 // Chrome also inherits a copy of the broker's end of its input: Chrome
 // exits when its input pipe closes, and a broker that dies must not close
@@ -111,14 +115,15 @@ func closeAll(fds ...int) {
 	}
 }
 
-// RunBroker is claude-chrome cdp-broker: it serves the pipe on its fds 3
-// (to Chrome) and 4 (from Chrome) on socket until Chrome's end closes or
-// it is told to stop (SIGTERM, SIGINT, SIGHUP); either way the socket is
-// removed.
 // ReadyMsg is what the broker writes on its ready descriptor once it
 // listens; anything else there is why it cannot.
 const ReadyMsg = "ready"
 
+// RunBroker is claude-chrome cdp-broker: it serves the pipe on its fds 3
+// (to Chrome) and 4 (from Chrome) on socket until Chrome's end closes or
+// it is told to stop (SIGTERM, SIGINT, SIGHUP); either way the socket is
+// removed. It writes ReadyMsg on ready (if not nil) once the socket
+// listens, or why it cannot, and closes it.
 func RunBroker(socket string, maxConn time.Duration, ready *os.File, log func(format string, args ...any)) error {
 	say := func(s string) {
 		if ready != nil {
@@ -155,25 +160,29 @@ func RunBroker(socket string, maxConn time.Duration, ready *os.File, log func(fo
 }
 
 // ErrUsage is cdp-broker's usage error.
-var ErrUsage = errors.New("usage: claude-chrome cdp-broker --socket SOCKET [--ready-fd N] (with the DevTools pipe on fds 3 and 4)")
+var ErrUsage = errors.New("usage: claude-chrome cdp-broker --socket SOCKET [--ready-fd N, N >= 5] (with the DevTools pipe on fds 3 and 4)")
 
 // BrokerMain is `claude-chrome cdp-broker --socket SOCKET [--ready-fd N]`.
 func BrokerMain(args []string, stderr io.Writer) error {
 	fs := flag.NewFlagSet("cdp-broker", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	socket := fs.String("socket", "", "the socket to serve the DevTools pipe on")
-	readyFD := fs.Int("ready-fd", -1, "a pipe to say on that the socket listens (or why not)")
+	readyFD := fs.Int("ready-fd", 0, "a pipe (5 or above) to say on that the socket listens (or why not); none if not given")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return err
 		}
 		return ErrUsage
 	}
-	if *socket == "" || fs.NArg() != 0 {
+	// The ready descriptor is written and closed: never stdin, stdout,
+	// stderr or the DevTools pipe (3 and 4). Without the flag there is none.
+	given := false
+	fs.Visit(func(f *flag.Flag) { given = given || f.Name == "ready-fd" })
+	if *socket == "" || fs.NArg() != 0 || (given && *readyFD < 5) {
 		return ErrUsage
 	}
 	var ready *os.File
-	if *readyFD >= 0 {
+	if given {
 		ready = os.NewFile(uintptr(*readyFD), "cdp-ready")
 	}
 	log := func(format string, a ...any) { fmt.Fprintf(stderr, "claude-chrome cdp-broker: "+format+"\n", a...) }

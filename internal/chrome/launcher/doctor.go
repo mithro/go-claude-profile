@@ -110,10 +110,10 @@ func (l *Launcher) Doctor(cfgErr error) error {
 	} else {
 		add("bus", docOK, "")
 	}
-	if _, err := l.Exec.LookPath(l.Claude); err != nil {
-		add("claude", docMissing, "install Claude Code (https://claude.com/claude-code)")
+	if path, err := l.findClaude(); err != nil {
+		add("claude", docMissing, "%v: install Claude Code (https://claude.com/claude-code)", err)
 	} else {
-		add("claude", docOK, "")
+		add("claude", docOK, "%s", path)
 	}
 
 	l.say("claude-chrome doctor on %s", orNone(l.Disp.Hostname))
