@@ -26,6 +26,11 @@ type fakeServer struct {
 	huge bool
 	// hugeProperty: GetProperty claims more items than it sends.
 	hugeProperty bool
+	// setup, if set, is the connection setup reply's data (after its 8-byte
+	// header).
+	setup []byte
+	// handle, if set, answers a request first: a whole reply, or nil to go on.
+	handle func(req []byte, seq uint16) []byte
 }
 
 func (f *fakeServer) serve(c net.Conn) {
@@ -43,6 +48,9 @@ func (f *fakeServer) serve(c net.Conn) {
 	binary.LittleEndian.PutUint32(extra[32:], 1)
 	binary.LittleEndian.PutUint16(extra[32+20:], 800)
 	binary.LittleEndian.PutUint16(extra[32+22:], 600)
+	if f.setup != nil {
+		extra = f.setup
+	}
 	reply := []byte{1, 0, 11, 0, 0, 0}
 	reply = binary.LittleEndian.AppendUint16(reply, uint16(len(extra)/4))
 	c.Write(append(reply, extra...))
@@ -88,6 +96,12 @@ func (f *fakeServer) serve(c net.Conn) {
 		}
 		// An event before every reply, which the client must skip.
 		c.Write(append([]byte{12, 0}, make([]byte, 30)...))
+		if f.handle != nil {
+			if r := f.handle(req, seq); r != nil {
+				c.Write(r)
+				continue
+			}
+		}
 		w := uint32(0)
 		if len(req) >= 8 {
 			w = binary.LittleEndian.Uint32(req[4:])
