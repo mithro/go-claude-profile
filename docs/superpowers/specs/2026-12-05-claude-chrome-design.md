@@ -414,6 +414,7 @@ to replace `nested_chrome.py --cdp/--port` and `cdp_eval.py`.
   with returnByValue and awaitPromise; without, Runtime.evaluate by
   reference in an object group, because returnByValue turns a promise into
   `{}` and drops its subtype: a promise then exits 1 with "add --await",
+  saying the expression already ran so a rerun repeats its side effects,
   and an object is read by value with Runtime.callFunctionOn; the group is
   released; then Target.detachFromTarget). The expression is evaluated
   once either way. It refuses unless the session

@@ -139,8 +139,10 @@ func (c *Client) Pages() ([]Target, error) {
 }
 
 // ErrPromise is a promise returned without --await: returnByValue would
-// give {} for it.
-var ErrPromise = errors.New("the expression returned a promise: add --await")
+// give {} for it. The expression has run by then, so the message says a
+// rerun with --await does its work (a POST fetch, say) again.
+var ErrPromise = errors.New("the expression returned a promise: add --await " +
+	"(it already ran, so a rerun repeats its side effects, e.g. a POST fetch)")
 
 // Exception is an exception the expression threw (or the promise it
 // returned rejected with).

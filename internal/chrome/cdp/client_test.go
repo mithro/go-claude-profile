@@ -106,7 +106,8 @@ func TestEval(t *testing.T) {
 	if v, err := c.Eval("T2", "NaN", false); err != nil || string(v) != `"NaN"` {
 		t.Errorf("NaN: %s %v", v, err)
 	}
-	if _, err := c.Eval("T2", "promise", false); !errors.Is(err, ErrPromise) || !strings.Contains(err.Error(), "add --await") {
+	if _, err := c.Eval("T2", "promise", false); !errors.Is(err, ErrPromise) || !strings.Contains(err.Error(), "add --await") ||
+		!strings.Contains(err.Error(), "already ran") || !strings.Contains(err.Error(), "repeats its side effects") {
 		t.Errorf("promise without --await: %v", err)
 	}
 	if v, err := c.Eval("T2", "big", false); err != nil || string(v) != `"100000000000000000000n"` {
