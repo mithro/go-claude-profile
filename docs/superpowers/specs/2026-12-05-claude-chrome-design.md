@@ -127,6 +127,30 @@ so `display` is a host setting.
 - An account without a colour gets a fallback chosen by hashing its email.
   The fallback palette shares no colour with any configured one.
 
+### Profile names
+
+- Every start names the Chrome's profile after its usage and account,
+  joined by ` · ` (a space, U+00B7 MIDDLE DOT, a space):
+  `Generic · me@example.com` for an account Chrome,
+  `Discord · me@example.com` for a purpose Chrome, `CDP · me@example.com`
+  for an account Chrome with `cdp`, and `Discord CDP · me@example.com` for
+  a purpose Chrome with `cdp`.
+- The usage is the purpose with each dash-separated word capitalised and
+  the dashes turned into spaces (`google-docs`: `Google Docs`), else
+  `Generic`. The account is as configured. A Chrome without an account
+  gets the usage only.
+- It is written to `profile.name` in `Default/Preferences` and to
+  `profile.info_cache.Default` in `Local State` (`name`, and
+  `is_using_default_name: false`, so Chrome keeps it). Nothing else in
+  those files changes, and neither the extension's storage (`deviceId`) nor
+  the session files are touched.
+- There is no config key to override it: an older binary rejects a config
+  with a key it does not know.
+- A custom picture is not set: with Chrome sign-in turned off, Chrome 158
+  deletes a `Google Profile Picture.png` and clears
+  `gaia_picture_file_name` when it starts, so only the built-in avatars are
+  left.
+
 ### `profiles.<name>.chromes`
 
 - A list of Chrome names, each of which must exist in `chromes`.
@@ -243,6 +267,7 @@ Adds checks:
      need a login (NEEDS USER).
 5. **Prepare** (only while Chrome is stopped):
    - write the purpose prefs and the host limit;
+   - name the Chrome profile (see Profile names);
    - write the theme extension (see Colours).
 6. **Pick the display** (see below), then launch Chrome:
    - in a `systemd-run --user --scope` with `display.limits`;
