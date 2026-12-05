@@ -303,7 +303,8 @@ Code drives through the Claude in Chrome extension. Finding them:
 `claude-chrome` also starts, checks and stops the Chromes named under
 `chromes` in config.json, and guards which browser a session drives. It
 replaces the dot-claude nested-chrome plugin's `nested_chrome.py`, and reads
-and writes the same records, so the two can be switched between.
+and writes the same records, so it can take over the Python's Chromes (see
+"Moving from nested_chrome.py" below). Going back is not as simple.
 
 | Command | What it does |
 |---|---|
@@ -447,6 +448,12 @@ config.json has to describe each one exactly:
 - **Turn the Python plugin's hooks off.** Its guard knows one Chrome per
   grant; claude-chrome's grants can hold several, so running both guards
   refuses calls one of them should allow.
+- **Going back to the Python needs `claude-chrome stop-display` first.**
+  Once claude-chrome has started the nested display, it takes only clients
+  with its cookie, which the Python does not have: its Chromes, xdotool
+  and graceful close cannot connect to it. And when the Python reuses a
+  Chrome claude-chrome started, it installs a second logout guard
+  (`nested-chrome-close-<pid>`) beside claude-chrome's.
 - **`--refresh` is gone.** To copy a profile again, stop the Chrome, move
   its directory aside, and `start` it (with `--profile` to pick the
   profile).
