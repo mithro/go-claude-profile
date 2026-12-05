@@ -51,6 +51,7 @@ type world struct {
 	active   []string          // active user units
 	execStop map[string]string // unit: its ExecStop, as systemctl show prints it
 	inUse    map[string]string // user-data-dir: why a browser or live lock holds it
+	raised   []int             // pids whose windows were raised
 	tabs     map[string][]int
 	next     int
 }
@@ -126,6 +127,11 @@ func newWorld(t *testing.T) *world {
 				return nil
 			}
 			return []uint32{1}
+		},
+		RaiseWindows: func(n, pid int) {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			w.raised = append(w.raised, pid)
 		},
 		Sleep: quick,
 		Warn:  func(string, ...any) {},
@@ -1116,4 +1122,78 @@ func (s stubborn) Signal(pid int, sig syscall.Signal) error {
 		return nil
 	}
 	return s.Exec.Signal(pid, sig)
+}
+
+// Checklist entries that had no test of their own.
+func TestStartChecklist(t *testing.T) {
+	t.Run("without CLAUDE_CHROMES the default is the account Chrome, never a purpose one", func(t *testing.T) {
+		w := newWorld(t)
+		w.loggedIn["work"], w.loggedIn["chat"] = true, true
+		// chat (a purpose Chrome of the same account) sorts first.
+		if err := w.start("", CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if w.l.running(w.chrome("work")) == nil || w.l.running(w.chrome("chat")) != nil {
+			t.Error("not the account Chrome")
+		}
+	})
+	t.Run("a working Chrome gets no pages and is not raised", func(t *testing.T) {
+		w := newWorld(t)
+		w.working("work")
+		w.asked, w.raised = nil, nil
+		if err := w.start("work", CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if slices.Contains(w.asked, OptionsPage) || slices.Contains(w.asked, LoginPage) || len(w.raised) != 0 {
+			t.Errorf("asked %v, raised %v", w.asked, w.raised)
+		}
+	})
+	t.Run("a logged-out Chrome is raised with its pages", func(t *testing.T) {
+		w := newWorld(t)
+		err := w.start("work", CreateOptions{})
+		if ExitCode(err) != 2 {
+			t.Fatalf("%v", err)
+		}
+		st := w.l.running(w.chrome("work"))
+		if st == nil || !slices.Contains(w.raised, st.Chrome) || !slices.Contains(w.asked, LoginPage) {
+			t.Errorf("asked %v, raised %v", w.asked, w.raised)
+		}
+	})
+	t.Run("a scrub failure leaves no copy and launches nothing", func(t *testing.T) {
+		w := newWorld(t)
+		chrome := w.l.Paths.UserChromeDir()
+		os.MkdirAll(filepath.Join(chrome, "Default"), 0o700)
+		os.WriteFile(filepath.Join(chrome, "Local State"), []byte(`{"profile":{"info_cache":{"Default":{"name":"P","user_name":"a@example.com"}}}}`), 0o600)
+		os.WriteFile(filepath.Join(chrome, "Default", "Preferences"), []byte(`{"account_info":[{"account_id":"1","email":"a@example.com"}],"google":{"services":{"account_id":"1"}}}`), 0o600)
+		os.WriteFile(filepath.Join(chrome, "Default", "Web Data"), []byte("not a database"), 0o600)
+		w.l.SQL = func(db, script string) (string, error) { return "", errors.New("file is not a database") }
+		if err := w.start("work", CreateOptions{}); err == nil || !strings.Contains(err.Error(), "not a database") {
+			t.Fatalf("%v", err)
+		}
+		c := w.chrome("work")
+		if exists(c.Dest) || exists(c.Dest+".partial") {
+			t.Error("a copy is left")
+		}
+		if len(w.chromeSpawns()) != 0 {
+			t.Error("launched")
+		}
+	})
+	t.Run("a stopped Chrome is started again, not made anew", func(t *testing.T) {
+		w := newWorld(t)
+		w.working("work")
+		c := w.chrome("work")
+		mark := filepath.Join(c.Dest, "Default", "marker")
+		os.WriteFile(mark, []byte("kept"), 0o600)
+		if err := w.l.Stop("work"); err != nil {
+			t.Fatal(err)
+		}
+		w.asked = nil
+		n := len(w.chromeSpawns())
+		if err := w.start("work", CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if !exists(mark) || len(w.chromeSpawns()) != n+1 || slices.Contains(w.asked, LoginPage) {
+			t.Errorf("asked %v, spawns %d -> %d", w.asked, n, len(w.chromeSpawns()))
+		}
+	})
 }

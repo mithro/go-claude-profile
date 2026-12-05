@@ -56,7 +56,7 @@ Abbreviations: `launcher` is `internal/chrome/launcher`, `prep`
 | source_untouched | prep `TestScrub/source untouched` |
 | unreadable_database_aborts | prep `TestScrub/unreadable database aborts` |
 | corrupt_preferences_aborts | prep `TestScrub/corrupt Preferences aborts` |
-| start_aborts_before_launch_and_leaves_no_copy | launcher `TestStartRefusals/the user's Chrome holds the profile to copy` (no `.partial` and no profile left); `create` deletes the build on any error |
+| start_aborts_before_launch_and_leaves_no_copy | launcher `TestStartChecklist/a scrub failure leaves no copy and launches nothing` (sqlite3 fails: no profile, no `.partial`, no Chrome started); `TestStartRefusals/the user's Chrome holds the profile to copy` |
 | launch_flags_disable_sync_and_signin | prep `TestChromeArgs` |
 
 ### Cdp
@@ -111,9 +111,9 @@ Abbreviations: `launcher` is `internal/chrome/launcher`, `prep`
 
 | Python | Go |
 |---|---|
-| stops_before_the_unit_chrome_really_runs_in_and_the_display | launcher `TestLogoutGuard` (After= the Chrome's unit, the Xephyr's, graphical-session.target); `live` |
+| stops_before_the_unit_chrome_really_runs_in_and_the_display | launcher `TestLogoutGuard` (After= the Chrome's scope, the Xephyr's and graphical-session.target, BindsTo= the Chrome's, read from a faked /proc/PID/cgroup); `live` |
 | installed_once_per_chrome | launcher `TestLogoutGuard` (an active guard, the Python's included, is never reinstalled) |
-| names_the_chrome_by_pid_so_that_it_never_closes_the_next_one | launcher `TestLogoutGuard` (unit and ExecStop carry the pid) |
+| names_the_chrome_by_pid_so_that_it_never_closes_the_next_one | launcher `TestLogoutGuard` (unit named by pid and a hash of the directory; ExecStop carries the pid and `--dir`), `TestCloseChromeByDir` |
 | close_chrome_only_if_it_is_still_that_one | launcher `TestStopAndCloseChrome`; `live` (`systemctl --user stop` of the guard closes Chrome through close-chrome) |
 | runs_a_copy_that_a_plugin_update_cannot_remove | Not ported: the guard runs the installed claude-chrome binary, which a package upgrade replaces in place |
 | spawned_programs_outlive_the_terminal | display `TestEnsure/without systemd, no scope` (scope command line); `live` (real scopes) |
@@ -145,7 +145,7 @@ gone: a Chrome that cannot be reused is refused, never routed around.
 |---|---|
 | running_is_returned | launcher `TestStartIdentifiesValidatesAndGrants` (reuse) |
 | none_exists_creates_first | launcher `TestStartNewChromeNeedsUser` |
-| stopped_profile_started_before_a_new_one_is_made | launcher `TestStopAndCloseChrome`, `TestRepair` (a stopped Chrome's dir is started again) |
+| stopped_profile_started_before_a_new_one_is_made | launcher `TestStartChecklist/a stopped Chrome is started again, not made anew` |
 | wrong_setup_left_running_and_a_new_profile_made | Changed: left running and refused (one dir per Chrome): launcher `TestWrongSetupIsLeftAlone` |
 | wrong_one_skipped_right_one_returned | Not applicable (one dir per Chrome) |
 | cdp_gets_its_own_profile, cdp_instance_not_used_without_cdp, cdp_instance_reused_with_cdp | Not ported: no CDP |
@@ -156,12 +156,12 @@ gone: a Chrome that cannot be reused is refused, never routed around.
 | hung_chrome_is_restarted_on_its_own_profile | launcher `TestHungChromeIsRestarted` |
 | answering_chrome_is_never_restarted | launcher `TestRepair/an answering Chrome is never restarted` |
 | hung_chrome_with_the_wrong_setup_is_left_alone | launcher `TestWrongSetupIsLeftAlone` (refused before any repair) |
-| logged_out_raises_the_window_and_opens_the_login | launcher `TestRepair/an answering Chrome…` (settings page, exit 2) |
+| logged_out_raises_the_window_and_opens_the_login | launcher `TestStartChecklist/a logged-out Chrome is raised with its pages` |
 | new_profile_opens_claude_ai_then_the_extension_in_front | launcher `TestStartNewChromeNeedsUser` |
 | asking_again_does_not_open_the_pages_again | launcher `TestStartNewChromeNeedsUser`, `TestRepair/a logged-out Chrome is raised with its settings page, once` |
 | setup_opens_the_pages_again | launcher `TestRepair/setup opens the pages again` |
 | working_second_chrome_returned_when_first_needs_a_login | Not applicable (one dir per Chrome; every Chrome is started by name) |
-| working_chrome_gets_no_pages_and_is_not_raised | launcher `TestStartIdentifiesValidatesAndGrants` (no pages asked on reuse) |
+| working_chrome_gets_no_pages_and_is_not_raised | launcher `TestStartChecklist/a working Chrome gets no pages and is not raised` |
 | start_grants_the_browser_to_the_calling_session | launcher `TestStartIdentifiesValidatesAndGrants`; `live` |
 | failed_start_revokes_the_grant | launcher `TestGrantRecords/a failed start revokes only that Chrome's grant` |
 | stop_deletes_the_records_of_that_chrome_only | launcher `TestGrantRecords/stop deletes the records of that Chrome only` |
@@ -169,7 +169,7 @@ gone: a Chrome that cannot be reused is refused, never routed around.
 | forget_deletes_the_records | launcher `TestGrantRecords/forget refuses while connected, then deletes the records` |
 | refresh_deletes_the_records | Not ported: no `--refresh`; a Chrome is remade by stopping it and deleting its dir |
 | restarting_a_hung_chrome_keeps_other_sessions_records | launcher `TestGrantRecords/restarting a hung Chrome keeps other sessions' records` |
-| purpose_gets_its_own_chrome, general_start_never_gets_a_purpose_chrome | launcher `pick` (the default is the first of CLAUDE_CHROMES, else the account's account Chrome): `TestStartRefusals/the default is the first of CLAUDE_CHROMES` |
+| purpose_gets_its_own_chrome, general_start_never_gets_a_purpose_chrome | launcher `TestStartChecklist/without CLAUDE_CHROMES the default is the account Chrome, never a purpose one`, `TestStartRefusals/the default is the first of CLAUDE_CHROMES` |
 | stopped_purpose_profile_is_started | launcher `TestStartCommandLine` |
 | unknown_purpose_is_not_created_by_accident, purpose_created_when_asked | Changed: a purpose Chrome exists when it is in config.json; launcher `TestStartRefusals/unknown name` |
 | purpose_with_wrong_setup_gets_no_second_profile | launcher `TestWrongSetupIsLeftAlone` |
@@ -227,7 +227,7 @@ gone: a Chrome that cannot be reused is refused, never routed around.
 | bug_blocks | `TestBugIsAnError`; chromecli `TestGuardCommandFailsClosed` (exit 1, not 2: see the PR) |
 | unreadable_record_blocks | `TestUnreadableRecordIsAnError` |
 | missing_or_broken_grants_module_blocks | Not applicable: one binary, no module to lose |
-| hook_does_not_load_the_launcher | `TestStartsNoProcess`; `guard` loads no config and starts nothing |
+| hook_does_not_load_the_launcher | `TestStartsNoProcess`; `guard` starts nothing, and reads config.json only to name the Chromes in a refusal (`TestNothingSetUpNamesTheDefaultChrome`) |
 | hooks_json | Not in this repo (hooks wiring is PR D); README shows the entries |
 | (new) | `TestSeveralChromes`, `TestAPythonGrantIsHonoured`, `TestPostWritesNothing` |
 

@@ -56,6 +56,8 @@ type Host struct {
 	PeerUIDs func(n int) map[string]int
 	// WindowsOf, if set, replaces looking Chrome's windows up over X.
 	WindowsOf func(n, pid int) []uint32
+	// RaiseWindows, if set, replaces raising Chrome's windows over X.
+	RaiseWindows func(n, pid int)
 	// Sleep waits; tests make it instant.
 	Sleep func(time.Duration)
 	// Warn reports something the user should know.
@@ -490,6 +492,10 @@ func (h *Host) Windows(n, pid int) []uint32 {
 
 // Raise puts Chrome pid's windows on top of nested display n.
 func (h *Host) Raise(n, pid int) {
+	if h.RaiseWindows != nil {
+		h.RaiseWindows(n, pid)
+		return
+	}
 	c, err := h.nested(n)
 	if err != nil {
 		return
