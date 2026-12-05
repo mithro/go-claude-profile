@@ -1197,3 +1197,21 @@ func TestStartChecklist(t *testing.T) {
 		}
 	})
 }
+
+// ExecStop arguments are quoted as systemd parses them: spaces, quotes,
+// backslashes and $ (variables, expanded at exec time) are escaped; % is
+// left alone, as systemd-run passes it through unexpanded.
+func TestSystemdQuote(t *testing.T) {
+	for in, want := range map[string]string{
+		"/usr/bin/claude-chrome": "/usr/bin/claude-chrome",
+		"/home/a b/x":            `"/home/a b/x"`,
+		`/a"b\c`:                 `"/a\"b\\c"`,
+		"/a%b$c":                 "/a%b$$c",
+		"/a b;c%":                `"/a b;c%"`,
+		"":                       `""`,
+	} {
+		if got := systemdQuote(in); got != want {
+			t.Errorf("%q: %s, want %s", in, got, want)
+		}
+	}
+}

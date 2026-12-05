@@ -438,6 +438,19 @@ func survived(name string, pid int) error {
 		name, pid, pid)
 }
 
+// systemdQuote is s as one argument of a transient unit's Exec line, as
+// systemd-run -p reads it: $ is doubled, as variables are expanded when it
+// runs (% specifiers are not expanded there; checked with systemd 259), and
+// s is double-quoted, with \ and " escaped, when it has anything else
+// systemd would split or read.
+func systemdQuote(s string) string {
+	s = strings.ReplaceAll(s, "$", "$$")
+	if s != "" && !strings.ContainsAny(s, " \t\n\"'\\;") {
+		return s
+	}
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
+}
+
 // GuardUnit is the logout guard unit of the Chrome in dest running as pid.
 // The directory's hash keeps it apart from any other unit of that pid.
 func GuardUnit(prefix, dest string, pid int) string {
@@ -484,7 +497,8 @@ func (l *Launcher) ensureLogoutGuard(c Chrome, st *state.State) {
 	argv := []string{"systemd-run", "--user", "--quiet", "--collect", "--unit=" + unit,
 		"-p", "Type=oneshot", "-p", "RemainAfterExit=yes", "-p", "TimeoutStopSec=60",
 		"-p", "After=" + strings.Join(after, " "), "-p", "BindsTo=" + own, "-p", "PartOf=graphical-session.target",
-		"-p", fmt.Sprintf("ExecStop=%s close-chrome --dir %s %s %d", l.Self, c.Dest, c.Name, pid)}
+		"-p", fmt.Sprintf("ExecStop=%s close-chrome --dir %s %s %d", systemdQuote(l.Self), systemdQuote(c.Dest),
+			systemdQuote(c.Name), pid)}
 	for _, k := range []string{"HOME", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", state.RuntimeEnv} {
 		if v := l.Env[k]; v != "" {
 			argv = append(argv, "-E", k+"="+v)
