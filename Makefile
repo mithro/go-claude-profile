@@ -6,7 +6,7 @@ GO ?= go
 export TMPDIR := $(CURDIR)/tmp
 export GOTMPDIR := $(CURDIR)/tmp
 
-.PHONY: test test-live vet fmt-check build
+.PHONY: test test-live test-chrome-live vet fmt-check build
 
 test: | tmp
 	$(GO) test -race ./...
@@ -14,6 +14,12 @@ test: | tmp
 # Starts real systemd user scopes (needs a running user manager).
 test-live: | tmp
 	$(GO) test -race -tags systemdlive -count=1 ./internal/launch/
+
+# Runs real Chromes on private displays (from :70 up) with a private session
+# bus; needs Xvfb, Xephyr, xdotool, xclip, xdg-dbus-proxy, xdg-desktop-portal(-gtk),
+# google-chrome and a systemd user manager. See internal/chromecli/live_test.go.
+test-chrome-live: | tmp
+	$(GO) test -race -tags chromelive -count=1 -v ./internal/x11/ ./internal/chromecli/
 
 vet:
 	$(GO) vet ./...

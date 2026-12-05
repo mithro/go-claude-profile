@@ -434,7 +434,7 @@ func (l *Launcher) ensureLogoutGuard(c Chrome, st *state.State) {
 		"-p", "Type=oneshot", "-p", "RemainAfterExit=yes", "-p", "TimeoutStopSec=60",
 		"-p", "After=" + strings.Join(after, " "), "-p", "BindsTo=" + own, "-p", "PartOf=graphical-session.target",
 		"-p", fmt.Sprintf("ExecStop=%s close-chrome %s %d", l.Self, c.Name, pid)}
-	for _, k := range []string{"XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", state.RuntimeEnv} {
+	for _, k := range []string{"HOME", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", state.RuntimeEnv} {
 		if v := l.Env[k]; v != "" {
 			argv = append(argv, "-E", k+"="+v)
 		}
