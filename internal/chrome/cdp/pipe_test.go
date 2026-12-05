@@ -223,8 +223,10 @@ func fdTargets(t *testing.T, dir string) string {
 	return b.String()
 }
 
-func TestBrokerMainRefusesStdioReadyFD(t *testing.T) {
-	for _, fd := range []string{"0", "1", "2"} {
+// The ready descriptor is written and closed: never stdin, stdout, stderr
+// or the DevTools pipe (3 and 4). Without --ready-fd there is none.
+func TestBrokerMainRefusesLowReadyFD(t *testing.T) {
+	for _, fd := range []string{"-1", "0", "1", "2", "3", "4"} {
 		var stderr strings.Builder
 		err := BrokerMain([]string{"--socket", filepath.Join(shortDir(t), "s"), "--ready-fd", fd}, &stderr)
 		if !errors.Is(err, ErrUsage) {

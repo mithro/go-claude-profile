@@ -160,27 +160,29 @@ func RunBroker(socket string, maxConn time.Duration, ready *os.File, log func(fo
 }
 
 // ErrUsage is cdp-broker's usage error.
-var ErrUsage = errors.New("usage: claude-chrome cdp-broker --socket SOCKET [--ready-fd N, N > 2] (with the DevTools pipe on fds 3 and 4)")
+var ErrUsage = errors.New("usage: claude-chrome cdp-broker --socket SOCKET [--ready-fd N, N >= 5] (with the DevTools pipe on fds 3 and 4)")
 
 // BrokerMain is `claude-chrome cdp-broker --socket SOCKET [--ready-fd N]`.
 func BrokerMain(args []string, stderr io.Writer) error {
 	fs := flag.NewFlagSet("cdp-broker", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	socket := fs.String("socket", "", "the socket to serve the DevTools pipe on")
-	readyFD := fs.Int("ready-fd", -1, "a pipe to say on that the socket listens (or why not)")
+	readyFD := fs.Int("ready-fd", 0, "a pipe (5 or above) to say on that the socket listens (or why not); none if not given")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return err
 		}
 		return ErrUsage
 	}
-	// The ready descriptor is written and closed: never stdin, stdout or
-	// stderr.
-	if *socket == "" || fs.NArg() != 0 || (*readyFD >= 0 && *readyFD <= 2) {
+	// The ready descriptor is written and closed: never stdin, stdout,
+	// stderr or the DevTools pipe (3 and 4). Without the flag there is none.
+	given := false
+	fs.Visit(func(f *flag.Flag) { given = given || f.Name == "ready-fd" })
+	if *socket == "" || fs.NArg() != 0 || (given && *readyFD < 5) {
 		return ErrUsage
 	}
 	var ready *os.File
-	if *readyFD >= 0 {
+	if given {
 		ready = os.NewFile(uintptr(*readyFD), "cdp-ready")
 	}
 	log := func(format string, a ...any) { fmt.Fprintf(stderr, "claude-chrome cdp-broker: "+format+"\n", a...) }
