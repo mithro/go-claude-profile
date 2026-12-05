@@ -26,6 +26,10 @@ func TestFindClaude(t *testing.T) {
 		// A relative HOME (or none) names no place to look.
 		{"relative HOME", "", "home/u", []string{"home/u/.local/bin/claude"}, ""},
 		{"no HOME", "", "", []string{".local/bin/claude"}, ""},
+		// Relative PATH entries are read against the working directory, as
+		// exec.LookPath refuses them (ErrDot): passed over.
+		{"relative PATH entries", ".:bin:/opt/bin", "", []string{"claude", "bin/claude", "/opt/bin/claude"}, "/opt/bin/claude"},
+		{"only relative PATH entries", ".:bin", "", []string{"claude", "bin/claude"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := FindClaude(tc.path, tc.home, func(p string) bool { return slices.Contains(tc.execs, p) }, nil)

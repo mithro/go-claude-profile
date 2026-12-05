@@ -170,14 +170,15 @@ func ResolveClaude(configured, pathEnv, self string) (string, error) {
 var ClaudeHomeInstalls = []string{".local/bin/claude", ".claude/local/claude"}
 
 // FindClaude finds the claude program: the first on pathEnv, then the
-// first of ClaudeHomeInstalls under home (only if home is absolute: a
-// relative one would be read against the working directory). isExec says
+// first of ClaudeHomeInstalls under home. Relative PATH entries and a
+// relative home are passed over: they would be read against the working
+// directory (exec.LookPath refuses them the same way). isExec says
 // whether a path is a program; a candidate that skip (nil: none) refuses,
 // given its path with symlinks resolved, is passed over.
 func FindClaude(pathEnv, home string, isExec, skip func(string) bool) (string, error) {
 	var cands []string
 	for _, dir := range filepath.SplitList(pathEnv) {
-		if dir != "" {
+		if filepath.IsAbs(dir) {
 			cands = append(cands, filepath.Join(dir, "claude"))
 		}
 	}
