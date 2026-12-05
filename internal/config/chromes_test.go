@@ -216,3 +216,17 @@ func TestChromeAccountTrimmed(t *testing.T) {
 		t.Errorf("Account = %q", got)
 	}
 }
+
+func TestChromeCDP(t *testing.T) {
+	f, err := Load(writeConfig(t, `{"chromes": {"a": {"account": "a@example.com", "cdp": true},
+		"p": {"purpose": "p", "account": "a@example.com", "cdp": true}, "b": {"account": "a@example.com"}}}`), "/home/u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !f.Chromes["a"].CDP || !f.Chromes["p"].CDP || f.Chromes["b"].CDP {
+		t.Errorf("chromes = %+v", f.Chromes)
+	}
+	if _, err := Load(writeConfig(t, `{"chromes": {"a": {"account": "a@example.com", "cdp": "yes"}}}`), "/home/u"); err == nil {
+		t.Error(`"cdp": "yes" accepted`)
+	}
+}

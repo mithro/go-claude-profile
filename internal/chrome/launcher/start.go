@@ -101,7 +101,7 @@ func (l *Launcher) wrongSetup(c Chrome, st *state.State) string {
 	if why := l.onNestedDisplay(st); why != "" {
 		return why
 	}
-	return prep.WrongSetup(l.Proc.Args(st.Chrome), c.Dest, c.C.Hosts)
+	return prep.WrongSetup(l.Proc.Args(st.Chrome), c.Dest, c.C.Hosts, c.C.CDP)
 }
 
 func (l *Launcher) start(c Chrome, account string, o CreateOptions) error {

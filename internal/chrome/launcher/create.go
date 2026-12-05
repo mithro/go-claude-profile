@@ -242,7 +242,7 @@ func (l *Launcher) launch(c Chrome, o CreateOptions) (*state.State, error) {
 		return nil, err
 	}
 	w, h := l.Disp.Size(disp.Display, l.Width, l.Height)
-	chrome := append([]string{l.Chrome}, prep.ChromeArgs(c.Dest, w, h, c.C.Hosts)...)
+	chrome := append([]string{l.Chrome}, prep.ChromeArgs(c.Dest, w, h, c.C.Hosts, c.C.CDP)...)
 	if c.C.Home != "" {
 		chrome = append(chrome, c.C.Home)
 	}

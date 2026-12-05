@@ -436,7 +436,7 @@ func TestHardenPrefs(t *testing.T) {
 }
 
 func TestChromeArgs(t *testing.T) {
-	args := ChromeArgs("/d", 10, 10, nil)
+	args := ChromeArgs("/d", 10, 10, nil, false)
 	for _, f := range []string{"--hide-crash-restore-bubble", "--disable-default-apps", "--disable-sync",
 		"--allow-browser-signin=false", "--user-data-dir=/d"} {
 		if !slices.Contains(args, f) {
@@ -451,7 +451,7 @@ func TestChromeArgs(t *testing.T) {
 			t.Errorf("%s", a)
 		}
 	}
-	limited := ChromeArgs("/d", 1, 1, []string{"discord.com"})
+	limited := ChromeArgs("/d", 1, 1, []string{"discord.com"}, false)
 	if !slices.Contains(limited, "--proxy-server=socks5://127.0.0.1:9") {
 		t.Errorf("%v", limited)
 	}
@@ -472,30 +472,30 @@ func TestChromeArgs(t *testing.T) {
 }
 
 func TestWrongSetup(t *testing.T) {
-	right := append([]string{"google-chrome"}, ChromeArgs("/d", 5, 5, nil)...)
-	if why := WrongSetup(right, "/d", nil); why != "" {
+	right := append([]string{"google-chrome"}, ChromeArgs("/d", 5, 5, nil, false)...)
+	if why := WrongSetup(right, "/d", nil, false); why != "" {
 		t.Errorf("right: %s", why)
 	}
 	drop := slices.DeleteFunc(slices.Clone(right), func(s string) bool { return s == "--disable-sync" })
-	if why := WrongSetup(drop, "/d", nil); !strings.Contains(why, "without --disable-sync") {
+	if why := WrongSetup(drop, "/d", nil, false); !strings.Contains(why, "without --disable-sync") {
 		t.Errorf("drop: %s", why)
 	}
-	if why := WrongSetup(append(slices.Clone(right), "--enable-automation"), "/d", nil); !strings.Contains(why, "with --enable-automation") {
+	if why := WrongSetup(append(slices.Clone(right), "--enable-automation"), "/d", nil, false); !strings.Contains(why, "with --enable-automation") {
 		t.Errorf("automation: %s", why)
 	}
-	if why := WrongSetup(append(slices.Clone(right), "--remote-debugging-port=0"), "/d", nil); !strings.Contains(why, "remote-debugging") {
+	if why := WrongSetup(append(slices.Clone(right), "--remote-debugging-port=0"), "/d", nil, false); !strings.Contains(why, "remote-debugging") {
 		t.Errorf("cdp: %s", why)
 	}
 	// A Chrome running without its host limit, or with one it should not
 	// have (the config changed while it ran).
-	if why := WrongSetup(right, "/d", []string{"discord.com"}); !strings.Contains(why, "proxy") {
+	if why := WrongSetup(right, "/d", []string{"discord.com"}, false); !strings.Contains(why, "proxy") {
 		t.Errorf("no limit: %s", why)
 	}
-	limited := append([]string{"google-chrome"}, ChromeArgs("/d", 5, 5, []string{"discord.com"})...)
-	if why := WrongSetup(limited, "/d", nil); !strings.Contains(why, "proxy") {
+	limited := append([]string{"google-chrome"}, ChromeArgs("/d", 5, 5, []string{"discord.com"}, false)...)
+	if why := WrongSetup(limited, "/d", nil, false); !strings.Contains(why, "proxy") {
 		t.Errorf("stale limit: %s", why)
 	}
-	if why := WrongSetup(limited, "/d", []string{"discord.com"}); why != "" {
+	if why := WrongSetup(limited, "/d", []string{"discord.com"}, false); why != "" {
 		t.Errorf("limited: %s", why)
 	}
 }
@@ -657,7 +657,7 @@ func TestScrub(t *testing.T) {
 // config.json while it runs is reported, not taken for a wrong setup.
 func TestHomeChanged(t *testing.T) {
 	args := func(home string) []string {
-		a := append([]string{"google-chrome"}, ChromeArgs("/d", 5, 5, nil)...)
+		a := append([]string{"google-chrome"}, ChromeArgs("/d", 5, 5, nil, false)...)
 		if home != "" {
 			a = append(a, home)
 		}
@@ -712,5 +712,25 @@ func TestCopyProfileSymlinks(t *testing.T) {
 		if _, err := os.Lstat(filepath.Join(d, s)); err == nil {
 			t.Errorf("%s copied", s)
 		}
+	}
+}
+
+func TestWrongSetupCDP(t *testing.T) {
+	cdp := append([]string{"google-chrome"}, ChromeArgs("/d", 5, 5, nil, true)...)
+	if !slices.Contains(cdp, "--remote-debugging-pipe") {
+		t.Fatalf("cdp args: %q", cdp)
+	}
+	if why := WrongSetup(cdp, "/d", nil, true); why != "" {
+		t.Errorf("cdp: %s", why)
+	}
+	plain := append([]string{"google-chrome"}, ChromeArgs("/d", 5, 5, nil, false)...)
+	if why := WrongSetup(plain, "/d", nil, true); !strings.Contains(why, "without --remote-debugging-pipe") {
+		t.Errorf("cdp wanted: %s", why)
+	}
+	if why := WrongSetup(cdp, "/d", nil, false); !strings.Contains(why, "with --remote-debugging-pipe") {
+		t.Errorf("cdp not wanted: %s", why)
+	}
+	if why := WrongSetup(append(slices.Clone(cdp), "--remote-debugging-port=0"), "/d", nil, true); !strings.Contains(why, "with --remote-debugging-port=0") {
+		t.Errorf("port: %s", why)
 	}
 }

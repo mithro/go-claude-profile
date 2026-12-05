@@ -59,6 +59,7 @@ type chromeOut struct {
 	PID     int           `json:"pid,omitempty"`
 	Display string        `json:"display,omitempty"`
 	Color   colour.Colour `json:"color"`
+	CDP     bool          `json:"cdp,omitempty"`
 }
 
 func cmdList(args []string, d Deps) int {
@@ -127,7 +128,7 @@ func buildList(w *world, procs []chromeproc.Process) listOutput {
 	for _, n := range w.cfg.ChromeNames() {
 		c := w.cfg.Chromes[n]
 		co := chromeOut{Name: n, Kind: c.Kind(), Account: c.Account, Purpose: c.Purpose, Hosts: c.Hosts, Home: c.Home,
-			Dir: c.UserDataDir(w.home, n), Color: w.cfg.ChromeColour(n)}
+			CDP: c.CDP, Dir: c.UserDataDir(w.home, n), Color: w.cfg.ChromeColour(n)}
 		if p, ok := chromeproc.ByUserDataDir(procs, co.Dir); ok {
 			co.Running, co.PID, co.Display = true, p.PID, p.Display()
 		}

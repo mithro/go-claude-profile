@@ -28,6 +28,9 @@ type Chrome struct {
 	Hosts   []string       `json:"hosts"`
 	Home    string         `json:"home"`
 	Color   *colour.Colour `json:"color"`
+	// CDP starts it with the DevTools protocol on a pipe, served to this
+	// user only by a broker in its scope (claude-chrome cdp).
+	CDP bool `json:"cdp"`
 }
 
 // Kind is ChromeAccount or ChromePurpose.

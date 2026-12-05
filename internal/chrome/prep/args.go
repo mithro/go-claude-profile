@@ -29,18 +29,22 @@ func HostLimit(hosts []string) []string {
 // ChromeArgs is the Chrome command line for user-data-dir dest, without the
 // program: window size and position, and the host limit. It never has a
 // remote-debugging port: that port has no password, and Chrome tells every
-// site it is automated.
-func ChromeArgs(dest string, width, height int, hosts []string) []string {
+// site it is automated. With cdp it has --remote-debugging-pipe: the DevTools
+// protocol on fds 3 and 4, which only the broker in its scope holds.
+func ChromeArgs(dest string, width, height int, hosts []string, cdp bool) []string {
 	args := []string{"--user-data-dir=" + dest, "--profile-directory=Default",
 		"--ozone-platform=x11", "--disable-sync", "--allow-browser-signin=false",
 		"--no-first-run", "--no-default-browser-check", "--hide-crash-restore-bubble", "--disable-default-apps",
 		"--window-position=0,0", fmt.Sprintf("--window-size=%d,%d", width, height)}
+	if cdp {
+		args = append(args, PipeSwitch)
+	}
 	return append(args, HostLimit(hosts)...)
 }
 
-// WrongSetup says why a running Chrome with these arguments cannot be
-// reused for dest with hosts, or "". It looks at the real command line,
-// not at what was recorded.
+// PipeSwitch turns on the DevTools protocol over a pipe.
+const PipeSwitch = "--remote-debugging-pipe"
+
 // HomeChanged compares the home a running Chrome was started with (its
 // https argument, as ChromeArgs' caller appends it) with home, the one
 // config.json names now. old is the one it was started with, "" for none.
@@ -54,7 +58,10 @@ func HomeChanged(running []string, home string) (old string, changed bool) {
 	return old, old != home
 }
 
-func WrongSetup(running []string, dest string, hosts []string) string {
+// WrongSetup says why a running Chrome with these arguments cannot be
+// reused for dest with hosts, or "". It looks at the real command line,
+// not at what was recorded.
+func WrongSetup(running []string, dest string, hosts []string, cdp bool) string {
 	have := map[string]bool{}
 	for _, a := range running {
 		for _, w := range strings.Fields(a) {
@@ -62,7 +69,7 @@ func WrongSetup(running []string, dest string, hosts []string) string {
 		}
 	}
 	var missing []string
-	for _, a := range ChromeArgs(dest, 1, 1, hosts) {
+	for _, a := range ChromeArgs(dest, 1, 1, hosts, cdp) {
 		if !strings.HasPrefix(a, "--window-") && !have[a] {
 			missing = append(missing, a)
 		}
@@ -77,7 +84,7 @@ func WrongSetup(running []string, dest string, hosts []string) string {
 		want[a] = true
 	}
 	for a := range have {
-		if strings.HasPrefix(a, "--remote-debugging") || strings.HasPrefix(a, "--enable-automation") ||
+		if (strings.HasPrefix(a, "--remote-debugging") && !(cdp && a == PipeSwitch)) || strings.HasPrefix(a, "--enable-automation") ||
 			(strings.HasPrefix(a, "--proxy-") && !want[a]) {
 			extra = append(extra, a)
 		}
