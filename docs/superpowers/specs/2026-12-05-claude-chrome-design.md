@@ -365,7 +365,8 @@ to replace `nested_chrome.py --cdp/--port` and `cdp_eval.py`.
   key is gone) is a wrong setup, and `start` refuses to reuse it until it
   is restarted. A `start --cdp` flag would let one session's start
   disagree with another's about a Chrome they share. A CDP Chrome is never
-  the implicit default (no `CLAUDE_CHROMES`); a profile may list it first.
+  the implicit default (no `CLAUDE_CHROMES`), nor named as one in the
+  hook's hint; a profile may list it first.
 - **The pipe.** Chrome reads the protocol on fd 3 and writes it on fd 4,
   one NUL-terminated JSON message each. Checked on Google Chrome 158, run
   through the `google-chrome` wrapper with a user-data-dir that is not the
@@ -374,7 +375,9 @@ to replace `nested_chrome.py --cdp/--port` and `cdp_eval.py`.
   (status 0) when its input pipe closes.
 - **Launch.** `scope-exec --cdp SOCKET` starts the bus proxy, then
   `claude-chrome cdp-broker --socket SOCKET` with its ends of the two pipes
-  as its fds 3 and 4, waits for the socket, and execs Chrome through
+  as its fds 3 and 4, waits until the broker writes `ready` on its
+  `--ready-fd` pipe (or fails with what the broker wrote there instead,
+  e.g. a socket in use, or when it exits first), and execs Chrome through
   `/bin/bash -c 'exec 3<&A 4>&B A<&- B>&-; exec "$0" "$@"'` (dash takes
   only one-digit descriptors). The bus proxy's descriptor is moved above 9
   so that 3 and 4 are free. Chrome also inherits a copy of the broker's end
@@ -384,15 +387,32 @@ to replace `nested_chrome.py --cdp/--port` and `cdp_eval.py`.
 - **Broker.** A 0600 socket (made under umask 077) at
   `$XDG_RUNTIME_DIR/claude-chrome/cdp-<name>`, in the 0700 directory of the
   filtered buses; every connection's `SO_PEERCRED` uid must be its own.
-  One client at a time; requests renumbered so a late answer is dropped,
-  not read by the next client; a client's target sessions detached when it
-  leaves and their events sent only to it; 64 MiB messages, 10-minute
-  connections. A stale socket is replaced at launch and removed by `stop`;
+  One client at a time (the next waits in the listen queue, up to its
+  own timeout); requests renumbered so a late answer is dropped, not read
+  by the next client; 64 MiB messages, 10-minute connections.
+- **Nothing left between clients.** Rather than track and undo what a
+  client set up (any domain's enable, auto-attach, target discovery, a
+  browser-target session, Fetch interception, emulation, download
+  behaviour: a list that is never complete), the broker allows only the
+  methods the two commands use and answers every other with an error:
+  Target.getTargets, Target.attachToTarget (flatten: true),
+  Target.detachFromTarget (of a session the client attached), and
+  Runtime.evaluate, Runtime.callFunctionOn and Runtime.releaseObjectGroup
+  (only in a session the client attached). Target methods take no
+  sessionId. The sessions a client attached are detached when it leaves,
+  and only their events reach it. So the only state that outlives a
+  client is what JavaScript did in the page (globals, navigation, timers,
+  storage), as for any script there. A stale socket is replaced at launch and removed by `stop`;
   anything else at that path is refused.
 - **Client.** `cdp NAME tabs` (Target.getTargets, pages only) and `cdp
   NAME eval [--tab ID | --url-match RE] [--await] EXPR|-`
-  (Target.attachToTarget with flatten, Runtime.evaluate with
-  returnByValue, Target.detachFromTarget). It refuses unless the session
+  (Target.attachToTarget with flatten; with `--await`, Runtime.evaluate
+  with returnByValue and awaitPromise; without, Runtime.evaluate by
+  reference in an object group, because returnByValue turns a promise into
+  `{}` and drops its subtype: a promise then exits 1 with "add --await",
+  and an object is read by value with Runtime.callFunctionOn; the group is
+  released; then Target.detachFromTarget). The expression is evaluated
+  once either way. It refuses unless the session
   (`CLAUDE_CODE_SESSION_ID`) holds a grant listing the Chrome, the Chrome
   runs, and the socket is this uid's, mode 0600, served by this uid.
   `--timeout` (default 30 s) bounds the whole command, 1 MiB the
@@ -401,8 +421,12 @@ to replace `nested_chrome.py --cdp/--port` and `cdp_eval.py`.
   whole browser (cookies of every site, new targets, `Browser.close`) for
   little the two commands cannot do.
 - **Limits of the model.** Programs of the same uid can reach the socket,
-  as they can read the profile; the grant separates sessions, it does not
-  defend against the user's own programs.
+  or set `CLAUDE_CODE_SESSION_ID` to a granted session, as they can read
+  the profile; the grant is a check between cooperating sessions, not a
+  security boundary.
+- **Sites see automation.** `navigator.webdriver` is `true` in a CDP
+  Chrome (TestLiveCDP, Chrome 158). Some sites refuse or challenge such a
+  browser, so scripting gets a Chrome of its own.
 
 ## Colours
 

@@ -45,3 +45,15 @@ on its main branch), what the pipe design adds, and where each is covered.
 | `eval` values: undefined null, NaN as a string | cdp `TestEval` |
 | `--timeout` bounds a call that is never answered | cdp `TestDeadline` |
 | Usage errors exit 64 | cli `TestUsageErrors` |
+
+## After review
+
+| Behaviour | Test |
+|---|---|
+| A promise without `--await` exits 1 ("add --await"), not `{}`; objects read by value through Runtime.callFunctionOn; the object group released | cdp `TestEval`; launcher `TestCDPCommands`; live `eval` |
+| BigInt and -Infinity as JSON strings | cdp `TestEval`; live `eval` (`10n ** 20n`, `-1/0`) |
+| `navigator.webdriver` is `true` in a CDP Chrome (README and spec say so) | live `eval` (`WebdriverSeen`) |
+| The broker answers every method but its six with an error, and Runtime calls only in the client's own sessions | cdp `TestBrokerAllowsOnlyItsMethods` |
+| The broker reports readiness, or why not, on `--ready-fd`; a socket in use fails the launch | cdp `TestWrapSocketInUse`, `TestWrapBrokerFails` |
+| An expression starting with `-` needs `--` | cli `TestCDPExpressionAfterDashes`; live `eval` |
+| The hook's hint never names a CDP Chrome as what `start` starts | guard `TestNothingSetUpNamesTheDefaultChrome` |

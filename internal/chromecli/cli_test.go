@@ -263,3 +263,16 @@ func TestListTable(t *testing.T) {
 		t.Errorf("a profile missing on disk is in the table:\n%s", out)
 	}
 }
+
+// An expression starting with - is taken for a flag unless it follows --.
+func TestCDPExpressionAfterDashes(t *testing.T) {
+	f := newFixture(t)
+	if got := f.run("cdp", "x", "eval", "-1"); got != exitUsage {
+		t.Errorf("-1 without --: exit %d, want %d", got, exitUsage)
+	}
+	f = newFixture(t)
+	got := f.run("cdp", "x", "eval", "--", "-1")
+	if got != exitFail || !strings.Contains(f.errb.String(), `no Chrome named "x"`) {
+		t.Errorf("-- -1: exit %d, %s", got, f.errb.String())
+	}
+}
