@@ -341,8 +341,14 @@ func (h *Host) Ensure(mode string, width, height int) (*state.State, error) {
 
 // StopRecorded stops what st recorded under keys (SIGTERM to each process
 // group, waiting up to 5 s) and removes dir's state file, whatever happens.
-func (h *Host) StopRecorded(dir string, st *state.State, keys []string) {
-	defer state.Remove(dir)
+func (h *Host) StopRecorded(dir string, st *state.State, keys []string) (stopped bool) {
+	stopped = true
+	// A process that survived keeps the record, so that it is still known.
+	defer func() {
+		if stopped {
+			state.Remove(dir)
+		}
+	}()
 	for _, k := range keys {
 		if !h.Proc.Alive(st, k) {
 			continue
@@ -360,8 +366,10 @@ func (h *Host) StopRecorded(dir string, st *state.State, keys []string) {
 		}
 		if !gone {
 			h.Warn("%s (pid %d) did not exit after SIGTERM", k, st.PID(k))
+			stopped = false
 		}
 	}
+	return stopped
 }
 
 func (h *Host) nested(n int) (*x11.Conn, error) { return h.Dial(fmt.Sprintf(":%d", n), "") }

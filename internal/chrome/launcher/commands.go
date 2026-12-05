@@ -168,7 +168,9 @@ func (l *Launcher) Stop(name string) error {
 	if err := l.Paths.Revoke(c.Dest); err != nil {
 		return err
 	}
-	l.closeChrome(c.Dest, st)
+	if !l.closeChrome(c.Dest, st) {
+		return survived(c.Name, st.Chrome)
+	}
 	l.say("stopped %s; the nested display stays open", c.Name)
 	return nil
 }
@@ -269,8 +271,8 @@ func (l *Launcher) Adopt(dir, name, device string) error {
 	if fi, err := os.Lstat(src); err != nil || fi.Mode()&os.ModeSymlink != 0 || !exists(filepath.Join(src, "Default", "Preferences")) {
 		return refuse("%s is not a Chrome user-data-dir", src)
 	}
-	if exists(filepath.Join(src, "SingletonLock")) {
-		return refuse("%s is in use; close its Chrome the way its own launcher does, then try again", src)
+	if why := l.InUse(src); why != "" {
+		return refuse("%s is in use (%s); close its Chrome the way its own launcher does, then try again", src, why)
 	}
 	lock, err := l.Paths.TakeLock()
 	if err != nil {

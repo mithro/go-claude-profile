@@ -12,6 +12,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -94,6 +96,10 @@ type Launcher struct {
 	// OnDisplay lists running browsers on nested display n that are not
 	// configured Chromes (by user-data-dir).
 	OnDisplay func(n int) []string
+	// InUse says why a browser holds user-data-dir udd (one runs on it, or
+	// its SingletonLock is live), "" when none does: a stale lock left by a
+	// crash is not in use.
+	InUse func(udd string) string
 
 	// Timeout is how long to wait for the extension to connect.
 	Timeout time.Duration
@@ -120,6 +126,15 @@ type Launcher struct {
 
 // Defaults fills unset timings and sizes with the Python's.
 func (l *Launcher) Defaults() {
+	if l.InUse == nil {
+		// Without a judge, any lock counts.
+		l.InUse = func(udd string) string {
+			if _, err := os.Lstat(filepath.Join(udd, "SingletonLock")); err == nil {
+				return "it has a SingletonLock"
+			}
+			return ""
+		}
+	}
 	set := func(d *time.Duration, v time.Duration) {
 		if *d == 0 {
 			*d = v

@@ -2,6 +2,7 @@ package chromecli
 
 import (
 	"flag"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -117,5 +118,31 @@ func TestCloseChromeDirWithoutConfig(t *testing.T) {
 	dir := filepath.Join(f.home, ".config", "chrome-nested-work")
 	if code := Run([]string{"close-chrome", "--dir", dir, "work", "123"}, f.d); code != 0 {
 		t.Errorf("with --dir: %d %s", code, f.errb.String())
+	}
+}
+
+// The launcher's InUse judge: a running browser or a live (or unjudgeable)
+// SingletonLock holds a directory; a stale lock does not.
+func TestInUseJudge(t *testing.T) {
+	root := t.TempDir()
+	proc := filepath.Join(root, "proc")
+	udd := filepath.Join(root, "udd")
+	if err := os.MkdirAll(proc, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(udd, 0o700)
+	judge := inUse(proc, "thishost", 1000, filepath.Join(root, "home"), filepath.Join(root, "home", ".config"))
+	if why := judge(udd); why != "" {
+		t.Errorf("no lock: %q", why)
+	}
+	lock := filepath.Join(udd, "SingletonLock")
+	os.Symlink("thishost-999999", lock)
+	if why := judge(udd); why != "" {
+		t.Errorf("stale lock: %q", why)
+	}
+	os.Remove(lock)
+	os.Symlink("otherhost-5", lock)
+	if why := judge(udd); !strings.Contains(why, "other_host") {
+		t.Errorf("another host's lock: %q", why)
 	}
 }

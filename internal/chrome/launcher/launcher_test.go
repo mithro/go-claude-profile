@@ -50,6 +50,7 @@ type world struct {
 	asked    []string
 	active   []string          // active user units
 	execStop map[string]string // unit: its ExecStop, as systemctl show prints it
+	inUse    map[string]string // user-data-dir: why a browser or live lock holds it
 	tabs     map[string][]int
 	next     int
 }
@@ -59,7 +60,8 @@ func dest(home, name string, c config.Chrome) string { return c.UserDataDir(home
 func newWorld(t *testing.T) *world {
 	root := t.TempDir()
 	w := &world{t: t, exec: systest.New(t), root: root, account: "a@example.com", files: map[string]bool{},
-		loggedIn: map[string]bool{}, broken: map[string]bool{}, tabs: map[string][]int{}, next: 100}
+		loggedIn: map[string]bool{}, broken: map[string]bool{}, tabs: map[string][]int{}, next: 100,
+		inUse: map[string]string{}}
 	env := map[string]string{"HOME": filepath.Join(root, "home"), state.RuntimeEnv: filepath.Join(root, "run"),
 		"XDG_RUNTIME_DIR": filepath.Join(root, "run"), "DISPLAY": ":0", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/fake/bus",
 		SessionEnv: "sess-1", "TMPDIR": filepath.Join(root, "tmp")}
@@ -141,6 +143,11 @@ func newWorld(t *testing.T) *world {
 		Timeout: 300 * time.Millisecond, IdentifyWait: 300 * time.Millisecond, IdentifyPoll: 5 * time.Millisecond,
 		FindPoll: 5 * time.Millisecond, TabTimeout: 150 * time.Millisecond, HungAfter: time.Millisecond,
 		GuardPrefix: "claude-chrome-test-close-", IdentifiedTimeout: 300 * time.Millisecond,
+		InUse: func(udd string) string {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			return w.inUse[udd]
+		},
 	}
 	w.l.Defaults()
 	return w
@@ -510,6 +517,7 @@ func TestStartRefusals(t *testing.T) {
 		os.WriteFile(filepath.Join(chrome, "Local State"), []byte(`{"profile":{"info_cache":{"Default":{"name":"P","user_name":"a@example.com"}}}}`), 0o600)
 		os.WriteFile(filepath.Join(chrome, "Default", "Preferences"), []byte(`{"account_info":[{"account_id":"1","email":"a@example.com"}],"google":{"services":{"account_id":"1"}}}`), 0o600)
 		os.Symlink("host-1", filepath.Join(chrome, "SingletonLock"))
+		w.inUse[chrome] = "browser pid 5 runs on it"
 		err := w.start("work", CreateOptions{})
 		if ExitCode(err) != 1 || !strings.Contains(err.Error(), "--fresh") {
 			t.Errorf("%v", err)
@@ -659,7 +667,7 @@ func TestAdopt(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 	busy := udd("busy")
-	os.Symlink("host-1", filepath.Join(busy, "SingletonLock"))
+	w.inUse[busy] = "browser pid 5 runs on it"
 	if err := w.l.Adopt(busy, "chat", ""); ExitCode(err) != 1 || !strings.Contains(err.Error(), "in use") {
 		t.Errorf("%v", err)
 	}
@@ -1026,4 +1034,71 @@ func TestRestartRevokesGrants(t *testing.T) {
 			t.Error("another session keeps its grant of the crashed Chrome")
 		}
 	})
+}
+
+// A user-data-dir is judged in use by a browser running on it or a live
+// SingletonLock (InUse, which the CLI makes from discovery's judgement), so
+// a stale lock left by a crash blocks nothing.
+func TestInUse(t *testing.T) {
+	userChrome := func(w *world) string {
+		chrome := w.l.Paths.UserChromeDir()
+		os.MkdirAll(filepath.Join(chrome, "Default"), 0o700)
+		os.WriteFile(filepath.Join(chrome, "Local State"), []byte(`{"profile":{"info_cache":{"Default":{"name":"P","user_name":"a@example.com"}}}}`), 0o600)
+		os.WriteFile(filepath.Join(chrome, "Default", "Preferences"), []byte(`{"account_info":[{"account_id":"1","email":"a@example.com"}],"google":{"services":{"account_id":"1"}}}`), 0o600)
+		os.Symlink("host-1", filepath.Join(chrome, "SingletonLock"))
+		return chrome
+	}
+	t.Run("a stale lock on the profile to copy does not block the copy", func(t *testing.T) {
+		w := newWorld(t)
+		userChrome(w)
+		w.start("work", CreateOptions{})
+		if !exists(filepath.Join(w.chrome("work").Dest, "Default", "Preferences")) {
+			t.Errorf("not copied: %s", w.err.String())
+		}
+	})
+	t.Run("a Chrome dir in use is not prepared or launched", func(t *testing.T) {
+		w := newWorld(t)
+		c := w.chrome("work")
+		os.MkdirAll(filepath.Join(c.Dest, "Default"), 0o700)
+		w.inUse[c.Dest] = "browser pid 5 runs on it"
+		err := w.start("work", CreateOptions{})
+		if ExitCode(err) != 1 || !strings.Contains(err.Error(), "browser pid 5 runs on it") {
+			t.Errorf("%v", err)
+		}
+		if len(w.chromeSpawns()) != 0 {
+			t.Error("launched")
+		}
+		if exists(filepath.Join(c.Dest, "Default", "Preferences")) {
+			t.Error("prepared")
+		}
+	})
+}
+
+// A Chrome that survives SIGTERM keeps its state file, so that the next
+// stop or start still knows it, and start refuses to launch beside it.
+func TestStubbornChromeKeepsItsRecord(t *testing.T) {
+	w := newWorld(t)
+	pid := w.working("work")
+	c := w.chrome("work")
+	w.l.Exec = stubborn{w.exec}
+	w.l.Disp.Exec = stubborn{w.exec}
+	if err := w.l.Stop("work"); err == nil {
+		t.Error("stop reported success")
+	}
+	if st, _ := state.Load(c.Dest); st == nil || st.Chrome != pid {
+		t.Errorf("record lost: %+v", st)
+	}
+	if w.l.running(c) == nil {
+		t.Fatal("it should still run")
+	}
+}
+
+// stubborn ignores SIGTERM, as a hung Chrome may.
+type stubborn struct{ *systest.Exec }
+
+func (s stubborn) Signal(pid int, sig syscall.Signal) error {
+	if sig == syscall.SIGTERM {
+		return nil
+	}
+	return s.Exec.Signal(pid, sig)
 }

@@ -59,9 +59,9 @@ func (l *Launcher) source(c Chrome, o CreateOptions) (prep.UserProfile, bool, er
 	}
 	// A copy taken while Chrome writes the profile can catch a database
 	// mid-write and lose logins.
-	if exists(filepath.Join(chromeDir, "SingletonLock")) {
-		return p, false, refuse("your Chrome is running on %s, which holds %s's profile %q to copy; close it and "+
-			"run this again, or pass --fresh for an empty profile", chromeDir, c.C.Account, p.Dir)
+	if why := l.InUse(chromeDir); why != "" {
+		return p, false, refuse("your Chrome is running on %s (%s), which holds %s's profile %q to copy; close it and "+
+			"run this again, or pass --fresh for an empty profile", chromeDir, why, c.C.Account, p.Dir)
 	}
 	return p, true, nil
 }
@@ -205,8 +205,12 @@ func (l *Launcher) launch(c Chrome, o CreateOptions) (*state.State, error) {
 	if err != nil {
 		return nil, err
 	}
-	if old != nil {
-		l.stopChrome(c.Dest, old) // it had exited; clear what it left
+	if old != nil && !l.stopChrome(c.Dest, old) { // it had exited; clear what it left
+		return nil, survived(c.Name, old.Chrome)
+	}
+	// Never prepare or start a directory another browser runs on.
+	if why := l.InUse(c.Dest); why != "" {
+		return nil, refuse("%s is in use (%s); close that browser, then try again", c.Dest, why)
 	}
 	if _, err := os.Stat(c.Dest); errors.Is(err, fs.ErrNotExist) {
 		if err := l.create(c, o); err != nil {

@@ -413,22 +413,29 @@ func (l *Launcher) singletonDir(dest string) string {
 
 // stopChrome stops the Chrome recorded in dest's state and removes the
 // state file, whatever happens.
-func (l *Launcher) stopChrome(dest string, st *state.State) {
+func (l *Launcher) stopChrome(dest string, st *state.State) bool {
 	sdir := l.singletonDir(dest) // read before Chrome exits
-	l.Disp.StopRecorded(dest, st, []string{state.KeyChrome})
+	stopped := l.Disp.StopRecorded(dest, st, []string{state.KeyChrome})
 	if sdir != "" && !l.Proc.Alive(st, state.KeyChrome) {
 		os.RemoveAll(sdir)
 	}
+	return stopped
 }
 
 // closeChrome closes the Chrome gracefully (as its X button does), then
 // stops what is left.
-func (l *Launcher) closeChrome(dest string, st *state.State) {
+func (l *Launcher) closeChrome(dest string, st *state.State) bool {
 	if l.Proc.Alive(st, state.KeyChrome) && !l.Proc.Stopped(st.Chrome) {
 		l.Disp.CloseWindows(st.Display, st.Chrome, func() bool { return l.Proc.Alive(st, state.KeyChrome) },
 			l.CloseTimeout)
 	}
-	l.stopChrome(dest, st)
+	return l.stopChrome(dest, st)
+}
+
+// survived is the refusal for a Chrome that did not exit when stopped.
+func survived(name string, pid int) error {
+	return refuse("%s (pid %d) did not exit when stopped, so its record is kept; end it (kill -KILL %d) and try again",
+		name, pid, pid)
 }
 
 // GuardUnit is the logout guard unit of the Chrome in dest running as pid.

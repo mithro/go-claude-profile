@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mithro/go-claude-profile/internal/chrome/busproxy"
+	"github.com/mithro/go-claude-profile/internal/chrome/discovery"
 	"github.com/mithro/go-claude-profile/internal/chrome/display"
 	"github.com/mithro/go-claude-profile/internal/chrome/guard"
 	"github.com/mithro/go-claude-profile/internal/chrome/launcher"
@@ -139,6 +140,7 @@ func newLauncher(d Deps, cfg *config.File) *launcher.Launcher {
 		}
 		return out
 	}
+	l.InUse = inUse(d.ProcRoot, d.Hostname, ld.UID, paths.Home, paths.ConfigHome)
 	l.Defaults()
 	if ld.Customize != nil {
 		ld.Customize(l)
@@ -322,4 +324,33 @@ func init() {
 		}
 		return fail(d, busproxy.Exec(*upstream, *bus, fs.Args(), d.envList()))
 	}})
+}
+
+// inUse judges whether a browser holds user-data-dir udd, as discovery
+// does for claude-chrome list: one of this user's browsers runs on it, or
+// its SingletonLock is live, held, from another host or unreadable. A
+// stale lock (its pid gone, or not using the directory) holds nothing.
+func inUse(procRoot, hostname string, uid int, home, configHome string) func(udd string) string {
+	return func(udd string) string {
+		real := chromeproc.Realpath(udd)
+		ps, err := chromeproc.Scan(chromeproc.Roots{ProcRoot: procRoot, UID: uid, Home: home, ConfigHome: configHome})
+		if err != nil {
+			return fmt.Sprintf("its browsers could not be listed: %v", err)
+		}
+		for _, p := range ps {
+			if p.Dir == real {
+				return fmt.Sprintf("browser pid %d runs on it", p.PID)
+			}
+		}
+		lk := discovery.SingletonLock(udd, nil, discovery.Roots{Home: home, ConfigHome: configHome, ProcRoot: procRoot,
+			Hostname: hostname, UID: &uid})
+		if lk.State == "none" || lk.State == "stale" {
+			return ""
+		}
+		why := "its SingletonLock is " + lk.State
+		if lk.Detail != nil {
+			why += ": " + *lk.Detail
+		}
+		return why
+	}
 }
