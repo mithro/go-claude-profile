@@ -13,10 +13,10 @@ import (
 	"github.com/mithro/go-claude-profile/internal/usage"
 )
 
-const migrateUsage = "migrate (--move | --copy) --to PROFILE [--from PROFILE] [--dry-run] [--json] SESSION-UUID|SESSION-NAME"
+const migrateUsage = "migrate [--move | --copy] [--to PROFILE] [--from PROFILE] [--dry-run] [--json] [SESSION-UUID|SESSION-NAME]"
 
 func init() {
-	register(command{"migrate", "move or fork a session to another profile: migrate (--move | --copy) --to P [--from P] UUID|NAME", cmdMigrate})
+	register(command{"migrate", "move or fork a session to another profile: migrate [--move | --copy] [--to P] [--from P] [UUID|NAME]", cmdMigrate})
 }
 
 type migratePath struct {
@@ -33,6 +33,9 @@ type migrateResult struct {
 	SessionID       string        `json:"session_id"` // at the destination
 	Transcript      string        `json:"transcript"` // at the destination
 	Paths           []migratePath `json:"paths"`
+	// Verified counts what was read back and found equal to the source,
+	// before a move removed it. Absent from a dry run.
+	Verified *migrate.Verified `json:"verified,omitempty"`
 }
 
 func cmdMigrate(args []string, d Deps) int {
@@ -47,29 +50,37 @@ func cmdMigrate(args []string, d Deps) int {
 	if code, ok := parseFlags(fs, args); !ok {
 		return code
 	}
+	// With no session named, the session, and whatever else was not given,
+	// is picked from menus on the terminal.
+	pick := fs.NArg() == 0
 	switch {
-	case *move == *cp:
-		return fail(d, usage.Errorf("give --move or --copy (usage: %s %s)", toolName, migrateUsage))
-	case *to == "":
-		return fail(d, usage.Errorf("--to PROFILE is required (usage: %s %s)", toolName, migrateUsage))
-	case fs.NArg() != 1:
+	case fs.NArg() > 1:
 		return fail(d, usage.Errorf("usage: %s %s", toolName, migrateUsage))
+	case *move && *cp, !pick && !*move && !*cp:
+		return fail(d, usage.Errorf("give --move or --copy (usage: %s %s)", toolName, migrateUsage))
+	case !pick && *to == "":
+		return fail(d, usage.Errorf("--to PROFILE is required (usage: %s %s)", toolName, migrateUsage))
 	}
 	w, err := load(d)
 	if err != nil {
 		return fail(d, err)
 	}
-	dst, ok := profile.Find(w.profiles, *to)
-	if !ok {
-		return fail(d, usage.Errorf("no profile named %q (see %s list)", *to, toolName))
+	for _, name := range []string{*to, *from} {
+		if _, ok := profile.Find(w.profiles, name); name != "" && !ok {
+			return fail(d, usage.Errorf("no profile named %q (see %s list)", name, toolName))
+		}
 	}
-	if _, ok := profile.Find(w.profiles, *from); *from != "" && !ok {
-		return fail(d, usage.Errorf("no profile named %q (see %s list)", *from, toolName))
-	}
-	hit, err := migrateSource(w, fs.Arg(0), *from)
-	if err != nil {
+	var hit resume.Hit
+	if pick {
+		choice, err := pickMigration(d, w, migrateChoice{from: *from, to: *to, move: *move, copy: *cp, dryRun: *dryRun})
+		if err != nil {
+			return fail(d, err)
+		}
+		hit, *to, *move, *cp = choice.hit, choice.to, choice.move, choice.copy
+	} else if hit, err = migrateSource(w, fs.Arg(0), *from); err != nil {
 		return fail(d, err)
 	}
+	dst, _ := profile.Find(w.profiles, *to)
 	src, _ := profile.Find(w.profiles, hit.Profile)
 	if src.Name == dst.Name {
 		return fail(d, usage.Errorf("session %s is already in profile %s", hit.SessionID, dst.Name))
@@ -109,6 +120,11 @@ func cmdMigrate(args []string, d Deps) int {
 		if err := plan.Apply(); err != nil {
 			return fail(d, fmt.Errorf("nothing was migrated: %w", err))
 		}
+		v, err := plan.Verify()
+		if err != nil {
+			return fail(d, fmt.Errorf("session %s was copied to profile %s but the copy does not check out, so nothing was removed from %s: %w", hit.SessionID, dst.Name, src.Name, err))
+		}
+		res.Verified = &v
 		if *move {
 			if err := plan.RemoveSource(); err != nil {
 				return fail(d, fmt.Errorf("session %s is now in profile %s, but not all of it could be removed from %s: %w", hit.SessionID, dst.Name, src.Name, err))
@@ -133,6 +149,7 @@ func cmdMigrate(args []string, d Deps) int {
 		}
 		return exitOK
 	}
+	fmt.Fprintf(d.Stdout, "verified: %d files, %s, identical to the source\n", res.Verified.Files, humanBytes(res.Verified.Bytes))
 	fmt.Fprintf(d.Stdout, "resume it with: %s run -- --resume %s\n", toolName, res.SessionID)
 	return exitOK
 }
@@ -180,4 +197,17 @@ func migrateSource(w *world, value, from string) (resume.Hit, error) {
 	}
 	slices.Sort(where)
 	return resume.Hit{}, usage.Errorf("%q names several sessions (%s); give its UUID, and --from for the profile", value, strings.Join(where, ", "))
+}
+
+// humanBytes writes a size the way people read one.
+func humanBytes(n int64) string {
+	units := []string{"B", "KiB", "MiB", "GiB", "TiB"}
+	f, u := float64(n), 0
+	for f >= 1024 && u < len(units)-1 {
+		f, u = f/1024, u+1
+	}
+	if u == 0 {
+		return fmt.Sprintf("%d B", n)
+	}
+	return fmt.Sprintf("%.1f %s", f, units[u])
 }
