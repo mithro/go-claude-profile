@@ -269,8 +269,12 @@ func init() {
 	register(command{name: "guard", summary: "the Claude Code hook: reads a hook event on stdin, writes the decision",
 		run: func(args []string, d Deps) int {
 			ld := d.launch()
-			g := &guard.Guard{Paths: state.NewPaths(d.Env), Env: d.Env,
+			paths := state.NewPaths(d.Env)
+			g := &guard.Guard{Paths: paths, Env: d.Env,
 				Playwright: guard.RealPlaywright(d.ProcRoot, os.Getppid(), d.Env)}
+			if cfg, err := config.Load(config.Path(d.Env, paths.Home), paths.Home); err == nil {
+				g.Config = cfg // only for naming Chromes in refusals
+			}
 			if err := g.Run(ld.Stdin, d.Stdout); err != nil {
 				// Fail closed: Claude Code blocks the call (onFailure: block).
 				fmt.Fprintf(d.Stderr, "%s guard failed, so the call is refused: %v\n", toolName, err)

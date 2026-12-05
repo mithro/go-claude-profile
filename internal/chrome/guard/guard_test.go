@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/mithro/go-claude-profile/internal/chrome/state"
+	"github.com/mithro/go-claude-profile/internal/config"
 )
 
 // Ported from the dot-claude nested-chrome plugin's test_guard_browser.py.
@@ -86,6 +87,27 @@ func TestNothingSetUpRefusesAndNamesTheCommand(t *testing.T) {
 		if !strings.Contains(r, how) || !strings.Contains(r, "work, chat") {
 			t.Errorf("%s: %q", tool, r)
 		}
+	}
+}
+
+// Without CLAUDE_CHROMES, start with no NAME picks the account Chrome of the
+// session's account; the refusal says so and names the account Chromes,
+// not the purpose ones, which start only when named.
+func TestNothingSetUpNamesTheDefaultChrome(t *testing.T) {
+	w := newWorld(t)
+	w.g.Config = &config.File{Chromes: map[string]config.Chrome{
+		"work": {Account: "a@example.com"},
+		"home": {Account: "b@example.org"},
+		"chat": {Account: "a@example.com", Purpose: "chat"},
+	}}
+	r := w.event("navigate", map[string]any{})
+	if !strings.Contains(r, "Run `claude-chrome start`") || !strings.Contains(r, "home, work") || strings.Contains(r, "chat") ||
+		!strings.Contains(r, "account") {
+		t.Errorf("%q", r)
+	}
+	w.g.Config = &config.File{}
+	if r := w.event("navigate", map[string]any{}); !strings.Contains(r, "No Chrome is configured: add one under chromes in") {
+		t.Errorf("%q", r)
 	}
 }
 

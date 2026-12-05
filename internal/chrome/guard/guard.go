@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/mithro/go-claude-profile/internal/chrome/state"
+	"github.com/mithro/go-claude-profile/internal/config"
 )
 
 // Prefix starts every Claude in Chrome tool's name.
@@ -41,6 +42,9 @@ type Guard struct {
 	Env map[string]string
 	// Playwright judges the Playwright servers; nil skips that rule.
 	Playwright *Playwright
+	// Config names the Chromes in refusals when CLAUDE_CHROMES is unset;
+	// nil when it could not be read.
+	Config *config.File
 }
 
 // Decision is a hook's answer; zero when the call goes ahead.
@@ -89,11 +93,26 @@ func (g *Guard) how() string {
 			names += n
 		}
 	}
-	s := "Run `claude-chrome start NAME`"
+	then := ", then select_browser the deviceId it prints. Do not use any other browser."
 	if names != "" {
-		s += " with one of this session's Chromes (" + names + ")"
+		return "Run `claude-chrome start NAME` with one of this session's Chromes (" + names + ")" + then
 	}
-	return s + ", then select_browser the deviceId it prints. Do not use any other browser."
+	// As start without NAME: the account Chrome of the session's account.
+	s := "Run `claude-chrome start`: without NAME it starts the account Chrome configured for this session's Claude account"
+	if g.Config != nil {
+		var accounts []string
+		for _, n := range g.Config.ChromeNames() {
+			if g.Config.Chromes[n].Purpose == "" {
+				accounts = append(accounts, n)
+			}
+		}
+		if len(accounts) == 0 {
+			return "No Chrome is configured: add one under chromes in " + config.Path(g.Env, g.Paths.Home) +
+				", then run `claude-chrome start`" + then
+		}
+		s += " (account Chromes: " + strings.Join(accounts, ", ") + "; a purpose Chrome starts only when named)"
+	}
+	return s + then
 }
 
 // Handle decides on one event.
