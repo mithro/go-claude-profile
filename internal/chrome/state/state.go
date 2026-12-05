@@ -149,6 +149,8 @@ type Proc struct {
 	Root string // /proc
 	// BootID is this boot's id; "" reads /proc/sys/kernel/random/boot_id.
 	BootID string
+	// Cgroups is where Unit reads PID/cgroup; "" is Root (tests fake it).
+	Cgroups string
 }
 
 // Boot is this boot's id.
@@ -200,7 +202,11 @@ func (p Proc) Args(pid int) []string {
 // Unit is the systemd unit the process is in now ("" when not a scope or
 // service).
 func (p Proc) Unit(pid int) string {
-	data, err := os.ReadFile(filepath.Join(p.dir(pid), "cgroup"))
+	root := p.Cgroups
+	if root == "" {
+		root = p.Root
+	}
+	data, err := os.ReadFile(filepath.Join(root, strconv.Itoa(pid), "cgroup"))
 	if err != nil || pid <= 0 {
 		return ""
 	}

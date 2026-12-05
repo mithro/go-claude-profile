@@ -172,6 +172,13 @@ func (l *Launcher) CloseChrome(name string, pid int) error {
 	if err != nil {
 		return err
 	}
+	return l.CloseChromeDir(c.Name, c.Dest, pid)
+}
+
+// CloseChromeDir is CloseChrome for the Chrome in dest, whether or not
+// config.json still names it: what the logout guard runs.
+func (l *Launcher) CloseChromeDir(name, dest string, pid int) error {
+	c := Chrome{Name: name, Dest: dest}
 	st := l.running(c)
 	if st == nil || st.Chrome != pid {
 		return nil

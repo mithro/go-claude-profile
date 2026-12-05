@@ -93,12 +93,17 @@ func sqlite(e sys.Exec, env []string) prep.SQL {
 
 // NewLauncher builds the launcher for d.
 func NewLauncher(d Deps) (*launcher.Launcher, error) {
-	ld := d.launch()
 	paths := state.NewPaths(d.Env)
 	cfg, err := config.Load(config.Path(d.Env, paths.Home), paths.Home)
 	if err != nil {
 		return nil, err
 	}
+	return newLauncher(d, cfg), nil
+}
+
+func newLauncher(d Deps, cfg *config.File) *launcher.Launcher {
+	ld := d.launch()
+	paths := state.NewPaths(d.Env)
 	e := sys.OS{}
 	proc := state.Proc{Root: d.ProcRoot}
 	warn := func(format string, args ...any) { fmt.Fprintf(d.Stderr, "warning: "+format+"\n", args...) }
@@ -138,7 +143,7 @@ func NewLauncher(d Deps) (*launcher.Launcher, error) {
 	if ld.Customize != nil {
 		ld.Customize(l)
 	}
-	return l, nil
+	return l
 }
 
 // interspersed parses flags that may come before or after the
@@ -175,7 +180,14 @@ func launcherCommand(name, summary, use string, npos [2]int, setup func(fs *flag
 		}
 		l, err := NewLauncher(d)
 		if err != nil {
-			return fail(d, err)
+			// A command given the Chrome's directory needs no config.json:
+			// the logout guard's close-chrome must work whatever it says.
+			dir := fs.Lookup("dir")
+			if dir == nil || dir.Value.String() == "" {
+				return fail(d, err)
+			}
+			fmt.Fprintf(d.Stderr, "warning: %v\n", err)
+			l = newLauncher(d, &config.File{})
 		}
 		err = do(l, pos)
 		if err == nil {
@@ -237,12 +249,16 @@ func init() {
 		func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
 			return func(l *launcher.Launcher, pos []string) error { return l.Stop(pos[0]) }
 		})
-	launcherCommand("close-chrome", "what the logout guard runs: close Chrome NAME if it is still PID", "NAME PID",
+	launcherCommand("close-chrome", "what the logout guard runs: close Chrome NAME if it is still PID", "[--dir DIR] NAME PID",
 		[2]int{2, 2}, func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
+			dir := fs.String("dir", "", "the Chrome's user-data-dir, so that config.json need not name it")
 			return func(l *launcher.Launcher, pos []string) error {
 				pid, err := strconv.Atoi(pos[1])
 				if err != nil {
 					return usage.Errorf("PID %q is not a number", pos[1])
+				}
+				if *dir != "" {
+					return l.CloseChromeDir(pos[0], *dir, pid)
 				}
 				return l.CloseChrome(pos[0], pid)
 			}

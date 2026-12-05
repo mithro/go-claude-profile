@@ -34,6 +34,8 @@ type Exec struct {
 	// OnSpawn, if set, may refuse a spawn or act on it (it runs before the
 	// stand-in starts); a non-nil error is returned by Spawn.
 	OnSpawn func(c sys.Cmd) error
+	// AfterSpawn, if set, is told each stand-in's pid.
+	AfterSpawn func(c sys.Cmd, pid int)
 	// Missing are programs LookPath does not find.
 	Missing []string
 
@@ -72,6 +74,9 @@ func (e *Exec) Spawn(c sys.Cmd, log string) (int, error) {
 	pid, err := e.StandIn(c.Argv...)
 	if err != nil {
 		return 0, err
+	}
+	if e.AfterSpawn != nil {
+		e.AfterSpawn(c, pid)
 	}
 	e.mu.Lock()
 	e.Spawned = append(e.Spawned, Spawned{Cmd: c, Log: log, PID: pid})

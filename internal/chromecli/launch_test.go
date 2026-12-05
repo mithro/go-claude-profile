@@ -103,3 +103,19 @@ func TestInterspersed(t *testing.T) {
 		t.Errorf("%v %v %v", pos, *fresh, ok)
 	}
 }
+
+// The logout guard runs close-chrome --dir, which must work even when
+// config.json is gone or broken by then.
+func TestCloseChromeDirWithoutConfig(t *testing.T) {
+	f := newFixture(t)
+	f.launchDeps("")
+	f.write(filepath.Join(f.home, ".config", "claude-profile", "config.json"), "{broken")
+	if code := Run([]string{"close-chrome", "work", "123"}, f.d); code != 1 {
+		t.Errorf("without --dir: %d", code)
+	}
+	f.errb.Reset()
+	dir := filepath.Join(f.home, ".config", "chrome-nested-work")
+	if code := Run([]string{"close-chrome", "--dir", dir, "work", "123"}, f.d); code != 0 {
+		t.Errorf("with --dir: %d %s", code, f.errb.String())
+	}
+}

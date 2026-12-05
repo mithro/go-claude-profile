@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -47,7 +48,8 @@ type world struct {
 	onAsk    func(args []string) // runs with mu held
 	mcpErr   error
 	asked    []string
-	active   []string // active user units
+	active   []string          // active user units
+	execStop map[string]string // unit: its ExecStop, as systemctl show prints it
 	tabs     map[string][]int
 	next     int
 }
@@ -78,7 +80,23 @@ func newWorld(t *testing.T) *world {
 		}
 		return nil
 	}
-	proc := state.Proc{Root: "/proc"}
+	// /proc, but with each stand-in's cgroup faked: Chrome and Xephyr run in
+	// scopes of their own, as systemd-run --scope puts them.
+	proc := state.Proc{Root: "/proc", Cgroups: filepath.Join(root, "cgroups")}
+	w.exec.AfterSpawn = func(c sys.Cmd, pid int) {
+		unit := ""
+		switch {
+		case slices.Contains(c.Argv, "Xephyr"):
+			unit = "xephyr-test.scope"
+		case slices.Contains(c.Argv, "scope-exec"):
+			unit = fmt.Sprintf("chrome-test-%d.scope", pid)
+		default:
+			return
+		}
+		dir := filepath.Join(root, "cgroups", strconv.Itoa(pid))
+		os.MkdirAll(dir, 0o700)
+		os.WriteFile(filepath.Join(dir, "cgroup"), []byte("0::/user.slice/app.slice/"+unit+"\n"), 0o600)
+	}
 	quick := func(d time.Duration) { time.Sleep(min(d, 2*time.Millisecond)) }
 	disp := &display.Host{Exec: w.exec, Proc: proc, Paths: paths, Env: env, UID: 1000, Self: "/usr/bin/claude-chrome",
 		DisplayBase: 70,
@@ -138,6 +156,8 @@ func (w *world) answer(c sys.Cmd) sys.Result {
 			return sys.Result{Stdout: `{"loggedIn": false}`, Code: 1}
 		}
 		return sys.Result{Stdout: fmt.Sprintf(`{"loggedIn": true, "email": %q}`, w.account)}
+	case strings.HasPrefix(a, "systemctl --user show -p ExecStop --value "):
+		return sys.Result{Stdout: w.execStop[c.Argv[len(c.Argv)-1]] + "\n"}
 	case strings.HasPrefix(a, "systemctl --user -q is-active "):
 		if slices.Contains(w.active, c.Argv[len(c.Argv)-1]) {
 			return sys.Result{}
@@ -330,34 +350,96 @@ func TestStartCommandLine(t *testing.T) {
 	}
 }
 
+func (w *world) guardRuns() [][]string {
+	var out [][]string
+	for _, c := range w.exec.Ran {
+		if c.Argv[0] == "systemd-run" && slices.Contains(c.Argv, "Type=oneshot") {
+			out = append(out, c.Argv)
+		}
+	}
+	return out
+}
+
+// The logout guard: a unit bound to the Chrome's scope, after it and the
+// display's (so it stops first at logout), whose stop closes the Chrome. The
+// scopes come from the faked /proc/PID/cgroup that newWorld writes.
 func TestLogoutGuard(t *testing.T) {
 	w := newWorld(t)
 	w.loggedIn["work"] = true
 	if err := w.start("work", CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	st := w.l.running(w.chrome("work"))
-	var guard []string
-	for _, c := range w.exec.Ran {
-		if c.Argv[0] == "systemd-run" {
-			guard = c.Argv
+	c := w.chrome("work")
+	st := w.l.running(c)
+	ds, _ := state.Load(w.l.Paths.DisplayDir())
+	own, xephyr := w.l.Proc.Unit(st.Chrome), w.l.Proc.Unit(ds.Xephyr)
+	if own == "" || xephyr == "" || own == xephyr {
+		t.Fatalf("the faked cgroups give no scopes: %q %q", own, xephyr)
+	}
+	// One per pid it ran as: identifying it restarts it.
+	runs := w.guardRuns()
+	if len(runs) == 0 {
+		t.Fatal("no guard")
+	}
+	runs = runs[len(runs)-1:]
+	unit := GuardUnit(w.l.GuardPrefix, c.Dest, st.Chrome)
+	if !strings.HasPrefix(unit, fmt.Sprintf("claude-chrome-test-close-%d-", st.Chrome)) {
+		t.Errorf("unit %s", unit)
+	}
+	for _, want := range []string{"--unit=" + unit, "After=" + own + " " + xephyr + " graphical-session.target",
+		"BindsTo=" + own, "PartOf=graphical-session.target",
+		// close-chrome finds the Chrome by its directory, so it works
+		// even when config.json no longer names it.
+		fmt.Sprintf("ExecStop=/usr/bin/claude-chrome close-chrome --dir %s work %d", c.Dest, st.Chrome),
+		"HOME=" + w.l.Env["HOME"], state.RuntimeEnv + "=" + w.l.Env[state.RuntimeEnv]} {
+		if !slices.Contains(runs[0], want) {
+			t.Errorf("missing %q in %q", want, runs[0])
 		}
 	}
-	j := strings.Join(guard, " ")
-	if !strings.Contains(j, fmt.Sprintf("--unit=claude-chrome-test-close-%d", st.Chrome)) ||
-		!strings.Contains(j, fmt.Sprintf("ExecStop=/usr/bin/claude-chrome close-chrome work %d", st.Chrome)) {
-		if w.l.Proc.Unit(st.Chrome) != "" {
-			t.Errorf("%s", j)
-		}
-	}
-	// One already running (the Python's included) is never restarted.
+
+	// Ours already running is never restarted: that would close Chrome.
 	w.exec.Ran = nil
-	w.active = []string{fmt.Sprintf("nested-chrome-close-%d", st.Chrome)}
-	w.l.ensureLogoutGuard(w.chrome("work"), st)
-	for _, c := range w.exec.Ran {
-		if c.Argv[0] == "systemd-run" {
-			t.Errorf("guard installed twice: %v", c.Argv)
-		}
+	w.active = []string{unit}
+	w.l.ensureLogoutGuard(c, st)
+	if len(w.guardRuns()) != 0 {
+		t.Error("guard installed twice")
+	}
+	// Nor is the Python's, when its ExecStop closes this Chrome.
+	py := fmt.Sprintf("nested-chrome-close-%d", st.Chrome)
+	w.active = []string{py}
+	w.execStop = map[string]string{py: fmt.Sprintf("{ path=/usr/bin/python3 ; argv[]=/usr/bin/python3 -I x/nested_chrome.py "+
+		"--account a@example.com close-chrome work %d ; ignore_errors=no }", st.Chrome)}
+	w.l.ensureLogoutGuard(c, st)
+	if len(w.guardRuns()) != 0 {
+		t.Error("guard installed beside the Python's")
+	}
+	// An unrelated unit that has the same pid in its name does not count.
+	w.execStop = map[string]string{py: fmt.Sprintf("{ argv[]=/usr/bin/python3 -I x/nested_chrome.py close-chrome chat %d }", st.Chrome)}
+	w.l.ensureLogoutGuard(c, st)
+	if len(w.guardRuns()) != 1 {
+		t.Error("an unrelated unit was taken for the guard")
+	}
+}
+
+// close-chrome, as the guard runs it, works without config.json naming the
+// Chrome: --dir gives its directory.
+func TestCloseChromeByDir(t *testing.T) {
+	w := newWorld(t)
+	w.loggedIn["work"] = true
+	if err := w.start("work", CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	c := w.chrome("work")
+	st := w.l.running(c)
+	delete(w.l.Cfg.Chromes, "work")
+	if err := w.l.CloseChromeDir("work", c.Dest, st.Chrome+1); err != nil || w.l.running(c) == nil {
+		t.Fatalf("closed another pid's Chrome: %v", err)
+	}
+	if err := w.l.CloseChromeDir("work", c.Dest, st.Chrome); err != nil {
+		t.Fatal(err)
+	}
+	if w.l.running(c) != nil || w.grant() != nil {
+		t.Error("still running or granted")
 	}
 }
 

@@ -1,6 +1,7 @@
 package launcher
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -419,15 +420,35 @@ func (l *Launcher) closeChrome(dest string, st *state.State) {
 	l.stopChrome(dest, st)
 }
 
+// GuardUnit is the logout guard unit of the Chrome in dest running as pid.
+// The directory's hash keeps it apart from any other unit of that pid.
+func GuardUnit(prefix, dest string, pid int) string {
+	sum := sha256.Sum256([]byte(dest))
+	return fmt.Sprintf("%s%d-%x", prefix, pid, sum[:4])
+}
+
+func (l *Launcher) unitActive(unit string) bool {
+	r, err := l.Exec.Run(sys.Cmd{Argv: []string{"systemctl", "--user", "-q", "is-active", unit}, Env: l.Disp.EnvList(nil)})
+	return err == nil && r.Code == 0
+}
+
 // ensureLogoutGuard installs a user unit that does nothing until logout or
 // shutdown, when it closes this Chrome properly before it and the desktop
 // are killed. It is ordered after the unit Chrome is in.
 func (l *Launcher) ensureLogoutGuard(c Chrome, st *state.State) {
 	pid := st.Chrome
-	for _, u := range []string{fmt.Sprintf("nested-chrome-close-%d", pid), l.GuardPrefix + fmt.Sprint(pid)} {
-		if r, err := l.Exec.Run(sys.Cmd{Argv: []string{"systemctl", "--user", "-q", "is-active", u},
-			Env: l.Disp.EnvList(nil)}); err == nil && r.Code == 0 {
-			return // restarting it would close Chrome
+	unit := GuardUnit(l.GuardPrefix, c.Dest, pid)
+	if l.unitActive(unit) {
+		return // restarting it would close Chrome
+	}
+	// The Python version's, if it closes this Chrome: its name has only the
+	// pid, so it is checked to be for this Chrome, not another of that pid.
+	py := fmt.Sprintf("nested-chrome-close-%d", pid)
+	if l.unitActive(py) {
+		r, err := l.Exec.Run(sys.Cmd{Argv: []string{"systemctl", "--user", "show", "-p", "ExecStop", "--value", py},
+			Env: l.Disp.EnvList(nil)})
+		if err == nil && r.Code == 0 && strings.Contains(r.Stdout, fmt.Sprintf(" close-chrome %s %d ", c.Name, pid)) {
+			return
 		}
 	}
 	own := l.Proc.Unit(pid)
@@ -441,10 +462,10 @@ func (l *Launcher) ensureLogoutGuard(c Chrome, st *state.State) {
 		}
 	}
 	after = append(after, "graphical-session.target")
-	argv := []string{"systemd-run", "--user", "--quiet", "--collect", "--unit=" + l.GuardPrefix + fmt.Sprint(pid),
+	argv := []string{"systemd-run", "--user", "--quiet", "--collect", "--unit=" + unit,
 		"-p", "Type=oneshot", "-p", "RemainAfterExit=yes", "-p", "TimeoutStopSec=60",
 		"-p", "After=" + strings.Join(after, " "), "-p", "BindsTo=" + own, "-p", "PartOf=graphical-session.target",
-		"-p", fmt.Sprintf("ExecStop=%s close-chrome %s %d", l.Self, c.Name, pid)}
+		"-p", fmt.Sprintf("ExecStop=%s close-chrome --dir %s %s %d", l.Self, c.Dest, c.Name, pid)}
 	for _, k := range []string{"HOME", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", state.RuntimeEnv} {
 		if v := l.Env[k]; v != "" {
 			argv = append(argv, "-E", k+"="+v)

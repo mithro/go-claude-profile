@@ -330,6 +330,12 @@ func (w *live) launcher() *launcher.Launcher {
 	return l
 }
 
+// guardUnit is the logout guard unit of the live Chrome running as st.
+func (w *live) guardUnit(st *state.State) string {
+	l := w.launcher()
+	return launcher.GuardUnit(w.prefix, l.Cfg.Chromes["live"].UserDataDir(l.Paths.Home, "live"), st.Chrome)
+}
+
 func (w *live) chromeState() *state.State {
 	l := w.launcher()
 	st, _ := state.Load(l.Cfg.Chromes["live"].UserDataDir(l.Paths.Home, "live"))
@@ -506,7 +512,7 @@ func TestLive(t *testing.T) {
 		}
 	})
 
-	guardUnit := fmt.Sprintf("%s%d", w.prefix, st.Chrome)
+	guardUnit := w.guardUnit(st)
 	t.Run("the logout guard unit runs", func(t *testing.T) {
 		if !w.unitActive(guardUnit) {
 			t.Errorf("%s is not active", guardUnit)
@@ -623,7 +629,7 @@ func TestLive(t *testing.T) {
 	// Logout: stopping the guard unit closes Chrome through close-chrome.
 	w.claudeChrome(0, "start", "live")
 	st = w.chromeState()
-	guardUnit = fmt.Sprintf("%s%d", w.prefix, st.Chrome)
+	guardUnit = w.guardUnit(st)
 	t.Run("logging out closes Chrome through the guard unit", func(t *testing.T) {
 		if out, err := exec.Command("systemctl", "--user", "stop", guardUnit).CombinedOutput(); err != nil {
 			t.Fatalf("%v %s", err, out)

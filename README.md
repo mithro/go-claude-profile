@@ -311,7 +311,7 @@ and writes the same records, so the two can be switched between.
 | `claude-chrome status [NAME]` | The nested display, and each Chrome's process, scope, `deviceId`, `theme: ok\|missing`, host limit and whether this session holds a grant for it. |
 | `claude-chrome check [NAME]` | Validates a running Chrome again and refreshes the grant. |
 | `claude-chrome stop NAME` | Closes the Chrome as its X button does (pages run their unload handlers), then stops what is left. The nested display stays. |
-| `claude-chrome close-chrome NAME PID` | What the logout guard unit runs: closes NAME if it is still PID. |
+| `claude-chrome close-chrome [--dir DIR] NAME PID` | What the logout guard unit runs: closes NAME if it is still PID. With `--dir` (as the guard passes it) it needs no config.json entry. |
 | `claude-chrome adopt DIR NAME [--device ID]` | Moves an existing user-data-dir in as the purpose Chrome NAME (moved, not copied: a login used by two copies breaks). |
 | `claude-chrome setup NAME [--forget]` | Shows a running Chrome's setup pages again; `--forget` relearns its `deviceId` after the extension was reinstalled. |
 | `claude-chrome x NAME -- COMMAND...` | Runs COMMAND on the nested display with NAME in front, with the terminal's stdin, stdout and stderr; exits with COMMAND's status. |
@@ -370,8 +370,11 @@ EX_USAGE; exit 2 means only NEEDS USER.
   click Open. `start --seed-colour` also writes Chrome's own seed colour,
   for a profile that cannot take the extension.
 - **Logout guard.** A user unit per Chrome
-  (`claude-chrome-close-<pid>`) that, at logout or shutdown, closes the
-  Chrome gracefully before it and the desktop are killed.
+  (`claude-chrome-close-<pid>-<hash of its user-data-dir>`) that, at logout
+  or shutdown, closes the Chrome gracefully before it and the desktop are
+  killed. A Chrome the Python version started keeps its
+  `nested-chrome-close-<pid>` unit when that unit's stop command closes
+  this Chrome.
 
 #### The hook
 
