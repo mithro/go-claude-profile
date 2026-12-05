@@ -138,16 +138,27 @@ func (c *Client) Pages() ([]Target, error) {
 	return out, nil
 }
 
+// ErrPromise is a promise returned without --await: returnByValue would
+// give {} for it.
+var ErrPromise = errors.New("the expression returned a promise: add --await")
+
 // Exception is an exception the expression threw (or the promise it
 // returned rejected with).
 type Exception struct{ Text string }
 
 func (e *Exception) Error() string { return "exception: " + e.Text }
 
-// Eval evaluates expr in the page target as JSON (returnByValue), waiting
-// for a promise it returns when await is set. undefined is null, and a
-// value JSON cannot hold (NaN, Infinity, -0, a BigInt) is its text as a
-// JSON string.
+// EvalGroup is the object group Eval's references are kept in, and
+// released from.
+const EvalGroup = "claude-chrome-eval"
+
+// Eval evaluates expr once in the page target and returns its value as
+// JSON. With await, a promise it returns is waited for (awaitPromise,
+// returnByValue). Without, it is evaluated by reference first, because
+// returnByValue turns a promise into {} and drops its subtype: a promise
+// is ErrPromise, and any other object is then read by value through
+// Runtime.callFunctionOn. undefined is null, and a value JSON cannot hold
+// (NaN, Infinity, -0, a BigInt) is its text as a JSON string.
 func (c *Client) Eval(target, expr string, await bool) (json.RawMessage, error) {
 	raw, err := c.Call("Target.attachToTarget", map[string]any{"targetId": target, "flatten": true}, "")
 	if err != nil {
@@ -159,19 +170,53 @@ func (c *Client) Eval(target, expr string, await bool) (json.RawMessage, error) 
 	if err := json.Unmarshal(raw, &at); err != nil || at.SessionID == "" {
 		return nil, errors.New("Target.attachToTarget gave no session")
 	}
-	defer c.Call("Target.detachFromTarget", map[string]any{"sessionId": at.SessionID}, "")
-	raw, err = c.Call("Runtime.evaluate", map[string]any{"expression": expr, "returnByValue": true,
-		"awaitPromise": await}, at.SessionID)
+	s := at.SessionID
+	defer c.Call("Target.detachFromTarget", map[string]any{"sessionId": s}, "")
+	if await {
+		obj, err := remote(c.Call("Runtime.evaluate", map[string]any{"expression": expr, "returnByValue": true,
+			"awaitPromise": true}, s))
+		if err != nil {
+			return nil, err
+		}
+		return obj.value()
+	}
+	defer c.Call("Runtime.releaseObjectGroup", map[string]any{"objectGroup": EvalGroup}, s)
+	obj, err := remote(c.Call("Runtime.evaluate", map[string]any{"expression": expr, "returnByValue": false,
+		"awaitPromise": false, "objectGroup": EvalGroup}, s))
+	if err != nil {
+		return nil, err
+	}
+	if obj.Subtype == "promise" {
+		return nil, ErrPromise
+	}
+	if obj.ObjectID == "" {
+		return obj.value()
+	}
+	obj, err = remote(c.Call("Runtime.callFunctionOn", map[string]any{"functionDeclaration": "function() { return this; }",
+		"objectId": obj.ObjectID, "returnByValue": true, "objectGroup": EvalGroup}, s))
+	if err != nil {
+		return nil, err
+	}
+	return obj.value()
+}
+
+// remoteObject is a Runtime.RemoteObject.
+type remoteObject struct {
+	Type         string          `json:"type"`
+	Subtype      string          `json:"subtype"`
+	Value        json.RawMessage `json:"value"`
+	Unserialized string          `json:"unserializableValue"`
+	ObjectID     string          `json:"objectId"`
+}
+
+// remote reads the answer of Runtime.evaluate or Runtime.callFunctionOn:
+// its result, or the exception it threw as an *Exception.
+func remote(raw json.RawMessage, err error) (*remoteObject, error) {
 	if err != nil {
 		return nil, err
 	}
 	var r struct {
-		Result struct {
-			Type         string          `json:"type"`
-			Value        json.RawMessage `json:"value"`
-			Unserialized string          `json:"unserializableValue"`
-			Description  string          `json:"description"`
-		} `json:"result"`
+		Result    remoteObject `json:"result"`
 		Exception *struct {
 			Text      string `json:"text"`
 			Exception *struct {
@@ -188,11 +233,15 @@ func (c *Client) Eval(target, expr string, await bool) (json.RawMessage, error) 
 		}
 		return nil, &Exception{e.Text}
 	}
+	return &r.Result, nil
+}
+
+func (o *remoteObject) value() (json.RawMessage, error) {
 	switch {
-	case r.Result.Value != nil:
-		return r.Result.Value, nil
-	case r.Result.Unserialized != "":
-		return json.Marshal(r.Result.Unserialized)
+	case o.Value != nil:
+		return o.Value, nil
+	case o.Unserialized != "":
+		return json.Marshal(o.Unserialized)
 	}
 	return json.RawMessage("null"), nil
 }

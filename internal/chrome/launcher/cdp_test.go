@@ -63,6 +63,8 @@ func fakeBrowser(c net.Conn) {
 			switch m.Params["expression"] {
 			case "1+1":
 				res = `{"result": {"type": "number", "value": 2}}`
+			case "Promise.resolve(1)":
+				res = `{"result": {"type": "object", "subtype": "promise", "value": {}}}`
 			case "location.href":
 				res = `{"result": {"type": "string", "value": "data:text/html,two"}}`
 			default:
@@ -158,6 +160,9 @@ func TestCDPCommands(t *testing.T) {
 	_, err := eval(EvalOptions{Expr: "boom()", Tab: "T1"})
 	if err == nil || ExitCode(err) != 1 || !strings.Contains(err.Error(), "Error: boom") {
 		t.Errorf("exception: %v", err)
+	}
+	if _, err := eval(EvalOptions{Expr: "Promise.resolve(1)", Tab: "T1"}); err == nil || ExitCode(err) != 1 || !strings.Contains(err.Error(), "add --await") {
+		t.Errorf("promise: %v", err)
 	}
 	if _, err := eval(EvalOptions{Expr: strings.Repeat("x", MaxExpr+1), Tab: "T1"}); err == nil {
 		t.Error("an expression over the bound")

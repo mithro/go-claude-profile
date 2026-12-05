@@ -77,6 +77,23 @@ func TestLiveCDP(t *testing.T) {
 		if out := eval(0, "--await", `new Promise(r => setTimeout(() => r({ok: "yes"}), 50))`); strings.TrimSpace(out) != `{"ok":"yes"}` {
 			t.Errorf("await: %q", out)
 		}
+		if out := eval(1, "Promise.resolve(1)"); !strings.Contains(out, "the expression returned a promise: add --await") {
+			t.Errorf("promise without --await: %q", out)
+		}
+		if out := eval(0, "10n ** 20n"); strings.TrimSpace(out) != `"100000000000000000000n"` {
+			t.Errorf("BigInt: %q", out)
+		}
+		if out := eval(0, "--", "-1/0"); strings.TrimSpace(out) != `"-Infinity"` {
+			t.Errorf("-Infinity: %q", out)
+		}
+		if out := eval(0, "--", "-1"); strings.TrimSpace(out) != "-1" {
+			t.Errorf("-- -1: %q", out)
+		}
+		out := eval(0, "navigator.webdriver")
+		t.Logf("navigator.webdriver in a CDP Chrome: %s", strings.TrimSpace(out))
+		if w := strings.TrimSpace(out); w != WebdriverSeen {
+			t.Errorf("navigator.webdriver is %s; README and spec say %s", w, WebdriverSeen)
+		}
 		if out := eval(1, `throw new Error("boom")`); !strings.Contains(out, "Error: boom") {
 			t.Errorf("exception: %q", out)
 		}
@@ -173,3 +190,7 @@ func alive(pid int) bool {
 	i := strings.LastIndexByte(s, ')')
 	return i > 0 && i+2 < len(s) && s[i+2] != 'Z'
 }
+
+// WebdriverSeen is navigator.webdriver in a page of a CDP Chrome, as
+// observed with Google Chrome 158 (README and spec state it).
+const WebdriverSeen = "true"

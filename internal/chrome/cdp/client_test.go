@@ -21,6 +21,12 @@ func page(eval func(params map[string]any) string) func(m map[string]any) []stri
 				{"targetId": "T2", "type": "page", "url": "https://example.com/a", "title": "A"}]}`)}
 		case "Target.attachToTarget":
 			return []string{reply(m, `{"sessionId": "S-`+m["params"].(map[string]any)["targetId"].(string)+`"}`)}
+		case "Runtime.callFunctionOn":
+			p := m["params"].(map[string]any)
+			if m["sessionId"] == nil || p["objectId"] != "O1" || p["returnByValue"] != true {
+				return []string{`{"id": ` + jsonOf(m["id"]) + `, "error": {"code": -32000, "message": "bad callFunctionOn"}}`}
+			}
+			return []string{reply(m, `{"result": {"type": "object", "value": {"a": 1}}}`)}
 		case "Runtime.evaluate":
 			if m["sessionId"] == nil {
 				return []string{`{"id": ` + jsonOf(m["id"]) + `, "error": {"code": -32601, "message": "no session"}}`}
@@ -62,8 +68,16 @@ func TestEval(t *testing.T) {
 			return `{"result": {"type": "number", "value": 2, "description": "2"}}`
 		case "undefined":
 			return `{"result": {"type": "undefined"}}`
+		case "promise":
+			return `{"result": {"type": "object", "subtype": "promise", "objectId": "P1", "value": {}, "description": "Promise"}}`
+		case "big":
+			return `{"result": {"type": "bigint", "unserializableValue": "100000000000000000000n", "description": "100000000000000000000n"}}`
+		case "inf":
+			return `{"result": {"type": "number", "unserializableValue": "-Infinity", "description": "-Infinity"}}`
 		case "NaN":
 			return `{"result": {"type": "number", "unserializableValue": "NaN", "description": "NaN"}}`
+		case "obj":
+			return `{"result": {"type": "object", "objectId": "O1"}}`
 		case "boom":
 			return `{"result": {"type": "object"}, "exceptionDetails": {"text": "Uncaught",
 				"exception": {"type": "object", "description": "Error: boom\n    at <anonymous>:1:7"}}}`
@@ -77,10 +91,13 @@ func TestEval(t *testing.T) {
 	if err != nil || string(v) != "2" {
 		t.Fatalf("1+1: %s %v", v, err)
 	}
-	if got["returnByValue"] != true || got["awaitPromise"] != false {
+	if got["returnByValue"] != false || got["awaitPromise"] != false || got["objectGroup"] != EvalGroup {
 		t.Errorf("params %v", got)
 	}
-	if _, err := c.Eval("T2", "x", true); err != nil || got["awaitPromise"] != true {
+	if v, err := c.Eval("T2", "obj", false); err != nil || string(v) != `{"a":1}` {
+		t.Errorf("object: %s %v", v, err)
+	}
+	if _, err := c.Eval("T2", "x", true); err != nil || got["awaitPromise"] != true || got["returnByValue"] != true {
 		t.Errorf("await: %v %v", got, err)
 	}
 	if v, err := c.Eval("T2", "undefined", false); err != nil || string(v) != "null" {
@@ -88,6 +105,15 @@ func TestEval(t *testing.T) {
 	}
 	if v, err := c.Eval("T2", "NaN", false); err != nil || string(v) != `"NaN"` {
 		t.Errorf("NaN: %s %v", v, err)
+	}
+	if _, err := c.Eval("T2", "promise", false); !errors.Is(err, ErrPromise) || !strings.Contains(err.Error(), "add --await") {
+		t.Errorf("promise without --await: %v", err)
+	}
+	if v, err := c.Eval("T2", "big", false); err != nil || string(v) != `"100000000000000000000n"` {
+		t.Errorf("BigInt: %s %v", v, err)
+	}
+	if v, err := c.Eval("T2", "inf", false); err != nil || string(v) != `"-Infinity"` {
+		t.Errorf("-Infinity: %s %v", v, err)
 	}
 	var ex *Exception
 	if _, err := c.Eval("T2", "boom", false); !errors.As(err, &ex) || !strings.HasPrefix(ex.Text, "Error: boom") {
@@ -97,6 +123,7 @@ func TestEval(t *testing.T) {
 		t.Errorf("bare: %v", err)
 	}
 	// It attached to the asked tab, and detached each time.
+	released := 0
 	attached, detached := 0, 0
 	for _, m := range r.chrome.sent() {
 		switch m["method"] {
@@ -108,10 +135,16 @@ func TestEval(t *testing.T) {
 			attached++
 		case "Target.detachFromTarget":
 			detached++
+		case "Runtime.releaseObjectGroup":
+			released++
 		}
 	}
-	if attached != 6 || detached != 6 {
+	if attached != 10 || detached != 10 {
 		t.Errorf("attached %d, detached %d", attached, detached)
+	}
+	// Every evaluation by reference released its group.
+	if released != 9 {
+		t.Errorf("released %d groups", released)
 	}
 }
 

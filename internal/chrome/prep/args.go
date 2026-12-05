@@ -28,9 +28,11 @@ func HostLimit(hosts []string) []string {
 
 // ChromeArgs is the Chrome command line for user-data-dir dest, without the
 // program: window size and position, and the host limit. It never has a
-// remote-debugging port: that port has no password, and Chrome tells every
-// site it is automated. With cdp it has --remote-debugging-pipe: the DevTools
-// protocol on fds 3 and 4, which only the broker in its scope holds.
+// remote-debugging port, which has no password. With cdp it has
+// --remote-debugging-pipe: the DevTools protocol on fds 3 and 4, which only
+// the broker in its scope holds. Remote debugging of either kind tells every
+// site Chrome is automated: in a CDP Chrome navigator.webdriver is true
+// (TestLiveCDP, Chrome 158).
 func ChromeArgs(dest string, width, height int, hosts []string, cdp bool) []string {
 	args := []string{"--user-data-dir=" + dest, "--profile-directory=Default",
 		"--ozone-platform=x11", "--disable-sync", "--allow-browser-signin=false",
