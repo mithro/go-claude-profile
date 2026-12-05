@@ -41,6 +41,42 @@ func (c Chrome) Kind() string {
 	return ChromeAccount
 }
 
+// ProfileNameSeparator joins a Chrome profile name's usage and account.
+const ProfileNameSeparator = " · "
+
+// Usage is what the Chrome is for, as its Chrome profile name says it: the
+// purpose in title case with dashes as spaces ("google-docs": "Google
+// Docs"), or "Generic" for an account Chrome, followed by " CDP" for a CDP
+// Chrome (an account Chrome's is only "CDP").
+func (c Chrome) Usage() string {
+	var words []string
+	for _, w := range strings.Split(c.Purpose, "-") {
+		if w != "" {
+			words = append(words, strings.ToUpper(w[:1])+w[1:])
+		}
+	}
+	switch {
+	case len(words) > 0 && c.CDP:
+		words = append(words, "CDP")
+	case c.CDP:
+		words = []string{"CDP"}
+	case len(words) == 0:
+		words = []string{"Generic"}
+	}
+	return strings.Join(words, " ")
+}
+
+// ProfileName is the name claude-chrome gives the Chrome's profile, which
+// Chrome shows in its profile menu and picker: the usage and the account,
+// "Discord · me@example.com", or the usage alone for a Chrome without an
+// account.
+func (c Chrome) ProfileName() string {
+	if c.Account == "" {
+		return c.Usage()
+	}
+	return c.Usage() + ProfileNameSeparator + c.Account
+}
+
 // UserDataDir is the Chrome's user-data-dir, derived from its name:
 // ~/.config/chrome-nested-<name> for an account Chrome and
 // ~/.config/chrome-purpose-<name> for a purpose Chrome.
