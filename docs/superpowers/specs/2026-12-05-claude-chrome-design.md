@@ -404,10 +404,12 @@ to replace `nested_chrome.py --cdp/--port` and `cdp_eval.py`.
   and only their events reach it. An attach still in flight when its
   client leaves is detached when Chrome answers it (the answer itself is
   dropped, and so is the detach's): such a session outlives its client
-  only until Chrome answers the attach, and its events reach no one
-  meanwhile. Apart from that, the only state that outlives a
-  client is what JavaScript did in the page (globals, navigation, timers,
-  storage), as for any script there. A stale socket is replaced at launch and removed by `stop`;
+  only until Chrome answers the attach. Events sent in that session reach
+  no one, but browser-level events about it (without a sessionId, such
+  as Target.detachedFromTarget when it is detached) reach whichever
+  client is connected then. Apart from that, the only state that
+  outlives a client is what JavaScript did in the page (globals,
+  navigation, timers, storage), as for any script there. A stale socket is replaced at launch and removed by `stop`;
   anything else at that path is refused.
 - **Client.** `cdp NAME tabs` (Target.getTargets, pages only) and `cdp
   NAME eval [--tab ID | --url-match RE] [--await] EXPR|-`
