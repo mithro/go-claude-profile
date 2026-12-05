@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -70,7 +71,12 @@ func Exec(upstream, socket string, argv, env []string) error {
 	if _, _, e := syscall.Syscall(syscall.SYS_FCNTL, mine.Fd(), syscall.F_SETFD, 0); e != 0 {
 		return e
 	}
-	return syscall.Exec(prog, argv, WithBus(env, socket))
+	err = syscall.Exec(prog, argv, WithBus(env, socket))
+	// Exec returns only on failure. Until then mine must stay reachable: were
+	// it collected first, its finalizer would close the descriptor Chrome is
+	// to inherit, and the proxy would exit at once.
+	runtime.KeepAlive(mine)
+	return err
 }
 
 // WithBus is env with the session bus set to the proxy's socket.
