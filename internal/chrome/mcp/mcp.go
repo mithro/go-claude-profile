@@ -385,10 +385,12 @@ func Identify(c Client, known []string, r Restart, timeout, wait, poll time.Dura
 	}
 	say("new extension connected; restarting this Chrome once to learn which ID is its own")
 	var gone []string
+	var listErr error
 	func() {
+		// The Chrome is started again whatever happens while it is closed.
 		defer func() { err = r.Launch() }()
 		r.Close()
-		gone, _ = until(wait, func(now map[string]bool) []string {
+		gone, listErr = until(wait, func(now map[string]bool) []string {
 			var out []string
 			for _, id := range newIDs {
 				if !now[id] {
@@ -398,6 +400,9 @@ func Identify(c Client, known []string, r Restart, timeout, wait, poll time.Dura
 			return out
 		})
 	}()
+	if listErr != nil {
+		return "", listErr
+	}
 	if err != nil {
 		return "", err
 	}

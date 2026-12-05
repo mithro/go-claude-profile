@@ -174,12 +174,20 @@ func TestFind(t *testing.T) {
 }
 
 // seqBrowsers answers list_connected_browsers from a sequence of lists, the
-// last one repeating.
-type seqBrowsers struct{ seq [][]Device }
+// last one repeating; call n (from 0) fails with fail[n].
+type seqBrowsers struct {
+	seq  [][]Device
+	fail map[int]error
+	n    int
+}
 
 func (s *seqBrowsers) Close() {}
 
 func (s *seqBrowsers) Call(name string, a map[string]any) (string, error) {
+	s.n++
+	if err := s.fail[s.n-1]; err != nil {
+		return "", err
+	}
 	cur := s.seq[0]
 	if len(s.seq) > 1 {
 		s.seq = s.seq[1:]
@@ -232,6 +240,19 @@ func TestIdentify(t *testing.T) {
 	t.Run("one that goes but does not return", func(t *testing.T) {
 		if _, err, _ := run(nil, d("me", 1), nil); err == nil {
 			t.Error("not refused")
+		}
+	})
+	t.Run("a server error while it is closed is reported", func(t *testing.T) {
+		broken := errors.New("server gone")
+		var log []string
+		r := Restart{Close: func() { log = append(log, "stop") }, Launch: func() error { log = append(log, "launch"); return nil }}
+		b := &seqBrowsers{seq: [][]Device{d("me", 1), nil}, fail: map[int]error{1: broken}}
+		_, err := Identify(b, nil, r, 100*time.Millisecond, 300*time.Millisecond, 20*time.Millisecond, fastClock, func(string) {})
+		if !errors.Is(err, broken) {
+			t.Errorf("err = %v, want the server's", err)
+		}
+		if !slices.Equal(log, []string{"stop", "launch"}) {
+			t.Errorf("the Chrome is not started again: %v", log)
 		}
 	})
 	t.Run("known IDs are never candidates", func(t *testing.T) {
