@@ -394,7 +394,8 @@ to replace `nested_chrome.py --cdp/--port` and `cdp_eval.py`.
   client set up (any domain's enable, auto-attach, target discovery, a
   browser-target session, Fetch interception, emulation, download
   behaviour: a list that is never complete), the broker allows only the
-  methods the two commands use and answers every other with an error:
+  methods the two commands use and answers every other with an error
+  (-32601; -32602 for an allowed method asked with params it refuses):
   Target.getTargets, Target.attachToTarget (flatten: true),
   Target.detachFromTarget (of a session the client attached), and
   Runtime.evaluate, Runtime.callFunctionOn and Runtime.releaseObjectGroup

@@ -442,3 +442,36 @@ func TestBrokerDetachesLateAttach(t *testing.T) {
 		t.Fatalf("the second client got %v", m)
 	}
 }
+
+// A method that is not allowed is -32601 (method not found); an allowed
+// one asked with params the broker refuses is -32602 (invalid params),
+// and a wrongly typed field is named.
+func TestBrokerRefusalCodes(t *testing.T) {
+	r := newRig(t, echo)
+	c := r.dial()
+	defer c.c.Close()
+	for _, tc := range []struct {
+		req  string
+		code float64
+		says string
+	}{
+		{`{"id": 1, "method": "Browser.close"}`, -32601, "are allowed"},
+		{`{"id": 2, "method": "Target.attachToTarget", "params": {"targetId": "T"}}`, -32602, "flatten: true"},
+		{`{"id": 3, "method": "Target.attachToTarget", "params": {"targetId": "T", "flatten": "yes"}}`, -32602, "params.flatten is not a boolean"},
+		{`{"id": 4, "method": "Target.detachFromTarget", "params": {"sessionId": 7}}`, -32602, "params.sessionId is not a string"},
+		{`{"id": 5, "method": "Target.getTargets", "params": [1]}`, -32602, "params is not an object"},
+		{`{"id": 6, "method": "Runtime.evaluate", "sessionId": 7}`, -32602, "sessionId is not a string"},
+		{`{"id": 7, "method": "Runtime.evaluate", "sessionId": "S9"}`, -32602, "a tab this client attached"},
+		{`{"id": 8, "method": "Target.getTargets", "sessionId": "S9"}`, -32602, "without a sessionId"},
+	} {
+		c.send(tc.req)
+		m := c.recv()
+		e, _ := m["error"].(map[string]any)
+		if e == nil || e["code"] != tc.code || !strings.Contains(e["message"].(string), tc.says) {
+			t.Errorf("%s: %v", tc.req, m)
+		}
+	}
+	if len(r.chrome.sent()) != 0 {
+		t.Fatalf("Chrome got %v", r.chrome.sent())
+	}
+}
