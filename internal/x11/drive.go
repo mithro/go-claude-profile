@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"image"
 	"math/bits"
+	"net"
 	"strings"
+	"syscall"
+	"time"
 	"unicode"
 )
 
@@ -374,16 +377,17 @@ var namedKeys = map[string]uint32{
 	"return": 0xff0d, "enter": 0xff0d, "tab": 0xff09, "escape": 0xff1b, "esc": 0xff1b, "backspace": 0xff08,
 	"delete": 0xffff, "insert": 0xff63, "home": 0xff50, "end": 0xff57, "left": 0xff51, "up": 0xff52,
 	"right": 0xff53, "down": 0xff54, "page_up": 0xff55, "prior": 0xff55, "pageup": 0xff55, "page_down": 0xff56,
-	"next": 0xff56, "pagedown": 0xff56, "space": 0x20, "menu": 0xff67,
+	"next": 0xff56, "pagedown": 0xff56, "space": 0x20, "plus": '+', "menu": 0xff67,
 	"shift": 0xffe1, "shift_l": 0xffe1, "ctrl": 0xffe3, "control": 0xffe3, "control_l": 0xffe3,
 	"alt": 0xffe9, "alt_l": 0xffe9, "super": 0xffeb, "super_l": 0xffeb, "win": 0xffeb,
 }
 
 // KeysymNamed is the keysym of a key name as xdotool takes it (Return,
-// ctrl, F5, Page_Down, a single character; case does not matter).
+// ctrl, F5, Page_Down, plus; case does not matter, except for a single
+// character, which is that character: A is Shift+a).
 func KeysymNamed(name string) (uint32, bool) {
 	if r := []rune(name); len(r) == 1 {
-		return KeysymFor(unicode.ToLower(r[0]))
+		return KeysymFor(r[0])
 	}
 	l := strings.ToLower(name)
 	if s, ok := namedKeys[l]; ok {
@@ -400,4 +404,95 @@ func KeysymNamed(name string) (uint32, bool) {
 // first on (for tests of its users).
 func NewKeymap(first byte, per int, syms []uint32) *Keymap {
 	return &Keymap{min: first, per: per, syms: syms}
+}
+
+// GrabServer stops the server from handling any other client's requests
+// until UngrabServer, so that what was checked stays true while input is
+// sent.
+func (x *Conn) GrabServer() error {
+	_, err := x.request([]byte{36, 0, 0, 0}, false)
+	return err
+}
+
+// UngrabServer lets the other clients in again.
+func (x *Conn) UngrabServer() error {
+	_, err := x.request([]byte{37, 0, 0, 0}, false)
+	return err
+}
+
+// Modifier and button bits of PointerState.
+const (
+	ShiftMask   = 1 << 0
+	LockMask    = 1 << 1 // Caps Lock
+	ControlMask = 1 << 2
+	Mod1Mask    = 1 << 3 // Alt
+	Mod2Mask    = 1 << 4 // Num Lock, usually
+	Mod3Mask    = 1 << 5
+	Mod4Mask    = 1 << 6 // Super
+	Mod5Mask    = 1 << 7 // AltGr, usually
+	ButtonsMask = 0x1f00
+)
+
+// PointerState is the modifier keys and pointer buttons held down now.
+func (x *Conn) PointerState() (uint16, error) {
+	r, err := x.request(windowReq(38, x.root), true)
+	if err != nil {
+		return 0, err
+	}
+	return binary.LittleEndian.Uint16(r[24:]), nil
+}
+
+// Activate puts w on top: a ConfigureWindow to raise it (which a window
+// manager receives as a request) and _NET_ACTIVE_WINDOW to the root, as a
+// pager asks a window manager to raise and focus a window.
+func (x *Conn) Activate(w uint32) error {
+	b := windowReq(12, w)
+	b = binary.LittleEndian.AppendUint16(b, 0x40) // stack-mode
+	b = append(b, 0, 0)
+	b = binary.LittleEndian.AppendUint32(b, 0) // Above
+	if _, err := x.request(b, false); err != nil {
+		return err
+	}
+	active, err := x.Atom("_NET_ACTIVE_WINDOW")
+	if err != nil {
+		return err
+	}
+	m := []byte{25, 0, 0, 0}
+	m = binary.LittleEndian.AppendUint32(m, x.root)
+	m = binary.LittleEndian.AppendUint32(m, 0x180000) // SubstructureNotify|SubstructureRedirect
+	ev := []byte{33, 32, 0, 0}
+	ev = binary.LittleEndian.AppendUint32(ev, w)
+	ev = binary.LittleEndian.AppendUint32(ev, active)
+	for _, d := range []uint32{2, 0, 0, 0, 0} { // source: a pager
+		ev = binary.LittleEndian.AppendUint32(ev, d)
+	}
+	if _, err := x.request(append(m, ev...), false); err != nil {
+		return err
+	}
+	return x.Sync()
+}
+
+// PeerPID is the pid of the process listening on the Unix socket addr
+// (SO_PEERCRED), with its uid.
+func PeerPID(addr string) (pid, uid int, err error) {
+	c, err := net.DialTimeout("unix", addr, 2*time.Second)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer c.Close()
+	raw, err := c.(*net.UnixConn).SyscallConn()
+	if err != nil {
+		return 0, 0, err
+	}
+	var cred *syscall.Ucred
+	var serr error
+	if err := raw.Control(func(fd uintptr) {
+		cred, serr = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
+	}); err != nil {
+		return 0, 0, err
+	}
+	if serr != nil {
+		return 0, 0, serr
+	}
+	return int(cred.Pid), int(cred.Uid), nil
 }

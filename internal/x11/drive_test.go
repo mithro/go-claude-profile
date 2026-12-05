@@ -94,9 +94,10 @@ func driveServer() *fakeServer {
 			binary.LittleEndian.PutUint16(d[7:], 6)
 			return reply(seq, d, nil)
 		case 38:
-			d := make([]byte, 13)
+			d := make([]byte, 19)
 			binary.LittleEndian.PutUint16(d[9:], 3)
 			binary.LittleEndian.PutUint16(d[11:], 2)
+			binary.LittleEndian.PutUint16(d[17:], 0x2|0x100) // Lock, Button1
 			return reply(seq, d, nil)
 		}
 		return nil
@@ -190,7 +191,7 @@ func TestKeysyms(t *testing.T) {
 		}
 	}
 	for name, want := range map[string]uint32{"Return": 0xff0d, "enter": 0xff0d, "ctrl": 0xffe3, "Escape": 0xff1b,
-		"F12": 0xffc9, "l": 'l', "L": 'l', "Page_Down": 0xff56, "space": ' ', "super": 0xffeb} {
+		"F12": 0xffc9, "l": 'l', "L": 'L', "plus": '+', "+": '+', "Page_Down": 0xff56, "space": ' ', "super": 0xffeb} {
 		if got, ok := KeysymNamed(name); !ok || got != want {
 			t.Errorf("%s: %#x %v", name, got, ok)
 		}
@@ -234,5 +235,39 @@ func TestGeometry(t *testing.T) {
 	x, y, w, h, err := c.Geometry(10)
 	if x != 5 || y != 6 || w != 30 || h != 40 || err != nil {
 		t.Errorf("%d %d %d %d %v", x, y, w, h, err)
+	}
+}
+
+func TestGrabAndPointerState(t *testing.T) {
+	c, f := dialFakeWith(t, driveServer())
+	if err := c.GrabServer(); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.UngrabServer(); err != nil {
+		t.Fatal(err)
+	}
+	c.Sync()
+	if len(f.sent) != 2 || f.sent[0][0] != 36 || f.sent[1][0] != 37 {
+		t.Errorf("sent %v", f.sent)
+	}
+	if m, err := c.PointerState(); m != 0x102 || err != nil {
+		t.Errorf("mask %#x %v", m, err)
+	}
+}
+
+func TestActivate(t *testing.T) {
+	c, f := dialFakeWith(t, driveServer())
+	if err := c.Activate(10); err != nil {
+		t.Fatal(err)
+	}
+	// ConfigureWindow (stack Above), then _NET_ACTIVE_WINDOW to the root
+	// for a window manager.
+	if len(f.sent) != 2 || f.sent[0][0] != 12 || f.sent[1][0] != 25 {
+		t.Fatalf("sent %v", f.sent)
+	}
+	ev := f.sent[1]
+	if binary.LittleEndian.Uint32(ev[4:]) != 1 || binary.LittleEndian.Uint32(ev[8:]) != 0x180000 ||
+		binary.LittleEndian.Uint32(ev[16:]) != 10 || binary.LittleEndian.Uint32(ev[20:]) != f.atoms["_NET_ACTIVE_WINDOW"] {
+		t.Errorf("message %v", ev)
 	}
 }

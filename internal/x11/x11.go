@@ -16,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -479,24 +478,6 @@ func PeerUIDs(n int) map[string]int {
 
 // PeerUID is the uid of the process listening on the Unix socket addr.
 func PeerUID(addr string) (int, error) {
-	c, err := net.DialTimeout("unix", addr, 2*time.Second)
-	if err != nil {
-		return 0, err
-	}
-	defer c.Close()
-	raw, err := c.(*net.UnixConn).SyscallConn()
-	if err != nil {
-		return 0, err
-	}
-	var cred *syscall.Ucred
-	var serr error
-	if err := raw.Control(func(fd uintptr) {
-		cred, serr = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
-	}); err != nil {
-		return 0, err
-	}
-	if serr != nil {
-		return 0, serr
-	}
-	return int(cred.Uid), nil
+	_, uid, err := PeerPID(addr)
+	return uid, err
 }
