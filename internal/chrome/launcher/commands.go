@@ -331,13 +331,12 @@ func (l *Launcher) X(name string, argv []string) error {
 		return refuse("no command given: claude-chrome x %s -- COMMAND...", c.Name)
 	}
 	l.Disp.Raise(st.Display, st.Chrome)
+	// The terminal is passed on, so the command can ask questions.
 	r, err := l.Exec.Run(sys.Cmd{Argv: argv, Env: l.Disp.EnvList(map[string]string{"WAYLAND_DISPLAY": "",
-		"DISPLAY": fmt.Sprintf(":%d", st.Display), "XAUTHORITY": ""})})
+		"DISPLAY": fmt.Sprintf(":%d", st.Display), "XAUTHORITY": ""}), Stdin: l.In, Stdout: l.Out, Stderr: l.Err})
 	if err != nil {
 		return refuse("%v", err)
 	}
-	fmt.Fprint(l.Out, r.Stdout)
-	fmt.Fprint(l.Err, r.Stderr)
 	if r.Code != 0 {
 		return &Exit{r.Code}
 	}

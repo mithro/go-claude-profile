@@ -75,6 +75,7 @@ type Launcher struct {
 	Exec  sys.Exec
 	// Env is the caller's environment.
 	Env      map[string]string
+	In       io.Reader // x's command's stdin
 	Out, Err io.Writer
 	// Self is claude-chrome's own path, run by scopes and the logout guard.
 	Self string

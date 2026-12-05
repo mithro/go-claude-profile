@@ -109,7 +109,7 @@ func NewLauncher(d Deps) (*launcher.Launcher, error) {
 		},
 		PeerUIDs: x11.PeerUIDs, Sleep: time.Sleep, Warn: warn}
 	l := &launcher.Launcher{Cfg: cfg, Paths: paths, Proc: proc, Disp: disp, Exec: e, Env: d.Env,
-		Out: d.Stdout, Err: d.Stderr, Self: ld.Self,
+		In: ld.Stdin, Out: d.Stdout, Err: d.Stderr, Self: ld.Self,
 		SQL: sqlite(e, d.envList()),
 		Ask: launcher.SingletonAsk(paths.Home),
 	}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -788,4 +789,38 @@ func TestIdentity(t *testing.T) {
 			}
 		}
 	})
+}
+
+// x gives its command the terminal (stdin, stdout and stderr), for programs
+// that ask questions, and exits with its status.
+func TestXInheritsTerminal(t *testing.T) {
+	w := newWorld(t)
+	w.loggedIn["work"] = true
+	if err := w.start("work", CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	in := strings.NewReader("typed")
+	w.l.In = in
+	w.exec.Answer = func(c sys.Cmd) sys.Result {
+		if c.Argv[0] == "xdotool" {
+			return sys.Result{Code: 3}
+		}
+		return w.answer(c)
+	}
+	err := w.l.X("work", []string{"xdotool", "getactivewindow"})
+	if ExitCode(err) != 3 {
+		t.Errorf("exit %d (%v), want the command's 3", ExitCode(err), err)
+	}
+	var ran *sys.Cmd
+	for i := range w.exec.Ran {
+		if w.exec.Ran[i].Argv[0] == "xdotool" {
+			ran = &w.exec.Ran[i]
+		}
+	}
+	if ran == nil {
+		t.Fatal("xdotool not run")
+	}
+	if ran.Stdin != io.Reader(in) || ran.Stdout != w.l.Out || ran.Stderr != w.l.Err {
+		t.Errorf("x does not pass the terminal: %+v", ran)
+	}
 }

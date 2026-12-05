@@ -18,6 +18,9 @@ type Cmd struct {
 	Argv  []string
 	Env   []string // nil: this process's own environment
 	Stdin io.Reader
+	// Stdout and Stderr, when set, receive its output (Run only) instead of
+	// Result: an *os.File is passed on, so the program has the terminal.
+	Stdout, Stderr io.Writer
 	// Timeout kills it after this long (Run only); 0: no limit.
 	Timeout time.Duration
 	// NoOutput sends its output to /dev/null (Run only): for a program
@@ -71,6 +74,12 @@ func (OS) Run(c Cmd) (Result, error) {
 	var out, errb bytes.Buffer
 	if !c.NoOutput {
 		cmd.Stdout, cmd.Stderr = &out, &errb
+	}
+	if c.Stdout != nil {
+		cmd.Stdout = c.Stdout
+	}
+	if c.Stderr != nil {
+		cmd.Stderr = c.Stderr
 	}
 	err := cmd.Run()
 	r := Result{Stdout: out.String(), Stderr: errb.String()}

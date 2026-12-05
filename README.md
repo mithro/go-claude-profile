@@ -314,7 +314,7 @@ and writes the same records, so the two can be switched between.
 | `claude-chrome close-chrome NAME PID` | What the logout guard unit runs: closes NAME if it is still PID. |
 | `claude-chrome adopt DIR NAME [--device ID]` | Moves an existing user-data-dir in as the purpose Chrome NAME (moved, not copied: a login used by two copies breaks). |
 | `claude-chrome setup NAME [--forget]` | Shows a running Chrome's setup pages again; `--forget` relearns its `deviceId` after the extension was reinstalled. |
-| `claude-chrome x NAME -- COMMAND...` | Runs COMMAND on the nested display with NAME in front. |
+| `claude-chrome x NAME -- COMMAND...` | Runs COMMAND on the nested display with NAME in front, with the terminal's stdin, stdout and stderr; exits with COMMAND's status. |
 | `claude-chrome stop-display` | Closes every Chrome on the nested display, then the display. |
 | `claude-chrome guard` | The Claude Code hook (below). |
 
