@@ -489,7 +489,7 @@ func (w *live) cleanup() {
 		}
 	}
 	// The socket directory: only what this test made in it, by name.
-	for _, p := range []string{"bus", filepath.Join("r", "claude-chrome", "bus-live")} {
+	for _, p := range []string{"bus", filepath.Join("r", "claude-chrome", "bus-live"), filepath.Join("r", "claude-chrome", "cdp-live")} {
 		os.Remove(filepath.Join(w.rt, p))
 	}
 	for _, d := range []string{"r/claude-chrome", "r/nested-chrome/lock", "r/nested-chrome/xephyr.log",

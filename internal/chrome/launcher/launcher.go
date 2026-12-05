@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mithro/go-claude-profile/internal/chrome/cdp"
 	"github.com/mithro/go-claude-profile/internal/chrome/display"
 	"github.com/mithro/go-claude-profile/internal/chrome/mcp"
 	"github.com/mithro/go-claude-profile/internal/chrome/prep"
@@ -107,6 +108,9 @@ type Launcher struct {
 	Holder func(udd string) (pid int, display string)
 	// Kill signals one process (nil: syscall.Kill).
 	Kill func(pid int, sig syscall.Signal) error
+	// CDPDial connects to a CDP Chrome's broker socket (nil: cdp.Dial, for
+	// this uid).
+	CDPDial func(sock string, deadline time.Time) (*cdp.Client, error)
 
 	// Timeout is how long to wait for the extension to connect.
 	Timeout time.Duration
@@ -138,6 +142,10 @@ func (l *Launcher) Defaults() {
 	}
 	if l.Kill == nil {
 		l.Kill = syscall.Kill
+	}
+	if l.CDPDial == nil {
+		uid := os.Getuid()
+		l.CDPDial = func(sock string, deadline time.Time) (*cdp.Client, error) { return cdp.Dial(sock, uid, deadline) }
 	}
 	if l.InUse == nil {
 		// Without a judge, any lock counts.
@@ -254,12 +262,12 @@ func (l *Launcher) pick(name, account string) (Chrome, error) {
 		} else {
 			var mine []string
 			for _, n := range l.Cfg.ChromeNames() {
-				if c := l.Cfg.Chromes[n]; strings.EqualFold(c.Account, account) && c.Purpose == "" {
+				if c := l.Cfg.Chromes[n]; strings.EqualFold(c.Account, account) && c.Purpose == "" && !c.CDP {
 					mine = append(mine, n)
 				}
 			}
 			if len(mine) == 0 {
-				return Chrome{}, refuse("no Chrome of %s is configured; add one under chromes in %s, or name one", account,
+				return Chrome{}, refuse("no Chrome of %s is configured (a CDP Chrome is never the default); add one under chromes in %s, or name one", account,
 					config.Path(l.Env, l.Paths.Home))
 			}
 			name = mine[0]

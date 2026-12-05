@@ -145,6 +145,7 @@ optional; unknown keys are an error.
 | `chromes.<name>.hosts` | Purpose Chrome only: dotted host names it may reach (plus their subdomains); no single labels such as `localhost`, no IP addresses. | no host limit |
 | `chromes.<name>.home` | Purpose Chrome only: its `https://` start page; with `hosts`, on one of them. | none |
 | `chromes.<name>.color` | Purpose Chrome only: overrides the account's colour. An account Chrome always has its account's colour. | the account's |
+| `chromes.<name>.cdp` | `true` starts the Chrome with the DevTools protocol on a pipe, for `claude-chrome cdp` (see "CDP" below). A change takes effect only when the Chrome is restarted; `start` refuses to reuse a running Chrome whose setting differs. Never the implicit default Chrome. | `false` |
 | `display.mode` | Where this host's Chromes appear: `auto`, `xephyr` (nest in the current desktop) or `vnc` (claude-chrome's own VNC server). | `auto` |
 | `display.limits` | Limits for each Chrome's scope. | none |
 | `display.vnc_display` | Pins the VNC display number (0 to 99). | lowest free from `:50` |
@@ -259,8 +260,8 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
   - Each config is `{"name", "profile"}`.
   - Each Chrome has `name`, `kind` (`account` or `purpose`), `account`,
     `dir` (its user-data-dir), `color` (a purpose Chrome's own colour, else
-    its account's) and `running` always; `purpose`, `hosts` and
-    `home` when set; and `pid` and `display` while a Chrome browser
+    its account's) and `running` always; `purpose`, `hosts`,
+    `home` and `cdp` when set; and `pid` and `display` while a Chrome browser
     process on this host uses that user-data-dir.
 - `claude-profile run --profile <p> -- --resume <id>` resumes in a known
   profile.
@@ -323,6 +324,8 @@ and writes the same records, so it can take over the Python's Chromes (see
 | `claude-chrome key NAME COMBO...` | Presses each combination in turn, as xdotool names them: `ctrl+l`, `Return`, `shift+Tab`, `alt+Left`, `F5`; `plus` is `+` (`ctrl+plus`), `caps_lock` is Caps Lock. A single character keeps its case: `A` is Shift+a. |
 | `claude-chrome release NAME` | Lets go of every key and pointer button held on NAME's nested display and turns Caps Lock off. Driving refuses while something is held (someone at a viewer, or a key left down); this clears it. |
 | `claude-chrome windows NAME [--all]` | NAME's windows on its nested display, topmost first: id, NAME, position, size and title. `--all` lists every client's, with `other` for those not NAME's. |
+| `claude-chrome cdp NAME tabs [--json]` | A CDP Chrome's tabs: id, URL and title, tab-separated (or JSON). |
+| `claude-chrome cdp NAME eval [--tab ID \| --url-match REGEX] [--await] EXPR\|-` | Evaluates EXPR (`-`: stdin, at most 1 MiB) in one tab of a CDP Chrome and prints its value as JSON; `--await` waits for the promise it returns (without it, a promise exits 1). An exception (or rejection) exits 1 with its text. Both take `--timeout SECONDS` (default 30). |
 | `claude-chrome doctor` | This host's checklist (below). Exit 1 when something the display mode needs is missing. |
 | `claude-chrome guard` | The Claude Code hook (below). |
 
@@ -349,7 +352,8 @@ EX_USAGE; exit 2 means only NEEDS USER.
    Claude extension and its native host, and the theme extension.
 6. **Launch** on the nested display, in a `systemd-run --user --scope` with
    `display.limits`, on a filtered session bus, with a logout guard unit,
-   and never with a remote-debugging port.
+   and never with a remote-debugging port. A CDP Chrome gets
+   `--remote-debugging-pipe` and its broker (below).
 7. **Validate** through `claude --claude-in-chrome-mcp`: a new Chrome's
    `deviceId` is the one that goes when it is closed and comes back when it
    is started again; then a blank tab it opens must show up in its own
@@ -501,6 +505,87 @@ claude-chrome key work ctrl+l
 claude-chrome type work ~/.local/share/claude-chrome/themes/claude-example-com/
 claude-chrome key work Return
 ```
+
+#### CDP
+
+A Chrome with `"cdp": true` under `chromes` can be scripted through the
+Chrome DevTools Protocol: `claude-chrome cdp NAME eval` runs JavaScript in
+one of its tabs, so `fetch()` there carries the site's cookies and a site's
+own JSON endpoints can be read instead of its HTML. It replaces the Python
+plugin's `nested_chrome.py --cdp/--port` and `cdp_eval.py`.
+
+```
+claude-chrome start work-dev
+claude-chrome cdp work-dev tabs
+claude-chrome cdp work-dev eval --url-match '^https://portal\.example\.com/' --await \
+  'fetch("/api/items").then(r => r.json())' > items.json
+claude-chrome cdp work-dev eval --tab 3D51... -- '-1 * 2'   # an expression starting with -
+```
+
+- **Opt-in, per Chrome, in config.json.** The setting is part of the
+  Chrome's setup, like its host limit: every session that uses the Chrome
+  sees the same one, and a change needs the Chrome restarted (`stop`, then
+  `start`); until then `start` refuses to reuse it. A CDP Chrome is never
+  the default Chrome picked when `CLAUDE_CHROMES` is unset, nor named as
+  one by the hook's hint; it is the default only when a profile lists it
+  first. Give scripting its own Chrome (for example `work-dev` beside
+  `work`) rather than turning it on for the one the extension drives.
+- **No port.** Chrome is started with `--remote-debugging-pipe`, never
+  `--remote-debugging-port`: the protocol runs over two pipes (Chrome reads
+  fd 3 and writes fd 4, one NUL-terminated JSON message each), so no TCP
+  port exists for other local users, other hosts or web pages to reach.
+  This works with Chrome 136 and later, which refuse remote debugging on
+  the default user-data-dir: claude-chrome's are never the default one.
+- **The broker.** Inside the Chrome's scope, `claude-chrome cdp-broker`
+  holds the other ends of the pipes and serves them on
+  `$XDG_RUNTIME_DIR/claude-chrome/cdp-NAME`, a socket of mode 0600 in a
+  0700 directory, and checks every connection's uid (`SO_PEERCRED`)
+  against its own. It allows only the methods `tabs` and `eval` use
+  (`Target.getTargets`, `Target.attachToTarget` with `flatten`,
+  `Target.detachFromTarget`, and `Runtime.evaluate`,
+  `Runtime.callFunctionOn` and `Runtime.releaseObjectGroup` on a tab the
+  client attached) and answers anything else with an error, so a client
+  cannot leave Chrome set up differently for the next one (no
+  auto-attach, target discovery, request interception or enabled
+  domains); the tabs it attached are detached when it leaves. What page
+  JavaScript itself does (globals, navigation, timers) stays, as it would
+  for any script on the page. It bounds messages (64 MiB) and connections
+  (10 minutes), and ends, removing its socket, when Chrome does. A broker
+  that dies leaves Chrome running without CDP: `status` shows `cdp gone`,
+  `start` refuses to reuse it, and `stop` then `start` brings it back.
+  `status` and `doctor` show `cdp up` while it answers.
+- **One client at a time.** A second `cdp` command waits in the socket's
+  queue until the first is done, up to its own `--timeout` (default 30 s);
+  a long `--await` holds the Chrome for everyone else meanwhile.
+- **Grants.** `cdp` works only for a session that `start` granted the
+  Chrome to (`CLAUDE_CODE_SESSION_ID` names the session, as for `start`),
+  while it runs. That is a check between cooperating sessions, so one does
+  not drive another's Chrome by mistake, not a security boundary. The
+  hook's rules for the browser tools are unchanged.
+- **What it does not stop.** Any process of the same user can connect to
+  the socket directly, or set `CLAUDE_CODE_SESSION_ID` to a session that
+  holds a grant, just as it can read the Chrome's profile, cookies
+  included. `eval` runs with the page's full authority, on whatever site
+  that tab shows. And sites can tell the Chrome is automated:
+  `navigator.webdriver` is `true` in a CDP Chrome (checked with Chrome
+  158), which some sites refuse or challenge; another reason to keep it
+  apart from the Chrome the extension drives.
+- **Output.** `eval` prints the value as JSON (`returnByValue`), a string
+  in quotes included: use `.json()` in the page or `jq -r .` on the output
+  for raw text. `undefined` is `null`; NaN, Infinity, -0 and BigInts are
+  their text as a JSON string; DOM nodes and functions do not survive the
+  trip. A promise needs `--await`: without it `eval` exits 1 ("the
+  expression returned a promise: add --await") instead of printing `{}`.
+  An expression starting with `-` must follow `--`, or it is read as a
+  flag. With several tabs, `--tab ID` or `--url-match REGEX` (the first
+  whose URL matches) says which one; with one, it is used.
+- **From the Python.** Its CDP Chrome, `~/.config/chrome-nested-<slug>-cdp`,
+  is the account Chrome `<slug>-cdp` with `"cdp": true` (same directory,
+  as for every Chrome under "Moving from nested_chrome.py"). While the
+  Python's copy runs with `--remote-debugging-port`, `start` refuses it as
+  wrongly set up; stop it (`claude-chrome stop <slug>-cdp`) and `start` it
+  again, and it comes back on a pipe. `cdp_eval.py --url TEXT` becomes
+  `--url-match REGEX`, and its promises need `--await`.
 
 #### doctor and hosts
 

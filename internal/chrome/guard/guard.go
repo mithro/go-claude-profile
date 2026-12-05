@@ -106,7 +106,7 @@ func (g *Guard) how() string {
 	if g.Config != nil {
 		var accounts []string
 		for _, n := range g.Config.ChromeNames() {
-			if g.Config.Chromes[n].Purpose == "" {
+			if c := g.Config.Chromes[n]; c.Purpose == "" && !c.CDP {
 				accounts = append(accounts, n)
 			}
 		}
@@ -114,7 +114,7 @@ func (g *Guard) how() string {
 			return "No Chrome is configured: add one under chromes in " + config.Path(g.Env, g.Paths.Home) +
 				", then run `claude-chrome start`" + then
 		}
-		s += " (account Chromes: " + strings.Join(accounts, ", ") + "; a purpose Chrome starts only when named)"
+		s += " (account Chromes: " + strings.Join(accounts, ", ") + "; a purpose or CDP Chrome starts only when named)"
 	}
 	return s + then
 }

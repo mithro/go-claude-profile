@@ -1,6 +1,7 @@
 package chromecli
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mithro/go-claude-profile/internal/chrome/busproxy"
+	"github.com/mithro/go-claude-profile/internal/chrome/cdp"
 	"github.com/mithro/go-claude-profile/internal/chrome/discovery"
 	"github.com/mithro/go-claude-profile/internal/chrome/display"
 	"github.com/mithro/go-claude-profile/internal/chrome/guard"
@@ -390,13 +392,22 @@ func init() {
 		fs.SetOutput(d.Stderr)
 		bus := fs.String("bus", "", "the filtered bus socket to make")
 		upstream := fs.String("upstream", "", "the session bus to filter")
+		cdpSock := fs.String("cdp", "", "serve the DevTools pipe of the command (Chrome with --remote-debugging-pipe) on this socket")
 		if code, ok := parseFlags(fs, args); !ok {
 			return code
 		}
 		if *bus == "" || *upstream == "" || fs.NArg() == 0 {
-			return fail(d, usage.Errorf("usage: %s scope-exec --bus SOCKET --upstream ADDRESS -- COMMAND...", toolName))
+			return fail(d, usage.Errorf("usage: %s scope-exec --bus SOCKET [--cdp SOCKET] --upstream ADDRESS -- COMMAND...", toolName))
 		}
-		return fail(d, busproxy.Exec(*upstream, *bus, fs.Args(), d.envList()))
+		var wrap func([]string) ([]string, error)
+		if *cdpSock != "" {
+			self := d.launch().Self
+			wrap = func(argv []string) ([]string, error) {
+				out, _, err := cdp.Wrap(self, *cdpSock, argv, d.envList(), 10*time.Second)
+				return out, err
+			}
+		}
+		return fail(d, busproxy.Exec(*upstream, *bus, fs.Args(), d.envList(), wrap))
 	}})
 }
 
@@ -446,4 +457,48 @@ func holder(procRoot string, uid int, home, configHome string) func(udd string) 
 		}
 		return 0, ""
 	}
+}
+
+func init() {
+	register(command{name: "cdp-broker", run: func(args []string, d Deps) int {
+		if err := cdp.BrokerMain(args, d.Stderr); err != nil {
+			switch {
+			case errors.Is(err, flag.ErrHelp):
+				return exitOK
+			case errors.Is(err, cdp.ErrUsage):
+				return fail(d, usage.Errorf("%v", err))
+			}
+			return fail(d, err)
+		}
+		return exitOK
+	}})
+	launcherCommand("cdp", "list a CDP Chrome's tabs, or evaluate JavaScript in one (needs this session's grant)",
+		"NAME tabs [--json] | NAME eval [--tab ID | --url-match REGEX] [--await] EXPR|-  [--timeout SECONDS]",
+		[2]int{2, 3}, func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
+			asJSON := fs.Bool("json", false, "tabs: print JSON")
+			tab := fs.String("tab", "", "eval: the tab's id (from tabs)")
+			urlMatch := fs.String("url-match", "", "eval: the first tab whose URL matches this regular expression")
+			await := fs.Bool("await", false, "eval: wait for the promise the expression returns")
+			timeout := fs.Int("timeout", 30, "seconds the whole command may take")
+			return func(l *launcher.Launcher, pos []string) error {
+				t := time.Duration(*timeout) * time.Second
+				if *timeout <= 0 {
+					return usage.Errorf("--timeout must be positive")
+				}
+				switch pos[1] {
+				case "tabs":
+					if len(pos) != 2 || *tab != "" || *urlMatch != "" || *await {
+						return usage.Errorf("usage: %s cdp NAME tabs [--json] [--timeout SECONDS]", toolName)
+					}
+					return l.CDPTabs(pos[0], *asJSON, t)
+				case "eval":
+					if len(pos) != 3 || *asJSON {
+						return usage.Errorf("usage: %s cdp NAME eval [--tab ID | --url-match REGEX] [--await] [--timeout SECONDS] EXPR|-", toolName)
+					}
+					return l.CDPEval(pos[0], launcher.EvalOptions{Tab: *tab, URLMatch: *urlMatch, Await: *await,
+						Expr: pos[2], Timeout: t})
+				}
+				return usage.Errorf("unknown cdp command %q: tabs or eval", pos[1])
+			}
+		})
 }

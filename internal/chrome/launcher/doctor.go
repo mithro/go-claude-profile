@@ -188,6 +188,9 @@ func (l *Launcher) doctorChrome(name string) string {
 		parts = append(parts, "made")
 		if st := l.running(c); st != nil {
 			parts = append(parts, fmt.Sprintf("running pid %d on :%d", st.Chrome, st.Display))
+			if c.C.CDP {
+				parts = append(parts, "cdp "+l.cdpState(c))
+			}
 		} else {
 			parts = append(parts, "stopped")
 		}

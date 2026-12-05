@@ -124,6 +124,12 @@ func TestUsageErrors(t *testing.T) {
 		{"unknown command", []string{"frob"}, `claude-chrome: unknown command "frob"`},
 		{"list takes no arguments", []string{"list", "extra"}, "list takes no arguments"},
 		{"unknown flag", []string{"list", "--frob"}, "flag provided but not defined"},
+		{"cdp needs a command", []string{"cdp", "x"}, "usage: claude-chrome cdp NAME tabs"},
+		{"cdp unknown command", []string{"cdp", "x", "frob"}, `unknown cdp command "frob"`},
+		{"cdp eval needs EXPR", []string{"cdp", "x", "eval"}, "cdp NAME eval"},
+		{"cdp tabs takes no EXPR", []string{"cdp", "x", "tabs", "1"}, "cdp NAME tabs"},
+		{"cdp tab and url-match", []string{"cdp", "x", "eval", "--tab", "T", "--url-match", "a", "1"}, "exclude each other"},
+		{"cdp-broker needs a socket", []string{"cdp-broker"}, "usage: claude-chrome cdp-broker"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -255,5 +261,18 @@ func TestListTable(t *testing.T) {
 	}
 	if strings.Contains(out, "Gone") {
 		t.Errorf("a profile missing on disk is in the table:\n%s", out)
+	}
+}
+
+// An expression starting with - is taken for a flag unless it follows --.
+func TestCDPExpressionAfterDashes(t *testing.T) {
+	f := newFixture(t)
+	if got := f.run("cdp", "x", "eval", "-1"); got != exitUsage {
+		t.Errorf("-1 without --: exit %d, want %d", got, exitUsage)
+	}
+	f = newFixture(t)
+	got := f.run("cdp", "x", "eval", "--", "-1")
+	if got != exitFail || !strings.Contains(f.errb.String(), `no Chrome named "x"`) {
+		t.Errorf("-- -1: exit %d, %s", got, f.errb.String())
 	}
 }

@@ -37,23 +37,24 @@ type world struct {
 	root     string
 	out, err bytes.Buffer
 
-	mu       sync.Mutex
-	account  string
-	files    map[string]bool
-	loggedIn map[string]bool // Chrome name -> its extension is logged in
-	broken   map[string]bool // its device drives another Chrome
-	strays   []mcp.Device    // other browsers connected to Claude Code
-	hung     bool
-	noWindow bool
-	onAsk    func(args []string) // runs with mu held
-	mcpErr   error
-	asked    []string
-	active   []string          // active user units
-	execStop map[string]string // unit: its ExecStop, as systemctl show prints it
-	inUse    map[string]string // user-data-dir: why a browser or live lock holds it
-	raised   []int             // pids whose windows were raised
-	tabs     map[string][]int
-	next     int
+	mu         sync.Mutex
+	account    string
+	files      map[string]bool
+	loggedIn   map[string]bool // Chrome name -> its extension is logged in
+	broken     map[string]bool // its device drives another Chrome
+	strays     []mcp.Device    // other browsers connected to Claude Code
+	hung       bool
+	noWindow   bool
+	onAsk      func(args []string) // runs with mu held
+	mcpErr     error
+	asked      []string
+	active     []string          // active user units
+	execStop   map[string]string // unit: its ExecStop, as systemctl show prints it
+	inUse      map[string]string // user-data-dir: why a browser or live lock holds it
+	raised     []int             // pids whose windows were raised
+	tabs       map[string][]int
+	next       int
+	brokerGone bool // the CDP Chrome's broker does not answer
 }
 
 func dest(home, name string, c config.Chrome) string { return c.UserDataDir(home, name) }
