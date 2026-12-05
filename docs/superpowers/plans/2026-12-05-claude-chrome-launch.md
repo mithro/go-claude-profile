@@ -72,40 +72,40 @@ Colours; Error handling; Testing; Order of work step 4).
 `files.go`, tests; `internal/chrome/discovery/proc.go`, `cmdline.go`,
 `files.go` become thin users; `internal/cli/list.go` uses the new API.
 
-- [ ] Move `ParseCmdline`, `ResolveUserDataDir`, `DefaultUserDataDir`,
+- [x] Move `ParseCmdline`, `ResolveUserDataDir`, `DefaultUserDataDir`,
       `OpenForRead`/`ReadRegular`, `StatFields`, `StartTime`, `Exited`,
       `NSPids`, `OpenFiles` into `chromeproc`.
-- [ ] `chromeproc.Scan(Roots) []Process`: own uid only; a browser is a
+- [x] `chromeproc.Scan(Roots) []Process`: own uid only; a browser is a
       process whose exe or argv[0] base name is a Chrome/Chromium/headless
       shell name (google-chrome* included) with no `--type`; `-switch=` and
       `--switch=` both read; nothing after a bare `--`; spaced command lines
       repaired; reads with `O_NONBLOCK` and only regular files.
-- [ ] `chromeproc.Browsers(Roots) map[string]Process`: the oldest browser per
+- [x] `chromeproc.Browsers(Roots) map[string]Process`: the oldest browser per
       real user-data-dir, `DevToolsActivePort` read for port 0, keys
       `?relative:` / `?unknown-default-for:` as before.
-- [ ] `ByUserDataDir` picks the oldest match.
-- [ ] Both callers' existing tests pass unchanged in what they assert.
+- [x] `ByUserDataDir` picks the oldest match.
+- [x] Both callers' existing tests pass unchanged in what they assert.
 
 ### Task 1: X11 client
 
-- [ ] Connection setup over `/tmp/.X11-unix/X<n>` (abstract socket first,
+- [x] Connection setup over `/tmp/.X11-unix/X<n>` (abstract socket first,
       as Xlib does), MIT-MAGIC-COOKIE-1 from `XAUTHORITY` or `~/.Xauthority`.
-- [ ] `Owner(n)`: the uid of the server behind both sockets via `SO_PEERCRED`.
-- [ ] Requests listed above; `FindWindows(pid, class, visibleOnly)`;
+- [x] `Owner(n)`: the uid of the server behind both sockets via `SO_PEERCRED`.
+- [x] Requests listed above; `FindWindows(pid, class, visibleOnly)`;
       `CloseWindow` (WM_DELETE_WINDOW); `Raise`; root size.
-- [ ] Tests against a fake server on a socket pair (byte-exact requests),
+- [x] Tests against a fake server on a socket pair (byte-exact requests),
       plus Xvfb in the integration tests.
 
 ### Task 2: runtime state
 
-- [ ] Paths; `State` (per Chrome and per display) with the Python's
+- [x] Paths; `State` (per Chrome and per display) with the Python's
       fields; `Alive` (cmdline mark, boot id, start time); grants with the
       Python's format plus `name` and a `chromes` list for several granted
       Chromes; `Revoke(dest)`; the `flock` start lock.
 
 ### Task 3: profile preparation
 
-- [ ] Port `copy_profile`, `scrub_identity` (sqlite through `sqlite3`
+- [x] Port `copy_profile`, `scrub_identity` (sqlite through `sqlite3`
       with `secure_delete` and `vacuum`), `prune_extensions`,
       `ensure_claude_ext`, `harden_prefs`, `install_native_host`,
       `drop_session`, `matching_profiles`/`pick_profile`, host limit and home
@@ -113,7 +113,7 @@ Colours; Error handling; Testing; Order of work step 4).
 
 ### Task 4: theme
 
-- [ ] `Manifest(colour)` with contrast-checked text; `Write(dir)`;
+- [x] `Manifest(colour)` with contrast-checked text; `Write(dir)`;
       `ExtensionID(path)` = first 32 hex digits of SHA-256 of the real
       absolute path's bytes, mapped `0-f` → `a-p` (Chromium
       `crx_file::id_util::GenerateIdForPath`, after
@@ -123,40 +123,40 @@ Colours; Error handling; Testing; Order of work step 4).
 
 ### Task 5: display
 
-- [ ] `Choose(mode, env, sessions, ownXephyr)`: usable `DISPLAY` (answers,
+- [x] `Choose(mode, env, sessions, ownXephyr)`: usable `DISPLAY` (answers,
       ours by `SO_PEERCRED`, not our Xephyr), else a `loginctl` x11 session's
       display, else refuse ("not yet supported in this version"); `vnc`
       refuses the same way.
-- [ ] `Ensure`: reuse a live Xephyr from the display state (Python's too),
+- [x] `Ensure`: reuse a live Xephyr from the display state (Python's too),
       else start one in a scope on a free display (`DisplayBase` up), then
       the clipboard bridge (`claude-chrome clipbridge HOST NESTED`, xclip).
 
 ### Task 6: MCP
 
-- [ ] Port `Browsers` (JSON-RPC over the child's stdio), `list_devices`,
+- [x] Port `Browsers` (JSON-RPC over the child's stdio), `list_devices`,
       `probe_device`, `find_device`, `identify`; `claude` run with the
       caller's environment.
 
 ### Task 7: launcher
 
-- [ ] `start [NAME]`: name check (`CLAUDE_CHROMES`, else the session
+- [x] `start [NAME]`: name check (`CLAUDE_CHROMES`, else the session
       account's Chromes), account check (`claude auth status`), reuse,
       wrong-setup refusal, repair, create (copy or fresh), prepare, theme,
       launch in a `systemd-run --user --scope` with `display.limits` through
       `claude-chrome scope-exec` (starts `xdg-dbus-proxy --fd` then execs
       Chrome with the proxy's bus), logout guard unit, validate, grant.
-- [ ] `status`, `check`, `stop`, `close-chrome`, `adopt`, `setup`, `x`,
+- [x] `status`, `check`, `stop`, `close-chrome`, `adopt`, `setup`, `x`,
       `stop-display`.
 
 ### Task 8: guard
 
-- [ ] Port `guard_browser.py` (deny reasons name `claude-chrome start` and
+- [x] Port `guard_browser.py` (deny reasons name `claude-chrome start` and
       the `CLAUDE_CHROMES` names) and `guard_playwright.py`; a bug prints the
       error to stderr and exits 1; no process start, no network.
 
 ### Task 9: integration (`chromelive` tag)
 
-- [ ] Private Xvfb (desktop, `:70`+), private D-Bus with the GTK portal on
+- [x] Private Xvfb (desktop, `:70`+), private D-Bus with the GTK portal on
       that desktop, the launcher's Xephyr inside it, Chrome on a fresh
       profile under `./tmp`: window appears, theme detection after Load
       unpacked (xdotool on the private displays), the file chooser stays in
@@ -165,6 +165,23 @@ Colours; Error handling; Testing; Order of work step 4).
 
 ### Task 10: documents
 
-- [ ] README commands; the test checklist
+- [x] README commands; the test checklist
       `docs/superpowers/plans/2026-12-05-claude-chrome-launch-test-checklist.md`
       mapping all Python tests.
+
+## As built
+
+- The live test needs its sockets (Chrome's `SingletonSocket` under
+  `TMPDIR`, the filtered bus, the private session bus) in a short directory
+  of its own under `$XDG_RUNTIME_DIR` (`ccl-<random>`): Unix socket paths
+  are limited to 107 bytes and `./tmp` in a worktree is too deep. Profiles,
+  home and logs stay under `./tmp`.
+- In the GTK chooser, Return after typing the directory closes it without
+  choosing anything; clicking Open works, so the README and the theme
+  warning say "click Open".
+- Chrome overwrites its `/proc/<pid>/environ` with its process title, so the
+  filtered bus is checked through the proxy, which `scope-exec` leaves as
+  Chrome's child.
+- With Settings allowed, the chooser still falls back to GTK inside the
+  nested display (Chrome's `Properties.Get` on the portal is denied), so
+  the Settings rules stay.

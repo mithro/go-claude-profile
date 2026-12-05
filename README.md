@@ -201,8 +201,7 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
     `claude@example.com` → 220, `claude@example.org` → 204,
     `a@example.com` → 118. Other tools that compute the fallback themselves
     should check these.
-- **Chromes** are agent browsers run by `claude-chrome` (see below; its
-  launcher is a later part of this project). A Chrome's name uses
+- **Chromes** are agent browsers run by `claude-chrome` (see below). A Chrome's name uses
   lower-case letters, digits and dashes, starting with a letter or digit
   (`tmp` is allowed). Its user-data-dir is derived from the name: `~/.config/chrome-nested-<name>` for an account
   Chrome, `~/.config/chrome-purpose-<name>` for a purpose Chrome.
@@ -269,7 +268,7 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
 ## claude-chrome
 
 The package also installs `claude-chrome`, for the Chrome browsers Claude
-Code drives through the Claude in Chrome extension. Its first command:
+Code drives through the Claude in Chrome extension. Finding them:
 
 | Command | What it does |
 |---|---|
@@ -299,11 +298,113 @@ Code drives through the Claude in Chrome extension. Its first command:
   `chrome`, and each profile `gaia_name`. NaN, infinities and numbers too
   large for a double in Chrome's files are read as null.
 
+### Running Chromes
+
+`claude-chrome` also starts, checks and stops the Chromes named under
+`chromes` in config.json, and guards which browser a session drives. It
+replaces the dot-claude nested-chrome plugin's `nested_chrome.py`, and reads
+and writes the same records, so the two can be switched between.
+
+| Command | What it does |
+|---|---|
+| `claude-chrome start [NAME]` | Makes NAME (default: the first of `CLAUDE_CHROMES`, else the session's account Chrome) run and work, grants it to the calling session and prints `deviceId=...`. Exit 0 ready, 1 refused (the message names the fix), 2 NEEDS USER. |
+| `claude-chrome status [NAME]` | The nested display, and each Chrome's process, scope, `deviceId`, `theme: ok\|missing`, host limit and whether this session holds a grant for it. |
+| `claude-chrome check [NAME]` | Validates a running Chrome again and refreshes the grant. |
+| `claude-chrome stop NAME` | Closes the Chrome as its X button does (pages run their unload handlers), then stops what is left. The nested display stays. |
+| `claude-chrome close-chrome NAME PID` | What the logout guard unit runs: closes NAME if it is still PID. |
+| `claude-chrome adopt DIR NAME [--device ID]` | Moves an existing user-data-dir in as the purpose Chrome NAME (moved, not copied: a login used by two copies breaks). |
+| `claude-chrome setup NAME [--forget]` | Shows a running Chrome's setup pages again; `--forget` relearns its `deviceId` after the extension was reinstalled. |
+| `claude-chrome x NAME -- COMMAND...` | Runs COMMAND on the nested display with NAME in front. |
+| `claude-chrome stop-display` | Closes every Chrome on the nested display, then the display. |
+| `claude-chrome guard` | The Claude Code hook (below). |
+
+`start`:
+
+1. **Name check.** With `CLAUDE_CHROMES` set (by `claude-profile run`),
+   NAME must be one of them; otherwise any Chrome of the session's account.
+2. **Account check.** The session's account is `claude auth status`, run
+   with the caller's environment (so it follows `CLAUDE_CONFIG_DIR`); it
+   must be the Chrome's `account`.
+3. **Running already?** It is reused, or repaired: a suspended Chrome is
+   resumed, a lost window reopened, and one that does not answer on its own
+   socket for 30 s restarted. One running with the wrong setup (for a
+   purpose Chrome, without its host limit) is refused, never stopped.
+4. **Create if missing.** An account Chrome is a copy of the user's Chrome
+   profile signed in to its account (scrubbed of the Chrome sign-in and sync
+   identity; needs `sqlite3`), or empty with `--fresh` or when there is
+   none. `--profile DIR` picks the profile. A purpose Chrome is always
+   empty. The user's Chrome must be closed while its profile is copied.
+5. **Prepare**, while Chrome is stopped: purpose prefs, the host limit, the
+   Claude extension and its native host, and the theme extension.
+6. **Launch** on the nested display, in a `systemd-run --user --scope` with
+   `display.limits`, on a filtered session bus, with a logout guard unit,
+   and never with a remote-debugging port.
+7. **Validate** through `claude --claude-in-chrome-mcp`: a new Chrome's
+   `deviceId` is the one that goes when it is closed and comes back when it
+   is started again; then a blank tab it opens must show up in its own
+   session files.
+8. **Grant** it to the session in
+   `$XDG_RUNTIME_DIR/nested-chrome-sessions/<session-id>.json`, beside any
+   other Chromes the session was granted.
+
+- **Display.** This version nests the Chromes in a Xephyr on an existing
+  desktop: the caller's `DISPLAY` when it answers and its sockets are this
+  user's, else an x11 login session's display. `display.mode` `vnc`, and
+  hosts without a desktop, are refused as not yet supported. One Xephyr
+  (from `:40` up) holds every Chrome; a clipboard bridge (xclip) copies text
+  between it and the desktop both ways.
+- **Filtered session bus.** Each Chrome talks to the session bus through its
+  own `xdg-dbus-proxy --filter`, which lets through only the keyring
+  (`org.freedesktop.secrets`) and the portal's Settings interface. File
+  dialogs (Load unpacked, uploads, Save as) therefore open inside the
+  nested display instead of on the desktop. `start` refuses without it:
+  `sudo apt install xdg-dbus-proxy`.
+- **Theme.** `start` writes a theme extension in the account's colour to
+  `~/.local/share/claude-chrome/themes/<account>/` (a purpose Chrome with
+  its own `color`: `purpose-<name>/`), and reports `theme: missing` until
+  the profile uses it. To install it: in `chrome://extensions` turn on
+  Developer mode, click Load unpacked, press Ctrl+L, type the directory and
+  click Open. `start --seed-colour` also writes Chrome's own seed colour,
+  for a profile that cannot take the extension.
+- **Logout guard.** A user unit per Chrome
+  (`claude-chrome-close-<pid>`) that, at logout or shutdown, closes the
+  Chrome gracefully before it and the desktop are killed.
+
+#### The hook
+
+`claude-chrome guard` reads a hook event on stdin. Claude in Chrome tools
+are allowed only with a Chrome that `start` granted to the session, after
+the session selected it; Playwright asks the user before it could open a
+browser on their desktop. It fails closed: on a bug it exits 1 with the
+error on stderr, so the entries need `onFailure: block`:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {"matcher": "mcp__claude-in-chrome__.*",
+       "hooks": [{"type": "command", "command": "claude-chrome guard", "timeout": 10, "onFailure": "block"}]},
+      {"matcher": "mcp__.*[Pp]laywright.*__browser_.*",
+       "hooks": [{"type": "command", "command": "claude-chrome guard", "timeout": 10, "onFailure": "block"}]}
+    ],
+    "PostToolUse": [
+      {"matcher": "mcp__claude-in-chrome__select_browser",
+       "hooks": [{"type": "command", "command": "claude-chrome guard", "timeout": 10}]}
+    ],
+    "SessionStart": [
+      {"matcher": "startup|resume|fork",
+       "hooks": [{"type": "command", "command": "claude-chrome guard", "timeout": 10}]}
+    ]
+  }
+}
+```
+
 ## Development
 
 ```
 make test        # unit tests; temp files go to ./tmp, never /tmp
 make test-live   # also starts real systemd user scopes
+make test-chrome-live  # real Chromes on private displays (see internal/chromecli/live_test.go)
 make vet fmt-check
 ```
 
