@@ -62,6 +62,14 @@ func (l *Launcher) Status(name string) error {
 		disp = fmt.Sprint(ds.Display)
 	}
 	l.say("display :%s %s, clipboard bridge %s", disp, run(state.KeyXephyr), run(state.KeyClipbridge))
+	for _, c := range cs {
+		if l.running(c) == nil {
+			// It crashed, or was killed: no session keeps a grant of it.
+			if err := l.Paths.Revoke(c.Dest); err != nil {
+				l.warn("%v", err)
+			}
+		}
+	}
 	var g *state.Grant
 	if sid := l.sid(); sid != "" {
 		g, _ = l.Paths.LoadGrant(sid)

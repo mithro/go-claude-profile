@@ -350,6 +350,12 @@ EX_USAGE; exit 2 means only NEEDS USER.
    `$XDG_RUNTIME_DIR/nested-chrome-sessions/<session-id>.json`, beside any
    other Chromes the session was granted.
 
+Grants end with the Chrome: `stop` revokes them in every session, and a
+Chrome found crashed or killed has its grants revoked by the next `start`
+or `status`. A hung Chrome that `start` restarts keeps them but is
+deselected everywhere, so each session must select it again. Every change
+to a grant file holds a lock on the directory's `.lock`.
+
 - **Display.** This version nests the Chromes in a Xephyr on an existing
   desktop: the caller's `DISPLAY` when it answers and its sockets are this
   user's, else an x11 login session's display. `display.mode` `vnc`, and

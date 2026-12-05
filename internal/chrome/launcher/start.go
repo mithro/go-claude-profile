@@ -109,6 +109,13 @@ func (l *Launcher) start(c Chrome, account string, o CreateOptions) error {
 	if err != nil {
 		return err
 	}
+	if st != nil && !l.Proc.Alive(st, state.KeyChrome) {
+		// It crashed or was killed (stop revokes; this did not): no session
+		// keeps a grant of it.
+		if err := l.Paths.Revoke(c.Dest); err != nil {
+			return err
+		}
+	}
 	if st != nil && l.Proc.Alive(st, state.KeyChrome) {
 		why := "it is a copy of another profile than the one asked for"
 		if sourceMatches(c.Dest, o) {
@@ -329,6 +336,10 @@ func (l *Launcher) repair(c Chrome, st *state.State, o CreateOptions) (*state.St
 	}
 	if !l.Ask(c.Dest, l.HungAfter, "--no-startup-window") {
 		l.say("%s: hung (no answer for %s); restarting it on the same profile", c.Name, l.HungAfter)
+		// Sessions that selected it select it again once it is back.
+		if err := l.Paths.Deselect(c.Dest); err != nil {
+			return st, err
+		}
 		l.stopChrome(c.Dest, st)
 		if l.Proc.Alive(st, state.KeyChrome) {
 			l.Exec.Signal(st.Chrome, syscall.SIGKILL)

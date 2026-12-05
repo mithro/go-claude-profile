@@ -966,3 +966,64 @@ func TestHomeChangedWhileRunning(t *testing.T) {
 		t.Errorf("%s", w.out.String())
 	}
 }
+
+// A Chrome that is restarted, or found crashed, loses its grants in every
+// session: a session that selected it must start and select it again,
+// rather than drive whatever now answers to the old deviceId.
+func TestRestartRevokesGrants(t *testing.T) {
+	grantOther := func(w *world) {
+		c := w.chrome("work")
+		if err := w.l.Paths.GrantChrome("sess-2", "work", c.Dest, "dev-work"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	otherHas := func(w *world) bool {
+		g, _ := w.l.Paths.LoadGrant("sess-2")
+		return g != nil && slices.ContainsFunc(g.All(), func(x state.Granted) bool { return x.Dest == w.chrome("work").Dest })
+	}
+	t.Run("a hung Chrome restarted is selected nowhere", func(t *testing.T) {
+		w := newWorld(t)
+		w.working("work")
+		grantOther(w)
+		w.l.Paths.UpdateGrant("sess-2", func(g *state.Grant) *state.Grant {
+			g.Selected, g.SelectedDevice = true, "dev-work"
+			return g
+		})
+		w.broken["work"], w.hung = true, true
+		if err := w.start("work", CreateOptions{}); ExitCode(err) != 2 {
+			t.Fatalf("%v", err)
+		}
+		// Its record is kept (as the Python kept it), but the session
+		// has to select it again.
+		g, _ := w.l.Paths.LoadGrant("sess-2")
+		if !otherHas(w) || g.Selection() != "" {
+			t.Errorf("%+v", g)
+		}
+	})
+	t.Run("a crashed Chrome, at status", func(t *testing.T) {
+		w := newWorld(t)
+		pid := w.working("work")
+		grantOther(w)
+		w.exec.Signal(pid, syscall.SIGKILL)
+		for w.l.running(w.chrome("work")) != nil {
+			time.Sleep(5 * time.Millisecond)
+		}
+		w.l.Status("")
+		if otherHas(w) || w.grant() != nil {
+			t.Error("a crashed Chrome is still granted")
+		}
+	})
+	t.Run("a crashed Chrome, at start", func(t *testing.T) {
+		w := newWorld(t)
+		pid := w.working("work")
+		grantOther(w)
+		w.exec.Signal(pid, syscall.SIGKILL)
+		for w.l.running(w.chrome("work")) != nil {
+			time.Sleep(5 * time.Millisecond)
+		}
+		w.start("work", CreateOptions{})
+		if otherHas(w) {
+			t.Error("another session keeps its grant of the crashed Chrome")
+		}
+	})
+}

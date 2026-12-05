@@ -223,3 +223,21 @@ func TestUpdateGrantIsLocked(t *testing.T) {
 		t.Errorf("a nil update wrote a grant: %v", err)
 	}
 }
+
+func TestDeselect(t *testing.T) {
+	p := NewPaths(map[string]string{"HOME": t.TempDir(), RuntimeEnv: t.TempDir()})
+	p.GrantChrome("s", "a", "/d/a", "A")
+	p.GrantChrome("s", "b", "/d/b", "B")
+	p.GrantChrome("t", "b", "/d/b", "B")
+	for sid, dev := range map[string]string{"s": "A", "t": "B"} {
+		p.UpdateGrant(sid, func(g *Grant) *Grant { g.Selected, g.SelectedDevice = true, dev; return g })
+	}
+	if err := p.Deselect("/d/a"); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := p.LoadGrant("s")
+	u, _ := p.LoadGrant("t")
+	if s.Selection() != "" || len(s.All()) != 2 || u.Selection() != "B" {
+		t.Errorf("%+v %+v", s, u)
+	}
+}

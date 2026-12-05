@@ -217,9 +217,37 @@ func without(g *Grant, dest string) *Grant {
 	return out
 }
 
+// Deselect keeps every session's grant of the Chrome in dest but clears
+// its selection where it is selected: after a restart a session has to
+// select it again before it drives it.
+func (p Paths) Deselect(dest string) error {
+	return p.eachGrant(func(g *Grant) *Grant {
+		sel := g.Selection()
+		for _, c := range g.All() {
+			if c.Dest == dest && sel != "" && c.Device == sel {
+				out := *g
+				out.Selected, out.SelectedDevice = false, ""
+				return &out
+			}
+		}
+		return g
+	})
+}
+
 // Revoke removes the Chrome in dest from every session's grant; dest ""
 // deletes every grant.
 func (p Paths) Revoke(dest string) error {
+	return p.eachGrant(func(g *Grant) *Grant {
+		if dest == "" {
+			return nil
+		}
+		return without(g, dest)
+	})
+}
+
+// eachGrant replaces every session's grant with f's answer, under the
+// grants lock; an answer that is the same grant writes nothing.
+func (p Paths) eachGrant(f func(g *Grant) *Grant) error {
 	if _, err := os.Stat(p.GrantsDir()); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -246,11 +274,7 @@ func (p Paths) Revoke(dest string) error {
 		if g == nil {
 			continue
 		}
-		next := (*Grant)(nil)
-		if dest != "" {
-			next = without(g, dest)
-		}
-		if next != g {
+		if next := f(g); next != g {
 			errs = append(errs, p.saveGrant(sid, next))
 		}
 	}
