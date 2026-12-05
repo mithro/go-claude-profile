@@ -15,12 +15,16 @@ import (
 
 // Wrap prepares argv (Chrome, with --remote-debugging-pipe) to be exec'd
 // by the calling process with its DevTools pipe served on socket: it
-// starts `self cdp-broker --socket SOCKET` holding the broker's ends of
-// two pipes as its fds 3 and 4, waits for the socket, and returns the
-// command line to exec in place of argv, which moves Chrome's ends to fds
-// 3 and 4 with /bin/bash (dash takes only one-digit descriptors;
-// google-chrome is itself a bash script), and the descriptors it leaves open for that
-// command (to be closed by a caller that does not exec it).
+// starts `self cdp-broker --socket SOCKET --ready-fd 5` holding the
+// broker's ends of two pipes as its fds 3 and 4, waits (up to ready) for
+// the broker to write "ready" on its fd 5, which it does once the socket
+// listens (anything else there, or the broker exiting first, is an
+// error), and returns the command line to exec in place of argv, which
+// moves Chrome's ends to fds 3 and 4 with /bin/bash (dash takes only
+// one-digit descriptors; google-chrome is itself a bash script), and the
+// descriptors it leaves open for that command (to be closed by a caller
+// that does not exec it). Neither that command nor the caller keeps the
+// readiness pipe.
 //
 // Chrome also inherits a copy of the broker's end of its input: Chrome
 // exits when its input pipe closes, and a broker that dies must not close
@@ -111,14 +115,15 @@ func closeAll(fds ...int) {
 	}
 }
 
-// RunBroker is claude-chrome cdp-broker: it serves the pipe on its fds 3
-// (to Chrome) and 4 (from Chrome) on socket until Chrome's end closes or
-// it is told to stop (SIGTERM, SIGINT, SIGHUP); either way the socket is
-// removed.
 // ReadyMsg is what the broker writes on its ready descriptor once it
 // listens; anything else there is why it cannot.
 const ReadyMsg = "ready"
 
+// RunBroker is claude-chrome cdp-broker: it serves the pipe on its fds 3
+// (to Chrome) and 4 (from Chrome) on socket until Chrome's end closes or
+// it is told to stop (SIGTERM, SIGINT, SIGHUP); either way the socket is
+// removed. It writes ReadyMsg on ready (if not nil) once the socket
+// listens, or why it cannot, and closes it.
 func RunBroker(socket string, maxConn time.Duration, ready *os.File, log func(format string, args ...any)) error {
 	say := func(s string) {
 		if ready != nil {
