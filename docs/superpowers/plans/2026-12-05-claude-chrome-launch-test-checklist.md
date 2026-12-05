@@ -63,7 +63,7 @@ Abbreviations: `launcher` is `internal/chrome/launcher`, `prep`
 
 | Python | Go |
 |---|---|
-| off_by_default, opt_in, fixed_port_opts_in, status_lists_cdp_off | Not ported: claude-chrome has no debugging port at all (spec). prep `TestChromeArgs`, launcher `TestStartCommandLine` and `live` check that none is passed; prep `TestWrongSetup` refuses a Chrome running with one |
+| off_by_default, opt_in, fixed_port_opts_in, status_lists_cdp_off | Not ported as a port: claude-chrome never opens a debugging port (spec). prep `TestChromeArgs`, launcher `TestStartCommandLine` and `live` check that none is passed; prep `TestWrongSetup` refuses a Chrome running with one. Opting in is `chromes.<name>.cdp` (off by default), over a pipe: see `2026-12-06-claude-chrome-cdp-test-checklist.md` |
 
 ### Validate, Identify, Check
 
@@ -148,7 +148,7 @@ gone: a Chrome that cannot be reused is refused, never routed around.
 | stopped_profile_started_before_a_new_one_is_made | launcher `TestStartChecklist/a stopped Chrome is started again, not made anew` |
 | wrong_setup_left_running_and_a_new_profile_made | Changed: left running and refused (one dir per Chrome): launcher `TestWrongSetupIsLeftAlone` |
 | wrong_one_skipped_right_one_returned | Not applicable (one dir per Chrome) |
-| cdp_gets_its_own_profile, cdp_instance_not_used_without_cdp, cdp_instance_reused_with_cdp | Not ported: no CDP |
+| cdp_gets_its_own_profile, cdp_instance_not_used_without_cdp, cdp_instance_reused_with_cdp | A CDP Chrome is its own configured Chrome (its own name and directory), not an instance; launcher `TestCDPNeverImplicitDefault`, `TestCDPStatusAndReuse` (2026-12-06-claude-chrome-cdp-test-checklist.md) |
 | not_responding_is_not_routed_around | launcher `TestRepair/an answering Chrome is never restarted` |
 | recovers_by_itself_on_second_look | launcher `TestRepair/it recovers by itself on the second look` |
 | suspended_process_is_resumed | launcher `TestRepair/a suspended process is resumed` |

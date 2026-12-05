@@ -11,7 +11,7 @@ DevTools port.
 **Architecture:** A Chrome configured with `"cdp": true` is launched with
 `--remote-debugging-pipe`. Inside its scope, `scope-exec` (after starting
 the bus proxy) makes two pipes, starts `claude-chrome cdp-broker` holding the
-browser-side ends, and execs Chrome through `/bin/sh` so the other ends land
+browser-side ends, and execs Chrome through `/bin/bash` so the other ends land
 on fds 3 (Chrome reads) and 4 (Chrome writes). The broker serves a 0600
 Unix socket in the 0700 `$XDG_RUNTIME_DIR/claude-chrome/`, takes only peers
 of its own uid (`SO_PEERCRED`), serves one client at a time, renumbers
@@ -88,7 +88,7 @@ without CDP rather than closing it.
 
 **Files:**
 - Modify: `internal/chrome/busproxy/busproxy.go`: `Exec(upstream, socket, argv, env, wrap func([]string) ([]string, error))`; the sync fd is moved to a new descriptor of at least 10 (`F_DUPFD`) instead of clearing close-on-exec on the original, so that fds 3 and 4 are free for Chrome.
-- Create: `internal/chrome/cdp/pipe.go`: `func Wrap(self, socket string, argv, env []string) ([]string, error)` starts `self cdp-broker --socket SOCKET` with the browser ends as its fds 3/4 and returns `/bin/sh -c 'exec 3<&A 4>&B A<&- B>&-; exec "$0" "$@"' argv...`, keeping a copy of the write end in Chrome.
+- Create: `internal/chrome/cdp/pipe.go`: `func Wrap(self, socket string, argv, env []string, ready time.Duration) ([]string, []int, error)` starts `self cdp-broker --socket SOCKET` with the browser ends as its fds 3/4 and returns `/bin/bash -c 'exec 3<&A 4>&B A<&- B>&-; exec "$0" "$@"' argv...` (dash takes only one-digit descriptors, found by TestWrap), keeping a copy of the write end in Chrome.
 - Modify: `internal/chromecli/launch.go`: `scope-exec --cdp SOCKET`; internal `cdp-broker --socket SOCKET`; `cdp NAME tabs [--json] [--timeout S]`, `cdp NAME eval [--tab ID | --url-match RE] [--await] [--timeout S] EXPR|-`.
 - Modify: `internal/chrome/launcher/create.go` (`--cdp` and `--remote-debugging-pipe` for a cdp Chrome; stale socket removed first), `start.go` (`wrongSetup` adds "its CDP broker is gone"), `launcher.go` (`pick` skips cdp Chromes as an implicit default), `commands.go` (status `cdp up|gone`; stop removes a dead socket), `doctor.go` (`cdp` in the Chrome line).
 - Create: `internal/chrome/launcher/cdp.go`: `CDPSocket(c Chrome) string`, `(l *Launcher) CDPTabs(name string, asJSON bool, timeout time.Duration) error`, `(l *Launcher) CDPEval(name string, o EvalOptions) error`, with the grant check (session id required; the grant must list the Chrome's directory; the Chrome must run).

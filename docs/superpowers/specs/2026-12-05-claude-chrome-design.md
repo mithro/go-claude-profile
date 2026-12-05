@@ -86,6 +86,7 @@ Out of scope:
 | Display, in order of preference | 1. nested in a desktop session that already exists, locally or through Chrome Remote Desktop; 2. (same mechanism) Chrome Remote Desktop's session; 3. a dedicated VNC server started for the purpose |
 | Copy or fresh | Detected per host: copy the user's signed-in Chrome profile for the account if one exists there, else start fresh |
 | Colour in Chrome | Exact. A generated theme extension per account, loaded once per profile with "Load unpacked"; not Chrome's seed colour (`user_color2`), which Chrome turns into a muted Material palette |
+| Scripting a Chrome (the Python's `--cdp`/`cdp_eval.py`) | Opt-in per Chrome with `chromes.<name>.cdp` (added 2026-12-06). The DevTools protocol runs over `--remote-debugging-pipe` to a broker in the Chrome's scope, which serves it on a 0600 Unix socket to its own uid; `claude-chrome cdp` needs the session's grant. Never a TCP port |
 
 ## Config
 
@@ -143,6 +144,8 @@ so `display` is a host setting.
 - `hosts` turns on the host limit. Chrome may then reach only those hosts,
   their subdomains, and the fixed base hosts Claude and the extension need.
 - `color` is optional. It overrides the account's colour for a purpose Chrome.
+- `cdp` is optional (`false`). `true` makes it a CDP Chrome, for either
+  kind (see CDP).
 - User-data-dirs are derived from the name, not configured:
   - account Chrome: `~/.config/chrome-nested-<name>`;
   - purpose Chrome: `~/.config/chrome-purpose-<name>`.
@@ -217,6 +220,7 @@ Adds checks:
 | `release NAME` | Lets go of every key and button held on that Chrome's nested display (QueryKeymap, QueryPointer) and turns Caps Lock off: what clears the held-key refusal. Same display checks; not itself refused for held keys |
 | `adopt DIR NAME` | Moves an existing single-purpose user-data-dir in as a purpose Chrome |
 | `guard` | Hook entry point: reads the PreToolUse JSON on stdin, writes the decision |
+| `cdp NAME tabs` / `cdp NAME eval` | A CDP Chrome's tabs, or JavaScript evaluated in one of them (Runtime.evaluate, returnByValue, awaitPromise with `--await`), through its broker; needs the session's grant |
 | `doctor` | Per-host checklist of what each display mode needs, with the install line |
 
 ### `start`
@@ -244,6 +248,8 @@ Adds checks:
    - in a `systemd-run --user --scope` with `display.limits`;
    - with the logout guard unit, as today;
    - with no remote-debugging port.
+   - a CDP Chrome (`chromes.<name>.cdp`) gets `--remote-debugging-pipe`
+     and its broker; see CDP.
 7. **Validate.** Compare `list_connected_browsers` before and after the
    extension connects, through `claude --claude-in-chrome-mcp` with the
    caller's environment. That gives the `deviceId`.
@@ -347,6 +353,56 @@ The hook never starts Chrome: it must stay fast.
 
 On a bug, the guard prints a traceback to stderr and exits 1 (a non-blocking
 error, shown to the user), never a silent allow.
+
+### CDP
+
+Added 2026-12-06, before the dot-claude plugin switches to the binary,
+to replace `nested_chrome.py --cdp/--port` and `cdp_eval.py`.
+
+- **Config, not a flag.** `chromes.<name>.cdp: true`. The pipe is part of
+  the Chrome's command line, so it is part of its setup, compared like the
+  host limit: a running Chrome without the switch (or with it once the
+  key is gone) is a wrong setup, and `start` refuses to reuse it until it
+  is restarted. A `start --cdp` flag would let one session's start
+  disagree with another's about a Chrome they share. A CDP Chrome is never
+  the implicit default (no `CLAUDE_CHROMES`); a profile may list it first.
+- **The pipe.** Chrome reads the protocol on fd 3 and writes it on fd 4,
+  one NUL-terminated JSON message each. Checked on Google Chrome 158, run
+  through the `google-chrome` wrapper with a user-data-dir that is not the
+  default (Chrome 136 and later refuse remote debugging on the default):
+  `Browser.getVersion` and `Target.getTargets` answer, and Chrome exits
+  (status 0) when its input pipe closes.
+- **Launch.** `scope-exec --cdp SOCKET` starts the bus proxy, then
+  `claude-chrome cdp-broker --socket SOCKET` with its ends of the two pipes
+  as its fds 3 and 4, waits for the socket, and execs Chrome through
+  `/bin/bash -c 'exec 3<&A 4>&B A<&- B>&-; exec "$0" "$@"'` (dash takes
+  only one-digit descriptors). The bus proxy's descriptor is moved above 9
+  so that 3 and 4 are free. Chrome also inherits a copy of the broker's end
+  of its input, so a broker that dies does not close Chrome; the broker
+  ends when Chrome's output closes. Chrome's pid is still the recorded one,
+  as scope-exec and bash exec.
+- **Broker.** A 0600 socket (made under umask 077) at
+  `$XDG_RUNTIME_DIR/claude-chrome/cdp-<name>`, in the 0700 directory of the
+  filtered buses; every connection's `SO_PEERCRED` uid must be its own.
+  One client at a time; requests renumbered so a late answer is dropped,
+  not read by the next client; a client's target sessions detached when it
+  leaves and their events sent only to it; 64 MiB messages, 10-minute
+  connections. A stale socket is replaced at launch and removed by `stop`;
+  anything else at that path is refused.
+- **Client.** `cdp NAME tabs` (Target.getTargets, pages only) and `cdp
+  NAME eval [--tab ID | --url-match RE] [--await] EXPR|-`
+  (Target.attachToTarget with flatten, Runtime.evaluate with
+  returnByValue, Target.detachFromTarget). It refuses unless the session
+  (`CLAUDE_CODE_SESSION_ID`) holds a grant listing the Chrome, the Chrome
+  runs, and the socket is this uid's, mode 0600, served by this uid.
+  `--timeout` (default 30 s) bounds the whole command, 1 MiB the
+  expression. An exception exits 1 with its description.
+- **Not done.** A raw `cdp NAME send METHOD JSON`: it would hand out the
+  whole browser (cookies of every site, new targets, `Browser.close`) for
+  little the two commands cannot do.
+- **Limits of the model.** Programs of the same uid can reach the socket,
+  as they can read the profile; the grant separates sessions, it does not
+  defend against the user's own programs.
 
 ## Colours
 
