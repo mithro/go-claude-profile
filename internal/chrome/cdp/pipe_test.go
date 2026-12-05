@@ -81,17 +81,20 @@ func TestWrapBrokerFails(t *testing.T) {
 	sock := filepath.Join(shortDir(t), "s")
 	os.WriteFile(sock, nil, 0o600) // not a socket: the broker refuses it
 	self, _ := os.Executable()
+	// What a child inherits (the test may itself have inherited descriptors
+	// that are not close-on-exec, as on CI) must be the same afterwards.
+	inherited := func() string {
+		out, err := exec.Command("sh", "-c", "ls /proc/self/fd").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+	before := inherited()
 	if _, _, err := Wrap(self, sock, []string{"true"}, os.Environ(), 5*time.Second); err == nil {
 		t.Fatal("no error")
 	}
-	// Nothing leaked to a child started now.
-	out, err := exec.Command("sh", "-c", "ls /proc/self/fd").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, f := range strings.Fields(string(out)) {
-		if f != "0" && f != "1" && f != "2" && f != "3" {
-			t.Errorf("fd %s inherited", f)
-		}
+	if after := inherited(); after != before {
+		t.Errorf("a child inherits %q after Wrap failed, %q before", strings.Fields(after), strings.Fields(before))
 	}
 }
