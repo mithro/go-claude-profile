@@ -33,6 +33,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mithro/go-claude-profile/internal/chrome/display"
 	"github.com/mithro/go-claude-profile/internal/chrome/launcher"
 	"github.com/mithro/go-claude-profile/internal/chrome/mcp"
 	"github.com/mithro/go-claude-profile/internal/chrome/state"
@@ -113,6 +114,7 @@ type live struct {
 	root, rt string // ./_tmp dir, short socket dir
 	bin      string // the built claude-chrome
 	host     int    // the Xvfb display
+	vnc      int    // the VNC display, in VNC mode
 	cookie   string // its Xauthority file
 	env      map[string]string
 	prefix   string // the logout guard units' name prefix
@@ -198,9 +200,18 @@ func waitFor(t *testing.T, what string, d time.Duration, ok func() bool) {
 	}
 }
 
-func newLive(t *testing.T) *live {
-	need(t, "Xvfb", "Xephyr", "xauth", "xclip", "xdotool", "xdg-dbus-proxy", "google-chrome", "dbus-daemon",
-		"/usr/libexec/xdg-desktop-portal", "/usr/libexec/xdg-desktop-portal-gtk", "systemd-run", "systemctl")
+func newLive(t *testing.T) *live { return newLiveWith(t, false) }
+
+// newLiveWith sets up a live test: with vnc, for claude-chrome's own VNC
+// display (pinned to a free display from :70 up), without a desktop.
+func newLiveWith(t *testing.T, vnc bool) *live {
+	if vnc {
+		need(t, "Xtigervnc", "xdg-dbus-proxy", "google-chrome", "dbus-daemon", "/usr/libexec/xdg-desktop-portal",
+			"systemd-run", "systemctl")
+	} else {
+		need(t, "Xvfb", "Xephyr", "xauth", "xclip", "xdotool", "xdg-dbus-proxy", "google-chrome", "dbus-daemon",
+			"/usr/libexec/xdg-desktop-portal", "/usr/libexec/xdg-desktop-portal-gtk", "systemd-run", "systemctl")
+	}
 	if out, err := exec.Command("systemctl", "--user", "is-system-running").CombinedOutput(); err != nil &&
 		!strings.Contains(string(out), "degraded") {
 		t.Skipf("no systemd user manager: %s", out)
@@ -237,10 +248,25 @@ func newLive(t *testing.T) *live {
 		"XDG_RUNTIME_DIR": runtime, state.RuntimeEnv: filepath.Join(w.rt, "r"), "TMPDIR": filepath.Join(w.rt, "t"),
 		"PATH": os.Getenv("PATH"), "LANG": "C.UTF-8", "CLAUDE_CODE_SESSION_ID": "live-" + tag, "CLAUDE_CHROMES": "live"}
 	os.MkdirAll(filepath.Join(home, ".config", "claude-profile"), 0o700)
+	disp := `{"mode": "xephyr"}`
+	if vnc {
+		w.vnc = freeVNC(70)
+		disp = fmt.Sprintf(`{"mode": "vnc", "vnc_display": %d}`, w.vnc)
+	}
 	os.WriteFile(filepath.Join(home, ".config", "claude-profile", "config.json"),
-		[]byte(`{"chromes": {"live": {"account": "`+liveAccount+`"}}, "display": {"mode": "xephyr"}}`), 0o600)
+		[]byte(`{"chromes": {"live": {"account": "`+liveAccount+`"}}, "display": `+disp+`}`), 0o600)
+	if !vnc {
+		w.desktop()
+	}
+	w.bus()
+	return w
+}
 
-	// The "desktop": a private Xvfb with a cookie.
+// desktop starts the "desktop": a private Xvfb with a cookie.
+func (w *live) desktop() {
+	t := w.t
+	root := w.root
+
 	w.host = freeDisplay(70)
 	w.cookie = filepath.Join(root, "Xauthority")
 	os.WriteFile(w.cookie, nil, 0o600)
@@ -261,9 +287,14 @@ func newLive(t *testing.T) *live {
 	})
 	w.env["DISPLAY"] = fmt.Sprintf(":%d", w.host)
 	w.env["XAUTHORITY"] = w.cookie
+}
 
+// bus starts the "session bus".
+func (w *live) bus() {
+	t, root, home := w.t, w.root, w.env["HOME"]
 	// The "session bus": a private dbus-daemon that activates
-	// xdg-desktop-portal with the GTK backend on the Xvfb.
+	// xdg-desktop-portal with the GTK backend on the Xvfb (none with VNC:
+	// no file chooser is opened there).
 	services := filepath.Join(root, "services")
 	os.MkdirAll(services, 0o700)
 	os.WriteFile(filepath.Join(services, "org.freedesktop.portal.Desktop.service"),
@@ -292,7 +323,6 @@ func newLive(t *testing.T) *live {
 		"--config-file="+conf, "--nofork", "--nopidfile")
 	waitFor(t, "dbus-daemon", 10*time.Second, func() bool { _, err := os.Lstat(bus); return err == nil })
 	w.env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=" + bus
-	return w
 }
 
 func (w *live) deps() (Deps, *bytes.Buffer, *bytes.Buffer) {
@@ -301,7 +331,7 @@ func (w *live) deps() (Deps, *bytes.Buffer, *bytes.Buffer) {
 	var tabs []int
 	host, _ := os.Hostname()
 	d := Deps{Env: map[string]string{}, Stdout: &out, Stderr: &errb, ProcRoot: "/proc", Hostname: host,
-		Launch: &LaunchDeps{Stdin: strings.NewReader(""), UID: os.Getuid(), Self: w.bin, DisplayBase: w.host + 1,
+		Launch: &LaunchDeps{Stdin: strings.NewReader(""), UID: os.Getuid(), Self: w.bin, DisplayBase: max(w.host+1, 70), VNCBase: 70,
 			Customize: func(l *launcher.Launcher) {
 				l.Exec = liveExec{}
 				l.Disp.Exec = liveExec{}
@@ -456,7 +486,8 @@ func (w *live) cleanup() {
 		os.Remove(filepath.Join(w.rt, p))
 	}
 	for _, d := range []string{"r/claude-chrome", "r/nested-chrome/lock", "r/nested-chrome/xephyr.log",
-		"r/nested-chrome/clipbridge.log", "r/nested-chrome/Xauthority", "r/nested-chrome", "r/nested-chrome-sessions/.lock",
+		"r/nested-chrome/clipbridge.log", "r/nested-chrome/vnc.log", "r/nested-chrome/wm.log",
+		"r/nested-chrome/vncpasswd", "r/nested-chrome/Xauthority", "r/nested-chrome", "r/nested-chrome-sessions/.lock",
 		"r/nested-chrome-sessions", "r", "t"} {
 		os.Remove(filepath.Join(w.rt, d))
 	}
@@ -738,4 +769,17 @@ func (w *live) clickOpen(n int, chooser string) {
 		}
 	}
 	w.x(n, "xdotool", "mousemove", "--window", chooser, strconv.Itoa(width-49), strconv.Itoa(height-24), "click", "1")
+}
+
+// freeVNC is the lowest display from from up with no socket file, no lock
+// file, nothing answering on either socket and its 59NN port free.
+func freeVNC(from int) int {
+	for n := from; n < 99; n++ {
+		_, e1 := os.Lstat(fmt.Sprintf("/tmp/.X11-unix/X%d", n))
+		_, e2 := os.Lstat(fmt.Sprintf("/tmp/.X%d-lock", n))
+		if e1 != nil && e2 != nil && len(x11.PeerUIDs(n)) == 0 && display.PortFree(5900+n) {
+			return n
+		}
+	}
+	return -1
 }
