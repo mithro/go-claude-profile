@@ -108,6 +108,18 @@ func TestChoose(t *testing.T) {
 			t.Errorf("%s %s %v", d, xa, err)
 		}
 	})
+	t.Run("every cookie file's refusal is reported, not only the last", func(t *testing.T) {
+		w := newWorld(t)
+		w.h.Env["DISPLAY"] = ":0"
+		w.h.Env["XAUTHORITY"] = "/x/auth"
+		w.owners[0] = 1000
+		w.h.Answers = func(d, xa string) error { return errors.New("refused with " + xa) }
+		_, _, err := w.h.Choose(config.DisplayXephyr, -1)
+		if err == nil || !strings.Contains(err.Error(), "refused with /x/auth") ||
+			!strings.Contains(err.Error(), "refused with "+filepath.Join(w.h.Paths.Home, ".Xauthority")) {
+			t.Errorf("%v", err)
+		}
+	})
 	t.Run("another user's display is not used; an x11 session is", func(t *testing.T) {
 		w := newWorld(t)
 		w.desktop(1)

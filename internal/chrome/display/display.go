@@ -87,14 +87,15 @@ func (h *Host) usable(display string, own int, xauths []string) (xauth string, w
 			return "", fmt.Sprintf("%s (%s) belongs to uid %d, not to this user", display, addr, uid)
 		}
 	}
+	var whys []string
 	for _, xa := range xauths {
 		err := h.answers(display, xa)
 		if err == nil {
 			return xa, ""
 		}
-		why = fmt.Sprintf("%s does not answer: %v", display, err)
+		whys = append(whys, fmt.Sprintf("with %s: %v", xa, err))
 	}
-	return "", why
+	return "", fmt.Sprintf("%s does not answer (%s)", display, strings.Join(whys, "; "))
 }
 
 func (h *Host) xauthorities() []string {

@@ -154,7 +154,7 @@ func NewConn(c net.Conn, cookie *Cookie) (*Conn, error) {
 		if head[0] == 0 && int(head[1]) <= len(rest) {
 			reason = rest[:head[1]]
 		}
-		return nil, fmt.Errorf("refused: %s", strings.TrimRight(string(reason), "\x00"))
+		return nil, fmt.Errorf("refused: %s", strings.TrimRight(string(reason), "\x00\n"))
 	}
 	if len(rest) < 32 {
 		return nil, errors.New("connection setup: short reply")
