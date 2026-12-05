@@ -35,9 +35,12 @@ type Session struct {
 
 // Host is everything the display code touches.
 type Host struct {
-	Exec  sys.Exec
-	Proc  state.Proc
-	Paths state.Paths
+	Exec sys.Exec
+	Proc state.Proc
+	// ScanRoot is the /proc searched for Chrome Remote Desktop sessions; "" is
+	// Proc.Root.
+	ScanRoot string
+	Paths    state.Paths
 	// Env is the caller's environment.
 	Env      map[string]string
 	Hostname string
@@ -125,8 +128,8 @@ func (h *Host) xauthorities() []string {
 
 // Choose picks the desktop a Xephyr nested display is shown on, for mode:
 // the calling environment's DISPLAY when it is usable, else an x11 login
-// session's display. own is claude-chrome's own nested display (-1:
-// none). With none usable the error is a *NoDesktop.
+// session's display, else Chrome Remote Desktop's session display. own is
+// claude-chrome's own nested display (-1: none). With none usable the error is a *NoDesktop.
 func (h *Host) Choose(mode string, own int) (display, xauth string, err error) {
 	switch mode {
 	case "", config.DisplayAuto, config.DisplayXephyr:
@@ -167,6 +170,18 @@ func (h *Host) Choose(mode string, own int) (display, xauth string, err error) {
 			return s.Display, xa, nil
 		}
 		whys = append(whys, "session "+s.ID+": "+why)
+	}
+	// Chrome Remote Desktop's virtual session is not a login session.
+	crd, why := h.crdSessions()
+	if why != "" {
+		whys = append(whys, "Chrome Remote Desktop: "+why)
+	}
+	for _, s := range crd {
+		xa, why := h.usable(s.Display, own, append(slices.Clone(s.XAuths), h.xauthorities()...))
+		if why == "" {
+			return s.Display, xa, nil
+		}
+		whys = append(whys, "Chrome Remote Desktop "+s.Display+": "+why)
 	}
 	what := "no desktop session to nest the Chromes' display in"
 	if mode == config.DisplayXephyr {
