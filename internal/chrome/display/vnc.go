@@ -237,10 +237,13 @@ func (h *Host) Access(st *state.State) string {
 	if host == "" {
 		host = "HOST"
 	}
+	p := h.PasswordFile()
 	return fmt.Sprintf("The nested display :%d is claude-chrome's own VNC server (there is no desktop to nest it "+
-		"in). To see it from your computer:\n  ssh -L %d:localhost:%d %s\n  vncviewer localhost::%d\nIts password is "+
-		"in %s on %s: read it over ssh (ssh %s cat %s); it is not shown here.",
-		st.Display, st.RFBPort, st.RFBPort, host, st.RFBPort, h.PasswordFile(), host, host, h.PasswordFile())
+		"in). To see it from your computer:\n  ssh -L %d:localhost:%d %s\n  vncviewer localhost::%d\n"+
+		"Its password is in %s on %s, in vncpasswd's format, and is not shown here: read it over ssh into a "+
+		"file of your own and give that to the viewer:\n  (umask 077; ssh %s cat %s > vncpasswd-%s)\n"+
+		"  vncviewer -passwd vncpasswd-%s localhost::%d",
+		st.Display, st.RFBPort, st.RFBPort, host, st.RFBPort, p, host, host, p, host, host, st.RFBPort)
 }
 
 // PortFree reports whether TCP port is free on the loopback addresses,

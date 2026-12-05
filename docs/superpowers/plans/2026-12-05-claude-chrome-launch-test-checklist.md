@@ -265,3 +265,35 @@ display and not on the desktop, `theme: ok` after loading the theme (so the
 derived extension ID matches Chrome's), graceful close, the guard unit
 removed with its Chrome and closing Chrome when stopped, and stop-display.
 Only Claude Code is faked.
+
+## VNC and Chrome Remote Desktop modes, doctor, window driving
+
+New in `docs/superpowers/plans/2026-12-06-claude-chrome-remote.md`; no
+Python counterpart except where named. `x11` is `internal/x11`.
+
+| Case | Go |
+|---|---|
+| VNC password file is `vncpasswd -f`'s format | display `TestObfuscatePassword` (vector from `vncpasswd -f`); `TestPasswordFile` (0600, 8 random characters, replaced whole); live `TestLiveVNC/the password file is vncpasswd's format`, `.../RFB offers only VncAuth, which takes the file's password` |
+| Xtigervnc command line (localhost only, VncAuth, password file, `-auth`, `-noreset`), in a scope, no secret on any command line or environment | display `TestVNCDisplay/vnc mode starts Xtigervnc with a password, a cookie and openbox`; live `TestLiveVNC/Xtigervnc listens on localhost only...` |
+| openbox when installed, none when missing; no clipboard bridge on VNC | display `TestVNCDisplay` (same, and `without openbox, no window manager`); launcher `TestVNCMode` |
+| `auto` without a desktop uses VNC (with a warning); with one still nests Xephyr; `xephyr` mode still refuses | display `TestVNCDisplay/auto without a desktop...`, `.../auto with a desktop still nests Xephyr`, `.../xephyr mode without a desktop refuses` |
+| VNC display number: socket file, lock, abstract-socket answer and busy 59NN port skipped; `vnc_display` pinned, and refused when in use; none free | display `TestVNCDisplay/used numbers and ports are skipped`, `.../a pinned display is used, and refused when in use`, `.../no free display`; live (pinned to a free display from :70) |
+| Missing Xtigervnc names the package | display `TestVNCDisplay/missing Xtigervnc names the package` |
+| SO_PEERCRED: another user's server on the new number refused and stopped; a reused display checked again | display `TestVNCDisplay/another user's server...`, `.../a reused display is checked again: owner and cookie`; live (`len(PeerUIDs) == 2`, all ours) |
+| Missing or empty cookie file is a hard error (start and reuse) | display `TestVNCDisplay/a cookie file that cannot be made is a hard error`, `.../a reused display is checked again: owner and cookie`; live (emptied cookie: `start` exits 1) |
+| X refuses a client without the cookie | live `TestLiveVNC/the X display takes only clients with its cookie, and is ours` |
+| NEEDS USER prints the ssh tunnel, `vncviewer localhost::59NN` and where the password file is, never the password | display `TestAccess`; launcher `TestVNCMode` |
+| status, stop-display (VNC, openbox, password and cookie files), logout guard after the VNC unit | launcher `TestVNCMode`; live (stop-display: socket, port, files and openbox gone; guard unit active) |
+| Chrome Remote Desktop: daemon's Xvfb or Xorg with its `-auth`, host process environment, not another Xvfb, not without `~/.config/chrome-remote-desktop`, not another uid's, still checked by `usable`, after the caller's DISPLAY | display `TestChromeRemoteDesktop` (fake /proc) |
+| XTEST FakeInput bytes, no XTEST | x11 `TestFakeInput`, `TestNoXTEST`; live `TestLiveXvfb` (motion moves the pointer) |
+| GetImage in strips, masks, clipping, size cap | x11 `TestCapture`, `TestCaptureLimit`; live `TestLiveXvfb`, `TestLiveVNC/click and screenshot` |
+| Keyboard mapping, Shift level, lower-case-only letters; keysyms for characters and names | x11 `TestKeymap`, `TestKeysyms`; live `TestLiveXvfb` (a, A, <, Return, Shift, Control in Xvfb's map) |
+| GetGeometry + TranslateCoordinates | x11 `TestGeometry` |
+| windows: viewable top-levels, topmost first, client inside a frame | display `TestWindowsList`; live `windows` |
+| click: lands only on the Chrome's window, focuses it, refuses another client's window, no window, off-screen, bad button; `--window` relative | display `TestClick`; launcher `TestDriving`; live `click` |
+| type: Shift where needed, focus moved to the Chrome unless one of its windows has it, untypeable text refused before any key, length cap | display `TestType`; launcher `TestDriving` (stdin); live (a typed `data:` page's random title read back with `windows`; `\a` refused) |
+| key: combos, all checked before the first is pressed | display `TestKeys`; live `key ctrl+l`, `key Return` |
+| screenshot: screen and `--window`, PNG 0600 | display `TestScreenshot`; launcher `TestDriving`; live (decoded, 1280x900, not blank) |
+| driving refuses a Chrome not running, or whose display is not ours, before connecting | launcher `TestDriving` |
+| doctor: per mode required/optional programs with apt lines, linger, user manager, config error, Chromes, exit 1 | launcher `TestDoctor`; chromecli `TestDoctorCommand`; live `TestLiveVNC/doctor on a VNC host` |
+| New commands in help, usage errors exit 64 | chromecli `TestHelpHidesInternalCommands`, `TestLauncherUsage` |

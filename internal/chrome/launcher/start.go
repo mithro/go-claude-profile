@@ -284,7 +284,8 @@ func (l *Launcher) report(c Chrome, st *state.State, dev string) error {
 	if th == theme.Missing {
 		dir, _, _ := l.themeDir(c)
 		l.warn("%s does not have its colour theme yet: in chrome://extensions turn on Developer mode, click "+
-			"Load unpacked, press Ctrl+L, type %s and click Open", c.Name, dir)
+			"Load unpacked, click Home in the folder chooser's sidebar (a typed path is ignored in its Recent view), "+
+			"press Ctrl+L, type %s and click Open", c.Name, dir)
 	}
 	l.say("deviceId=%s", dev)
 	return nil
