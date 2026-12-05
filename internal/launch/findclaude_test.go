@@ -23,6 +23,9 @@ func TestFindClaude(t *testing.T) {
 		{"native installer", "/a", home, []string{home + "/.local/bin/claude", home + "/.claude/local/claude"}, home + "/.local/bin/claude"},
 		{"local npm install", "", home, []string{home + "/.claude/local/claude"}, home + "/.claude/local/claude"},
 		{"nowhere", "/a", home, nil, ""},
+		// A relative HOME (or none) names no place to look.
+		{"relative HOME", "", "home/u", []string{"home/u/.local/bin/claude"}, ""},
+		{"no HOME", "", "", []string{".local/bin/claude"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := FindClaude(tc.path, tc.home, func(p string) bool { return slices.Contains(tc.execs, p) }, nil)
