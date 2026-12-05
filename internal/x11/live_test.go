@@ -96,6 +96,11 @@ func TestLiveXvfb(t *testing.T) {
 	if _, err := Dial(fmt.Sprintf(":%d", n), "", host, time.Second); err == nil {
 		t.Error("connected without the cookie")
 	}
+	// SO_PEERCRED names the server process: claude-chrome tells an Xvfb
+	// from a desktop by it.
+	if pid := ServerPID(n); pid != cmd.Process.Pid {
+		t.Errorf("ServerPID %d, want the Xvfb's %d", pid, cmd.Process.Pid)
+	}
 	uids := PeerUIDs(n)
 	if len(uids) == 0 {
 		t.Error("no socket answered")

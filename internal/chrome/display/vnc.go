@@ -133,7 +133,7 @@ func SocketInfo(path string) (uid, pid int, mode os.FileMode, err error) {
 func (h *Host) vncProblem(st *state.State) string {
 	pid := st.PID(state.KeyVNC)
 	args := h.Proc.Args(pid)
-	if i := slices.Index(args, "Xtigervnc"); i >= 0 {
+	if i := slices.IndexFunc(args, func(a string) bool { return filepath.Base(a) == "Xtigervnc" }); i >= 0 {
 		args = args[i:]
 	} else {
 		return fmt.Sprintf("its server (pid %d) is not Xtigervnc", pid)

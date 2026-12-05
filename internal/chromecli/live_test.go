@@ -339,6 +339,14 @@ func (w *live) deps() (Deps, *bytes.Buffer, *bytes.Buffer) {
 				l.FindPoll, l.TabTimeout = 200*time.Millisecond, 10*time.Second
 				l.GuardPrefix = w.prefix
 				l.Width, l.Height = 1280, 900
+				// The private Xvfb stands in for a desktop, which an Xvfb is
+				// otherwise not taken for (x11 TestLiveXvfb checks ServerPID).
+				l.Disp.ServerPID = func(n int) int {
+					if n == w.host {
+						return 0
+					}
+					return x11.ServerPID(n)
+				}
 			}}}
 	for k, v := range w.env {
 		d.Env[k] = v

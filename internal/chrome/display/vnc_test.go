@@ -317,7 +317,7 @@ func TestVNCDisplay(t *testing.T) {
 		}{
 			{"another server's arguments", func(w *world, st *state.State) {
 				// A server of ours, but started with another password file.
-				pid, err := w.exec.StandIn("Xtigervnc", ":50", "-rfbport", "-1", "-rfbunixpath", w.h.VNCSocket(),
+				pid, err := w.exec.StandIn("/usr/bin/Xtigervnc", ":50", "-rfbport", "-1", "-rfbunixpath", w.h.VNCSocket(),
 					"-SecurityTypes", "VncAuth", "-PasswordFile", "/elsewhere", "-auth", w.h.NestedXAuthority())
 				if err != nil {
 					t.Fatal(err)
