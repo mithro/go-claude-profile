@@ -245,10 +245,18 @@ func newLive(t *testing.T) *live {
 	w.cookie = filepath.Join(root, "Xauthority")
 	os.WriteFile(w.cookie, nil, 0o600)
 	w.run("xauth", "-f", w.cookie, "add", fmt.Sprintf(":%d", w.host), ".", randHex(16))
+	// -noreset: a desktop always has clients, but a bare Xvfb resets when
+	// its last one leaves, and drops connections made meanwhile; the checks
+	// below and claude-chrome's own each connect and leave.
 	w.background(w.envList(nil), "Xvfb", fmt.Sprintf(":%d", w.host), "-auth", w.cookie, "-screen", "0", "1920x1080x24",
-		"-nolisten", "tcp")
+		"-nolisten", "tcp", "-noreset")
+	// Ready when it takes our cookie, not merely when its socket exists.
+	hostname, _ := os.Hostname()
 	waitFor(t, "Xvfb", 10*time.Second, func() bool {
-		_, err := os.Lstat(fmt.Sprintf("/tmp/.X11-unix/X%d", w.host))
+		c, err := x11.Dial(fmt.Sprintf(":%d", w.host), w.cookie, hostname, time.Second)
+		if err == nil {
+			c.Close()
+		}
 		return err == nil
 	})
 	w.env["DISPLAY"] = fmt.Sprintf(":%d", w.host)
@@ -627,11 +635,19 @@ func TestLive(t *testing.T) {
 		// There is no window manager: give the chooser the focus.
 		chooser := strconv.Itoa(int(w.titled(n, title)[0]))
 		w.x(n, "xdotool", "windowfocus", "--sync", chooser)
+		// Out of its Recent view first (the sidebar's Home): there, GTK
+		// 4.22.4+ds-0ubuntu0.2 ignores a typed folder.
+		w.x(n, "xdotool", "mousemove", "--window", chooser, "57", "60", "click", "1")
+		time.Sleep(time.Second)
 		w.x(n, "xdotool", "key", "--clearmodifiers", "ctrl+l")
 		time.Sleep(500 * time.Millisecond)
 		w.x(n, "xdotool", "type", "--delay", "20", dir+"/")
 		time.Sleep(500 * time.Millisecond)
 		w.shot("typed")
+		// Return chooses the typed folder; Open below is the fallback.
+		w.x(n, "xdotool", "key", "--clearmodifiers", "Return")
+		time.Sleep(time.Second)
+		w.shot("entered")
 		for i := 0; i < 2 && len(w.titled(n, title)) > 0; i++ {
 			w.clickOpen(n, chooser)
 			time.Sleep(time.Second)
