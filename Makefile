@@ -24,7 +24,7 @@ test-chrome-live: | _tmp
 	# -p 1: both packages start an Xvfb from :70 up, so they must not race for it.
 	$(GO) test -race -tags chromelive -count=1 -p 1 -v ./internal/x11/ ./internal/chromecli/
 
-vet:
+vet: | _tmp
 	$(GO) vet ./...
 
 fmt-check:
