@@ -2,8 +2,9 @@
 // appears on, and its clipboard bridge, and works with the Chrome windows on
 // it: finding, raising and closing them.
 //
-// This version knows one kind of display: a Xephyr nested in a desktop
-// session that already exists. claude-chrome's own VNC server comes later.
+// The nested display is a Xephyr nested in a desktop session that already
+// exists (the caller's, an x11 login session or Chrome Remote Desktop's),
+// or, with no desktop, claude-chrome's own VNC server.
 package display
 
 import (
@@ -45,6 +46,12 @@ type Host struct {
 	Self string
 	// DisplayBase is the lowest display number a new Xephyr may take.
 	DisplayBase int
+	// VNCBase is the lowest display number a new VNC display may take
+	// (0: DefaultVNCBase), and VNCDisplay the one config.json pins.
+	VNCBase    int
+	VNCDisplay *int
+	// PortFree reports whether a TCP port is free on localhost; nil: all are.
+	PortFree func(port int) bool
 	// Exists reports whether a path exists (for free display numbers).
 	Exists func(path string) bool
 	// Dial connects to a local display with an Xauthority file ("" none).
@@ -64,8 +71,11 @@ type Host struct {
 	Warn func(format string, args ...any)
 }
 
-// NotYet is the refusal for display modes this version does not have.
-const NotYet = "not yet supported in this version"
+// NoDesktop is Choose's refusal when no desktop is usable: in auto mode,
+// claude-chrome then starts its own VNC display.
+type NoDesktop struct{ Msg string }
+
+func (e *NoDesktop) Error() string { return e.Msg }
 
 // usable reports whether display (":N") is a desktop to nest in: it is
 // not one of claude-chrome's own displays, every socket of it belongs to
@@ -113,15 +123,15 @@ func (h *Host) xauthorities() []string {
 	return out
 }
 
-// Choose picks the desktop the nested display is shown on, for mode: the
-// calling environment's DISPLAY when it is usable, else an x11 login
-// session's display. own is claude-chrome's own nested display (-1: none).
+// Choose picks the desktop a Xephyr nested display is shown on, for mode:
+// the calling environment's DISPLAY when it is usable, else an x11 login
+// session's display. own is claude-chrome's own nested display (-1:
+// none). With none usable the error is a *NoDesktop.
 func (h *Host) Choose(mode string, own int) (display, xauth string, err error) {
 	switch mode {
 	case "", config.DisplayAuto, config.DisplayXephyr:
 	case config.DisplayVNC:
-		return "", "", fmt.Errorf("display.mode vnc (claude-chrome's own VNC server) is %s; set display.mode "+
-			"to auto or xephyr in config.json and run it from a desktop session", NotYet)
+		return "", "", errors.New("display.mode is vnc: claude-chrome's own VNC display is used, not a desktop")
 	default:
 		return "", "", fmt.Errorf("display.mode %q is not known", mode)
 	}
@@ -162,9 +172,9 @@ func (h *Host) Choose(mode string, own int) (display, xauth string, err error) {
 	if mode == config.DisplayXephyr {
 		what = "display.mode is xephyr, and there is " + what
 	}
-	return "", "", fmt.Errorf("%s (%s). Run claude-chrome from a desktop session (local or Chrome Remote "+
-		"Desktop) with DISPLAY set; a display of claude-chrome's own (VNC) for hosts without one is %s",
-		what, strings.Join(whys, "; "), NotYet)
+	fix := "set display.mode to auto or vnc in config.json for claude-chrome's own VNC display, or run it from a " +
+		"desktop session (local or Chrome Remote Desktop) with DISPLAY set"
+	return "", "", &NoDesktop{fmt.Sprintf("%s (%s); %s", what, strings.Join(whys, "; "), fix)}
 }
 
 // sessions lists this user's login sessions through loginctl.
@@ -326,20 +336,37 @@ func (h *Host) ours(n int) string {
 	return ""
 }
 
+// Ours says why display n is not this user's own server, "" when it is.
+func (h *Host) Ours(n int) string { return h.ours(n) }
+
+// ServerKeys are every process of the nested display, in the order they
+// are stopped.
+var ServerKeys = []string{state.KeyClipbridge, state.KeyWM, state.KeyVNC, state.KeyXephyr}
+
+// Server is the running nested display's state; nil when none runs.
+func (h *Host) Server() *state.State {
+	st, err := state.Load(h.Paths.DisplayDir())
+	if err != nil || st == nil || !h.Proc.Alive(st, st.ServerKey()) {
+		return nil
+	}
+	return st
+}
+
 // ServerDisplay is the running nested display's number; ok is false when
 // none runs.
 func (h *Host) ServerDisplay() (int, bool) {
-	st, err := state.Load(h.Paths.DisplayDir())
-	if err != nil || st == nil || !h.Proc.Alive(st, state.KeyXephyr) {
+	st := h.Server()
+	if st == nil {
 		return 0, false
 	}
 	return st.Display, true
 }
 
-// Ensure returns the nested display's state, starting Xephyr (shown on the
-// desktop Choose picks) and the clipboard bridge if they do not run. The
-// display is started once and shared by every Chrome; it stays open until
-// StopDisplay.
+// Ensure returns the nested display's state, starting it if it does not
+// run: a Xephyr shown on the desktop Choose picks, with the clipboard
+// bridge; or, in vnc mode or in auto mode without a desktop, claude-chrome's
+// own VNC server. The display is started once and shared by every Chrome;
+// it stays open until StopDisplay.
 func (h *Host) Ensure(mode string, width, height int) (*state.State, error) {
 	dir := h.Paths.DisplayDir()
 	if err := state.MkPrivateDir(dir); err != nil {
@@ -349,53 +376,23 @@ func (h *Host) Ensure(mode string, width, height int) (*state.State, error) {
 	if err != nil {
 		return nil, err
 	}
-	if st == nil || !h.Proc.Alive(st, state.KeyXephyr) {
+	if st == nil || !h.Proc.Alive(st, st.ServerKey()) {
 		if st != nil {
-			h.StopRecorded(dir, st, []string{state.KeyClipbridge, state.KeyXephyr})
+			h.StopRecorded(dir, st, ServerKeys)
 		}
-		host, xauth, err := h.Choose(mode, -1)
-		if err != nil {
+		if st, err = h.start(mode, width, height); err != nil {
 			return nil, err
-		}
-		if _, err := h.Exec.LookPath("Xephyr"); err != nil {
-			return nil, errors.New("Xephyr is not installed: sudo apt install xserver-xephyr")
-		}
-		n := h.freeDisplay()
-		auth, err := h.writeCookie(n)
-		if err != nil {
-			return nil, err
-		}
-		st = &state.State{Display: n, Host: host, HostXAuth: xauth, BootID: h.Proc.Boot(), Starts: map[string]uint64{}}
-		// -noreset: the server must survive its last client closing.
-		// -auth: only clients with the cookie get in.
-		cmd := h.Scoped([]string{"Xephyr", fmt.Sprintf(":%d", n), "-auth", auth, "-screen", fmt.Sprintf("%dx%d", width, height),
-			"-title", fmt.Sprintf("Nested Chrome :%d", n), "-resizeable", "-no-host-grab", "-noreset"}, nil, "")
-		pid, err := h.Exec.Spawn(sys.Cmd{Argv: cmd, Env: h.envList(map[string]string{"DISPLAY": host, "XAUTHORITY": xauth})},
-			filepath.Join(dir, "xephyr.log"))
-		if err != nil {
-			return nil, err
-		}
-		if err := h.Proc.Record(dir, st, state.KeyXephyr, pid); err != nil {
-			return nil, err
-		}
-		ready := false
-		for range 50 {
-			if h.Exists(fmt.Sprintf("%s/X%d", x11.SocketDir, n)) {
-				ready = true
-				break
-			}
-			h.Sleep(200 * time.Millisecond)
-		}
-		if !ready {
-			h.StopRecorded(dir, st, []string{state.KeyXephyr})
-			return nil, fmt.Errorf("Xephyr :%d did not start; see %s", n, filepath.Join(dir, "xephyr.log"))
-		}
-		if why := h.ours(n); why != "" {
-			h.StopRecorded(dir, st, []string{state.KeyXephyr})
-			return nil, fmt.Errorf("%s; it was not used", why)
 		}
 	} else if why := h.ours(st.Display); why != "" {
 		return nil, fmt.Errorf("%s, so no Chrome is shown on it; run claude-chrome stop-display, or end that server", why)
+	} else if st.Mode == state.ModeVNC {
+		if why := authFileProblem(filepath.Join(dir, "Xauthority")); why != "" {
+			return nil, fmt.Errorf("the VNC display :%d cannot be trusted: %s, and then it takes every local client; "+
+				"run claude-chrome stop-display, then start again", st.Display, why)
+		}
+	}
+	if st.Mode == state.ModeVNC {
+		return st, nil // no desktop to bridge a clipboard to
 	}
 	if !h.Proc.Alive(st, state.KeyClipbridge) {
 		// Only towards a checked desktop: the recorded one if it is still
@@ -434,6 +431,63 @@ func (h *Host) Ensure(mode string, width, height int) (*state.State, error) {
 	return st, nil
 }
 
+// start starts the nested display for mode.
+func (h *Host) start(mode string, width, height int) (*state.State, error) {
+	if mode == config.DisplayVNC {
+		return h.startVNC(width, height)
+	}
+	host, xauth, err := h.Choose(mode, -1)
+	var nd *NoDesktop
+	if errors.As(err, &nd) && mode != config.DisplayXephyr {
+		st, verr := h.startVNC(width, height)
+		if verr != nil {
+			return nil, fmt.Errorf("%v; and there is no desktop to nest it in (%s)", verr, nd.Msg)
+		}
+		h.Warn("no desktop to nest the Chromes' display in, so they are on claude-chrome's own VNC display :%d (%s)",
+			st.Display, nd.Msg)
+		return st, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return h.startXephyr(host, xauth, width, height)
+}
+
+// startXephyr starts a Xephyr shown on desktop host.
+func (h *Host) startXephyr(host, xauth string, width, height int) (*state.State, error) {
+	dir := h.Paths.DisplayDir()
+	if _, err := h.Exec.LookPath("Xephyr"); err != nil {
+		return nil, errors.New("Xephyr is not installed: sudo apt install xserver-xephyr")
+	}
+	n := h.freeDisplay()
+	auth, err := h.writeCookie(n)
+	if err != nil {
+		return nil, err
+	}
+	st := &state.State{Display: n, Host: host, HostXAuth: xauth, BootID: h.Proc.Boot(), Starts: map[string]uint64{}}
+	// -noreset: the server must survive its last client closing.
+	// -auth: only clients with the cookie get in.
+	cmd := h.Scoped([]string{"Xephyr", fmt.Sprintf(":%d", n), "-auth", auth, "-screen", fmt.Sprintf("%dx%d", width, height),
+		"-title", fmt.Sprintf("Nested Chrome :%d", n), "-resizeable", "-no-host-grab", "-noreset"}, nil, "")
+	pid, err := h.Exec.Spawn(sys.Cmd{Argv: cmd, Env: h.envList(map[string]string{"DISPLAY": host, "XAUTHORITY": xauth})},
+		filepath.Join(dir, "xephyr.log"))
+	if err != nil {
+		return nil, err
+	}
+	if err := h.Proc.Record(dir, st, state.KeyXephyr, pid); err != nil {
+		return nil, err
+	}
+	if !h.waitSocket(n) {
+		h.StopRecorded(dir, st, []string{state.KeyXephyr})
+		return nil, fmt.Errorf("Xephyr :%d did not start; see %s", n, filepath.Join(dir, "xephyr.log"))
+	}
+	if why := h.ours(n); why != "" {
+		h.StopRecorded(dir, st, []string{state.KeyXephyr})
+		return nil, fmt.Errorf("%s; it was not used", why)
+	}
+	return st, nil
+}
+
 // StopRecorded stops what st recorded under keys (SIGTERM to each process
 // group, waiting up to 5 s) and removes dir's state file, whatever happens.
 func (h *Host) StopRecorded(dir string, st *state.State, keys []string) (stopped bool) {
@@ -442,8 +496,11 @@ func (h *Host) StopRecorded(dir string, st *state.State, keys []string) (stopped
 	defer func() {
 		if stopped {
 			state.Remove(dir)
-			if slices.Contains(keys, state.KeyXephyr) {
+			if slices.Contains(keys, state.KeyXephyr) || slices.Contains(keys, state.KeyVNC) {
 				os.Remove(filepath.Join(dir, "Xauthority")) // its cookie
+			}
+			if slices.Contains(keys, state.KeyVNC) {
+				os.Remove(filepath.Join(dir, "vncpasswd"))
 			}
 		}
 	}()

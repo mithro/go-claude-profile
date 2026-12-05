@@ -2,9 +2,18 @@ package display
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
+
+	"github.com/mithro/go-claude-profile/internal/chrome/state"
+	"github.com/mithro/go-claude-profile/internal/chrome/sys"
+	"github.com/mithro/go-claude-profile/internal/config"
+	"github.com/mithro/go-claude-profile/internal/x11"
 )
 
 // The VNC password file is TigerVNC's: the password, zero-padded to 8
@@ -58,5 +67,265 @@ func TestPasswordFile(t *testing.T) {
 	}
 	if fi, _ := os.Stat(a); fi.Size() != 8 {
 		t.Errorf("size %d", fi.Size())
+	}
+}
+
+// vncWorld is a world without a desktop, whose Xtigervnc makes its sockets
+// when spawned, as Xephyr does there.
+func vncWorld(t *testing.T) *world {
+	w := newWorld(t)
+	w.h.VNCBase = 50
+	w.busy = map[int]bool{}
+	w.h.PortFree = func(p int) bool { return !w.busy[p] }
+	spawn := w.exec.OnSpawn
+	w.exec.OnSpawn = func(c sys.Cmd) error {
+		for i, a := range c.Argv {
+			if a == "Xtigervnc" {
+				n, _ := strconv.Atoi(strings.TrimPrefix(c.Argv[i+1], ":"))
+				w.files[fmt.Sprintf("%s/X%d", x11.SocketDir, n)] = true
+				w.owners[n] = w.xephyrUID
+			}
+		}
+		return spawn(c)
+	}
+	return w
+}
+
+func argAfter(argv []string, flag string) string {
+	i := slices.Index(argv, flag)
+	if i < 0 || i+1 >= len(argv) {
+		return ""
+	}
+	return argv[i+1]
+}
+
+func (w *world) spawnedArgv(prog string) []string {
+	for _, s := range w.exec.Spawned {
+		if slices.Contains(s.Cmd.Argv, prog) {
+			return s.Cmd.Argv
+		}
+	}
+	return nil
+}
+
+func TestVNCDisplay(t *testing.T) {
+	t.Run("vnc mode starts Xtigervnc with a password, a cookie and openbox", func(t *testing.T) {
+		w := vncWorld(t)
+		w.desktop(0) // a desktop exists, but vnc mode does not use it
+		w.h.Env["DISPLAY"] = ":0"
+		st, err := w.h.Ensure(config.DisplayVNC, 1280, 800)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Mode != state.ModeVNC || st.Display != 50 || st.RFBPort != 5950 || st.VNC == 0 || st.WM == 0 {
+			t.Fatalf("%+v", st)
+		}
+		v := w.spawnedArgv("Xtigervnc")
+		if v[0] != "systemd-run" {
+			t.Errorf("not in a scope: %v", v)
+		}
+		v = v[slices.Index(v, "Xtigervnc"):]
+		for _, want := range [][]string{{"Xtigervnc", ":50"}, {"-localhost=1"}, {"-rfbport", "5950"}, {"-nolisten", "tcp"},
+			{"-SecurityTypes", "VncAuth"}, {"-geometry", "1280x800"}, {"-noreset"}} {
+			i := slices.Index(v, want[0])
+			if i < 0 || !slices.Equal(v[i:i+len(want)], want) {
+				t.Errorf("%v not in %v", want, v)
+			}
+		}
+		auth, pwf := argAfter(v, "-auth"), argAfter(v, "-PasswordFile")
+		if auth != w.h.NestedXAuthority() || pwf != w.h.PasswordFile() {
+			t.Errorf("auth %q password %q", auth, pwf)
+		}
+		for _, p := range []string{auth, pwf} {
+			fi, err := os.Stat(p)
+			if err != nil || fi.Mode().Perm() != 0o600 || fi.Size() == 0 {
+				t.Errorf("%s: %v %v", p, fi, err)
+			}
+		}
+		// Neither secret is on a command line or in an environment.
+		pw, _ := os.ReadFile(pwf)
+		plain := string(DeobfuscatePassword(pw))
+		data, _ := os.ReadFile(auth)
+		cookie := fmt.Sprintf("%x", x11.FindCookie(data, 50, "testhost").Data)
+		for _, s := range w.exec.Spawned {
+			all := strings.Join(append(slices.Clone(s.Cmd.Argv), s.Cmd.Env...), " ")
+			if strings.Contains(all, plain) || strings.Contains(all, cookie) || strings.Contains(all, fmt.Sprintf("%x", pw)) {
+				t.Errorf("a secret in %v", s.Cmd.Argv)
+			}
+			if slices.Contains(s.Cmd.Env, "DISPLAY=:0") {
+				t.Errorf("started with the desktop's DISPLAY: %v", s.Cmd.Argv)
+			}
+		}
+		wm := w.spawnedArgv("openbox")
+		if wm == nil || !slices.Contains(w.exec.Spawned[1].Cmd.Env, "DISPLAY=:50") ||
+			!slices.Contains(w.exec.Spawned[1].Cmd.Env, "XAUTHORITY="+auth) {
+			t.Errorf("openbox %v", w.exec.Spawned[1].Cmd)
+		}
+		if slices.Contains(w.spawned(), "clipbridge") || slices.Contains(w.spawned(), "Xephyr") {
+			t.Errorf("spawned %v", w.spawned())
+		}
+		// Reused, not started again.
+		again, err := w.h.Ensure(config.DisplayVNC, 1280, 800)
+		if err != nil || again.VNC != st.VNC || len(w.exec.Spawned) != 2 {
+			t.Errorf("%+v %v %d", again, err, len(w.exec.Spawned))
+		}
+		if n, ok := w.h.ServerDisplay(); !ok || n != 50 {
+			t.Errorf("ServerDisplay %d %v", n, ok)
+		}
+		// Stopping removes both secrets.
+		w.h.StopRecorded(w.h.Paths.DisplayDir(), st, ServerKeys)
+		for _, p := range []string{auth, pwf} {
+			if _, err := os.Stat(p); !os.IsNotExist(err) {
+				t.Errorf("%s left: %v", p, err)
+			}
+		}
+	})
+	t.Run("auto without a desktop uses the VNC display", func(t *testing.T) {
+		w := vncWorld(t)
+		var warned []string
+		w.h.Warn = func(f string, a ...any) { warned = append(warned, fmt.Sprintf(f, a...)) }
+		st, err := w.h.Ensure(config.DisplayAuto, 10, 10)
+		if err != nil || st.Mode != state.ModeVNC {
+			t.Fatalf("%+v %v", st, err)
+		}
+		if len(warned) != 1 || !strings.Contains(warned[0], "own VNC display") {
+			t.Errorf("%v", warned)
+		}
+	})
+	t.Run("auto with a desktop still nests Xephyr", func(t *testing.T) {
+		w := vncWorld(t)
+		w.desktop(0)
+		w.h.Env["DISPLAY"] = ":0"
+		st, err := w.h.Ensure(config.DisplayAuto, 10, 10)
+		if err != nil || st.Mode != "" || st.Xephyr == 0 {
+			t.Fatalf("%+v %v", st, err)
+		}
+	})
+	t.Run("xephyr mode without a desktop refuses", func(t *testing.T) {
+		w := vncWorld(t)
+		if _, err := w.h.Ensure(config.DisplayXephyr, 10, 10); err == nil || !strings.Contains(err.Error(), "display.mode is xephyr") {
+			t.Errorf("%v", err)
+		}
+		if len(w.exec.Spawned) != 0 {
+			t.Errorf("spawned %v", w.spawned())
+		}
+	})
+	t.Run("without openbox, no window manager", func(t *testing.T) {
+		w := vncWorld(t)
+		w.exec.Missing = []string{"openbox"}
+		st, err := w.h.Ensure(config.DisplayVNC, 10, 10)
+		if err != nil || st.WM != 0 || len(w.exec.Spawned) != 1 {
+			t.Errorf("%+v %v", st, err)
+		}
+	})
+	t.Run("missing Xtigervnc names the package", func(t *testing.T) {
+		w := vncWorld(t)
+		w.exec.Missing = []string{"Xtigervnc"}
+		_, err := w.h.Ensure(config.DisplayAuto, 10, 10)
+		if err == nil || !strings.Contains(err.Error(), "sudo apt install tigervnc-standalone-server") ||
+			!strings.Contains(err.Error(), "no desktop") {
+			t.Errorf("%v", err)
+		}
+	})
+	t.Run("used numbers and ports are skipped", func(t *testing.T) {
+		w := vncWorld(t)
+		w.files[x11.SocketDir+"/X50"] = true
+		w.files["/tmp/.X51-lock"] = true
+		w.owners[52] = 1000 // answers on its abstract socket only
+		w.busy[5953] = true
+		st, err := w.h.Ensure(config.DisplayVNC, 10, 10)
+		if err != nil || st.Display != 54 || st.RFBPort != 5954 {
+			t.Errorf("%+v %v", st, err)
+		}
+	})
+	t.Run("a pinned display is used, and refused when in use", func(t *testing.T) {
+		w := vncWorld(t)
+		n := 77
+		w.h.VNCDisplay = &n
+		st, err := w.h.Ensure(config.DisplayVNC, 10, 10)
+		if err != nil || st.Display != 77 || st.RFBPort != 5977 {
+			t.Errorf("%+v %v", st, err)
+		}
+		w = vncWorld(t)
+		w.h.VNCDisplay = &n
+		w.busy[5977] = true
+		if _, err := w.h.Ensure(config.DisplayVNC, 10, 10); err == nil || !strings.Contains(err.Error(), "vnc_display :77") ||
+			!strings.Contains(err.Error(), "port 5977") {
+			t.Errorf("%v", err)
+		}
+	})
+	t.Run("no free display", func(t *testing.T) {
+		w := vncWorld(t)
+		w.h.VNCBase = 98
+		w.busy[5998], w.busy[5999] = true, true
+		if _, err := w.h.Ensure(config.DisplayVNC, 10, 10); err == nil || !strings.Contains(err.Error(), "no free display") {
+			t.Errorf("%v", err)
+		}
+	})
+	t.Run("another user's server on the new number is refused", func(t *testing.T) {
+		w := vncWorld(t)
+		w.xephyrUID = 0
+		_, err := w.h.Ensure(config.DisplayVNC, 10, 10)
+		if err == nil || !strings.Contains(err.Error(), "uid 0") {
+			t.Fatalf("%v", err)
+		}
+		if st, _ := state.Load(w.h.Paths.DisplayDir()); st != nil {
+			t.Errorf("state left: %+v", st)
+		}
+		if w.spawnedArgv("openbox") != nil {
+			t.Error("openbox started on it")
+		}
+	})
+	t.Run("a reused display is checked again: owner and cookie", func(t *testing.T) {
+		w := vncWorld(t)
+		st, err := w.h.Ensure(config.DisplayVNC, 10, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.owners[st.Display] = 0
+		if _, err := w.h.Ensure(config.DisplayVNC, 10, 10); err == nil || !strings.Contains(err.Error(), "uid 0") {
+			t.Errorf("%v", err)
+		}
+		w.owners[st.Display] = 1000
+		os.WriteFile(w.h.NestedXAuthority(), nil, 0o600)
+		_, err = w.h.Ensure(config.DisplayVNC, 10, 10)
+		if err == nil || !strings.Contains(err.Error(), "empty") || !strings.Contains(err.Error(), "every local client") {
+			t.Errorf("%v", err)
+		}
+		os.Remove(filepath.Join(w.h.Paths.DisplayDir(), "Xauthority"))
+		if _, err := w.h.Ensure(config.DisplayVNC, 10, 10); err == nil || !strings.Contains(err.Error(), "missing") {
+			t.Errorf("%v", err)
+		}
+	})
+	t.Run("a cookie file that cannot be made is a hard error", func(t *testing.T) {
+		if why := authFileProblem(filepath.Join(t.TempDir(), "none")); !strings.Contains(why, "missing") {
+			t.Errorf("%q", why)
+		}
+		empty := filepath.Join(t.TempDir(), "empty")
+		os.WriteFile(empty, nil, 0o600)
+		if why := authFileProblem(empty); !strings.Contains(why, "empty") {
+			t.Errorf("%q", why)
+		}
+	})
+}
+
+func TestAccess(t *testing.T) {
+	w := vncWorld(t)
+	if a := w.h.Access(&state.State{Display: 41}); a != "" {
+		t.Errorf("Xephyr: %q", a)
+	}
+	st, err := w.h.Ensure(config.DisplayVNC, 10, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := w.h.Access(st)
+	for _, want := range []string{"ssh -L 5950:localhost:5950 testhost", "vncviewer localhost::5950", w.h.PasswordFile(), "cat"} {
+		if !strings.Contains(a, want) {
+			t.Errorf("%q not in %q", want, a)
+		}
+	}
+	pw, _ := os.ReadFile(w.h.PasswordFile())
+	if strings.Contains(a, string(DeobfuscatePassword(pw))) {
+		t.Error("the password is in the access text")
 	}
 }

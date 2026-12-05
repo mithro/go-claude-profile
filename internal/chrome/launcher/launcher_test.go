@@ -521,13 +521,6 @@ func TestStartRefusals(t *testing.T) {
 			t.Errorf("%v", err)
 		}
 	})
-	t.Run("vnc mode is not yet supported", func(t *testing.T) {
-		w := newWorld(t)
-		w.l.Cfg.Display.Mode = config.DisplayVNC
-		if err := w.start("work", CreateOptions{}); err == nil || !strings.Contains(err.Error(), display.NotYet) {
-			t.Errorf("%v", err)
-		}
-	})
 	t.Run("the user's Chrome holds the profile to copy", func(t *testing.T) {
 		w := newWorld(t)
 		chrome := w.l.Paths.UserChromeDir()

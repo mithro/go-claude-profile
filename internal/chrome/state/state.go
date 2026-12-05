@@ -23,11 +23,19 @@ const (
 	KeyChrome     = "chrome"
 	KeyXephyr     = "xephyr"
 	KeyClipbridge = "clipbridge"
+	// KeyVNC is claude-chrome's own VNC server, KeyWM its window manager.
+	KeyVNC = "vnc"
+	KeyWM  = "wm"
 )
+
+// ModeVNC is State.Mode for claude-chrome's own VNC display; "" is a
+// Xephyr nested in a desktop.
+const ModeVNC = "vnc"
 
 // processMark is text that must be in the command line of each process a
 // state file names.
-var processMark = map[string]string{KeyXephyr: "Xephyr", KeyClipbridge: "clipbridge", KeyChrome: "chrome"}
+var processMark = map[string]string{KeyXephyr: "Xephyr", KeyClipbridge: "clipbridge", KeyChrome: "chrome",
+	KeyVNC: "Xtigervnc", KeyWM: "openbox"}
 
 // Seen is one browser that list_connected_browsers showed: its deviceId and
 // connectedAt. It is a two-element JSON array, as the Python wrote it.
@@ -71,6 +79,13 @@ type State struct {
 	Chrome     int               `json:"chrome,omitempty"`
 	Xephyr     int               `json:"xephyr,omitempty"`
 	Clipbridge int               `json:"clipbridge,omitempty"`
+	// Mode is the nested display's kind: "" Xephyr, ModeVNC its own VNC
+	// server (VNC, with the window manager WM), whose viewers connect to
+	// RFBPort on localhost.
+	Mode    string `json:"mode,omitempty"`
+	VNC     int    `json:"vnc,omitempty"`
+	WM      int    `json:"wm,omitempty"`
+	RFBPort int    `json:"rfb_port,omitempty"`
 	// Device is the deviceId validated last; nil when not known.
 	Device *string `json:"device"`
 	// SetupPages is whether the login pages were opened already.
@@ -88,8 +103,20 @@ func (s *State) PID(key string) int {
 		return s.Xephyr
 	case KeyClipbridge:
 		return s.Clipbridge
+	case KeyVNC:
+		return s.VNC
+	case KeyWM:
+		return s.WM
 	}
 	return 0
+}
+
+// ServerKey is the key of the nested display's X server.
+func (s *State) ServerKey() string {
+	if s.Mode == ModeVNC {
+		return KeyVNC
+	}
+	return KeyXephyr
 }
 
 func (s *State) setPID(key string, pid int) {
@@ -100,6 +127,10 @@ func (s *State) setPID(key string, pid int) {
 		s.Xephyr = pid
 	case KeyClipbridge:
 		s.Clipbridge = pid
+	case KeyVNC:
+		s.VNC = pid
+	case KeyWM:
+		s.WM = pid
 	}
 }
 

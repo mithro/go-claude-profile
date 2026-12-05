@@ -38,6 +38,9 @@ type LaunchDeps struct {
 	Self string
 	// DisplayBase is the lowest display number a new nested display takes.
 	DisplayBase int
+	// VNCBase is the lowest display number a new VNC display takes (0:
+	// display.DefaultVNCBase).
+	VNCBase int
 	// Customize, if set, changes the launcher before a command runs (the
 	// integration tests replace Claude Code with fakes there).
 	Customize func(*launcher.Launcher)
@@ -109,7 +112,8 @@ func newLauncher(d Deps, cfg *config.File) *launcher.Launcher {
 	proc := state.Proc{Root: d.ProcRoot}
 	warn := func(format string, args ...any) { fmt.Fprintf(d.Stderr, "warning: "+format+"\n", args...) }
 	disp := &display.Host{Exec: e, Proc: proc, Paths: paths, Env: d.Env, Hostname: d.Hostname, UID: ld.UID,
-		Self: ld.Self, DisplayBase: ld.DisplayBase, Exists: display.StatExists,
+		Self: ld.Self, DisplayBase: ld.DisplayBase, VNCBase: ld.VNCBase, VNCDisplay: cfg.Display.VNCDisplay,
+		PortFree: display.PortFree, Exists: display.StatExists,
 		Dial: func(dsp, xauth string) (*x11.Conn, error) {
 			return x11.Dial(dsp, xauth, d.Hostname, 5*time.Second)
 		},
