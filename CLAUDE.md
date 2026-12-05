@@ -93,7 +93,7 @@ a recording `Exec`.
 programs it "spawns" are real stand-in shell loops, so code that checks
 `/proc` sees them alive. New code that runs a program goes through these and
 never reads `os.Getenv`. The exceptions are the two wrappers that run inside
-a Chrome's scope and must hand file descriptors to a child: `busproxy.Wrap`
+a Chrome's scope and must hand file descriptors to a child: `busproxy.Exec`
 and `cdp.Wrap`.
 
 Subcommands register themselves (`register(command{…})` in an `init`) in the
