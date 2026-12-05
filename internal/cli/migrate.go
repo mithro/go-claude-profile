@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -23,6 +24,10 @@ const migrateUsage = "migrate [--move | --copy] [--to PROFILE] [--from PROFILE] 
 func init() {
 	register(command{"migrate", "move or fork a session to another profile: migrate [--move | --copy] [--to P] [--from P] [UUID|NAME]", cmdMigrate})
 }
+
+// verifyPlan is where a migration's copy is checked; tests put what can
+// happen during that check in its place.
+var verifyPlan = (*migrate.Plan).Verify
 
 type migratePath struct {
 	From string `json:"from"`
@@ -90,8 +95,8 @@ func cmdMigrate(args []string, d Deps) int {
 	if src.Name == dst.Name {
 		return fail(d, usage.Errorf("session %s is already in profile %s", hit.SessionID, dst.Name))
 	}
-	if pid, running := migrate.Running(src.Dir, d.ProcRoot, hit.SessionID); running {
-		return fail(d, fmt.Errorf("session %s is running (PID %d) in profile %s; exit it first", hit.SessionID, pid, src.Name))
+	if pid, in, running := runningAnywhere(d, w, hit.SessionID); running {
+		return fail(d, fmt.Errorf("session %s is running (PID %d) in profile %s; exit it first", hit.SessionID, pid, in))
 	}
 	// The transcript's path is symlink-resolved; resolve the profile's
 	// directory too, so every source path is reported the same way.
@@ -123,15 +128,29 @@ func cmdMigrate(args []string, d Deps) int {
 	}
 	if !*dryRun {
 		if err := plan.Apply(); err != nil {
-			return fail(d, fmt.Errorf("nothing was migrated: %w", err))
+			return fail(d, fmt.Errorf("nothing was migrated, and profile %s is as it was: %w", src.Name, err))
 		}
-		v, err := plan.Verify()
+		// From here a failure takes the copy away again, so that the session
+		// is never left in two profiles under one ID.
+		undone := func() string {
+			if err := plan.Undo(); err != nil {
+				return fmt.Sprintf("the copy in profile %s could not be removed again (%v)", dst.Name, err)
+			}
+			return fmt.Sprintf("the copy in profile %s was removed again", dst.Name)
+		}
+		v, err := verifyPlan(plan)
 		if err != nil {
-			return fail(d, fmt.Errorf("session %s was copied to profile %s but the copy does not check out, so nothing was removed from %s: %w", hit.SessionID, dst.Name, src.Name, err))
+			return fail(d, fmt.Errorf("session %s is still in profile %s, untouched: its copy did not check out, and %s: %w", hit.SessionID, src.Name, undone(), err))
 		}
 		res.Verified = &v
 		if *move {
-			if err := plan.RemoveSource(); err != nil {
+			// Again, now that the copying is over: it can take a while.
+			if pid, in, running := runningAnywhere(d, w, hit.SessionID); running {
+				return fail(d, fmt.Errorf("session %s is still in profile %s, untouched: it was started (PID %d, in profile %s) while it was being copied, and %s", hit.SessionID, src.Name, pid, in, undone()))
+			}
+			if err := plan.RemoveSource(); errors.Is(err, migrate.ErrSourceChanged) {
+				return fail(d, fmt.Errorf("session %s is still in profile %s, untouched: %w; %s", hit.SessionID, src.Name, err, undone()))
+			} else if err != nil {
 				return fail(d, fmt.Errorf("session %s is now in profile %s, but not all of it could be removed from %s: %w", hit.SessionID, dst.Name, src.Name, err))
 			}
 		}
@@ -146,6 +165,9 @@ func cmdMigrate(args []string, d Deps) int {
 	as := ""
 	if res.SessionID != res.SourceSessionID {
 		as = " as " + res.SessionID
+		if *dryRun {
+			as += " (an example: the copy gets a new random ID each time)"
+		}
 	}
 	fmt.Fprintf(d.Stdout, "%s session %s from %s to %s%s\n", verb, res.SourceSessionID, res.From, res.To, as)
 	if *dryRun {
@@ -157,6 +179,19 @@ func cmdMigrate(args []string, d Deps) int {
 	fmt.Fprintf(d.Stdout, "verified: %d files, %s, identical to the source\n", res.Verified.Files, humanBytes(res.Verified.Bytes))
 	fmt.Fprintf(d.Stdout, "resume it with: %s run -- --resume %s\n", toolName, res.SessionID)
 	return exitOK
+}
+
+// runningAnywhere reports whether a live Claude has session id open, its PID,
+// and the profile it registered in. That is any profile, not only the one
+// that holds the session: a profile can reach another's transcript through a
+// symlink.
+func runningAnywhere(d Deps, w *world, id string) (pid int, in string, running bool) {
+	for _, p := range w.profiles {
+		if pid, ok := migrate.Running(p.Dir, d.ProcRoot, id); ok {
+			return pid, p.Name, true
+		}
+	}
+	return 0, "", false
 }
 
 // loggedIn reports whether Claude Code can use profile p's login. The

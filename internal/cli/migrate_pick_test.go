@@ -154,6 +154,10 @@ func TestSessionLine(t *testing.T) {
 			"2026-12-04 09:05  ~/src/thing                     my-session                                     13.0 MiB"},
 		{resume.Info{LastPrompt: "why does the design rule check fail on the second metal layer", Cwd: "/srv/a-very/long/path/that/does/not/fit/in/the/column"}, 0,
 			"2026-12-04 09:05  …at/does/not/fit/in/the/column  \"why does the design rule check fail on the…   13.0 MiB"},
+		// Nothing from a transcript reaches the terminal as an escape sequence
+		// or breaks the row.
+		{resume.Info{Title: "evil\x1b[2J\x07 title\nline two\u202e", Cwd: "/home/me/a\rb\tc"}, 0,
+			"2026-12-04 09:05  ~/a b c                         evil [2J title line two                        13.0 MiB"},
 		{resume.Info{}, 4242,
 			"2026-12-04 09:05  -home-me-src-thing              (untitled)                                     13.0 MiB  running (PID 4242)"},
 	}

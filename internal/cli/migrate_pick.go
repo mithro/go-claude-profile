@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/mithro/go-claude-profile/internal/menu"
@@ -59,7 +60,13 @@ func pickMigration(d Deps, w *world, c migrateChoice) (migrateChoice, error) {
 		return c, fmt.Errorf("profile %s has no sessions", c.from)
 	}
 	src, _ := profile.Find(w.profiles, c.from)
+	// In any profile: one can reach another's transcript through a symlink.
 	running := migrate.RunningSessions(src.Dir, d.ProcRoot)
+	for _, p := range w.profiles {
+		for id, pid := range migrate.RunningSessions(p.Dir, d.ProcRoot) {
+			running[id] = pid
+		}
+	}
 	// A row's line needs the end of its transcript read, so it is made when
 	// first shown: a page costs a page's reads, a filter all of them.
 	lines := make([]string, len(list))
@@ -139,11 +146,23 @@ func sessionLine(s resume.Session, info resume.Info, home string, pid int) strin
 		where = "~/" + rest
 	}
 	line := fmt.Sprintf("%s  %-30s  %-44s  %9s", s.ModTime.Local().Format("2006-01-02 15:04"),
-		clipStart(where, 30), clipEnd(info.Label(), 44), humanBytes(s.Size))
+		clipStart(printable(where), 30), clipEnd(printable(info.Label()), 44), humanBytes(s.Size))
 	if pid != 0 {
 		line += fmt.Sprintf("  running (PID %d)", pid)
 	}
 	return line
+}
+
+// printable is s as one line of plain text. Titles, prompts and paths come
+// from the transcript, and may hold anything: escape sequences would be
+// obeyed by the terminal.
+func printable(s string) string {
+	return strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || !unicode.IsPrint(r) && !unicode.IsSpace(r) {
+			return ' '
+		}
+		return r
+	}, s)), " ")
 }
 
 // clipEnd shortens s to n characters, marking what was cut from its end.

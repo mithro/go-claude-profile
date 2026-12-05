@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mithro/go-claude-profile/internal/migrate"
 )
 
 const sid2 = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
@@ -117,7 +119,25 @@ func TestMigrateRefusals(t *testing.T) {
 		{"running", func(f *fixture, def, work string) {
 			f.write(filepath.Join(work, "sessions", "4242.json"), `{"pid":4242,"sessionId":"`+sid+`"}`, 0o644)
 			f.write(filepath.Join(f.root, "proc", "4242", "stat"), "4242 (claude) S 1\n", 0o644)
-		}, []string{"--copy", "--to", "default", sid}, exitFail, "is running (PID 4242)"},
+		}, []string{"--copy", "--to", "default", sid}, exitFail, "is running (PID 4242) in profile work"},
+		{"running, a move", func(f *fixture, def, work string) {
+			f.write(filepath.Join(work, "sessions", "4242.json"), `{"pid":4242,"sessionId":"`+sid+`"}`, 0o644)
+			f.write(filepath.Join(f.root, "proc", "4242", "stat"), "4242 (claude) S 1\n", 0o644)
+		}, []string{"--move", "--to", "default", sid}, exitFail, "is running (PID 4242) in profile work"},
+		// A Claude of another profile can have it open through a symlink.
+		{"running in another profile", func(f *fixture, def, work string) {
+			third := f.profile("third", "t@example.com")
+			f.write(filepath.Join(third, "sessions", "4242.json"), `{"pid":4242,"sessionId":"`+sid+`"}`, 0o644)
+			f.write(filepath.Join(f.root, "proc", "4242", "stat"), "4242 (claude) S 1\n", 0o644)
+		}, []string{"--move", "--to", "default", sid}, exitFail, "is running (PID 4242) in profile third"},
+		{"the destination links into the source", func(f *fixture, def, work string) {
+			if err := os.MkdirAll(filepath.Join(def, "projects"), 0o755); err != nil {
+				panic(err)
+			}
+			if err := os.Symlink(filepath.Join(work, "projects", "-src"), filepath.Join(def, "projects", "-src")); err != nil {
+				panic(err)
+			}
+		}, []string{"--copy", "--to", "default", sid}, exitFail, "is a link into the source profile"},
 		{"in two profiles", func(f *fixture, def, work string) {
 			f.write(filepath.Join(def, "projects", "-src", sid+".jsonl"), "{}\n", 0o600)
 			f.profile("third", "t@example.com")
@@ -135,6 +155,9 @@ func TestMigrateRefusals(t *testing.T) {
 			got := f.run("claude-profile", append([]string{"migrate"}, tc.args...)...)
 			if got != tc.exit || !strings.Contains(f.errb.String(), tc.want) {
 				t.Errorf("exit %d, want %d with %q:\n%s", got, tc.exit, tc.want, f.errb)
+			}
+			if tc.setup == nil && exists(filepath.Join(def, "projects")) {
+				t.Error("something was written to the destination")
 			}
 			if !exists(filepath.Join(work, "projects", "-src", sid+".jsonl")) {
 				t.Error("the source transcript is gone")
@@ -223,4 +246,76 @@ func TestMigrateWarnsOfAnExpiredLogin(t *testing.T) {
 			t.Errorf("asked with %q", envs)
 		}
 	})
+}
+
+// What can go wrong between the copy and the removal of a move's source
+// leaves the session where it was, whole, and takes the copy away again.
+func TestMigrateKeepsTheSourceUnlessTheCopyChecksOut(t *testing.T) {
+	real := verifyPlan
+	defer func() { verifyPlan = real }()
+	for _, tc := range []struct {
+		name   string
+		during func(t *testing.T, f *fixture, p *migrate.Plan, def, work string) (migrate.Verified, error)
+		want   string
+		copyOK bool // a --copy still succeeds
+	}{
+		{"the copy is damaged", func(t *testing.T, f *fixture, p *migrate.Plan, def, work string) (migrate.Verified, error) {
+			f.write(filepath.Join(def, "file-history", p.TargetID(), "abc@v1"), "new", 0o644)
+			return real(p)
+		}, "its copy did not check out, and the copy in profile default was removed again", false},
+		{"the session is started meanwhile", func(t *testing.T, f *fixture, p *migrate.Plan, def, work string) (migrate.Verified, error) {
+			f.write(filepath.Join(work, "sessions", "4242.json"), `{"pid":4242,"sessionId":"`+sid+`"}`, 0o644)
+			f.write(filepath.Join(f.root, "proc", "4242", "stat"), "4242 (claude) S 1\n", 0o644)
+			return real(p)
+		}, "it was started (PID 4242, in profile work) while it was being copied, and the copy in profile default was removed again", true},
+		{"the source is written after the check", func(t *testing.T, f *fixture, p *migrate.Plan, def, work string) (migrate.Verified, error) {
+			v, err := real(p)
+			tr := filepath.Join(work, "projects", "-src", sid+".jsonl")
+			data, _ := os.ReadFile(tr)
+			f.write(tr, string(data)+`{"type":"user","sessionId":"`+sid+`"}`+"\n", 0o600)
+			return v, err
+		}, "the source changed after it was verified", true},
+	} {
+		for _, mode := range []string{"--move", "--copy"} {
+			t.Run(tc.name+" "+mode, func(t *testing.T) {
+				f, def, work := migrateFixture(t)
+				verifyPlan = func(p *migrate.Plan) (migrate.Verified, error) { return tc.during(t, f, p, def, work) }
+				got := f.run("claude-profile", "migrate", mode, "--to", "default", sid)
+				tr := filepath.Join(work, "projects", "-src", sid+".jsonl")
+				if !exists(tr) || !exists(filepath.Join(work, "file-history", sid, "abc@v1")) {
+					t.Fatalf("the source is gone:\n%s", f.errb)
+				}
+				if mode == "--copy" && tc.copyOK {
+					if got != exitOK {
+						t.Errorf("exit %d:\n%s", got, f.errb)
+					}
+					return
+				}
+				if got != exitFail || !strings.Contains(f.errb.String(), tc.want) || !strings.Contains(f.errb.String(), "is still in profile work, untouched") {
+					t.Errorf("exit %d, want %d with %q:\n%s", got, exitFail, tc.want, f.errb)
+				}
+				if strings.Contains(f.out.String(), "moved") || strings.Contains(f.out.String(), "copied") {
+					t.Errorf("reported a migration:\n%s", f.out)
+				}
+				// The session is in one profile only, and the destination holds
+				// nothing of it but the prompt-history lines.
+				for _, rel := range []string{"projects", "file-history"} {
+					if exists(filepath.Join(def, rel)) {
+						t.Errorf("%s is left in the destination", rel)
+					}
+				}
+				f.out.Reset()
+				if got := f.run("claude-profile", "which", sid); got != exitOK || !strings.HasPrefix(f.out.String(), "work\t") {
+					t.Errorf("which: exit %d, %q", got, f.out)
+				}
+			})
+		}
+	}
+}
+
+func TestMigrateDryRunCopySaysTheIDIsAnExample(t *testing.T) {
+	f, _, _ := migrateFixture(t)
+	if got := f.run("claude-profile", "migrate", "--copy", "--dry-run", "--to", "default", sid); got != exitOK || !strings.Contains(f.out.String(), "(an example: the copy gets a new random ID each time)") {
+		t.Errorf("exit %d:\n%s", got, f.out)
+	}
 }
