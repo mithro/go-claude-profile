@@ -58,6 +58,9 @@ make test              # go test -race ./...
 make vet fmt-check
 make test-live         # tag systemdlive: real systemd user scopes (internal/launch)
 make test-chrome-live  # tag chromelive: real Chromes, Xephyr, Xtigervnc on private displays
+make test-migrate-live MIGRATE_LIVE_FROM=default MIGRATE_LIVE_TO=other
+                       # tag claudelive: a real session moved and forked between
+                       # two logged-in profiles and resumed in the real Claude Code
 ```
 
 One test, or one package:
@@ -73,7 +76,10 @@ TMPDIR=$PWD/_tmp GOTMPDIR=$PWD/_tmp go test -race -run 'TestChromeCDP' ./interna
 - The live tests never run in CI: run `make test-chrome-live` locally after
   touching `internal/x11`, `internal/chrome/display`,
   `internal/chrome/launcher` or `internal/chrome/cdp`, and `make test-live`
-  after touching `internal/launch` or `internal/slice`.
+  after touching `internal/launch` or `internal/slice`. `make
+  test-migrate-live` (after touching `internal/migrate`) makes four small
+  requests on the two profiles' accounts, and skips unless both
+  `MIGRATE_LIVE_FROM` and `MIGRATE_LIVE_TO` are set.
 - **A live test that cannot run skips, and a skip prints `ok`.** They skip
   when a program they need is missing (Xvfb, Xephyr, `systemd-run`,
   `vncpasswd`, …), without a systemd user manager or `XDG_RUNTIME_DIR`. Read
@@ -146,6 +152,11 @@ exists is rewritten only when its first line is the "Managed by
 claude-profile" marker) → exec. `setup` installs the per-user files;
 `tmpdir` checks the temp directory is on disk.
 
+`migrate` is beside the pipeline, not in it: it starts no Claude. It moves or
+forks one session's files between two profiles (`internal/migrate`: plan,
+apply with rollback, verify against the source, and only then remove the
+source of a move), and refuses a session that is running.
+
 ### claude-chrome's layers
 
 - `chromeproc`: running Chrome processes from `/proc` (also behind
@@ -200,8 +211,8 @@ claude-profile" marker) → exec. `setup` installs the per-user files;
 - `README.md` is the user documentation and is shipped in the package. A
   change in behaviour (a command, flag, exit status, config key, JSON key,
   refusal) updates it in the same branch.
-- `docs/superpowers/specs/` holds the two design documents
-  (`claude-profile`, `claude-chrome`); they are kept current as the design
+- `docs/superpowers/specs/` holds the design documents (`claude-profile`,
+  `claude-chrome`, and `claude-profile migrate`); they are kept current as the design
   changes, not left as history.
 - `docs/superpowers/plans/*-test-checklist.md` map each behaviour of
   claude-chrome (including each one inherited from the Python) to the test
