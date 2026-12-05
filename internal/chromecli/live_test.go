@@ -6,12 +6,12 @@ package chromecli
 // displays: an Xvfb (from :70 up) stands in for the desktop, a private
 // dbus-daemon with xdg-desktop-portal stands in for the session bus, and
 // the launcher starts a real Xephyr, clipboard bridge, xdg-dbus-proxy and
-// Chrome on a fresh profile under ./tmp, in real systemd user scopes with a
+// Chrome on a fresh profile under ./_tmp, in real systemd user scopes with a
 // real logout guard unit. Only Claude Code is faked: `claude auth status`
 // and its browser MCP server.
 //
 // Sockets go in a short directory of their own under $XDG_RUNTIME_DIR,
-// as Unix socket paths are limited to 107 bytes and ./tmp is too deep.
+// as Unix socket paths are limited to 107 bytes and ./_tmp is too deep.
 //
 // CHROMELIVE_SHOTS=DIR keeps screenshots of the nested display there.
 
@@ -110,7 +110,7 @@ func (m liveMCP) open(dest string) {
 
 type live struct {
 	t        *testing.T
-	root, rt string // ./tmp dir, short socket dir
+	root, rt string // ./_tmp dir, short socket dir
 	bin      string // the built claude-chrome
 	host     int    // the Xvfb display
 	cookie   string // its Xauthority file
@@ -210,9 +210,9 @@ func newLive(t *testing.T) *live {
 		t.Skip("XDG_RUNTIME_DIR is not set")
 	}
 	cwd, _ := os.Getwd()
-	root := t.TempDir() // under ./tmp: the Makefile sets TMPDIR
+	root := t.TempDir() // under ./_tmp: the Makefile sets TMPDIR
 	if !strings.HasPrefix(root, filepath.Dir(filepath.Dir(cwd))) {
-		t.Fatalf("TMPDIR must be the worktree's ./tmp, not %s", root)
+		t.Fatalf("TMPDIR must be the worktree's ./_tmp, not %s", root)
 	}
 	tag := randHex(4)
 	w := &live{t: t, root: root, rt: filepath.Join(runtime, "ccl-"+tag), prefix: "claude-chrome-livetest-" + tag + "-close-",

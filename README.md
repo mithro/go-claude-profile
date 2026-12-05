@@ -461,7 +461,7 @@ config.json has to describe each one exactly:
 ## Development
 
 ```
-make test        # unit tests; temp files go to ./tmp, never /tmp
+make test        # unit tests; temp files go to ./_tmp, never /tmp
 make test-live   # also starts real systemd user scopes
 make test-chrome-live  # real Chromes on private displays (see internal/chromecli/live_test.go)
 make vet fmt-check

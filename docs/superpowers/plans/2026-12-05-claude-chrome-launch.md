@@ -43,9 +43,9 @@ Colours; Error handling; Testing; Order of work step 4).
   own state, grants and proxy sockets only (systemd keeps the real one), so
   tests never see real grants or displays.
 - Tests: table-driven, fakes for exec, `/proc`, files, X and MCP; temporary
-  files under `./tmp` (the Makefile's `TMPDIR`); integration tests use only
+  files under `./_tmp` (the Makefile's `TMPDIR`); integration tests use only
   private displays from `:70` up, a private D-Bus, throwaway fresh profiles
-  under `./tmp` and units named after their own test processes, and clean up
+  under `./_tmp` and units named after their own test processes, and clean up
   all of them.
 - No personal details in the repository: example.com/example.org only.
 
@@ -158,7 +158,7 @@ Colours; Error handling; Testing; Order of work step 4).
 
 - [x] Private Xvfb (desktop, `:70`+), private D-Bus with the GTK portal on
       that desktop, the launcher's Xephyr inside it, Chrome on a fresh
-      profile under `./tmp`: window appears, theme detection after Load
+      profile under `./_tmp`: window appears, theme detection after Load
       unpacked (xdotool on the private displays), the file chooser stays in
       the Xephyr, graceful close, logout-guard unit created and removed,
       clipboard bridge with dummy strings; everything cleaned up.
@@ -174,8 +174,8 @@ Colours; Error handling; Testing; Order of work step 4).
 - The live test needs its sockets (Chrome's `SingletonSocket` under
   `TMPDIR`, the filtered bus, the private session bus) in a short directory
   of its own under `$XDG_RUNTIME_DIR` (`ccl-<random>`): Unix socket paths
-  are limited to 107 bytes and `./tmp` in a worktree is too deep. Profiles,
-  home and logs stay under `./tmp`.
+  are limited to 107 bytes and `./_tmp` in a worktree is too deep. Profiles,
+  home and logs stay under `./_tmp`.
 - In the GTK chooser, Return after typing the directory closes it without
   choosing anything; clicking Open works, so the README and the theme
   warning say "click Open".

@@ -257,7 +257,7 @@ gone: a Chrome that cannot be reused is refused, never routed around.
 
 `internal/x11` `TestLiveXvfb` and `internal/chromecli` `TestLive`: private
 Xvfb from :70 up with a cookie, a private dbus-daemon with
-xdg-desktop-portal and its GTK backend, a fresh profile under ./tmp, real
+xdg-desktop-portal and its GTK backend, a fresh profile under ./_tmp, real
 Xephyr, clipboard bridge (dummy strings), xdg-dbus-proxy, Chrome, scopes and
 logout guard unit. Checked: filtered bus and scope, no debugging port, the
 grant, the bridge both ways, Load unpacked's chooser inside the nested
