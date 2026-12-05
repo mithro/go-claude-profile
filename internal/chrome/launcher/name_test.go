@@ -63,11 +63,24 @@ func TestStartRenamesAnExistingProfile(t *testing.T) {
 	// As a copied profile or an older claude-chrome left it.
 	os.WriteFile(filepath.Join(c.Dest, "Local State"),
 		[]byte(`{"profile":{"info_cache":{"Default":{"name":"Person 1","is_using_default_name":true}}}}`), 0o600)
+	prefsPath := filepath.Join(c.Dest, "Default", "Preferences")
+	var prefs map[string]any
+	if b, err := os.ReadFile(prefsPath); err != nil || json.Unmarshal(b, &prefs) != nil {
+		t.Fatalf("Preferences: %v", err)
+	}
+	prefs["profile"].(map[string]any)["name"] = "me@example.com"
+	prefs["profile"].(map[string]any)["using_default_name"] = true
+	if b, err := json.Marshal(prefs); err != nil || os.WriteFile(prefsPath, b, 0o600) != nil {
+		t.Fatal(err)
+	}
 	if err := w.start("work", CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if p, n, d := profileNames(t, c.Dest); p != "Generic · a@example.com" || n != p || d != false {
 		t.Errorf("Preferences %q, Local State %q (%v)", p, n, d)
+	}
+	if b, _ := os.ReadFile(prefsPath); !strings.Contains(string(b), `"using_default_name":false`) {
+		t.Errorf("Preferences still say the name is Chrome's default: %s", b)
 	}
 	// The rename leaves what validation and the guard read alone.
 	if after, _ := state.LoadMeta(c.Dest); after.Device() != meta.Device() || after.Device() == "" {
