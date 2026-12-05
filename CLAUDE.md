@@ -48,8 +48,6 @@ TMPDIR=$PWD/_tmp GOTMPDIR=$PWD/_tmp go test -race -run 'TestChromeCDP' ./interna
 - The Makefile exports `TMPDIR` and `GOTMPDIR` as `./_tmp` so nothing goes to
   the RAM-backed `/tmp`; set both when calling `go` directly. The live tests
   fail when `t.TempDir()` is not under `./_tmp`.
-- `make vet` in a fresh checkout fails with "creating work dir: stat …/_tmp"
-  until `_tmp` exists (`make _tmp`, or any of `test`/`build` first).
 - CI (`.github/workflows/deb.yml`) runs `gofmt -l`, `go vet`, `go test -race`
   and `sh packaging/release-assets-test.sh` (plus its own
   `release-assets-test-test.sh`). The live tests never run in CI: run
