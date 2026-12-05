@@ -1,0 +1,212 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Worktrees and branches
+
+The primary worktree is the repository root, on `main`. It **must always stay
+clean and in sync with `origin/main`**, and **all work must be done on a
+separate branch in a separate worktree**, one per piece of work. This holds
+for every change, a one-line documentation fix included.
+
+- **In the primary worktree, only two things are done:** bringing `main` up
+  to date, and adding or removing worktrees. Nothing is edited, committed,
+  built or tested there (`make` there leaves `_tmp/` and binaries behind).
+
+  ```
+  git fetch origin
+  git status --short --branch     # expect exactly: ## main...origin/main
+  git merge --ff-only origin/main
+  ```
+
+- **If the primary worktree is not as expected, stop and tell the user.**
+  That is: it is not on `main`, `git status` shows a changed or untracked
+  file, it is ahead of `origin/main`, or the fast-forward fails. Never
+  `reset`, `clean`, `stash`, `checkout` or delete there to make it clean:
+  what is in the way may be someone's work.
+- **Start each piece of work** from the repository root, after the three
+  commands above (a stale tree means reading code that has since changed):
+
+  ```
+  git worktree add --no-track .worktrees/<branch> -b <branch> origin/main
+  ```
+
+  The path is relative to the repository root: from inside another worktree
+  it would nest one worktree in the other. `--no-track` leaves the branch
+  without an upstream, so the first push names it:
+  `git push -u origin <branch>`.
+- **Worktrees live in `.worktrees/`.** Claude Code's own worktree tool puts
+  them in `.claude/worktrees/` instead; both are ignored by git, so neither
+  shows in the primary worktree's status.
+- **Work reaches `main` only through a pull request** merged on GitHub.
+  Never commit to `main`, and never push it.
+- **After the pull request is merged**, bring `main` up to date as above,
+  then remove what you made: `git worktree remove .worktrees/<branch>` and
+  `git branch -d <branch>`. Leave worktrees and branches you did not create
+  alone: another session may be working in them.
+
+## Commands
+
+Linux only (systemd user scopes, cgroup v2, `/proc`). The module has no
+dependencies outside the standard library: keep it that way (the X11 client,
+the CDP framing and the VNC password format are written here for that reason).
+
+```
+make build             # ./claude-profile and ./claude-chrome
+make check             # everything CI's test job runs: vet, fmt-check, test, the packaging scripts
+make test              # go test -race ./...
+make vet fmt-check
+make test-live         # tag systemdlive: real systemd user scopes (internal/launch)
+make test-chrome-live  # tag chromelive: real Chromes, Xephyr, Xtigervnc on private displays
+```
+
+One test, or one package:
+
+```
+make _tmp
+TMPDIR=$PWD/_tmp GOTMPDIR=$PWD/_tmp go test -race -run 'TestChromeCDP' ./internal/config/
+```
+
+- The Makefile exports `TMPDIR` and `GOTMPDIR` as `./_tmp` so nothing goes to
+  the RAM-backed `/tmp`; set both when calling `go` directly (`go` does not
+  create the directory: `make _tmp` does).
+- The live tests never run in CI: run `make test-chrome-live` locally after
+  touching `internal/x11`, `internal/chrome/display`,
+  `internal/chrome/launcher` or `internal/chrome/cdp`, and `make test-live`
+  after touching `internal/launch` or `internal/slice`.
+- **A live test that cannot run skips, and a skip prints `ok`.** They skip
+  when a program they need is missing (Xvfb, Xephyr, `systemd-run`,
+  `vncpasswd`, …), without a systemd user manager or `XDG_RUNTIME_DIR`. Read
+  the `-v` output for `SKIP` before calling a live run a pass. The
+  `internal/chromecli` live tests fail, rather than skip, when their
+  temporary directory is outside the worktree.
+- Every push to `main` publishes Debian packages to the apt repository and a
+  `build-<version>` GitHub Release. The version is derived from git
+  (`<X.Y>.post<N>` after the last `vX.Y` tag) and put into
+  `internal/cli.Version` and `internal/chromecli.Version` with `-ldflags -X`.
+  The owner makes the `vX.Y` tags by hand: never create or push one.
+
+## Architecture
+
+Two binaries from one module, sharing `internal/config` (one
+`~/.config/claude-profile/config.json` describes both):
+
+- **`claude-profile`** (`cmd/claude-profile` → `internal/cli`) picks a profile
+  (a Claude Code config directory) and replaces itself with Claude: through
+  `systemd-run --user --scope … claude …`, or with `claude` directly when it
+  already runs inside the profile's slice or `CLAUDE_PROFILE_NO_CGROUP=1`
+  (`launch.WantScope`). It is a multi-call binary: `cli.RunMultiCall` looks
+  at `argv[0]`, and under any name other than `claude-profile` it is a
+  launcher that passes every argument to Claude and takes the name as a
+  config's name.
+- **`claude-chrome`** (`cmd/claude-chrome` → `internal/chromecli`) finds,
+  starts, validates and stops the Chromes that Claude Code drives through
+  the Claude in Chrome extension, and is the Claude Code hook
+  (`claude-chrome guard`) that decides which browser a session may drive.
+
+### The seams the tests go through
+
+The process environment is read in one place per binary, `OSDeps()` in
+`internal/cli` and `internal/chromecli`; everything below takes it as a
+`map[string]string`, and nothing else calls `os.Getenv`. Paths that tests
+replace (`/proc`, the cgroup root, `$HOME`) are parameters too.
+
+- **`cli.Deps`** (claude-profile) holds the environment, the uid, the output
+  writers, the `/proc` and cgroup roots, and the functions that exec, run a
+  program, look one up and open the terminal. Tests build one over a
+  temporary directory with a fake `claude` and a recording `Exec`
+  (`internal/cli/helpers_test.go`).
+- **`chromecli.Deps`** (claude-chrome) holds only the environment, the
+  output writers, the `/proc` root and the host name. Running programs is
+  not in it: `newLauncher` gives the launcher the real `sys.OS{}`, and tests
+  replace it through `LaunchDeps.Customize` (`l.Exec, l.Disp.Exec = e, e`).
+- **`internal/chrome/sys.Exec`** is the interface for claude-chrome's side
+  effects (run, spawn, pipe, signal, look up a program). `sys/systest` is
+  its fake: programs it "spawns" are real stand-in shell loops, so code that
+  checks `/proc` sees them alive. New code that runs a program goes through
+  it. The exceptions are the two wrappers that run inside a Chrome's scope
+  and must hand file descriptors to a child: `busproxy.Exec` and `cdp.Wrap`.
+
+Subcommands are registered with `register(command{…})` in an `init`.
+claude-profile's are each in the file that implements them
+(`internal/cli/*.go`). claude-chrome's are nearly all added with
+`launcherCommand(…)` in `internal/chromecli/launch.go`, which parses the
+flags and calls a method of `internal/chrome/launcher`, where the work is. A
+command with an empty `summary` is internal (`scope-exec`, `clipbridge`,
+`cdp-broker`: run by claude-chrome itself) and hidden from help.
+
+### claude-profile's pipeline
+
+`config` (load, reject unknown keys) → `profile` (discover `~/.claude` and
+`~/.claude-*`, read each one's account from its `.claude.json`) → a choice
+(`--profile`/`--config`, the symlink's name, `resume` looking a session up by
+UUID or name, `CLAUDE_PROFILE`, else `menu`) → `launch` (the exact argv and
+environment) → `slice` + `managed` (the systemd slice unit files; a file that
+exists is rewritten only when its first line is the "Managed by
+claude-profile" marker) → exec. `setup` installs the per-user files;
+`tmpdir` checks the temp directory is on disk.
+
+### claude-chrome's layers
+
+- `chromeproc`: running Chrome processes from `/proc` (also behind
+  `claude-profile list`).
+- `chrome/discovery`: read-only survey of every user-data-dir (`list`).
+- `chrome/state`: the records on disk: each Chrome's state file, the nested
+  display's, the per-session grants and the start lock.
+- `chrome/prep`: everything done to a user-data-dir while its Chrome is
+  stopped (profile copy and scrub, extensions, prefs, host limit).
+- `chrome/display` over `x11`: the one nested display per host (Xephyr in a
+  checked desktop, or claude-chrome's own Xtigervnc on a Unix socket), the
+  clipboard bridge, and window driving (XTEST input, screenshots).
+- `chrome/busproxy`, `chrome/theme`, `chrome/mcp` (talks to
+  `claude --claude-in-chrome-mcp`, which holds the login), `chrome/cdp` (the
+  pipe broker and its client).
+- `chrome/launcher` composes all of these into `start`, `status`, `check`,
+  `stop`, `adopt`, `doctor` and the driving commands.
+- `chrome/guard`: the hook. It starts, probes and repairs nothing: it
+  compares the call with the session's grant and the Chrome's state file and
+  `/proc`, and records in the grant which browser the session selected.
+
+### Things that are easy to break
+
+- **Exit codes differ between the binaries.** claude-profile: usage errors
+  exit 2. claude-chrome: usage errors exit 64 (EX_USAGE), because 2 means
+  NEEDS USER. Mark a caller's mistake with `usage.Errorf` and let `fail` pick
+  the status.
+- **The guard fails closed** (exit 1 with the error on stderr; the hook
+  entries use `onFailure: block`), unlike most hooks.
+- **Security checks are the design, not decoration.** No TCP port anywhere
+  (CDP on `--remote-debugging-pipe` behind a 0600 socket, VNC on a 0600 Unix
+  socket); socket owners checked with `SO_PEERCRED`; cookies and passwords
+  written to 0600 files and never put on a command line or printed; the
+  broker allows only the CDP methods `tabs` and `eval` need. A change that
+  loosens one of these needs the spec changed first.
+- **The records are shared with the Python it replaces** (the dot-claude
+  nested-chrome plugin's `nested_chrome.py`): directory names
+  (`chrome-nested-<name>`, `chrome-purpose-<name>`), state files and the
+  grant files (`nested-chrome-sessions/` under `$XDG_RUNTIME_DIR`; see
+  `state.NewPaths` for the override and the fallback) keep their format, and
+  a host limit is compared with the running Chrome's switches as text.
+- **The JSON output is an interface** other tools read. The README says
+  which keys are always present: "For other tools" for
+  `claude-profile list --json` and `which --json`, "claude-chrome" for
+  `claude-chrome list --json`. So is the fallback colour palette (the README
+  gives expected values other implementations check against).
+- **Config keys are a compatibility matter**: unknown keys are an error, so
+  an older binary rejects a config that uses a new key.
+
+## Documentation that moves with the code
+
+- `README.md` is the user documentation and is shipped in the package. A
+  change in behaviour (a command, flag, exit status, config key, JSON key,
+  refusal) updates it in the same branch.
+- `docs/superpowers/specs/` holds the two design documents
+  (`claude-profile`, `claude-chrome`); they are kept current as the design
+  changes, not left as history.
+- `docs/superpowers/plans/*-test-checklist.md` map each behaviour of
+  claude-chrome (including each one inherited from the Python) to the test
+  that covers it, one checklist per area (`list`, launch, CDP). A new
+  claude-chrome behaviour or a review fix adds its row. claude-profile has
+  no checklist.
+- Commits are small and named `<area>: <what is now true>`, for example
+  `cdp broker: only the methods cdp tabs and eval use`.
