@@ -357,9 +357,14 @@ func (w *live) nested() int { return w.displayState().Display }
 func (w *live) xenv(n int) []string {
 	set := map[string]string{"DISPLAY": fmt.Sprintf(":%d", n)}
 	if n != w.host {
-		set["XAUTHORITY"] = ""
+		set["XAUTHORITY"] = w.nestedAuth()
 	}
 	return w.envList(set)
+}
+
+// nestedAuth is the nested display's Xauthority, which claude-chrome wrote.
+func (w *live) nestedAuth() string {
+	return filepath.Join(w.launcher().Paths.DisplayDir(), "Xauthority")
 }
 
 func (w *live) x(n int, name string, args ...string) (string, error) {
@@ -380,7 +385,7 @@ func (w *live) shot(name string) {
 
 func (w *live) titled(n int, text string) []uint32 {
 	var host string
-	var auth string
+	auth := w.nestedAuth()
 	if n == w.host {
 		auth = w.cookie
 	}
@@ -443,7 +448,8 @@ func (w *live) cleanup() {
 		os.Remove(filepath.Join(w.rt, p))
 	}
 	for _, d := range []string{"r/claude-chrome", "r/nested-chrome/lock", "r/nested-chrome/xephyr.log",
-		"r/nested-chrome/clipbridge.log", "r/nested-chrome", "r/nested-chrome-sessions", "r", "t"} {
+		"r/nested-chrome/clipbridge.log", "r/nested-chrome/Xauthority", "r/nested-chrome", "r/nested-chrome-sessions/.lock",
+		"r/nested-chrome-sessions", "r", "t"} {
 		os.Remove(filepath.Join(w.rt, d))
 	}
 	if entries, _ := os.ReadDir(filepath.Join(w.rt, "t")); len(entries) > 0 {
@@ -509,6 +515,32 @@ func TestLive(t *testing.T) {
 		l := w.launcher()
 		if u := l.Proc.Unit(st.Chrome); !strings.HasSuffix(u, ".scope") {
 			t.Errorf("unit %q", u)
+		}
+	})
+
+	t.Run("the nested display takes only clients with its cookie, and is ours", func(t *testing.T) {
+		fi, err := os.Stat(w.nestedAuth())
+		if err != nil || fi.Mode().Perm() != 0o600 {
+			t.Fatalf("%v %v", fi, err)
+		}
+		host, _ := os.Hostname()
+		if c, err := x11.Dial(fmt.Sprintf(":%d", n), "", host, 5*time.Second); err == nil {
+			c.Close()
+			t.Error("a client without the cookie got in")
+		}
+		c, err := x11.Dial(fmt.Sprintf(":%d", n), w.nestedAuth(), host, 5*time.Second)
+		if err != nil {
+			t.Fatalf("with the cookie: %v", err)
+		}
+		c.Close()
+		uids := x11.PeerUIDs(n)
+		if len(uids) == 0 {
+			t.Error("no socket answers")
+		}
+		for a, uid := range uids {
+			if uid != os.Getuid() {
+				t.Errorf("%s belongs to uid %d", a, uid)
+			}
 		}
 	})
 

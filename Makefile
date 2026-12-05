@@ -19,7 +19,8 @@ test-live: | tmp
 # bus; needs Xvfb, Xephyr, xdotool, xclip, xdg-dbus-proxy, xdg-desktop-portal(-gtk),
 # google-chrome and a systemd user manager. See internal/chromecli/live_test.go.
 test-chrome-live: | tmp
-	$(GO) test -race -tags chromelive -count=1 -v ./internal/x11/ ./internal/chromecli/
+	# -p 1: both packages start an Xvfb from :70 up, so they must not race for it.
+	$(GO) test -race -tags chromelive -count=1 -p 1 -v ./internal/x11/ ./internal/chromecli/
 
 vet:
 	$(GO) vet ./...
