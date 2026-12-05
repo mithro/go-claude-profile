@@ -57,7 +57,7 @@ func TestWrap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Call("Browser.getVersion", nil, ""); err != nil {
+	if _, err := c.Call("Target.getTargets", nil, ""); err != nil {
 		t.Fatalf("round trip: %v", err)
 	}
 	c.Close()

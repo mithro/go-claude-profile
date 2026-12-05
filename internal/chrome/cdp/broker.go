@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -39,6 +40,7 @@ type Broker struct {
 	conn     *net.UnixConn
 	sessions map[string]bool // the current client's target sessions
 	cmu      sync.Mutex      // writes to Chrome
+	wmu      sync.Mutex      // writes to the client
 }
 
 type pending struct {
@@ -105,7 +107,7 @@ func (b *Broker) serve(conn *net.UnixConn, gen int64) {
 			}
 			break
 		}
-		if err := b.forward(raw, gen); err != nil {
+		if err := b.forward(conn, raw, gen); err != nil {
 			b.Log("client: %v", err)
 			break
 		}
@@ -121,8 +123,9 @@ func (b *Broker) serve(conn *net.UnixConn, gen int64) {
 	}
 }
 
-// forward sends one client request to Chrome under a new id.
-func (b *Broker) forward(raw []byte, gen int64) error {
+// forward sends one client request to Chrome under a new id, or answers a
+// method the broker does not allow with an error.
+func (b *Broker) forward(conn *net.UnixConn, raw []byte, gen int64) error {
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return fmt.Errorf("not a JSON object: %w", err)
@@ -134,6 +137,11 @@ func (b *Broker) forward(raw []byte, gen int64) error {
 	var method string
 	if err := json.Unmarshal(m["method"], &method); err != nil || method == "" {
 		return errors.New("a request needs a method")
+	}
+	if why := b.refusal(method, m); why != "" {
+		out, _ := json.Marshal(map[string]any{"id": m["id"], "error": map[string]any{"code": -32601,
+			"message": "claude-chrome's CDP broker refuses " + method + ": " + why}})
+		return b.toClient(conn, out)
 	}
 	clientID := m["id"]
 	delete(m, "id")
@@ -227,10 +235,7 @@ func (b *Broker) readChrome() {
 		}
 		b.mu.Unlock()
 		if out != nil && conn != nil {
-			conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-			if err := WriteMsg(conn, out); err != nil {
-				conn.Close() // a client that does not read is dropped
-			}
+			b.toClient(conn, out)
 		}
 	}
 }
@@ -288,4 +293,66 @@ func peerCred(c *net.UnixConn) (*syscall.Ucred, error) {
 		return nil, err
 	}
 	return cred, cerr
+}
+
+// toClient writes one message to conn; a client that does not read it in
+// time is dropped.
+func (b *Broker) toClient(conn *net.UnixConn, msg []byte) error {
+	b.wmu.Lock()
+	defer b.wmu.Unlock()
+	conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	err := WriteMsg(conn, msg)
+	if err != nil {
+		conn.Close()
+	}
+	return err
+}
+
+// Allowed are the only methods a client may call: those cdp tabs and cdp
+// eval use. Each leaves nothing in Chrome once its client is gone: the
+// sessions it attached are detached then, and Runtime calls go only to
+// those sessions. Anything that would change what Chrome does for later
+// clients (Target.setAutoAttach, Target.setDiscoverTargets,
+// Target.attachToBrowserTarget, Fetch.enable, Runtime.enable, any other
+// domain) is refused, so there is nothing to undo.
+var Allowed = map[string]bool{
+	"Target.getTargets": true, "Target.attachToTarget": true, "Target.detachFromTarget": true,
+	"Runtime.evaluate": true, "Runtime.callFunctionOn": true, "Runtime.releaseObjectGroup": true,
+}
+
+// refusal says why the current client may not call method as m asks, ""
+// when it may.
+func (b *Broker) refusal(method string, m map[string]json.RawMessage) string {
+	if !Allowed[method] {
+		return "only Target.getTargets, Target.attachToTarget, Target.detachFromTarget, Runtime.evaluate, " +
+			"Runtime.callFunctionOn and Runtime.releaseObjectGroup are allowed"
+	}
+	var session string
+	if s, ok := m["sessionId"]; ok && json.Unmarshal(s, &session) != nil {
+		return "sessionId is not a string"
+	}
+	var params struct {
+		Flatten   bool   `json:"flatten"`
+		SessionID string `json:"sessionId"`
+	}
+	if p, ok := m["params"]; ok && json.Unmarshal(p, &params) != nil {
+		return "params is not an object"
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if strings.HasPrefix(method, "Runtime.") {
+		if !b.sessions[session] {
+			return "it needs the sessionId of a tab this client attached"
+		}
+		return ""
+	}
+	switch {
+	case session != "":
+		return "Target methods go to the browser, without a sessionId"
+	case method == "Target.attachToTarget" && !params.Flatten:
+		return "it needs flatten: true"
+	case method == "Target.detachFromTarget" && !b.sessions[params.SessionID]:
+		return "it needs the sessionId of a tab this client attached"
+	}
+	return ""
 }

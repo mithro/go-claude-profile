@@ -171,12 +171,12 @@ func TestBrokerRenumbers(t *testing.T) {
 	r := newRig(t, echo)
 	c := r.dial()
 	defer c.c.Close()
-	c.send(`{"id": 7, "method": "Browser.getVersion"}`)
+	c.send(`{"id": 7, "method": "Target.getTargets"}`)
 	m := c.recv()
 	if m["id"].(float64) != 7 || m["result"] == nil {
 		t.Fatalf("answer %v", m)
 	}
-	c.send(`{"id": 7, "method": "Browser.getVersion"}`)
+	c.send(`{"id": 7, "method": "Target.getTargets"}`)
 	c.recv()
 	s := r.chrome.sent()
 	if len(s) != 2 || idOf(s[0]) == idOf(s[1]) {
@@ -188,7 +188,7 @@ func TestBrokerDropsLateAnswers(t *testing.T) {
 	var mu sync.Mutex
 	var held []map[string]any
 	r := newRig(t, func(m map[string]any) []string {
-		if m["method"] == "Slow" {
+		if m["params"] != nil {
 			mu.Lock()
 			held = append(held, m)
 			mu.Unlock()
@@ -197,7 +197,7 @@ func TestBrokerDropsLateAnswers(t *testing.T) {
 		return echo(m)
 	})
 	a := r.dial()
-	a.send(`{"id": 1, "method": "Slow"}`)
+	a.send(`{"id": 1, "method": "Target.getTargets", "params": {"slow": true}}`)
 	waitUntil(t, func() bool { mu.Lock(); defer mu.Unlock(); return len(held) == 1 })
 	a.c.Close()
 	b := r.dial()
@@ -207,7 +207,7 @@ func TestBrokerDropsLateAnswers(t *testing.T) {
 	mu.Lock()
 	r.chrome.send(reply(held[0], `{"late":true}`))
 	mu.Unlock()
-	b.send(`{"id": 1, "method": "Fast"}`)
+	b.send(`{"id": 1, "method": "Target.getTargets"}`)
 	m := b.recv()
 	if res := m["result"].(map[string]any); res["late"] != nil {
 		t.Fatalf("got the other client's answer: %v", m)
@@ -219,7 +219,7 @@ func TestBrokerRefusesOtherUID(t *testing.T) {
 	r.peer.Store(1001)
 	c := r.dial()
 	defer c.c.Close()
-	c.send(`{"id": 1, "method": "Browser.getVersion"}`)
+	c.send(`{"id": 1, "method": "Target.getTargets"}`)
 	if _, err := ReadMsg(c.r, MaxMessage); err == nil {
 		t.Fatal("a peer of another uid was answered")
 	}
@@ -339,6 +339,62 @@ func waitUntil(t *testing.T, ok func() bool) {
 	for end := time.Now().Add(5 * time.Second); !ok(); time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("timed out")
+		}
+	}
+}
+
+// TestBrokerAllowsOnlyItsMethods: what a client may ask leaves nothing
+// behind in Chrome for the next client but what page JavaScript did.
+func TestBrokerAllowsOnlyItsMethods(t *testing.T) {
+	r := newRig(t, func(m map[string]any) []string {
+		if m["method"] == "Target.attachToTarget" {
+			return []string{reply(m, `{"sessionId":"S1"}`)}
+		}
+		return echo(m)
+	})
+	c := r.dial()
+	defer c.c.Close()
+	c.send(`{"id": 1, "method": "Target.attachToTarget", "params": {"targetId": "T", "flatten": true}}`)
+	c.recv()
+	refused := []string{
+		`{"id": 10, "method": "Target.setAutoAttach", "params": {"autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true}}`,
+		`{"id": 11, "method": "Target.setDiscoverTargets", "params": {"discover": true}}`,
+		`{"id": 12, "method": "Target.attachToBrowserTarget"}`,
+		`{"id": 13, "method": "Fetch.enable", "sessionId": "S1"}`,
+		`{"id": 14, "method": "Browser.close"}`,
+		`{"id": 15, "method": "Target.attachToTarget", "params": {"targetId": "T"}}`,
+		`{"id": 16, "method": "Runtime.evaluate", "params": {"expression": "1"}}`,
+		`{"id": 17, "method": "Runtime.evaluate", "sessionId": "S9", "params": {"expression": "1"}}`,
+		`{"id": 18, "method": "Runtime.enable", "sessionId": "S1"}`,
+		`{"id": 19, "method": "Target.getTargets", "sessionId": "S1"}`,
+	}
+	for _, s := range refused {
+		c.send(s)
+		m := c.recv()
+		var want map[string]any
+		json.Unmarshal([]byte(s), &want)
+		if m["id"] != want["id"] || m["error"] == nil {
+			t.Errorf("%s: %v", s, m)
+		}
+	}
+	for _, s := range []string{
+		`{"id": 20, "method": "Runtime.evaluate", "sessionId": "S1", "params": {"expression": "1"}}`,
+		`{"id": 21, "method": "Runtime.callFunctionOn", "sessionId": "S1", "params": {"objectId": "O", "functionDeclaration": "function(){}"}}`,
+		`{"id": 22, "method": "Runtime.releaseObjectGroup", "sessionId": "S1", "params": {"objectGroup": "g"}}`,
+		`{"id": 23, "method": "Target.detachFromTarget", "params": {"sessionId": "S1"}}`,
+		`{"id": 24, "method": "Target.getTargets"}`,
+	} {
+		c.send(s)
+		if m := c.recv(); m["error"] != nil {
+			t.Errorf("%s refused: %v", s, m)
+		}
+	}
+	for _, m := range r.chrome.sent() {
+		switch m["method"] {
+		case "Target.attachToTarget", "Runtime.evaluate", "Runtime.callFunctionOn", "Runtime.releaseObjectGroup",
+			"Target.detachFromTarget", "Target.getTargets":
+		default:
+			t.Errorf("Chrome got %v", m)
 		}
 	}
 }

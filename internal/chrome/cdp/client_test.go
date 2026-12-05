@@ -153,7 +153,7 @@ func TestCallProtocolError(t *testing.T) {
 		return []string{`{"method": "Target.targetCreated", "params": {}}`,
 			`{"id": ` + jsonOf(m["id"]) + `, "error": {"code": -32000, "message": "nope"}}`}
 	})
-	_, err := r.client(t).Call("X.y", nil, "")
+	_, err := r.client(t).Call("Target.getTargets", nil, "")
 	var pe *ProtocolError
 	if !errors.As(err, &pe) || pe.Message != "nope" {
 		t.Fatalf("%v", err)
@@ -183,7 +183,7 @@ func TestDeadline(t *testing.T) {
 	}
 	defer c.Close()
 	start := time.Now()
-	if _, err := c.Call("X.y", nil, ""); err == nil || time.Since(start) > 3*time.Second {
+	if _, err := c.Call("Target.getTargets", nil, ""); err == nil || time.Since(start) > 3*time.Second {
 		t.Fatalf("%v after %s", err, time.Since(start))
 	}
 }
