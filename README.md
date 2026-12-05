@@ -352,7 +352,8 @@ EX_USAGE; exit 2 means only NEEDS USER.
 
 Grants end with the Chrome: `stop` revokes them in every session, and a
 Chrome found crashed or killed has its grants revoked by the next `start`
-or `status`. A hung Chrome that `start` restarts keeps them but is
+or `status` (a `status` run while a `start` holds the lock leaves that to
+the `start`). A hung Chrome that `start` restarts keeps them but is
 deselected everywhere, so each session must select it again. Every change
 to a grant file holds a lock on the directory's `.lock`.
 

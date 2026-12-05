@@ -7,6 +7,7 @@
 package state
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -109,6 +110,25 @@ func (p Paths) TakeLock() (*Lock, error) {
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
 		f.Close()
+		return nil, err
+	}
+	return &Lock{f}, nil
+}
+
+// TryLock takes the start lock if nobody holds it; nil, nil when someone does.
+func (p Paths) TryLock() (*Lock, error) {
+	if err := MkPrivateDir(p.DisplayDir()); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(p.DisplayDir(), "lock"), os.O_CREATE|os.O_WRONLY|syscall.O_CLOEXEC, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, nil
+		}
 		return nil, err
 	}
 	return &Lock{f}, nil

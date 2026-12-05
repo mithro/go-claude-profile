@@ -62,13 +62,18 @@ func (l *Launcher) Status(name string) error {
 		disp = fmt.Sprint(ds.Display)
 	}
 	l.say("display :%s %s, clipboard bridge %s", disp, run(state.KeyXephyr), run(state.KeyClipbridge))
-	for _, c := range cs {
-		if l.running(c) == nil {
-			// It crashed, or was killed: no session keeps a grant of it.
-			if err := l.Paths.Revoke(c.Dest); err != nil {
-				l.warn("%v", err)
+	// A Chrome that crashed or was killed loses its grants, but only under
+	// the start lock: a start running now may be launching it again. status
+	// does not wait for one; that start revokes them itself.
+	if lock, err := l.Paths.TryLock(); err == nil && lock != nil {
+		for _, c := range cs {
+			if l.running(c) == nil {
+				if err := l.Paths.Revoke(c.Dest); err != nil {
+					l.warn("%v", err)
+				}
 			}
 		}
+		lock.Release()
 	}
 	var g *state.Grant
 	if sid := l.sid(); sid != "" {

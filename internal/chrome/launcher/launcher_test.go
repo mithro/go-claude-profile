@@ -1037,6 +1037,17 @@ func TestRestartRevokesGrants(t *testing.T) {
 		for w.l.running(w.chrome("work")) != nil {
 			time.Sleep(5 * time.Millisecond)
 		}
+		// While a start holds the lock, status leaves grants alone: that
+		// start may be launching it again right now.
+		lock, err := w.l.Paths.TakeLock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.l.Status("")
+		if !otherHas(w) {
+			t.Error("status revoked without the start lock")
+		}
+		lock.Release()
 		w.l.Status("")
 		if otherHas(w) || w.grant() != nil {
 			t.Error("a crashed Chrome is still granted")
