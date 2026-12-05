@@ -145,6 +145,7 @@ func newLauncher(d Deps, cfg *config.File) *launcher.Launcher {
 		return out
 	}
 	l.InUse = inUse(d.ProcRoot, d.Hostname, ld.UID, paths.Home, paths.ConfigHome)
+	l.Holder = holder(d.ProcRoot, ld.UID, paths.Home, paths.ConfigHome)
 	l.Defaults()
 	if ld.Customize != nil {
 		ld.Customize(l)
@@ -421,5 +422,24 @@ func inUse(procRoot, hostname string, uid int, home, configHome string) func(udd
 			why += ": " + *lk.Detail
 		}
 		return why
+	}
+}
+
+// holder finds the browser of uid running with --user-data-dir udd (given
+// on its command line, not a default), as a Chrome that relaunched itself
+// is.
+func holder(procRoot string, uid int, home, configHome string) func(udd string) (int, string) {
+	return func(udd string) (int, string) {
+		real := chromeproc.Realpath(udd)
+		ps, err := chromeproc.Scan(chromeproc.Roots{ProcRoot: procRoot, UID: uid, Home: home, ConfigHome: configHome})
+		if err != nil {
+			return 0, ""
+		}
+		for _, p := range ps {
+			if p.UserDataDir != "" && p.Dir == real && chromeproc.Realpath(p.UserDataDir) == real {
+				return p.PID, p.Display()
+			}
+		}
+		return 0, ""
 	}
 }

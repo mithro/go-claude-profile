@@ -316,12 +316,12 @@ and writes the same records, so it can take over the Python's Chromes (see
 | `claude-chrome adopt DIR NAME [--device ID]` | Moves an existing user-data-dir in as the purpose Chrome NAME (moved, not copied: a login used by two copies breaks). |
 | `claude-chrome setup NAME [--forget]` | Shows a running Chrome's setup pages again; `--forget` relearns its `deviceId` after the extension was reinstalled. |
 | `claude-chrome x NAME -- COMMAND...` | Runs COMMAND on the nested display with NAME in front, with the terminal's stdin, stdout and stderr; exits with COMMAND's status. |
-| `claude-chrome stop-display` | Closes every Chrome on the nested display, then the display. |
-| `claude-chrome screenshot NAME [--window] -o FILE.png` | A PNG (0600) of NAME's nested display, or of its topmost window (at most 4096x4096). |
+| `claude-chrome stop-display` | Closes every Chrome on the nested display, then the display. A changed `display.mode` takes effect only after it: a running display is reused. |
+| `claude-chrome screenshot NAME [--window] -o FILE.png` | A PNG (0600) of NAME's nested display, or of its topmost window (at most 4096x4096). NAME's window is raised first; `--window` captures only when no other client's window covers it. FILE is written as a new file renamed into place; a symlink there is refused. |
 | `claude-chrome click NAME X Y [--button N] [--window]` | Clicks at X,Y of the nested display (with `--window`, of NAME's topmost window). The point must be on one of NAME's windows, which gets the focus; a click on another client's window is refused. |
 | `claude-chrome type NAME TEXT` | Types TEXT (`-`: stdin, without its last newline) into NAME: ASCII and the Latin characters the display's keyboard has. Text with a character it cannot type is refused before any key is pressed. |
-| `claude-chrome key NAME COMBO...` | Presses each combination in turn, as xdotool names them: `ctrl+l`, `Return`, `shift+Tab`, `alt+Left`, `F5`. |
-| `claude-chrome windows NAME` | The windows on NAME's nested display, topmost first: id, whose (NAME or other), position, size and title. |
+| `claude-chrome key NAME COMBO...` | Presses each combination in turn, as xdotool names them: `ctrl+l`, `Return`, `shift+Tab`, `alt+Left`, `F5`; `plus` is `+` (`ctrl+plus`). A single character keeps its case: `A` is Shift+a. |
+| `claude-chrome windows NAME [--all]` | NAME's windows on its nested display, topmost first: id, NAME, position, size and title. `--all` lists every client's, with `other` for those not NAME's. |
 | `claude-chrome doctor` | This host's checklist (below). Exit 1 when something the display mode needs is missing. |
 | `claude-chrome guard` | The Claude Code hook (below). |
 
@@ -368,9 +368,16 @@ to a grant file holds a lock on the directory's `.lock`.
   `auto` mode (the default) it is a Xephyr nested in a desktop that already
   exists: the caller's `DISPLAY` when it answers and its sockets are this
   user's, else an x11 login session's display, else Chrome Remote
-  Desktop's virtual session (below). With none, it is claude-chrome's own
-  VNC server. `xephyr` mode refuses instead of using VNC; `vnc` mode always
-  uses VNC. The Xephyr (from `:40` up, skipping any number something
+  Desktop's virtual session (below). A display served by Xvfb (an
+  `xvfb-run`'s, say), or by a Xephyr or VNC server that is not
+  claude-chrome's, is passed over: no one sees it (the server is found by
+  `SO_PEERCRED` on its socket, then `/proc`; Chrome Remote Desktop's own
+  Xvfb is the exception). With none, it is claude-chrome's own VNC server,
+  with a warning; that includes a Wayland laptop with no usable `DISPLAY`
+  (no Xwayland, or none answering), where `auto` used to refuse. `xephyr`
+  mode refuses instead of using VNC; `vnc` mode always uses VNC. The mode is
+  read when the display starts: after changing `display.mode`, run
+  `claude-chrome stop-display` for it to take effect. The Xephyr (from `:40` up, skipping any number something
   answers on) runs with `-auth` and a fresh MIT-MAGIC-COOKIE-1 in a 0600
   `Xauthority` file in `$XDG_RUNTIME_DIR/nested-chrome/` (written directly,
   never on a command line), which Chrome, the clipboard bridge and `x` are
@@ -385,12 +392,19 @@ to a grant file holds a lock on the directory's `.lock`.
   display is then checked like any other (this user's sockets, answers with
   one of those cookies) and the Xephyr is nested in it. Run from inside the
   session, the caller's `DISPLAY` is already that display.
-- **Own VNC server.** `Xtigervnc :N -localhost=1 -rfbport 59NN -nolisten
-  tcp -SecurityTypes VncAuth -PasswordFile vncpasswd -auth Xauthority`, in
-  a user scope like the Xephyr, with openbox as its window manager when it
-  is installed. N is `display.vnc_display`, else the lowest display from
-  `:50` whose socket and lock files do not exist, on which nothing answers,
-  and whose port 59NN is free. The cookie and a random 8-character password
+- **Own VNC server.** `Xtigervnc :N -rfbport -1 -rfbunixpath vnc.sock
+  -rfbunixmode 0600 -nolisten tcp -SecurityTypes VncAuth -PasswordFile
+  vncpasswd -auth Xauthority`, in a user scope like the Xephyr, with
+  openbox as its window manager when it is installed. It has no TCP port:
+  viewers reach its RFB socket, 0600 in the 0700
+  `$XDG_RUNTIME_DIR/nested-chrome/`, through `ssh -L` (OpenSSH forwards a
+  local port to a remote Unix socket; TigerVNC 1.15, as in Debian trixie,
+  has the socket options). N is `display.vnc_display`, else the lowest
+  display from `:50` whose socket and lock files do not exist and on which
+  nothing answers. After it starts and each time it is reused, the
+  server's own arguments (in `/proc`) must be these, and the socket this
+  user's, mode 0600 and held by that Xtigervnc (`SO_PEERCRED`); otherwise
+  it is refused. The cookie and a random 8-character password
   (in the obfuscated format `vncpasswd -f` writes) are new each time, in
   0600 files in `$XDG_RUNTIME_DIR/nested-chrome/`; neither is ever printed
   or put on a command line. A missing or empty cookie file is refused, at
@@ -399,9 +413,11 @@ to a grant file holds a lock on the directory's `.lock`.
   display prints how to see it from your own computer:
 
   ```
-  ssh -L 5950:localhost:5950 HOST
+  ssh -L 5950:/run/user/UID/nested-chrome/vnc.sock HOST
   vncviewer localhost::5950
   ```
+
+  (5950 is 5900 + N, a suggestion: any free local port will do.)
 
   and that the password is in `$XDG_RUNTIME_DIR/nested-chrome/vncpasswd`
   on HOST, never the password itself. Read that file over ssh into one of
@@ -445,8 +461,10 @@ to a grant file holds a lock on the directory's `.lock`.
   process outside its scope and without its filtered session bus or host
   limit. claude-chrome does not take it over: the hook denies its tools
   (the recorded process is gone) and `start` refuses its directory as in
-  use until that Chrome is closed. Close it (its window's X button, or
-  `claude-chrome x NAME -- ...`), then `claude-chrome start NAME`.
+  use until that Chrome is closed. `claude-chrome stop NAME` closes it: the
+  browser of this user running with `--user-data-dir` NAME's directory,
+  through its windows' close buttons when it is on the nested display, then
+  SIGTERM. Then `claude-chrome start NAME`.
 
 #### Driving the window
 
@@ -456,7 +474,14 @@ GetImage for the picture, the server's keyboard mapping for characters),
 so a host needs neither xdotool nor ImageMagick. They act only on the
 named Chrome's nested display, after the same checks as `start` (running,
 on the nested display, every socket this user's), never on the desktop;
-a click must land on that Chrome's own window. For example, loading the
+a click must land on that Chrome's own window. Input never goes to
+another client: each character of `type`, each combination of `key` and
+each click is sent with the X server grabbed, right after checking that
+the Chrome still has the focus (or, for a click, that its window is under
+the point), and the first time it has not, nothing more is sent. A
+modifier held down, Caps Lock on or a pointer button down on the display
+(a viewer's, say) is refused before anything is sent, and keys or buttons
+held when something fails are released. For example, loading the
 theme in a Chrome on the display:
 
 ```
@@ -477,8 +502,11 @@ claude-chrome key work Return
 `claude-chrome doctor` prints, for the host it runs on, which display the
 Chromes are (or would be) on, and for each thing that display needs
 whether it is there, with the line that installs it; then each configured
-Chrome (kind, made, running, theme). It installs nothing, and exits 1 when
-something required is missing.
+Chrome (kind, made, running, theme). On a VNC host it names the display
+number and socket a new VNC display would take, and fails (FAIL) when a
+pinned `display.vnc_display` is in use; when Chrome Remote Desktop is set up
+but no session of it runs, it says so. It installs nothing, and exits 1 when
+something required is missing or fails.
 
 | Needs | Package | Required |
 |---|---|---|

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/mithro/go-claude-profile/internal/chrome/display"
@@ -174,6 +175,9 @@ func (l *Launcher) Stop(name string) error {
 	defer lock.Release()
 	st := l.running(c)
 	if st == nil {
+		if pid, disp := l.Holder(c.Dest); pid > 0 {
+			return l.stopRelaunched(c, pid, disp)
+		}
 		return refuse("%s is not running", c.Name)
 	}
 	if err := l.Paths.Revoke(c.Dest); err != nil {
@@ -370,5 +374,33 @@ func (l *Launcher) X(name string, argv []string) error {
 	if r.Code != 0 {
 		return &Exit{r.Code}
 	}
+	return nil
+}
+
+// stopRelaunched closes the browser pid that holds Chrome c's directory
+// after the Chrome relaunched itself: its windows' close buttons when it
+// is on this user's nested display, then SIGTERM. Holder has checked that
+// it is this user's and runs with --user-data-dir c.Dest; it is checked
+// again before the signal, so that a pid reused meanwhile is not hit.
+func (l *Launcher) stopRelaunched(c Chrome, pid int, disp string) error {
+	if err := l.Paths.Revoke(c.Dest); err != nil {
+		return err
+	}
+	alive := func() bool { p, _ := l.Holder(c.Dest); return p == pid }
+	if n, ok := l.Disp.ServerDisplay(); ok && disp == fmt.Sprintf(":%d", n) && l.Disp.Ours(n) == "" {
+		l.Disp.CloseWindows(n, pid, alive, l.CloseTimeout)
+	}
+	if alive() {
+		if err := l.Kill(pid, syscall.SIGTERM); err != nil && alive() {
+			return refuse("%s: the browser it relaunched as (pid %d) could not be stopped: %v", c.Name, pid, err)
+		}
+		for end := time.Now().Add(l.CloseTimeout); alive() && time.Now().Before(end); {
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	if alive() {
+		return refuse("%s: the browser it relaunched as (pid %d) did not exit; end it (kill -KILL %d)", c.Name, pid, pid)
+	}
+	l.say("stopped %s (the browser it relaunched as, pid %d, outside claude-chrome's scope)", c.Name, pid)
 	return nil
 }

@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/mithro/go-claude-profile/internal/chrome/display"
@@ -100,6 +101,12 @@ type Launcher struct {
 	// its SingletonLock is live), "" when none does: a stale lock left by a
 	// crash is not in use.
 	InUse func(udd string) string
+	// Holder is the browser running on user-data-dir udd that a Chrome
+	// relaunched itself as (this user's, its --user-data-dir udd), with its
+	// DISPLAY; 0 when none.
+	Holder func(udd string) (pid int, display string)
+	// Kill signals one process (nil: syscall.Kill).
+	Kill func(pid int, sig syscall.Signal) error
 
 	// Timeout is how long to wait for the extension to connect.
 	Timeout time.Duration
@@ -126,6 +133,12 @@ type Launcher struct {
 
 // Defaults fills unset timings and sizes with the Python's.
 func (l *Launcher) Defaults() {
+	if l.Holder == nil {
+		l.Holder = func(string) (int, string) { return 0, "" }
+	}
+	if l.Kill == nil {
+		l.Kill = syscall.Kill
+	}
 	if l.InUse == nil {
 		// Without a judge, any lock counts.
 		l.InUse = func(udd string) string {

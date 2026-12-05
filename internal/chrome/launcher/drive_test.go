@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/mithro/go-claude-profile/internal/chrome/display"
@@ -203,5 +204,50 @@ func TestXChecksTheDisplayOwner(t *testing.T) {
 		if c.Argv[0] == "xdotool" {
 			t.Error("ran it")
 		}
+	}
+}
+
+// A Chrome that relaunched itself is no longer the recorded process, but
+// stop still closes the browser that holds its directory: this user's,
+// with --user-data-dir that directory (Holder checks both), first
+// gracefully, then with SIGTERM.
+func TestStopRelaunched(t *testing.T) {
+	w := newWorld(t)
+	c := w.chrome("work")
+	pid, err := w.exec.StandIn("chrome", "--user-data-dir="+c.Dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var killed []syscall.Signal
+	var asked []string
+	w.l.Holder = func(udd string) (int, string) {
+		asked = append(asked, udd)
+		if len(killed) > 0 {
+			return 0, ""
+		}
+		return pid, ""
+	}
+	w.l.Kill = func(p int, sig syscall.Signal) error {
+		if p != pid {
+			t.Errorf("signalled pid %d", p)
+		}
+		killed = append(killed, sig)
+		return w.exec.Signal(p, sig)
+	}
+	w.out.Reset()
+	if err := w.l.Stop("work"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(killed, []syscall.Signal{syscall.SIGTERM}) || asked[0] != c.Dest {
+		t.Errorf("killed %v asked %v", killed, asked)
+	}
+	if !strings.Contains(w.out.String(), fmt.Sprintf("pid %d", pid)) {
+		t.Errorf("%q", w.out.String())
+	}
+
+	// Nothing holds it: not running.
+	w.l.Holder = func(string) (int, string) { return 0, "" }
+	if err := w.l.Stop("work"); ExitCode(err) != 1 || !strings.Contains(err.Error(), "not running") {
+		t.Errorf("%v", err)
 	}
 }
