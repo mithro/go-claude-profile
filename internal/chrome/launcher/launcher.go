@@ -83,8 +83,11 @@ type Launcher struct {
 	Out, Err io.Writer
 	// Self is claude-chrome's own path, run by scopes and the logout guard.
 	Self string
-	// Claude is the claude program.
+	// Claude is the claude program: a name looked for as FindClaude does,
+	// or a path.
 	Claude string
+	// IsExec says whether a path is a program (FindClaude asks it).
+	IsExec func(path string) bool
 	// Chrome is the Chrome program.
 	Chrome string
 	// MCP starts a client of Claude Code's browser MCP server.
@@ -181,6 +184,9 @@ func (l *Launcher) Defaults() {
 	if l.Claude == "" {
 		l.Claude = "claude"
 	}
+	if l.IsExec == nil {
+		l.IsExec = isExecutable
+	}
 	if l.Clock.Now == nil {
 		l.Clock = mcp.RealClock
 	}
@@ -239,10 +245,11 @@ func (l *Launcher) allowed() []string {
 // `claude auth status` run with the caller's environment (so it follows
 // CLAUDE_CONFIG_DIR).
 func (l *Launcher) SessionAccount() (string, error) {
-	r, err := l.Exec.Run(sys.Cmd{Argv: []string{l.Claude, "auth", "status"}, Env: l.Disp.EnvList(nil),
+	claude := l.ClaudeProgram()
+	r, err := l.Exec.Run(sys.Cmd{Argv: []string{claude, "auth", "status"}, Env: l.Disp.EnvList(nil),
 		Timeout: 30 * time.Second})
 	if err != nil {
-		return "", refuse("cannot run %s auth status: %v", l.Claude, err)
+		return "", refuse("cannot run %s auth status: %v", claude, err)
 	}
 	email := parseAuthStatus(r.Stdout)
 	if r.Code != 0 || email == "" {

@@ -608,7 +608,7 @@ something required is missing or fails.
 | `google-chrome` | `google-chrome-stable` (Google's apt repository) | always |
 | `xdg-dbus-proxy` | `sudo apt install xdg-dbus-proxy` | always |
 | a systemd user manager and session bus | `sudo apt install systemd dbus-user-session` | always |
-| `claude` | Claude Code | always |
+| `claude` (on PATH, else `~/.local/bin/claude` or `~/.claude/local/claude`, where Claude Code installs itself; `doctor` prints the path found) | Claude Code | always |
 | `Xephyr` | `sudo apt install xserver-xephyr` | nested in a desktop |
 | `xclip` | `sudo apt install xclip` | nested in a desktop (clipboard bridge) |
 | `Xtigervnc` | `sudo apt install tigervnc-standalone-server` | own VNC display |

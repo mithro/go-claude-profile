@@ -192,7 +192,7 @@ func (w *world) answer(c sys.Cmd) sys.Result {
 	defer w.mu.Unlock()
 	a := strings.Join(c.Argv, " ")
 	switch {
-	case a == "claude auth status":
+	case filepath.Base(c.Argv[0]) == "claude" && strings.Join(c.Argv[1:], " ") == "auth status":
 		if w.account == "" {
 			return sys.Result{Stdout: `{"loggedIn": false}`, Code: 1}
 		}
