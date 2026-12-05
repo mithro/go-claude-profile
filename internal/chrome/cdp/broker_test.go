@@ -90,13 +90,14 @@ func reply(m map[string]any, result string) string {
 	return string(b)
 }
 
+// shortDir makes a directory for a test's socket and returns a path to it
+// that is short however deep the temporary directory is: a Unix socket's
+// path is limited to 107 bytes, and ./_tmp of a worktree with a long name is
+// deeper than that. So the test moves into the directory and names it ".".
 func shortDir(t *testing.T) string {
-	d, err := os.MkdirTemp("", "cdp")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(d) })
-	return d
+	t.Helper()
+	t.Chdir(t.TempDir())
+	return "."
 }
 
 type rig struct {
@@ -219,7 +220,9 @@ func TestBrokerRefusesOtherUID(t *testing.T) {
 	r.peer.Store(1001)
 	c := r.dial()
 	defer c.c.Close()
-	c.send(`{"id": 1, "method": "Target.getTargets"}`)
+	// The broker may have closed the connection already, and the write
+	// then fails (EPIPE): what matters is that nothing comes back.
+	WriteMsg(c.c, []byte(`{"id": 1, "method": "Target.getTargets"}`))
 	if _, err := ReadMsg(c.r, MaxMessage); err == nil {
 		t.Fatal("a peer of another uid was answered")
 	}
