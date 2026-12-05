@@ -7,6 +7,7 @@
 package display
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
@@ -252,14 +253,74 @@ func (h *Host) Scoped(cmd []string, props config.Limits, desc string) []string {
 	return append(append(out, "--"), cmd...)
 }
 
-// freeDisplay is the lowest display number from DisplayBase up with neither
-// a socket nor a lock file.
+// freeDisplay is the lowest display number from DisplayBase up with no
+// socket file, no lock file and nothing answering on either socket (a
+// server may listen on the abstract one only).
 func (h *Host) freeDisplay() int {
 	n := h.DisplayBase
-	for h.Exists(fmt.Sprintf("%s/X%d", x11.SocketDir, n)) || h.Exists(fmt.Sprintf("/tmp/.X%d-lock", n)) {
+	for h.Exists(fmt.Sprintf("%s/X%d", x11.SocketDir, n)) || h.Exists(fmt.Sprintf("/tmp/.X%d-lock", n)) ||
+		len(h.PeerUIDs(n)) > 0 {
 		n++
 	}
 	return n
+}
+
+// NestedXAuthority is the nested display's Xauthority file, "" when it has
+// none (a display the Python version started takes clients without one).
+func (h *Host) NestedXAuthority() string {
+	p := filepath.Join(h.Paths.DisplayDir(), "Xauthority")
+	if _, err := os.Stat(p); err != nil {
+		return ""
+	}
+	return p
+}
+
+// writeCookie gives nested display n a fresh MIT-MAGIC-COOKIE-1 in a 0600
+// Xauthority file, written here rather than with xauth so that the cookie
+// is on no command line. It has an entry for this host and a wildcard one.
+func (h *Host) writeCookie(n int) (string, error) {
+	cookie := make([]byte, 16)
+	if _, err := rand.Read(cookie); err != nil {
+		return "", err
+	}
+	data := x11.AppendWildCookie(x11.AppendCookie(nil, h.Hostname, n, cookie), n, cookie)
+	path := filepath.Join(h.Paths.DisplayDir(), "Xauthority")
+	tmp := path + ".new"
+	os.Remove(tmp)
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return "", err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		return "", err
+	}
+	return path, os.Rename(tmp, path)
+}
+
+// ours says why display n is not this user's own server, "" when every
+// socket that answers for it (abstract and file) is this user's
+// (SO_PEERCRED): a server of someone else's on our number would see every
+// window and keystroke of the Chromes.
+func (h *Host) ours(n int) string {
+	uids := h.PeerUIDs(n)
+	if len(uids) == 0 {
+		return fmt.Sprintf("nothing answers on the nested display :%d", n)
+	}
+	addrs := make([]string, 0, len(uids))
+	for a := range uids {
+		addrs = append(addrs, a)
+	}
+	slices.Sort(addrs)
+	for _, a := range addrs {
+		if uids[a] != h.UID {
+			return fmt.Sprintf("the nested display :%d's socket %s belongs to uid %d, not to this user", n, a, uids[a])
+		}
+	}
+	return ""
 }
 
 // ServerDisplay is the running nested display's number; ok is false when
@@ -297,9 +358,14 @@ func (h *Host) Ensure(mode string, width, height int) (*state.State, error) {
 			return nil, errors.New("Xephyr is not installed: sudo apt install xserver-xephyr")
 		}
 		n := h.freeDisplay()
-		st = &state.State{Display: n, Host: host, BootID: h.Proc.Boot(), Starts: map[string]uint64{}}
+		auth, err := h.writeCookie(n)
+		if err != nil {
+			return nil, err
+		}
+		st = &state.State{Display: n, Host: host, HostXAuth: xauth, BootID: h.Proc.Boot(), Starts: map[string]uint64{}}
 		// -noreset: the server must survive its last client closing.
-		cmd := h.Scoped([]string{"Xephyr", fmt.Sprintf(":%d", n), "-screen", fmt.Sprintf("%dx%d", width, height),
+		// -auth: only clients with the cookie get in.
+		cmd := h.Scoped([]string{"Xephyr", fmt.Sprintf(":%d", n), "-auth", auth, "-screen", fmt.Sprintf("%dx%d", width, height),
 			"-title", fmt.Sprintf("Nested Chrome :%d", n), "-resizeable", "-no-host-grab", "-noreset"}, nil, "")
 		pid, err := h.Exec.Spawn(sys.Cmd{Argv: cmd, Env: h.envList(map[string]string{"DISPLAY": host, "XAUTHORITY": xauth})},
 			filepath.Join(dir, "xephyr.log"))
@@ -321,13 +387,39 @@ func (h *Host) Ensure(mode string, width, height int) (*state.State, error) {
 			h.StopRecorded(dir, st, []string{state.KeyXephyr})
 			return nil, fmt.Errorf("Xephyr :%d did not start; see %s", n, filepath.Join(dir, "xephyr.log"))
 		}
+		if why := h.ours(n); why != "" {
+			h.StopRecorded(dir, st, []string{state.KeyXephyr})
+			return nil, fmt.Errorf("%s; it was not used", why)
+		}
+	} else if why := h.ours(st.Display); why != "" {
+		return nil, fmt.Errorf("%s, so no Chrome is shown on it; run claude-chrome stop-display, or end that server", why)
 	}
 	if !h.Proc.Alive(st, state.KeyClipbridge) {
-		host := st.Host
-		if host == "" {
-			host = h.Env["DISPLAY"]
+		// Only towards a checked desktop: the recorded one if it is still
+		// usable, else whichever Choose picks now.
+		host, hxa := st.Host, st.HostXAuth
+		why := "no desktop is recorded"
+		if host != "" {
+			_, why = h.usable(host, st.Display, []string{hxa})
 		}
-		cmd := h.Scoped([]string{h.Self, "clipbridge", host, fmt.Sprintf(":%d", st.Display)}, nil, "")
+		if why != "" {
+			var err error
+			if host, hxa, err = h.Choose(mode, st.Display); err != nil {
+				return nil, fmt.Errorf("no checked desktop for the clipboard bridge: %w", err)
+			}
+			st.Host, st.HostXAuth = host, hxa
+			if err := state.Save(dir, st); err != nil {
+				return nil, err
+			}
+		}
+		args := []string{h.Self, "clipbridge"}
+		if hxa != "" {
+			args = append(args, "--host-xauthority", hxa)
+		}
+		if nxa := h.NestedXAuthority(); nxa != "" {
+			args = append(args, "--nested-xauthority", nxa)
+		}
+		cmd := h.Scoped(append(args, host, fmt.Sprintf(":%d", st.Display)), nil, "")
 		pid, err := h.Exec.Spawn(sys.Cmd{Argv: cmd, Env: h.envList(nil)}, filepath.Join(dir, "clipbridge.log"))
 		if err != nil {
 			return nil, err
@@ -347,6 +439,9 @@ func (h *Host) StopRecorded(dir string, st *state.State, keys []string) (stopped
 	defer func() {
 		if stopped {
 			state.Remove(dir)
+			if slices.Contains(keys, state.KeyXephyr) {
+				os.Remove(filepath.Join(dir, "Xauthority")) // its cookie
+			}
 		}
 	}()
 	for _, k := range keys {
@@ -372,7 +467,9 @@ func (h *Host) StopRecorded(dir string, st *state.State, keys []string) (stopped
 	return stopped
 }
 
-func (h *Host) nested(n int) (*x11.Conn, error) { return h.Dial(fmt.Sprintf(":%d", n), "") }
+func (h *Host) nested(n int) (*x11.Conn, error) {
+	return h.Dial(fmt.Sprintf(":%d", n), h.NestedXAuthority())
+}
 
 // ChromeClass is the WM_CLASS of Google Chrome's windows.
 const ChromeClass = "google-chrome"

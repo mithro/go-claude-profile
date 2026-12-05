@@ -301,11 +301,19 @@ func init() {
 			return exitOK
 		}})
 	register(command{name: "clipbridge", run: func(args []string, d Deps) int {
-		if len(args) != 2 {
-			return fail(d, usage.Errorf("usage: %s clipbridge HOST-DISPLAY NESTED-DISPLAY", toolName))
+		fs := flag.NewFlagSet("clipbridge", flag.ContinueOnError)
+		fs.SetOutput(d.Stderr)
+		hostAuth := fs.String("host-xauthority", "", "the desktop's Xauthority")
+		nestedAuth := fs.String("nested-xauthority", "", "the nested display's Xauthority")
+		if code, ok := parseFlags(fs, args); !ok {
+			return code
 		}
-		b := &display.Bridge{Exec: sys.OS{}, Env: d.envList(), Host: args[0], Nested: args[1],
-			Exists: display.StatExists, Sleep: time.Sleep}
+		if fs.NArg() != 2 {
+			return fail(d, usage.Errorf("usage: %s clipbridge [--host-xauthority FILE] [--nested-xauthority FILE] "+
+				"HOST-DISPLAY NESTED-DISPLAY", toolName))
+		}
+		b := &display.Bridge{Exec: sys.OS{}, Env: d.envList(), Host: fs.Arg(0), Nested: fs.Arg(1),
+			HostXAuth: *hostAuth, NestedXAuth: *nestedAuth, Exists: display.StatExists, Sleep: time.Sleep}
 		if err := b.Run(); err != nil {
 			return fail(d, err)
 		}

@@ -158,3 +158,16 @@ func TestSQLiteIgnoresRC(t *testing.T) {
 		t.Errorf("%v", e.Ran)
 	}
 }
+
+// clipbridge takes each display's Xauthority; it ends at once when the
+// nested display does not exist.
+func TestClipbridgeFlags(t *testing.T) {
+	f := newFixture(t)
+	f.launchDeps("")
+	if code := Run([]string{"clipbridge", "--host-xauthority", "/h/auth", "--nested-xauthority", "/n/auth", ":0", ":9999"}, f.d); code != 0 {
+		t.Errorf("%d %s", code, f.errb.String())
+	}
+	if code := Run([]string{"clipbridge", "--nested-xauthority", "/n/auth", ":0"}, f.d); code != 64 {
+		t.Errorf("%d", code)
+	}
+}

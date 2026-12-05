@@ -360,8 +360,20 @@ to a grant file holds a lock on the directory's `.lock`.
   desktop: the caller's `DISPLAY` when it answers and its sockets are this
   user's, else an x11 login session's display. `display.mode` `vnc`, and
   hosts without a desktop, are refused as not yet supported. One Xephyr
-  (from `:40` up) holds every Chrome; a clipboard bridge (xclip) copies text
-  between it and the desktop both ways.
+  (from `:40` up, skipping any number something answers on) holds every
+  Chrome. It runs with `-auth` and a fresh MIT-MAGIC-COOKIE-1 in a 0600
+  `Xauthority` file in `$XDG_RUNTIME_DIR/nested-chrome/` (written directly,
+  never on a command line), which Chrome, the clipboard bridge and `x` are
+  given. Every socket of the display (abstract and file) must belong to
+  this user when it starts and each time it is reused, or it is refused.
+- **Clipboard bridge.** xclip copies text between the nested display and
+  the desktop both ways, so the user can paste into a nested Chrome and
+  copy out of it. That is an exposure: whatever the user copies on the
+  desktop (passwords included) can be read by pages in the nested Chromes
+  that read the clipboard, and what a page puts on the clipboard reaches
+  the desktop. The bridge only ever talks to a checked desktop: the one
+  chosen above, with its Xauthority; when none is usable, `start` refuses
+  rather than use an unchecked `$DISPLAY`.
 - **Filtered session bus.** Each Chrome talks to the session bus through its
   own `xdg-dbus-proxy --filter`, which lets through only the keyring
   (`org.freedesktop.secrets`) and the portal's Settings interface. File

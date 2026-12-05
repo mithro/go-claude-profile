@@ -18,14 +18,24 @@ type Bridge struct {
 	Exec         sys.Exec
 	Env          []string // the bridge's own environment, DISPLAY aside
 	Host, Nested string   // ":0", ":41"
-	Exists       func(path string) bool
-	Sleep        func(time.Duration)
+	// HostXAuth and NestedXAuth are each display's Xauthority ("" none).
+	HostXAuth, NestedXAuth string
+	Exists                 func(path string) bool
+	Sleep                  func(time.Duration)
 }
 
 func (b *Bridge) env(display string) []string {
 	out := []string{"DISPLAY=" + display}
+	xauth := b.NestedXAuth
+	if display == b.Host {
+		xauth = b.HostXAuth
+	}
+	if xauth != "" {
+		out = append(out, "XAUTHORITY="+xauth)
+	}
 	for _, kv := range b.Env {
-		if !strings.HasPrefix(kv, "DISPLAY=") && !strings.HasPrefix(kv, "WAYLAND_DISPLAY=") {
+		if !strings.HasPrefix(kv, "DISPLAY=") && !strings.HasPrefix(kv, "WAYLAND_DISPLAY=") &&
+			!strings.HasPrefix(kv, "XAUTHORITY=") {
 			out = append(out, kv)
 		}
 	}

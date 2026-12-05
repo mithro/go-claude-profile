@@ -57,8 +57,10 @@ type State struct {
 	Account string `json:"account,omitempty"`
 	// Display is the nested display's number.
 	Display int `json:"display"`
-	// Host is the display Xephyr shows its window on.
-	Host string `json:"host,omitempty"`
+	// Host is the display Xephyr shows its window on, and HostXAuth the
+	// Xauthority it answered with ("" none).
+	Host      string `json:"host,omitempty"`
+	HostXAuth string `json:"host_xauthority,omitempty"`
 	// Port, WSPath and CDP are the Python's remote debugging, never used.
 	Port   *int    `json:"port"`
 	WSPath *string `json:"ws_path"`

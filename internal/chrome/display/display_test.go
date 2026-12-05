@@ -3,8 +3,10 @@ package display
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -26,6 +28,8 @@ type world struct {
 	logins  string          // loginctl list-sessions output
 	shows   map[string]string
 	systemd bool
+	// xephyrUID is the uid a started Xephyr's sockets report.
+	xephyrUID int
 }
 
 func newWorld(t *testing.T) *world {
@@ -55,6 +59,8 @@ func newWorld(t *testing.T) *world {
 		Hostname: "testhost", UID: 1000, Self: "/usr/bin/claude-chrome", DisplayBase: 40,
 		Exists: func(p string) bool { mu.Lock(); defer mu.Unlock(); return w.files[p] },
 		PeerUIDs: func(n int) map[string]int {
+			mu.Lock()
+			defer mu.Unlock()
 			if uid, ok := w.owners[n]; ok {
 				return map[string]int{fmt.Sprintf("@/tmp/.X11-unix/X%d", n): uid}
 			}
@@ -69,12 +75,15 @@ func newWorld(t *testing.T) *world {
 		Sleep: func(time.Duration) {},
 		Warn:  func(string, ...any) {},
 	}
-	// Xephyr makes its socket as soon as it is spawned.
+	// Xephyr makes its sockets as soon as it is spawned, as xephyrUID.
+	w.xephyrUID = 1000
 	w.exec.OnSpawn = func(c sys.Cmd) error {
 		for i, a := range c.Argv {
 			if a == "Xephyr" {
 				mu.Lock()
-				w.files[x11.SocketDir+"/X"+strings.TrimPrefix(c.Argv[i+1], ":")] = true
+				n, _ := strconv.Atoi(strings.TrimPrefix(c.Argv[i+1], ":"))
+				w.files[fmt.Sprintf("%s/X%d", x11.SocketDir, n)] = true
+				w.owners[n] = w.xephyrUID
 				mu.Unlock()
 			}
 		}
@@ -173,6 +182,7 @@ func TestEnsure(t *testing.T) {
 		w := newWorld(t)
 		w.desktop(0)
 		w.h.Env["DISPLAY"] = ":0"
+		w.h.Env["XAUTHORITY"] = "/x/auth"
 		a, err := w.h.Ensure(config.DisplayAuto, 10, 10)
 		if err != nil {
 			t.Fatal(err)
@@ -192,7 +202,9 @@ func TestEnsure(t *testing.T) {
 			t.Errorf("Xephyr %v", x)
 		}
 		cb := w.exec.Spawned[1].Cmd.Argv
-		if !slices.Equal(cb[len(cb)-4:], []string{"/usr/bin/claude-chrome", "clipbridge", ":0", ":40"}) {
+		auth := filepath.Join(w.h.Paths.DisplayDir(), "Xauthority")
+		if !slices.Equal(cb[len(cb)-8:], []string{"/usr/bin/claude-chrome", "clipbridge", "--host-xauthority", "/x/auth",
+			"--nested-xauthority", auth, ":0", ":40"}) {
 			t.Errorf("bridge %v", cb)
 		}
 	})
@@ -270,6 +282,141 @@ func TestEnsure(t *testing.T) {
 	})
 }
 
+// The nested display takes clients with its own cookie only: Xephyr runs
+// with -auth and a fresh cookie in a 0600 file, which nothing puts on a
+// command line.
+func TestNestedDisplayCookie(t *testing.T) {
+	w := newWorld(t)
+	w.desktop(0)
+	w.h.Env["DISPLAY"] = ":0"
+	st, err := w.h.Ensure(config.DisplayAuto, 10, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := w.h.NestedXAuthority()
+	if auth != filepath.Join(w.h.Paths.DisplayDir(), "Xauthority") {
+		t.Fatalf("%q", auth)
+	}
+	fi, err := os.Stat(auth)
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("%v %v", fi, err)
+	}
+	data, _ := os.ReadFile(auth)
+	c := x11.FindCookie(data, st.Display, "testhost")
+	wild := x11.FindCookie(data, st.Display, "elsewhere")
+	if c == nil || len(c.Data) != 16 || wild == nil || string(wild.Data) != string(c.Data) {
+		t.Fatalf("%+v %+v", c, wild)
+	}
+	x := w.exec.Spawned[0].Cmd
+	i := slices.Index(x.Argv, "-auth")
+	if i < 0 || x.Argv[i+1] != auth {
+		t.Errorf("Xephyr %v", x.Argv)
+	}
+	hex := fmt.Sprintf("%x", c.Data)
+	for _, s := range w.exec.Spawned {
+		if strings.Contains(strings.Join(append(s.Cmd.Argv, s.Cmd.Env...), " "), hex) {
+			t.Errorf("the cookie is on a command line or in an environment: %v", s.Cmd.Argv)
+		}
+	}
+	// A new display gets a new cookie.
+	w.h.StopRecorded(w.h.Paths.DisplayDir(), st, []string{state.KeyClipbridge, state.KeyXephyr})
+	if _, err := os.Stat(auth); !os.IsNotExist(err) {
+		t.Errorf("cookie left after the display: %v", err)
+	}
+}
+
+// Every socket of the nested display must be this user's: a display number
+// another server answers on (even only on the abstract socket) is skipped,
+// and a display whose sockets turn out to be someone else's is refused, when
+// started and when reused.
+func TestNestedDisplayOwnership(t *testing.T) {
+	t.Run("a number answering on its abstract socket is skipped", func(t *testing.T) {
+		w := newWorld(t)
+		w.desktop(0)
+		w.h.Env["DISPLAY"] = ":0"
+		w.owners[40] = 1000 // no socket file or lock, but it answers
+		st, err := w.h.Ensure(config.DisplayAuto, 10, 10)
+		if err != nil || st.Display != 41 {
+			t.Errorf("%+v %v", st, err)
+		}
+	})
+	t.Run("another user's server on the new display is refused", func(t *testing.T) {
+		w := newWorld(t)
+		w.desktop(0)
+		w.h.Env["DISPLAY"] = ":0"
+		w.xephyrUID = 0
+		_, err := w.h.Ensure(config.DisplayAuto, 10, 10)
+		if err == nil || !strings.Contains(err.Error(), "uid 0") {
+			t.Fatalf("%v", err)
+		}
+		if st, _ := state.Load(w.h.Paths.DisplayDir()); st != nil {
+			t.Errorf("state left: %+v", st)
+		}
+		if slices.Contains(w.spawned(), "clipbridge") {
+			t.Error("bridge started")
+		}
+	})
+	t.Run("a reused display is checked again", func(t *testing.T) {
+		w := newWorld(t)
+		w.desktop(0)
+		w.h.Env["DISPLAY"] = ":0"
+		st, err := w.h.Ensure(config.DisplayAuto, 10, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.owners[st.Display] = 0
+		if _, err := w.h.Ensure(config.DisplayAuto, 10, 10); err == nil || !strings.Contains(err.Error(), "uid 0") {
+			t.Errorf("%v", err)
+		}
+	})
+}
+
+// The clipboard bridge is started only towards a checked desktop: the one
+// Choose picked, with its Xauthority; never an unchecked $DISPLAY.
+func TestBridgeHostIsChecked(t *testing.T) {
+	w := newWorld(t)
+	w.desktop(0)
+	w.h.Env["DISPLAY"] = ":0"
+	st, err := w.h.Ensure(config.DisplayAuto, 10, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// As the Python recorded a display: no host. And the bridge died.
+	st.Host, st.HostXAuth = "", ""
+	state.Save(w.h.Paths.DisplayDir(), st)
+	w.exec.Signal(st.Clipbridge, 9)
+	for w.h.Proc.Alive(st, state.KeyClipbridge) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	w.owners[0] = 0 // DISPLAY is someone else's now
+	w.logins = "3 1000 someone seat0 tty2\n"
+	w.shows["3"] = "Type=x11\nDisplay=:1\nActive=yes\n"
+	w.desktop(1)
+	if _, err := w.h.Ensure(config.DisplayAuto, 10, 10); err != nil {
+		t.Fatal(err)
+	}
+	cb := w.exec.Spawned[len(w.exec.Spawned)-1].Cmd.Argv
+	if cb[len(cb)-2] != ":1" {
+		t.Errorf("bridge to an unchecked display: %v", cb)
+	}
+	// With no usable desktop at all, the bridge is refused.
+	st, _ = state.Load(w.h.Paths.DisplayDir())
+	st.Host = ""
+	state.Save(w.h.Paths.DisplayDir(), st)
+	w.exec.Signal(st.Clipbridge, 9)
+	for w.h.Proc.Alive(st, state.KeyClipbridge) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	w.logins = ""
+	n := len(w.exec.Spawned)
+	if _, err := w.h.Ensure(config.DisplayAuto, 10, 10); err == nil || !strings.Contains(err.Error(), "clipboard") {
+		t.Errorf("%v", err)
+	}
+	if len(w.exec.Spawned) != n {
+		t.Error("bridge started")
+	}
+}
+
 func TestParseSession(t *testing.T) {
 	s := ParseSession("7", "Type=x11\nDisplay=:3\nActive=no\n")
 	if s != (Session{ID: "7", Type: "x11", Display: ":3"}) {
@@ -296,10 +443,26 @@ func TestBridge(t *testing.T) {
 		clip[d] = data
 		return sys.Result{}
 	}
-	b := &Bridge{Exec: e, Env: []string{"DISPLAY=:9", "HOME=/h"}, Host: ":0", Nested: ":40"}
+	b := &Bridge{Exec: e, Env: []string{"DISPLAY=:9", "XAUTHORITY=/caller", "HOME=/h"}, Host: ":0", Nested: ":40",
+		HostXAuth: "/host/auth", NestedXAuth: "/nested/auth"}
 	var last [2]string
 	clip[":0"] = "dummy-one"
 	b.Step(&last)
+	// Each side's xclip has that display's Xauthority, never the caller's.
+	for _, c := range e.Ran {
+		d, xa := "", ""
+		for _, kv := range c.Env {
+			if v, ok := strings.CutPrefix(kv, "DISPLAY="); ok {
+				d = v
+			}
+			if v, ok := strings.CutPrefix(kv, "XAUTHORITY="); ok {
+				xa = v
+			}
+		}
+		if (d == ":0") != (xa == "/host/auth") || (d == ":40") != (xa == "/nested/auth") {
+			t.Errorf("%s with %s: %v", d, xa, c.Env)
+		}
+	}
 	if !slices.Equal(puts, []string{":40 clipboard dummy-one", ":40 primary dummy-one"}) {
 		t.Errorf("%v", puts)
 	}

@@ -251,7 +251,7 @@ func (l *Launcher) launch(c Chrome, o CreateOptions) (*state.State, error) {
 	// Without WAYLAND_DISPLAY (and with --ozone-platform=x11) Chrome
 	// cannot open its window on a Wayland desktop instead of the nested one.
 	env := l.Disp.EnvList(map[string]string{"WAYLAND_DISPLAY": "", "DISPLAY": fmt.Sprintf(":%d", disp.Display),
-		"XAUTHORITY": ""})
+		"XAUTHORITY": l.Disp.NestedXAuthority()})
 	pid, err := l.Exec.Spawn(sys.Cmd{Argv: cmd, Env: env}, filepath.Join(c.Dest, "chrome.log"))
 	if err != nil {
 		return nil, err

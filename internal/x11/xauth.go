@@ -51,6 +51,17 @@ func FindCookie(data []byte, n int, host string) *Cookie {
 	return wild
 }
 
+// AppendWildCookie appends one entry for display n of any host: what
+// clients use when their idea of the host name differs from the file's.
+func AppendWildCookie(data []byte, n int, cookie []byte) []byte {
+	data = binary.BigEndian.AppendUint16(data, familyWild)
+	for _, f := range [][]byte{nil, []byte(strconv.Itoa(n)), []byte("MIT-MAGIC-COOKIE-1"), cookie} {
+		data = binary.BigEndian.AppendUint16(data, uint16(len(f)))
+		data = append(data, f...)
+	}
+	return data
+}
+
 // AppendCookie appends one FamilyLocal entry to an Xauthority file's
 // contents.
 func AppendCookie(data []byte, host string, n int, cookie []byte) []byte {

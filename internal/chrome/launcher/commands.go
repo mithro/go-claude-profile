@@ -356,7 +356,7 @@ func (l *Launcher) X(name string, argv []string) error {
 	l.Disp.Raise(st.Display, st.Chrome)
 	// The terminal is passed on, so the command can ask questions.
 	r, err := l.Exec.Run(sys.Cmd{Argv: argv, Env: l.Disp.EnvList(map[string]string{"WAYLAND_DISPLAY": "",
-		"DISPLAY": fmt.Sprintf(":%d", st.Display), "XAUTHORITY": ""}), Stdin: l.In, Stdout: l.Out, Stderr: l.Err})
+		"DISPLAY": fmt.Sprintf(":%d", st.Display), "XAUTHORITY": l.Disp.NestedXAuthority()}), Stdin: l.In, Stdout: l.Out, Stderr: l.Err})
 	if err != nil {
 		return refuse("%v", err)
 	}

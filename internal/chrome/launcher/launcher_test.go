@@ -110,7 +110,15 @@ func newWorld(t *testing.T) *world {
 			}
 			return errors.New("refused")
 		},
-		PeerUIDs: func(n int) map[string]int { return map[string]int{"@": 1000} },
+		// The desktop :0 and every display Xephyr made are this user's.
+		PeerUIDs: func(n int) map[string]int {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			if n == 0 || w.files[fmt.Sprintf("%s/X%d", x11.SocketDir, n)] {
+				return map[string]int{"@": 1000}
+			}
+			return nil
+		},
 		WindowsOf: func(n, pid int) []uint32 {
 			w.mu.Lock()
 			defer w.mu.Unlock()
@@ -350,6 +358,10 @@ func TestStartCommandLine(t *testing.T) {
 	}
 	env := w.chromeSpawns()[0].Cmd.Env
 	if !slices.Contains(env, "DISPLAY=:70") || slices.ContainsFunc(env, func(s string) bool { return strings.HasPrefix(s, "WAYLAND_DISPLAY=") }) {
+		t.Errorf("env %v", env)
+	}
+	// The nested display's own cookie, not the desktop's.
+	if !slices.Contains(env, "XAUTHORITY="+filepath.Join(w.l.Paths.DisplayDir(), "Xauthority")) {
 		t.Errorf("env %v", env)
 	}
 	if m, _ := state.LoadMeta(w.chrome("chat").Dest); m.Purpose() != "chat" {
@@ -912,6 +924,9 @@ func TestXInheritsTerminal(t *testing.T) {
 	}
 	if ran.Stdin != io.Reader(in) || ran.Stdout != w.l.Out || ran.Stderr != w.l.Err {
 		t.Errorf("x does not pass the terminal: %+v", ran)
+	}
+	if !slices.Contains(ran.Env, "XAUTHORITY="+filepath.Join(w.l.Paths.DisplayDir(), "Xauthority")) {
+		t.Errorf("x without the nested display's cookie: %v", ran.Env)
 	}
 }
 
