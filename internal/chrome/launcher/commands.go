@@ -194,17 +194,19 @@ func (l *Launcher) StopDisplay() error {
 	if ds == nil || !l.Proc.Alive(ds, state.KeyXephyr) {
 		return refuse("no nested display is running")
 	}
+	// Chromes the Python version (or anyone) started on the same display,
+	// looked for first so that a refusal leaves everything running.
+	if other := l.otherChromes(ds.Display); len(other) > 0 {
+		return refuse("the nested display :%d also shows Chromes claude-chrome does not know (%s): closing the display "+
+			"would kill them; close their windows (or stop them with the tool that started them), then run "+
+			"claude-chrome stop-display again", ds.Display, strings.Join(other, ", "))
+	}
 	for _, n := range l.Cfg.ChromeNames() {
 		c, _ := l.chrome(n)
 		if st := l.running(c); st != nil && st.Display == ds.Display {
 			l.Paths.Revoke(c.Dest)
 			l.closeChrome(c.Dest, st)
 		}
-	}
-	// Chromes the Python version started on the same display.
-	if other := l.otherChromes(ds.Display); len(other) > 0 {
-		return refuse("the nested display :%d also shows Chromes claude-chrome does not know (%s); close them first",
-			ds.Display, strings.Join(other, ", "))
 	}
 	l.Disp.StopRecorded(dir, ds, []string{state.KeyClipbridge, state.KeyXephyr})
 	l.say("closed the nested display :%d", ds.Display)

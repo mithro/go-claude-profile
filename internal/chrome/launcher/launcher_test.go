@@ -824,3 +824,34 @@ func TestXInheritsTerminal(t *testing.T) {
 		t.Errorf("x does not pass the terminal: %+v", ran)
 	}
 }
+
+// stop-display looks for Chromes it does not know before closing anything:
+// it refuses with every configured Chrome still running, and names the fix.
+func TestStopDisplayWithUnknownChromes(t *testing.T) {
+	w := newWorld(t)
+	w.loggedIn["work"] = true
+	if err := w.start("work", CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	var unknown []string
+	w.l.OnDisplay = func(n int) []string { return unknown }
+	unknown = []string{"pid 9 on /somewhere/else"}
+	err := w.l.StopDisplay()
+	if ExitCode(err) != 1 || !strings.Contains(err.Error(), "pid 9 on /somewhere/else") ||
+		!strings.Contains(err.Error(), "then run claude-chrome stop-display again") {
+		t.Fatalf("%v", err)
+	}
+	if w.l.running(w.chrome("work")) == nil || w.grant() == nil {
+		t.Error("a configured Chrome was closed before the refusal")
+	}
+	if _, ok := w.l.Disp.ServerDisplay(); !ok {
+		t.Error("display stopped")
+	}
+	unknown = nil
+	if err := w.l.StopDisplay(); err != nil {
+		t.Fatal(err)
+	}
+	if w.l.running(w.chrome("work")) != nil {
+		t.Error("still running")
+	}
+}
