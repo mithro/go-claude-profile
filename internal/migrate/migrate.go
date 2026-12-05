@@ -21,6 +21,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 )
 
 var uuidRE = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -34,13 +36,35 @@ type Request struct {
 }
 
 // Item is one file or directory of the session.
-type Item struct{ Src, Dst string }
+type Item struct {
+	Src, Dst string
+	// raw is set for what the user's own files are kept in (uploads, file
+	// history): a fork copies those byte for byte.
+	raw bool
+}
 
 // Plan is what a migration transfers.
 type Plan struct {
 	Request
 	Items   []Item // the transcript first
 	history []byte // prompt-history lines for the destination's history.jsonl
+	// created is every path Apply made at the destination, in the order made.
+	created []string
+	// verified is each source path Verify read, as it was then.
+	verified map[string]stamp
+}
+
+// stamp is what tells that a file has been written since it was read.
+type stamp struct {
+	size  int64
+	mtime time.Time
+}
+
+func stampOf(fi fs.FileInfo) stamp {
+	if fi.IsDir() {
+		return stamp{0, fi.ModTime()}
+	}
+	return stamp{fi.Size(), fi.ModTime()}
 }
 
 // TargetID is the session's ID at the destination.
@@ -77,44 +101,55 @@ func New(r Request) (*Plan, error) {
 
 	srcProject := filepath.Dir(r.Transcript)
 	dstProject := filepath.Join(r.DstDir, "projects", filepath.Base(srcProject))
-	if other, err := filepath.Glob(filepath.Join(r.DstDir, "projects", "*", target+".jsonl")); err != nil {
+	if err := p.staysOut(dstProject); err != nil {
 		return nil, err
-	} else if len(other) > 0 {
-		return nil, fmt.Errorf("session %s is already in the destination: %s", target, other[0])
 	}
-	add := func(srcParent, dstParent, name string) {
-		src := filepath.Join(srcParent, name)
-		if _, err := os.Lstat(src); err == nil {
-			p.Items = append(p.Items, Item{src, filepath.Join(dstParent, strings.ReplaceAll(name, id, target))})
+	projects, err := names(filepath.Join(r.DstDir, "projects"), func(string) bool { return true })
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range projects {
+		other := filepath.Join(r.DstDir, "projects", name, target+".jsonl")
+		if _, err := os.Lstat(other); err == nil {
+			return nil, fmt.Errorf("session %s is already in the destination: %s", target, other)
 		}
 	}
-	add(srcProject, dstProject, id+".jsonl")
-	add(srcProject, dstProject, id)
+	add := func(srcParent, dstParent, name string, raw bool) {
+		src := filepath.Join(srcParent, name)
+		if _, err := os.Lstat(src); err == nil {
+			p.Items = append(p.Items, Item{src, filepath.Join(dstParent, strings.ReplaceAll(name, id, target)), raw})
+		}
+	}
+	add(srcProject, dstProject, id+".jsonl", false)
+	add(srcProject, dstProject, id, false)
 	// Older Claude Code versions kept subagent transcripts in the project
 	// directory, named after the agent only.
-	agents, err := filepath.Glob(filepath.Join(srcProject, "agent-*.jsonl"))
+	agents, err := names(srcProject, func(n string) bool { return strings.HasPrefix(n, "agent-") && strings.HasSuffix(n, ".jsonl") })
 	if err != nil {
 		return nil, err
 	}
 	for _, a := range agents {
-		if firstLineNames(a, id) {
-			add(srcProject, dstProject, filepath.Base(a))
+		if firstLineNames(filepath.Join(srcProject, a), id) {
+			add(srcProject, dstProject, a, false)
 		}
 	}
 	for _, sub := range []string{"file-history", "session-env", "uploads", "tasks"} {
-		add(filepath.Join(r.SrcDir, sub), filepath.Join(r.DstDir, sub), id)
+		add(filepath.Join(r.SrcDir, sub), filepath.Join(r.DstDir, sub), id, sub == "file-history" || sub == "uploads")
 	}
-	todos, err := filepath.Glob(filepath.Join(r.SrcDir, "todos", id+"-agent-*.json"))
+	todos, err := names(filepath.Join(r.SrcDir, "todos"), func(n string) bool { return strings.HasPrefix(n, id+"-agent-") && strings.HasSuffix(n, ".json") })
 	if err != nil {
 		return nil, err
 	}
 	for _, td := range todos {
-		add(filepath.Join(r.SrcDir, "todos"), filepath.Join(r.DstDir, "todos"), filepath.Base(td))
+		add(filepath.Join(r.SrcDir, "todos"), filepath.Join(r.DstDir, "todos"), td, false)
 	}
-	add(filepath.Join(r.SrcDir, "debug"), filepath.Join(r.DstDir, "debug"), id+".txt")
-	add(r.SrcDir, r.DstDir, "security_warnings_state_"+id+".json")
+	add(filepath.Join(r.SrcDir, "debug"), filepath.Join(r.DstDir, "debug"), id+".txt", false)
+	add(r.SrcDir, r.DstDir, "security_warnings_state_"+id+".json", false)
 
 	for _, it := range p.Items {
+		if err := p.staysOut(filepath.Dir(it.Dst)); err != nil {
+			return nil, err
+		}
 		if _, err := os.Lstat(it.Dst); err == nil {
 			return nil, fmt.Errorf("%s already exists", it.Dst)
 		} else if !errors.Is(err, fs.ErrNotExist) {
@@ -124,29 +159,111 @@ func New(r Request) (*Plan, error) {
 	if p.history, err = historyLines(filepath.Join(r.SrcDir, "history.jsonl"), id, target); err != nil {
 		return nil, err
 	}
+	// A session that comes back to a profile it once left finds its lines
+	// still there (a move leaves them behind): they are not added again.
+	if id == target && len(p.history) > 0 {
+		have, err := lineSet(filepath.Join(r.DstDir, "history.jsonl"))
+		if err != nil {
+			return nil, err
+		}
+		var keep []byte
+		for _, line := range bytes.SplitAfter(p.history, []byte{'\n'}) {
+			if !have[string(bytes.TrimSuffix(line, []byte{'\n'}))] {
+				keep = append(keep, line...)
+			}
+		}
+		p.history = keep
+	}
 	return p, nil
 }
 
+// names lists the entries of dir that keep wants, sorted; none if dir does
+// not exist. (Not filepath.Glob: a profile's path may hold its special
+// characters.)
+func names(dir string, keep func(name string) bool) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range entries {
+		if keep(e.Name()) {
+			out = append(out, e.Name())
+		}
+	}
+	return out, nil
+}
+
+// lineSet is the lines of the file at path; empty if it does not exist.
+func lineSet(path string) (map[string]bool, error) {
+	data, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	set := map[string]bool{}
+	for _, line := range bytes.Split(data, []byte{'\n'}) {
+		set[string(line)] = true
+	}
+	return set, nil
+}
+
+// staysOut refuses a destination directory that is really inside the source
+// profile: a profile can hold symlinks into another (Claude Code's project
+// directories are sometimes shared that way), and what was copied "to the
+// destination" through one would land beside the original.
+func (p *Plan) staysOut(dir string) error {
+	src, err := filepath.EvalSymlinks(p.SrcDir)
+	if err != nil {
+		return err
+	}
+	// The part of dir that exists already; the rest will be made as plain
+	// directories.
+	at := dir
+	for {
+		if _, err := os.Lstat(at); err == nil {
+			break
+		}
+		parent := filepath.Dir(at)
+		if parent == at {
+			return nil
+		}
+		at = parent
+	}
+	real, err := filepath.EvalSymlinks(at)
+	if err != nil {
+		return err
+	}
+	if rel, err := filepath.Rel(src, real); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("%s is a link into the source profile (%s): the session would not leave it", at, real)
+	}
+	return nil
+}
+
 // Apply copies the session to the destination. If a copy fails it removes
-// what it created; the source is never changed.
+// what it created, and only that; the source is never changed.
 func (p *Plan) Apply() (err error) {
 	c := copier{old: p.SessionID, new: p.TargetID()}
 	defer func() {
+		p.created = c.created
 		if err != nil {
-			c.undo()
+			if uerr := p.Undo(); uerr != nil {
+				err = fmt.Errorf("%w; and the destination could not be cleaned up: %w", err, uerr)
+			}
 		}
 	}()
 	for _, it := range p.Items {
 		if err := c.mkParents(filepath.Dir(it.Dst)); err != nil {
 			return err
 		}
-		c.items = append(c.items, it.Dst)
-		if err := c.copy(it.Src, it.Dst, true); err != nil {
+		if err := c.copy(it.Src, it.Dst, !it.raw); err != nil {
 			return err
 		}
 	}
-	// Last, because an append cannot be undone: once the files are across,
-	// only this can still fail.
+	// Last, because an append is not undone: once the files are across, only
+	// this can still fail.
 	if len(p.history) > 0 {
 		if err := appendFile(filepath.Join(p.DstDir, "history.jsonl"), p.history); err != nil {
 			return err
@@ -155,11 +272,72 @@ func (p *Plan) Apply() (err error) {
 	return nil
 }
 
+// Undo removes from the destination what Apply created there: the files,
+// the directories, and the directories made to hold them unless something
+// else has used them since. Lines added to the destination's history.jsonl
+// stay (other sessions append to that file); a later move does not add them
+// twice. It returns an error naming what it could not remove.
+func (p *Plan) Undo() error {
+	// A directory copied with a read-only mode must be writable to empty.
+	for _, path := range p.created {
+		if fi, err := os.Lstat(path); err == nil && fi.IsDir() {
+			os.Chmod(path, 0o700)
+		}
+	}
+	var errs []error
+	for i := len(p.created) - 1; i >= 0; i-- {
+		err := os.Remove(p.created[i])
+		if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTEMPTY) && !errors.Is(err, fs.ErrExist) {
+			errs = append(errs, err)
+		}
+	}
+	p.created = nil
+	return errors.Join(errs...)
+}
+
+// ErrSourceChanged is RemoveSource's refusal: the source is not what Verify
+// compared the destination with.
+var ErrSourceChanged = errors.New("the source changed after it was verified")
+
 // RemoveSource deletes the session's files from the source profile, after
-// Apply. Its prompt-history lines stay: other sessions append to that file.
+// Apply. After Verify, it first checks that nothing in the source was written
+// since (a Claude that resumed the session meanwhile would lose what it
+// added), and then removes nothing. Its prompt-history lines stay: other
+// sessions append to that file.
 func (p *Plan) RemoveSource() error {
+	if p.verified != nil {
+		seen := 0
+		for _, it := range p.Items {
+			err := filepath.Walk(it.Src, func(path string, fi fs.FileInfo, err error) error {
+				if err != nil {
+					return err
+				}
+				if was, ok := p.verified[path]; !ok || was != stampOf(fi) {
+					return fmt.Errorf("%w: %s", ErrSourceChanged, path)
+				}
+				seen++
+				return nil
+			})
+			if err != nil {
+				if errors.Is(err, ErrSourceChanged) {
+					return err
+				}
+				return fmt.Errorf("%w: %w", ErrSourceChanged, err)
+			}
+		}
+		if seen != len(p.verified) {
+			return fmt.Errorf("%w: %d of its %d files and directories are gone", ErrSourceChanged, len(p.verified)-seen, len(p.verified))
+		}
+	}
 	var errs []error
 	for _, it := range p.Items {
+		// A read-only directory must be writable to empty.
+		filepath.Walk(it.Src, func(path string, fi fs.FileInfo, err error) error {
+			if err == nil && fi.IsDir() && fi.Mode().Perm()&0o700 != 0o700 {
+				os.Chmod(path, fi.Mode().Perm()|0o700)
+			}
+			return nil
+		})
 		errs = append(errs, os.RemoveAll(it.Src))
 	}
 	// The project directory, if the session was all it held; Remove leaves a
@@ -169,20 +347,10 @@ func (p *Plan) RemoveSource() error {
 }
 
 type copier struct {
-	old, new string   // session IDs; equal for a move
-	items    []string // destinations started, to remove on failure
-	parents  []string // directories made to hold them, outermost first
-}
-
-func (c *copier) undo() {
-	for _, it := range c.items {
-		os.RemoveAll(it)
-	}
-	// Remove fails on a directory something else has since used, which is
-	// then left alone.
-	for i := len(c.parents) - 1; i >= 0; i-- {
-		os.Remove(c.parents[i])
-	}
+	old, new string // session IDs; equal for a move
+	// created is each path this copier made, in the order made: only those
+	// are its to remove.
+	created []string
 }
 
 // mkParents creates dir and its missing parents, private like Claude Code's
@@ -201,7 +369,7 @@ func (c *copier) mkParents(dir string) error {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return err
 	}
-	c.parents = append(c.parents, dir)
+	c.created = append(c.created, dir)
 	return nil
 }
 
@@ -219,12 +387,19 @@ func (c *copier) copy(src, dst string, rewrite bool) error {
 		if err != nil {
 			return err
 		}
-		return os.Symlink(target, dst)
+		// As it is: one that points into the session's own files by an
+		// absolute path still points at the source's.
+		if err := os.Symlink(target, dst); err != nil {
+			return err
+		}
+		c.created = append(c.created, dst)
+		return nil
 	case fi.IsDir():
 		// Writable while it is filled; the source's mode is set at the end.
 		if err := os.Mkdir(dst, 0o700); err != nil {
 			return err
 		}
+		c.created = append(c.created, dst)
 		entries, err := os.ReadDir(src)
 		if err != nil {
 			return err
@@ -253,16 +428,21 @@ func (c *copier) copyFile(src, dst string, perm fs.FileMode, rewrite bool) (err 
 		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
+	c.created = append(c.created, dst)
 	defer func() {
 		if cerr := out.Close(); err == nil {
 			err = cerr
 		}
 	}()
-	return c.transfer(out, in, rewrite)
+	if err := c.transfer(out, in, rewrite); err != nil {
+		return err
+	}
+	// Not through OpenFile, whose mode the umask cuts down.
+	return out.Chmod(perm)
 }
 
 // rewrites reports whether the file at src gets the new session ID: a JSON
@@ -296,18 +476,55 @@ func (c *copier) transfer(w io.Writer, in io.Reader, rewrite bool) error {
 	}
 }
 
-// reID gives the session ID fields in data the new ID. With their unescaped
-// quotes the patterns only match JSON structure: inside a JSON string every
-// quote is escaped, so message text and signed thinking are left alone.
+// reID gives the session ID fields in data the new ID: a "sessionId" or
+// "session_id" key whose value is old, however the JSON is spaced. With
+// their unescaped quotes these only match JSON structure: inside a JSON
+// string every quote is escaped, so message text and signed thinking are
+// left alone.
 func reID(data []byte, old, new string) []byte {
-	for _, key := range []string{"sessionId", "session_id"} {
-		data = bytes.ReplaceAll(data, []byte(`"`+key+`":"`+old+`"`), []byte(`"`+key+`":"`+new+`"`))
+	needle := []byte(`"` + old + `"`)
+	if !bytes.Contains(data, needle) {
+		return data
 	}
-	return data
+	var out []byte
+	rest := data
+	for {
+		i := bytes.Index(rest, needle)
+		if i < 0 {
+			return append(out, rest...)
+		}
+		if isIDValue(rest[:i]) {
+			out = append(append(append(out, rest[:i+1]...), new...), '"')
+		} else {
+			out = append(out, rest[:i+len(needle)]...)
+		}
+		rest = rest[i+len(needle):]
+	}
 }
 
+// isIDValue reports whether before ends with a session ID key and its colon.
+func isIDValue(before []byte) bool {
+	b := bytes.TrimRight(before, " \t")
+	if len(b) == 0 || b[len(b)-1] != ':' {
+		return false
+	}
+	b = bytes.TrimRight(b[:len(b)-1], " \t")
+	return bytes.HasSuffix(b, []byte(`"sessionId"`)) || bytes.HasSuffix(b, []byte(`"session_id"`))
+}
+
+// hasID reports whether line has a session ID field holding id.
 func hasID(line []byte, id string) bool {
-	return bytes.Contains(line, []byte(`"sessionId":"`+id+`"`))
+	needle := []byte(`"` + id + `"`)
+	for rest := line; ; {
+		i := bytes.Index(rest, needle)
+		if i < 0 {
+			return false
+		}
+		if isIDValue(rest[:i]) {
+			return true
+		}
+		rest = rest[i+len(needle):]
+	}
 }
 
 func firstLineNames(path, id string) bool {
@@ -342,11 +559,18 @@ func historyLines(path, id, target string) ([]byte, error) {
 }
 
 // appendFile adds data to path in one write, as Claude Code appends its own
-// lines, so it does not interleave with a running session's.
+// lines, so it does not interleave with a running session's. If the file
+// does not end its last line, data starts a new one.
 func appendFile(path string, data []byte) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_APPEND|os.O_CREATE, 0o600)
 	if err != nil {
 		return err
+	}
+	if fi, err := f.Stat(); err == nil && fi.Size() > 0 {
+		var last [1]byte
+		if _, err := f.ReadAt(last[:], fi.Size()-1); err == nil && last[0] != '\n' {
+			data = append([]byte{'\n'}, data...)
+		}
 	}
 	if _, err := f.Write(data); err != nil {
 		f.Close()
@@ -362,32 +586,69 @@ func Running(dir, procRoot, id string) (pid int, ok bool) {
 	return pid, ok
 }
 
+var uuidAnywhereRE = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+
 // RunningSessions returns the PID of each session a live process has open
 // in the profile at dir. Claude Code registers running sessions in
 // sessions/<pid>.json; an entry counts when its process is in procRoot with
 // the start time the entry recorded, so a reused PID does not.
+//
+// It errs towards "running", since a move deletes what a running Claude is
+// writing: an entry that cannot be read as expected (its fields of another
+// type, or not JSON at all) counts for every session ID in it while its
+// process, named by the file if need be, is alive; and so does one whose
+// start time cannot be compared.
 func RunningSessions(dir, procRoot string) map[string]int {
 	out := map[string]int{}
-	files, _ := filepath.Glob(filepath.Join(dir, "sessions", "*.json"))
-	for _, f := range files {
-		data, err := os.ReadFile(f)
+	files, _ := names(filepath.Join(dir, "sessions"), func(n string) bool { return strings.HasSuffix(n, ".json") })
+	for _, name := range files {
+		data, err := os.ReadFile(filepath.Join(dir, "sessions", name))
 		if err != nil {
 			continue
 		}
-		var e struct {
-			PID       int    `json:"pid"`
-			SessionID string `json:"sessionId"`
-			ProcStart string `json:"procStart"`
+		var (
+			pid       int
+			ids       []string
+			procStart string
+			raw       map[string]json.RawMessage
+		)
+		if json.Unmarshal(data, &raw) == nil {
+			pid, _ = strconv.Atoi(scalar(raw["pid"]))
+			procStart = scalar(raw["procStart"])
+			if id := scalar(raw["sessionId"]); uuidRE.MatchString(id) {
+				ids = []string{id}
+			}
 		}
-		if json.Unmarshal(data, &e) != nil || e.SessionID == "" || e.PID <= 0 {
+		if pid <= 0 || len(ids) == 0 {
+			if pid <= 0 {
+				pid, _ = strconv.Atoi(strings.TrimSuffix(name, ".json"))
+			}
+			ids, procStart = uuidAnywhereRE.FindAllString(string(data), -1), ""
+		}
+		if pid <= 0 {
 			continue
 		}
-		start, alive := startTime(procRoot, e.PID)
-		if alive && (e.ProcStart == "" || start == e.ProcStart) {
-			out[e.SessionID] = e.PID
+		start, alive := startTime(procRoot, pid)
+		if alive && (procStart == "" || start == "" || start == procStart) {
+			for _, id := range ids {
+				out[id] = pid
+			}
 		}
 	}
 	return out
+}
+
+// scalar is a JSON string's text or a number's digits; "" for anything else.
+func scalar(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var n json.Number
+	if json.Unmarshal(raw, &n) == nil {
+		return n.String()
+	}
+	return ""
 }
 
 // startTime is field 22 of /proc/<pid>/stat. The fields are counted from
