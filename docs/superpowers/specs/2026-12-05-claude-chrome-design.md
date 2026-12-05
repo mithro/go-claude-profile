@@ -400,7 +400,11 @@ to replace `nested_chrome.py --cdp/--port` and `cdp_eval.py`.
   Runtime.evaluate, Runtime.callFunctionOn and Runtime.releaseObjectGroup
   (only in a session the client attached). Target methods take no
   sessionId. The sessions a client attached are detached when it leaves,
-  and only their events reach it. So the only state that outlives a
+  and only their events reach it. An attach still in flight when its
+  client leaves is detached when Chrome answers it (the answer itself is
+  dropped, and so is the detach's): such a session outlives its client
+  only until Chrome answers the attach, and its events reach no one
+  meanwhile. Apart from that, the only state that outlives a
   client is what JavaScript did in the page (globals, navigation, timers,
   storage), as for any script there. A stale socket is replaced at launch and removed by `stop`;
   anything else at that path is refused.

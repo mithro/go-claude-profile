@@ -398,3 +398,47 @@ func TestBrokerAllowsOnlyItsMethods(t *testing.T) {
 		}
 	}
 }
+
+// An attach answered after its client left still made a session in
+// Chrome: the broker detaches it rather than leave it to the next client.
+func TestBrokerDetachesLateAttach(t *testing.T) {
+	var mu sync.Mutex
+	var held map[string]any
+	r := newRig(t, func(m map[string]any) []string {
+		if m["method"] == "Target.attachToTarget" {
+			mu.Lock()
+			held = m
+			mu.Unlock()
+			return nil
+		}
+		return echo(m)
+	})
+	a := r.dial()
+	a.send(`{"id": 1, "method": "Target.attachToTarget", "params": {"targetId": "T", "flatten": true}}`)
+	waitUntil(t, func() bool { mu.Lock(); defer mu.Unlock(); return held != nil })
+	a.c.Close()
+	b := r.dial()
+	defer b.c.Close()
+	// The second client is served (so the first has left) before the
+	// attach is answered.
+	b.send(`{"id": 1, "method": "Target.getTargets"}`)
+	b.recv()
+	mu.Lock()
+	r.chrome.send(reply(held, `{"sessionId":"S7"}`))
+	mu.Unlock()
+	waitUntil(t, func() bool {
+		for _, m := range r.chrome.sent() {
+			if m["method"] == "Target.detachFromTarget" {
+				return m["params"].(map[string]any)["sessionId"] == "S7"
+			}
+		}
+		return false
+	})
+	// The detach's answer is not passed to the second client, nor are
+	// the orphaned session's events.
+	r.chrome.send(`{"method": "Runtime.consoleAPICalled", "sessionId": "S7", "params": {}}`)
+	b.send(`{"id": 2, "method": "Target.getTargets"}`)
+	if m := b.recv(); m["id"].(float64) != 2 {
+		t.Fatalf("the second client got %v", m)
+	}
+}
