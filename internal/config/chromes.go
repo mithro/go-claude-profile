@@ -65,7 +65,16 @@ type Display struct {
 	VNCDisplay *int   `json:"vnc_display"` // nil: the lowest free from :50 up
 }
 
-var hostRE = regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+// hostRE is a dotted host name whose last label starts with a letter, as
+// nested_chrome.py required: no single labels such as localhost, and no IP
+// literals, which a host limit could not mean.
+var hostRE = regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])$`)
+
+// BaseHosts are allowed in every host-limited Chrome: the Claude extension,
+// its login and updates. A home may be on one of them.
+var BaseHosts = []string{"claude.ai", "claude.com", "anthropic.com", "claudeusercontent.com",
+	"challenges.cloudflare.com", "clients2.google.com", "clients2.googleusercontent.com",
+	"update.googleapis.com", "gvt1.com"}
 
 func validHost(h string) bool { return len(h) <= 253 && hostRE.MatchString(h) }
 
@@ -125,7 +134,7 @@ func (f *File) validateChromes() error {
 			}
 			for _, h := range c.Hosts {
 				if !validHost(h) {
-					return fmt.Errorf("chromes.%s: hosts: %q is not a bare host name (lower case, no scheme, port, path or wildcard)", name, h)
+					return fmt.Errorf("chromes.%s: hosts: %q is not a bare host name (a dotted name such as discord.com: lower case, no scheme, port, path, wildcard or IP address)", name, h)
 				}
 			}
 			if c.Home != "" {
@@ -133,7 +142,7 @@ func (f *File) validateChromes() error {
 				if !ok {
 					return fmt.Errorf("chromes.%s: home %q is not an https URL", name, c.Home)
 				}
-				if c.Hosts != nil && !onHosts(host, c.Hosts) {
+				if c.Hosts != nil && !onHosts(host, c.Hosts) && !onHosts(host, BaseHosts) {
 					return fmt.Errorf("chromes.%s: home %q is not on one of its hosts (%s)", name, c.Home, strings.Join(c.Hosts, ", "))
 				}
 			}

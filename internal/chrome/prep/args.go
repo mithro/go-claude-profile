@@ -4,13 +4,12 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/mithro/go-claude-profile/internal/config"
 )
 
-// BaseHosts are allowed in every host-limited Chrome: the Claude extension,
-// its login and updates.
-var BaseHosts = []string{"claude.ai", "claude.com", "anthropic.com", "claudeusercontent.com",
-	"challenges.cloudflare.com", "clients2.google.com", "clients2.googleusercontent.com",
-	"update.googleapis.com", "gvt1.com"}
+// BaseHosts are allowed in every host-limited Chrome (config.BaseHosts).
+var BaseHosts = config.BaseHosts
 
 // HostLimit is the switches that let Chrome reach only hosts (and their
 // subdomains) and BaseHosts directly; the rest goes to a proxy that does not
