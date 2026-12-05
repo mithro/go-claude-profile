@@ -34,6 +34,7 @@ type Screen interface {
 	GrabServer() error
 	UngrabServer() error
 	PointerState() (uint16, error)
+	KeysDown() ([]byte, error)
 	Activate(w uint32) error
 }
 
@@ -259,8 +260,8 @@ func notHeld(s Screen) error {
 		on = append(on, "a pointer button")
 	}
 	if len(on) > 0 {
-		return fmt.Errorf("%s is held down (or on) on the nested display; nothing was sent. Release it there "+
-			"(a VNC viewer, or `claude-chrome key` of that key)", strings.Join(on, ", "))
+		return fmt.Errorf("%s is held down (or on) on the nested display; nothing more was sent. "+
+			"`claude-chrome release NAME` lets go of every key and button there and turns Caps Lock off", strings.Join(on, ", "))
 	}
 	return nil
 }
@@ -352,6 +353,9 @@ func (h *Host) Click(n, pid, x, y, button int, relative bool) error {
 	return h.drive(n, func(s Screen, d *driver) error {
 		var target uint32
 		check := func() error {
+			if err := notHeld(s); err != nil {
+				return err
+			}
 			if relative {
 				t, err := top(s, pid)
 				if err != nil {
@@ -486,6 +490,9 @@ func (h *Host) Type(n, pid int, text string) error {
 				if ok, err := hasFocus(s, pid); !ok || err != nil {
 					return orElse(err, focusMoved(i, len(plan), "characters"))
 				}
+				if err := notHeld(s); err != nil {
+					return fmt.Errorf("after %d of %d characters: %w", i, len(plan), err)
+				}
 				return nil
 			}
 			if err := d.grabbed(check, func() error { return press(d, shift, k) }); err != nil {
@@ -584,6 +591,9 @@ func (h *Host) Keys(n, pid int, combos []string) error {
 				if ok, err := hasFocus(s, pid); !ok || err != nil {
 					return orElse(err, focusMoved(i, len(plans), "key combinations"))
 				}
+				if err := notHeld(s); err != nil {
+					return fmt.Errorf("after %d of %d key combinations: %w", i, len(plans), err)
+				}
 				return nil
 			}
 			send := func() error {
@@ -606,4 +616,65 @@ func (h *Host) Keys(n, pid int, combos []string) error {
 		}
 		return nil
 	})
+}
+
+// Release lets go of every key and pointer button held down on nested
+// display n and turns Caps Lock off, under a server grab; it returns what
+// it released. It is what clears notHeld's refusal (which it does not
+// apply itself).
+func (h *Host) Release(n int) (released []string, err error) {
+	err = h.withScreen(n, func(s Screen) error {
+		if err := s.GrabServer(); err != nil {
+			return err
+		}
+		err := release(s, &released)
+		if uerr := ungrab(s); err == nil {
+			err = uerr
+		}
+		return err
+	})
+	return released, err
+}
+
+func release(s Screen, released *[]string) error {
+	down, err := s.KeysDown()
+	if err != nil {
+		return err
+	}
+	for i := len(down) - 1; i >= 0; i-- {
+		if err := s.FakeKey(down[i], false); err != nil {
+			return err
+		}
+		*released = append(*released, fmt.Sprintf("key %d", down[i]))
+	}
+	m, err := s.PointerState()
+	if err != nil {
+		return err
+	}
+	for b := 1; b <= 5; b++ {
+		if m&(0x80<<b) != 0 {
+			if err := s.FakeButton(byte(b), false); err != nil {
+				return err
+			}
+			*released = append(*released, fmt.Sprintf("button %d", b))
+		}
+	}
+	if m&x11.LockMask != 0 {
+		km, err := s.Keymap()
+		if err != nil {
+			return err
+		}
+		caps, _, ok := km.Lookup(0xffe5)
+		if !ok {
+			return errors.New("Caps Lock is on, and the nested display's keyboard has no Caps_Lock key to turn it off")
+		}
+		if err := s.FakeKey(caps, true); err != nil {
+			return err
+		}
+		if err := s.FakeKey(caps, false); err != nil {
+			return err
+		}
+		*released = append(*released, "Caps Lock")
+	}
+	return nil
 }

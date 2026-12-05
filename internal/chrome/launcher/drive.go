@@ -154,3 +154,22 @@ func writePNG(out string, img image.Image) error {
 	}
 	return err
 }
+
+// Release lets go of every key and button held on Chrome name's nested
+// display and turns Caps Lock off: what a refusal for held keys asks for.
+func (l *Launcher) Release(name string) error {
+	c, st, err := l.driven(name)
+	if err != nil {
+		return err
+	}
+	got, err := l.Disp.Release(st.Display)
+	if err != nil {
+		return refuse("%s: %v", c.Name, err)
+	}
+	if len(got) == 0 {
+		l.say("%s: nothing was held on the nested display :%d", c.Name, st.Display)
+	} else {
+		l.say("%s: released %s on the nested display :%d", c.Name, strings.Join(got, ", "), st.Display)
+	}
+	return nil
+}

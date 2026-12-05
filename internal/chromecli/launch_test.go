@@ -23,7 +23,7 @@ func TestHelpHidesInternalCommands(t *testing.T) {
 	Run([]string{"help"}, f.d)
 	out := f.out.String()
 	for _, c := range []string{"start", "status", "check", "stop", "close-chrome", "adopt", "guard", "stop-display",
-		"screenshot", "click", "type", "key", "windows", "doctor"} {
+		"screenshot", "click", "type", "key", "release", "windows", "doctor"} {
 		if !strings.Contains(out, "  "+c+" ") {
 			t.Errorf("%s missing from help:\n%s", c, out)
 		}
@@ -60,7 +60,7 @@ func TestGuardCommandFailsClosed(t *testing.T) {
 func TestLauncherUsage(t *testing.T) {
 	for _, args := range [][]string{{"stop"}, {"close-chrome", "x"}, {"adopt", "d"}, {"status", "a", "b"}, {"start", "--nope"},
 		{"start", "--fresh", "--profile", "Default"}, {"close-chrome", "x", "notapid"}, {"x", "a"}, {"x", "a", "--"},
-		{"screenshot", "a"}, {"click", "a", "x", "1"}, {"click", "a", "1"}, {"type", "a"}, {"key", "a"}, {"windows"},
+		{"screenshot", "a"}, {"click", "a", "x", "1"}, {"click", "a", "1"}, {"type", "a"}, {"key", "a"}, {"release"}, {"release", "a", "b"}, {"windows"},
 		{"doctor", "x"}} {
 		f := newFixture(t)
 		f.launchDeps("")

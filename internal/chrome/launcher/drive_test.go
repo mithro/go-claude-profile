@@ -19,6 +19,7 @@ import (
 type oneWindow struct {
 	pid    int
 	events *[]string
+	down   []byte
 }
 
 func (s oneWindow) Root() uint32     { return 1 }
@@ -63,6 +64,7 @@ func (s oneWindow) Capture(x, y, w, h int) (*image.RGBA, error) {
 func (s oneWindow) GrabServer() error             { return nil }
 func (s oneWindow) UngrabServer() error           { return nil }
 func (s oneWindow) PointerState() (uint16, error) { return 0, nil }
+func (s oneWindow) KeysDown() ([]byte, error)     { return s.down, nil }
 func (s oneWindow) Activate(uint32) error         { return nil }
 
 // The driving commands act only on a running Chrome on the nested display,
@@ -248,6 +250,40 @@ func TestStopRelaunched(t *testing.T) {
 	// Nothing holds it: not running.
 	w.l.Holder = func(string) (int, string) { return 0, "" }
 	if err := w.l.Stop("work"); ExitCode(err) != 1 || !strings.Contains(err.Error(), "not running") {
+		t.Errorf("%v", err)
+	}
+}
+
+// release lets go of what is held on the Chrome's nested display, after
+// the same checks as the other driving commands, and says what it did.
+func TestRelease(t *testing.T) {
+	w := newWorld(t)
+	if err := w.l.Release("work"); ExitCode(err) != 1 || !strings.Contains(err.Error(), "not running") {
+		t.Errorf("%v", err)
+	}
+	w.loggedIn["work"] = true
+	if err := w.start("work", CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	st := w.l.running(w.chrome("work"))
+	var events []string
+	w.l.Disp.Screen = func(int) (display.Screen, error) {
+		return oneWindow{pid: st.Chrome, events: &events, down: []byte{37}}, nil
+	}
+	w.out.Reset()
+	if err := w.l.Release("work"); err != nil || !slices.Equal(events, []string{"key 37 false"}) ||
+		!strings.Contains(w.out.String(), "released key 37") {
+		t.Errorf("%v %v %q", err, events, w.out.String())
+	}
+	w.l.Disp.Screen = func(int) (display.Screen, error) { return oneWindow{pid: st.Chrome, events: &events}, nil }
+	w.out.Reset()
+	if err := w.l.Release("work"); err != nil || !strings.Contains(w.out.String(), "nothing was held") {
+		t.Errorf("%v %q", err, w.out.String())
+	}
+	w.mu.Lock()
+	w.l.Disp.PeerUIDs = func(int) map[string]int { return map[string]int{"@": 0} }
+	w.mu.Unlock()
+	if err := w.l.Release("work"); ExitCode(err) != 1 || !strings.Contains(err.Error(), "uid 0") {
 		t.Errorf("%v", err)
 	}
 }

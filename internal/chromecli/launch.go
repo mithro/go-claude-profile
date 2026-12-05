@@ -316,6 +316,10 @@ func init() {
 		[2]int{2, -1}, func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
 			return func(l *launcher.Launcher, pos []string) error { return l.Key(pos[0], pos[1:]) }
 		})
+	launcherCommand("release", "let go of every key and button held on Chrome NAME's nested display, and turn Caps Lock off",
+		"NAME", [2]int{1, 1}, func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
+			return func(l *launcher.Launcher, pos []string) error { return l.Release(pos[0]) }
+		})
 	launcherCommand("windows", "list Chrome NAME's windows on its nested display, with titles and geometry",
 		"NAME [--all]", [2]int{1, 1}, func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
 			all := fs.Bool("all", false, "list every client's windows on the display, not only this Chrome's")

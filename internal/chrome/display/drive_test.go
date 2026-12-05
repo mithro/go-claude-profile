@@ -32,6 +32,8 @@ type fakeScreen struct {
 	onKey   func(f *fakeScreen, n int)
 	keys    int
 	failKey int
+	// down is the keycodes QueryKeymap reports held.
+	down []byte
 }
 
 var fakeGeo = map[uint32][4]int{10: {0, 0, 800, 600}, 11: {0, 0, 800, 600}, 20: {600, 400, 200, 200},
@@ -99,6 +101,7 @@ func (f *fakeScreen) FakeKey(code byte, down bool) error {
 func (f *fakeScreen) GrabServer() error             { f.grabbed++; f.grabs++; return nil }
 func (f *fakeScreen) UngrabServer() error           { f.grabbed--; return nil }
 func (f *fakeScreen) PointerState() (uint16, error) { return f.mask, nil }
+func (f *fakeScreen) KeysDown() ([]byte, error)     { return f.down, nil }
 func (f *fakeScreen) Activate(w uint32) error {
 	f.events = append(f.events, fmt.Sprintf("activate %d", w))
 	if f.stuck {
@@ -125,9 +128,9 @@ func (f *fakeScreen) FakeMotion(x, y int) error {
 }
 
 // Keycodes: 8 a/A, 9 Return, 10 Shift_L, 11 Control_L, 12 l/L, 13 colon/;
-// (; with Shift is :), 14 slash.
+// (; with Shift is :), 14 slash, 15 Caps_Lock.
 func (f *fakeScreen) Keymap() (*x11.Keymap, error) {
-	return x11.NewKeymap(8, 2, []uint32{'a', 'A', 0xff0d, 0, 0xffe1, 0, 0xffe3, 0, 'l', 'L', ';', ':', '/', '?'}), nil
+	return x11.NewKeymap(8, 2, []uint32{'a', 'A', 0xff0d, 0, 0xffe1, 0, 0xffe3, 0, 'l', 'L', ';', ':', '/', '?', 0xffe5, 0}), nil
 }
 func (f *fakeScreen) Capture(x, y, w, h int) (*image.RGBA, error) {
 	f.events = append(f.events, fmt.Sprintf("capture %d,%d %dx%d", x, y, w, h))
@@ -380,5 +383,48 @@ func TestScreenshotWindowCovered(t *testing.T) {
 	f.stuck = false
 	if img, err := h.Screenshot(50, 42, true); err != nil || img.Bounds().Dx() != 800 {
 		t.Errorf("%v %v", img, err)
+	}
+}
+
+// A modifier or button that goes down during a run (someone at a viewer)
+// stops it at the next character or combination.
+func TestHeldModifierMidRun(t *testing.T) {
+	h, f := driveHost(t)
+	f.focus = 11
+	f.onKey = func(f *fakeScreen, n int) {
+		if n == 2 {
+			f.mask = x11.ControlMask
+		}
+	}
+	err := h.Type(50, 42, "aaa")
+	if err == nil || !strings.Contains(err.Error(), "Control") || !strings.Contains(err.Error(), "release") {
+		t.Errorf("%v", err)
+	}
+	if !slices.Equal(f.events, []string{"key 8 true", "key 8 false"}) || f.grabbed != 0 {
+		t.Errorf("%v grabbed %d", f.events, f.grabbed)
+	}
+}
+
+// release lets go of every key and button held on the display, and turns
+// Caps Lock off; it is what clears a refusal for held keys.
+func TestRelease(t *testing.T) {
+	h, f := driveHost(t)
+	f.down = []byte{10, 12}
+	f.mask = x11.LockMask | x11.ShiftMask | 0x100 | 0x400
+	got, err := h.Release(50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"key 12 false", "key 10 false", "button 1 false", "button 3 false", "key 15 true", "key 15 false"}
+	if !slices.Equal(f.events, want) || f.grabbed != 0 {
+		t.Errorf("%v grabbed %d", f.events, f.grabbed)
+	}
+	if !slices.Equal(got, []string{"key 12", "key 10", "button 1", "button 3", "Caps Lock"}) {
+		t.Errorf("%v", got)
+	}
+	// Nothing held: nothing sent.
+	h, f = driveHost(t)
+	if got, err := h.Release(50); err != nil || len(got) != 0 || len(f.events) != 0 {
+		t.Errorf("%v %v %v", got, err, f.events)
 	}
 }
