@@ -323,6 +323,25 @@ func init() {
 		func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
 			return func(l *launcher.Launcher, _ []string) error { return l.StopDisplay() }
 		})
+	register(command{name: "doctor", summary: "what this host's display mode needs, and what is missing (with the apt line)",
+		run: func(args []string, d Deps) int {
+			if len(args) > 0 {
+				return fail(d, usage.Errorf("usage: %s doctor", toolName))
+			}
+			l, cfgErr := NewLauncher(d)
+			if cfgErr != nil {
+				l = newLauncher(d, &config.File{})
+			}
+			err := l.Doctor(cfgErr)
+			var ex *launcher.Exit
+			if asExit(err, &ex) {
+				return ex.Code
+			}
+			if err != nil {
+				return fail(d, err)
+			}
+			return exitOK
+		}})
 
 	register(command{name: "guard", summary: "the Claude Code hook: reads a hook event on stdin, writes the decision",
 		run: func(args []string, d Deps) int {
