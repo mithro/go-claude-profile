@@ -1,6 +1,6 @@
 # claude-chrome: VNC and Chrome Remote Desktop modes, doctor, window driving — Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Finish step 5 of the claude-chrome design's order of work in code:
 claude-chrome's own VNC display (`display.mode: vnc`, and `auto` without a
@@ -55,7 +55,7 @@ Hosts, the `doctor` row, Error handling, Testing).
 | `internal/chrome/display/crd.go` | Chrome Remote Desktop session displays from /proc |
 | `internal/chrome/display/display.go` | `Choose` order (DISPLAY, loginctl, Chrome Remote Desktop), `Ensure` picking Xephyr or VNC, no bridge on VNC |
 | `internal/chrome/display/drive.go` | screenshot, click, type, key, windows on one Chrome's windows |
-| `internal/x11/input.go`, `image.go`, `keys.go` | XTEST FakeInput, GetImage (in strips, bounded), keyboard mapping and keysyms, geometry |
+| `internal/x11/drive.go` | XTEST FakeInput, GetImage (in strips, bounded), keyboard mapping and keysyms, geometry |
 | `internal/chrome/launcher/drive.go` | the driving commands (running Chrome, on the nested display, ours) |
 | `internal/chrome/launcher/doctor.go` | the per-host checklist |
 | `internal/chromecli/launch.go` | wiring: `VNCBase`, `PortFree`, the new commands |
@@ -72,14 +72,14 @@ Hosts, the `doctor` row, Error handling, Testing).
 `DeobfuscatePassword(b []byte) []byte` (tests only need it, and the live
 test to feed `vncpasswd -f`), `writePasswordFile(path string) error`.
 
-- [ ] Test: a fixed vector produced by `vncpasswd -f` (stdin `dummy-pw`,
+- [x] Test: a fixed vector produced by `vncpasswd -f` (stdin `dummy-pw`,
       truncated to 8 bytes) equals `ObfuscatePassword`; round trip; the
       file is 0600, 8 bytes, its plaintext 8 characters from the printable
       alphabet; two files differ.
-- [ ] Implement: DES-ECB of the zero-padded 8-byte password with the
+- [x] Implement: DES-ECB of the zero-padded 8-byte password with the
       d3des fixed key `{23,82,107,6,35,78,88,7}`, each byte bit-reversed
       for the standard DES bit order (`e8 4a d6 60 c4 72 1a e0`).
-- [ ] Commit.
+- [x] Commit.
 
 ### Task 2: own VNC display
 
@@ -92,7 +92,7 @@ mode or in `auto` without a desktop; `Host.ServerDisplay()` for either
 kind; `Host.Ours(n) string`; `Host.Access(st) string` (the access line,
 "" for Xephyr); `Host.PasswordFile() string`; `StopKeys` for stop-display.
 
-- [ ] Tests (fake world): vnc mode starts `Xtigervnc :50 -localhost=1
+- [x] Tests (fake world): vnc mode starts `Xtigervnc :50 -localhost=1
       -rfbport 5950 -nolisten tcp -SecurityTypes VncAuth -PasswordFile F
       -auth A -noreset ...` in a scope, F and A 0600 and non-empty, no
       cookie/password bytes in any argv or env; openbox started on it when
@@ -105,7 +105,7 @@ kind; `Host.Ours(n) string`; `Host.Access(st) string` (the access line,
       `tigervnc-standalone-server`; another user's server on the new
       number is refused and stopped; StopRecorded removes the password
       and cookie files.
-- [ ] Implement; commit.
+- [x] Implement; commit.
 
 ### Task 3: Chrome Remote Desktop session
 
@@ -113,29 +113,29 @@ kind; `Host.Ours(n) string`; `Host.Access(st) string` (the access line,
 
 **Produces:** `Host.crdSessions() ([]Candidate, string)`.
 
-- [ ] Tests with a fake /proc: the CRD daemon's Xvfb/Xorg child gives
+- [x] Tests with a fake /proc: the CRD daemon's Xvfb/Xorg child gives
       `:20` with its `-auth` file; the host process's environ gives
       DISPLAY/XAUTHORITY; another uid's processes are ignored; nothing is
       looked for without `~/.config/chrome-remote-desktop`; Choose tries it
       after DISPLAY and loginctl and nests in it; its display still has to
       pass `usable`.
-- [ ] Implement; commit.
+- [x] Implement; commit.
 
 ### Task 4: launcher in VNC mode
 
 **Files:** `launcher/start.go`, `launcher/commands.go`, `launcher/create.go`,
 `launcher/launcher_test.go`.
 
-- [ ] Tests: NEEDS USER on a VNC display prints `ssh -L 5950:localhost:5950
+- [x] Tests: NEEDS USER on a VNC display prints `ssh -L 5950:localhost:5950
       HOST` and `vncviewer localhost::5950` and the password file path, not
       the password; status names the display kind and port; stop-display
       stops VNC and openbox; the logout guard is ordered after the VNC
       unit.
-- [ ] Implement; commit.
+- [x] Implement; commit.
 
 ### Task 5: x11 input, image, keyboard
 
-**Files:** `internal/x11/input.go`, `image.go`, `keys.go`, tests against
+**Files:** `internal/x11/drive.go`, tests against
 the fake server; `internal/x11/live_test.go`.
 
 **Produces:** `(*Conn).QueryExtension(name) (major byte, ok bool, err)`,
@@ -147,22 +147,22 @@ the fake server; `internal/x11/live_test.go`.
 `Geometry(w) (x, y, width, height int, err)` (absolute),
 `Focus() (uint32, error)`, `Parent(w) (uint32, error)`, `Title(w) string`.
 
-- [ ] Fake-server tests for each request's bytes and reply parsing, the
+- [x] Fake-server tests for each request's bytes and reply parsing, the
       image size cap, 32 bpp BGRX conversion; live on Xvfb: XTEST motion
       moves the pointer (QueryPointer), Capture of the root has the
       screen's size, `a`/`A`/`Return` resolve in its keymap.
-- [ ] Implement; commit.
+- [x] Implement; commit.
 
 ### Task 6: driving commands
 
 **Files:** `display/drive.go`, `display/drive_test.go`,
 `launcher/drive.go`, `launcher/launcher_test.go`, `chromecli/launch.go`.
 
-- [ ] Tests: each command refuses a Chrome that is not running, not on the
+- [x] Tests: each command refuses a Chrome that is not running, not on the
       nested display, or whose display is not ours; `type` refuses text
       with a character the keymap lacks before sending anything; key combo
       parsing; screenshot writes a PNG bounded in size.
-- [ ] Implement `screenshot NAME [--window] -o FILE.png`, `click NAME X Y
+- [x] Implement `screenshot NAME [--window] -o FILE.png`, `click NAME X Y
       [--button N] [--window]`, `type NAME TEXT|-`, `key NAME COMBO...`,
       `windows NAME`; commit.
 
@@ -171,17 +171,17 @@ the fake server; `internal/x11/live_test.go`.
 **Files:** `launcher/doctor.go`, `launcher/doctor_test.go`,
 `chromecli/launch.go`.
 
-- [ ] Tests: per mode which programs are required (exit 1 when one is
+- [x] Tests: per mode which programs are required (exit 1 when one is
       missing) and which only warn; the apt line for each; the config error
       reported; linger and user manager; each Chrome's line.
-- [ ] Implement; commit.
+- [x] Implement; commit.
 
 ### Task 8: live tests, docs
 
 **Files:** `internal/chromecli/live_test.go` (desktop optional),
 `live_vnc_test.go`, README, the test checklist.
 
-- [ ] `TestLiveVNC`: VNC on a free display ≥ :70 with a free port; RFB on
+- [x] `TestLiveVNC`: VNC on a free display ≥ :70 with a free port; RFB on
       127.0.0.1 offers only VncAuth and accepts the file's password; X
       refuses a client without the cookie; sockets are ours; the password
       file equals `vncpasswd -f` of its plaintext; a throwaway Chrome
@@ -190,5 +190,5 @@ the fake server; `internal/x11/live_test.go`.
       with `windows`; `click`; `screenshot` (screen and `--window`); an
       emptied cookie file makes `start` refuse; stop, stop-display; nothing
       left.
-- [ ] README and checklist; `make test vet fmt-check`, both packaging
+- [x] README and checklist; `make test vet fmt-check`, both packaging
       scripts, `make test-chrome-live`; push; PR.
