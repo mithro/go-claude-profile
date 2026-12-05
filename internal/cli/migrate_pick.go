@@ -68,7 +68,7 @@ func pickMigration(d Deps, w *world, c migrateChoice) (migrateChoice, error) {
 		Count:   len(list),
 		Label: func(i int) string {
 			if lines[i] == "" {
-				lines[i] = sessionLine(list[i], resume.Describe(list[i].Transcript), w.home, running[list[i].ID])
+				lines[i] = sessionLine(list[i], resume.DescribeDeep(list[i].Transcript), w.home, running[list[i].ID])
 			}
 			return lines[i]
 		},

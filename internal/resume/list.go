@@ -99,14 +99,35 @@ var describeMarks = [][]byte{
 }
 
 // Describe reads the last 256 KiB of a transcript.
-func Describe(path string) Info {
+func Describe(path string) Info { return describe(path, tailBytes) }
+
+// deepTailBytes is how far back DescribeDeep looks.
+const deepTailBytes = 8 << 20
+
+// DescribeDeep is Describe, looking further back (8 MiB) when the last
+// 256 KiB names nothing to call the session by: one long turn, a pasted file
+// or a large tool result, can fill that much on its own. It is for showing a
+// few sessions to a person, not for searching every transcript.
+func DescribeDeep(path string) Info {
+	info := Describe(path)
+	if info.Title+info.Agent+info.AITitle+info.LastPrompt != "" {
+		return info
+	}
+	deep := describe(path, deepTailBytes)
+	if deep.Cwd == "" {
+		deep.Cwd = info.Cwd
+	}
+	return deep
+}
+
+func describe(path string, tail int64) Info {
 	var info Info
 	set := func(dst *string, v string) {
 		if v != "" {
 			*dst = v
 		}
 	}
-	for _, line := range bytes.Split(readTail(path), []byte{'\n'}) {
+	for _, line := range bytes.Split(readTail(path, tail), []byte{'\n'}) {
 		if !slices.ContainsFunc(describeMarks, func(m []byte) bool { return bytes.Contains(line, m) }) {
 			continue
 		}
@@ -136,9 +157,9 @@ func Describe(path string) Info {
 	return info
 }
 
-// readTail returns the last tailBytes of the file at path, nil if it cannot
-// be read.
-func readTail(path string) []byte {
+// readTail returns the last n bytes of the file at path, nil if it cannot be
+// read.
+func readTail(path string, n int64) []byte {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil
@@ -148,7 +169,7 @@ func readTail(path string) []byte {
 	if err != nil {
 		return nil
 	}
-	off := max(st.Size()-tailBytes, 0)
+	off := max(st.Size()-n, 0)
 	buf := make([]byte, st.Size()-off)
 	if _, err := f.ReadAt(buf, off); err != nil && !errors.Is(err, io.EOF) {
 		return nil

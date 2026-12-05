@@ -106,4 +106,19 @@ func TestDescribe(t *testing.T) {
 	if got := Describe(filepath.Join(dir, "missing.jsonl")); got != (Info{}) {
 		t.Errorf("Describe(missing) = %+v", got)
 	}
+
+	// DescribeDeep looks further back, but only when the tail names nothing.
+	path := filepath.Join(dir, "deep.jsonl")
+	mkfile(t, path, lines(rec("custom-title", "customTitle", "early"), msg("/src/early"), padding(300<<10)))
+	if got, want := DescribeDeep(path), (Info{Title: "early", Cwd: "/src/early"}); got != want {
+		t.Errorf("DescribeDeep = %+v, want %+v", got, want)
+	}
+	mkfile(t, path, lines(rec("custom-title", "customTitle", "early"), padding(300<<10), rec("ai-title", "aiTitle", "late")))
+	if got, want := DescribeDeep(path), (Info{AITitle: "late"}); got != want {
+		t.Errorf("DescribeDeep with a title in the tail = %+v, want %+v", got, want)
+	}
+	mkfile(t, path, lines(rec("custom-title", "customTitle", "too early"), padding(deepTailBytes+1024), msg("/src/late")))
+	if got, want := DescribeDeep(path), (Info{Cwd: "/src/late"}); got != want {
+		t.Errorf("DescribeDeep past its reach = %+v, want %+v", got, want)
+	}
 }

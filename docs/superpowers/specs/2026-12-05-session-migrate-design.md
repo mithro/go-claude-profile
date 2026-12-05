@@ -119,7 +119,11 @@ For the fork's identity:
   directory if that emptied it. The source's
   `history.jsonl` lines stay: other sessions append to that file, and
   rewriting it would race with them.
-- **Warnings.** The destination profile is not logged in; or the transcript's
+- **Warnings.** The destination profile is not logged in: it names no
+  account in `.claude.json`, or `claude auth status` run in it says
+  `"loggedIn": false` (an expired login leaves the account's name behind, so
+  Claude Code is asked; when it gives no answer the name is trusted). Or the
+  transcript's
   `session-owner` record is `restricted` (an organisation with limited
   retention), which Claude Code refuses to resume on another organisation's
   sign-in.
@@ -142,7 +146,8 @@ Asked for on 5 December 2026: no session ID should have to be known or typed.
   prompt), size, and `running (PID n)`. A running session's row cannot be
   chosen.
 - A row's label needs the last 256 KiB of the transcript, so it is read when
-  the row is first shown; a filter reads them all.
+  the row is first shown; a filter reads them all. When that much names
+  nothing (one long turn can fill it), the last 8 MiB is read instead.
 
 ## Verification
 
