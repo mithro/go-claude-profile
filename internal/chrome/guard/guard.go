@@ -104,15 +104,27 @@ func (g *Guard) how() string {
 	// As start without NAME: the account Chrome of the session's account.
 	s := "Run `claude-chrome start`: without NAME it starts the account Chrome configured for this session's Claude account"
 	if g.Config != nil {
-		var accounts []string
+		var accounts, purposes []string
 		for _, n := range g.Config.ChromeNames() {
-			if c := g.Config.Chromes[n]; c.Purpose == "" && !c.CDP {
+			switch c := g.Config.Chromes[n]; {
+			case c.CDP: // never named by the hint
+			case c.Purpose != "":
+				purposes = append(purposes, n)
+			default:
 				accounts = append(accounts, n)
 			}
 		}
-		if len(accounts) == 0 {
-			return "No Chrome is configured: add one under chromes in " + config.Path(g.Env, g.Paths.Home) +
-				", then run `claude-chrome start`" + then
+		path := config.Path(g.Env, g.Paths.Home)
+		switch {
+		case len(g.Config.Chromes) == 0:
+			return "No Chrome is configured: add one under chromes in " + path + ", then run `claude-chrome start`" + then
+		case len(accounts) == 0 && len(purposes) > 0:
+			return "No account Chrome is configured, so `claude-chrome start` without NAME has none to start: run " +
+				"`claude-chrome start " + purposes[0] + "` with a purpose Chrome (" + strings.Join(purposes, ", ") +
+				"), or add an account Chrome under chromes in " + path + " and run `claude-chrome start`" + then
+		case len(accounts) == 0:
+			return "No account Chrome is configured (a CDP Chrome is for `claude-chrome cdp`, not these tools): " +
+				"add one under chromes in " + path + ", then run `claude-chrome start`" + then
 		}
 		s += " (account Chromes: " + strings.Join(accounts, ", ") + "; a purpose or CDP Chrome starts only when named)"
 	}

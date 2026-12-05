@@ -463,3 +463,25 @@ func TestStopDuringPostToolUse(t *testing.T) {
 		t.Errorf("the revoked Chrome was granted again: %+v %v", g, err)
 	}
 }
+
+// With only purpose or CDP Chromes configured, start without NAME has no
+// Chrome to pick: the hint says no account Chrome is configured, and
+// names the purpose Chromes (never a CDP one).
+func TestNothingSetUpNoAccountChrome(t *testing.T) {
+	w := newWorld(t)
+	w.g.Config = &config.File{Chromes: map[string]config.Chrome{
+		"chat":     {Account: "a@example.com", Purpose: "chat"},
+		"work-dev": {Account: "a@example.com", CDP: true},
+	}}
+	r := w.event("navigate", map[string]any{})
+	if !strings.Contains(r, "No account Chrome is configured") || !strings.Contains(r, "claude-chrome start chat") ||
+		strings.Contains(r, "work-dev") || strings.Contains(r, "No Chrome is configured") {
+		t.Errorf("%q", r)
+	}
+	w.g.Config = &config.File{Chromes: map[string]config.Chrome{"work-dev": {Account: "a@example.com", CDP: true}}}
+	r = w.event("navigate", map[string]any{})
+	if !strings.Contains(r, "No account Chrome is configured") || strings.Contains(r, "work-dev") ||
+		!strings.Contains(r, "under chromes in") {
+		t.Errorf("CDP only: %q", r)
+	}
+}
