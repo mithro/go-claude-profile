@@ -228,7 +228,7 @@ func (l *Launcher) check(c Chrome, st *state.State, o CreateOptions, timeout tim
 	if err := state.SetMeta(c.Dest, state.Meta{"device": dev}); err != nil {
 		return st, "", err
 	}
-	dev, err = l.validate(c, dev, max(timeout, 20*time.Second))
+	dev, err = l.validate(c, dev, max(timeout, l.IdentifiedTimeout))
 	if isNotConnected(err) {
 		state.SetMeta(c.Dest, state.Meta{"device": nil})
 	}

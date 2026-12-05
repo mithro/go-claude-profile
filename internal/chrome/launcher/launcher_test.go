@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -41,6 +42,9 @@ type world struct {
 	broken   map[string]bool // its device drives another Chrome
 	strays   []mcp.Device    // other browsers connected to Claude Code
 	hung     bool
+	noWindow bool
+	onAsk    func(args []string) // runs with mu held
+	mcpErr   error
 	asked    []string
 	active   []string // active user units
 	tabs     map[string][]int
@@ -85,24 +89,39 @@ func newWorld(t *testing.T) *world {
 			}
 			return errors.New("refused")
 		},
-		PeerUIDs:  func(n int) map[string]int { return map[string]int{"@": 1000} },
-		WindowsOf: func(n, pid int) []uint32 { return []uint32{1} },
-		Sleep:     quick,
-		Warn:      func(string, ...any) {},
+		PeerUIDs: func(n int) map[string]int { return map[string]int{"@": 1000} },
+		WindowsOf: func(n, pid int) []uint32 {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			if w.noWindow {
+				return nil
+			}
+			return []uint32{1}
+		},
+		Sleep: quick,
+		Warn:  func(string, ...any) {},
 	}
 	w.l = &Launcher{Cfg: cfg, Paths: paths, Proc: proc, Disp: disp, Exec: w.exec, Env: env, Out: &w.out, Err: &w.err,
 		Self: "/usr/bin/claude-chrome", Claude: "claude",
-		MCP: func() (mcp.Client, error) { return &fakeMCP{w}, nil },
+		MCP: func() (mcp.Client, error) {
+			if w.mcpErr != nil {
+				return nil, w.mcpErr
+			}
+			return &fakeMCP{w}, nil
+		},
 		Ask: func(dest string, _ time.Duration, args ...string) bool {
 			w.mu.Lock()
 			defer w.mu.Unlock()
 			w.asked = append(w.asked, args...)
+			if w.onAsk != nil {
+				w.onAsk(args)
+			}
 			return !w.hung
 		},
 		Clock:   mcp.Clock{Now: time.Now, Sleep: quick},
 		Timeout: 300 * time.Millisecond, IdentifyWait: 300 * time.Millisecond, IdentifyPoll: 5 * time.Millisecond,
 		FindPoll: 5 * time.Millisecond, TabTimeout: 150 * time.Millisecond, HungAfter: time.Millisecond,
-		GuardPrefix: "claude-chrome-test-close-",
+		GuardPrefix: "claude-chrome-test-close-", IdentifiedTimeout: 300 * time.Millisecond,
 	}
 	w.l.Defaults()
 	return w
@@ -588,4 +607,185 @@ func TestParseAuthStatus(t *testing.T) {
 	if parseAuthStatus(`{"loggedIn":true,"email":"a@example.com"}`) != "a@example.com" || parseAuthStatus("Logged in") != "" {
 		t.Error("wrong")
 	}
+}
+
+// working starts name until it works, then returns its pid.
+func (w *world) working(name string) int {
+	w.t.Helper()
+	w.loggedIn[name] = true
+	if err := w.start(name, CreateOptions{}); err != nil {
+		w.t.Fatalf("%v %s", err, w.err.String())
+	}
+	return w.l.running(w.chrome(name)).Chrome
+}
+
+// Ported from test_nested_chrome.py's repair and NEEDS USER tests.
+func TestRepair(t *testing.T) {
+	t.Run("an answering Chrome is never restarted", func(t *testing.T) {
+		w := newWorld(t)
+		pid := w.working("work")
+		w.broken["work"] = true
+		w.asked = nil
+		err := w.start("work", CreateOptions{})
+		if ExitCode(err) != 2 || w.l.running(w.chrome("work")).Chrome != pid {
+			t.Errorf("%v", err)
+		}
+		if !slices.Equal(w.asked, []string{"--no-startup-window", OptionsPage}) {
+			t.Errorf("asked %v", w.asked)
+		}
+	})
+	t.Run("it recovers by itself on the second look", func(t *testing.T) {
+		w := newWorld(t)
+		pid := w.working("work")
+		w.broken["work"] = true
+		w.onAsk = func([]string) { w.broken["work"] = false }
+		if err := w.start("work", CreateOptions{}); err != nil || w.l.running(w.chrome("work")).Chrome != pid {
+			t.Errorf("%v", err)
+		}
+	})
+	t.Run("a suspended process is resumed", func(t *testing.T) {
+		w := newWorld(t)
+		pid := w.working("work")
+		w.broken["work"] = true
+		w.exec.Signal(pid, syscall.SIGSTOP)
+		for !w.l.Proc.Stopped(pid) {
+			time.Sleep(5 * time.Millisecond)
+		}
+		w.onAsk = func([]string) { w.broken["work"] = false }
+		if err := w.start("work", CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(w.out.String(), "suspended; resuming") || !slices.Contains(w.exec.Signals, fmt.Sprintf("%d:continued", pid)) {
+			t.Errorf("%s %v", w.out.String(), w.exec.Signals)
+		}
+	})
+	t.Run("a lost window is reopened", func(t *testing.T) {
+		w := newWorld(t)
+		w.working("work")
+		w.broken["work"] = true
+		w.noWindow = true
+		w.start("work", CreateOptions{})
+		if !slices.Contains(w.asked, "--new-window") {
+			t.Errorf("%v", w.asked)
+		}
+	})
+	t.Run("a logged-out Chrome is raised with its settings page, once", func(t *testing.T) {
+		w := newWorld(t)
+		w.working("work")
+		w.broken["work"] = true
+		w.start("work", CreateOptions{})
+		w.asked = nil
+		if err := w.start("work", CreateOptions{}); ExitCode(err) != 2 || slices.Contains(w.asked, OptionsPage) {
+			t.Errorf("%v %v", err, w.asked)
+		}
+	})
+	t.Run("setup opens the pages again", func(t *testing.T) {
+		w := newWorld(t)
+		w.working("work")
+		w.asked = nil
+		if err := w.l.Setup("work", false); ExitCode(err) != 2 || !slices.Equal(w.asked, []string{LoginPage, OptionsPage}) {
+			t.Errorf("%v %v", err, w.asked)
+		}
+	})
+}
+
+// Ported from test_nested_chrome.py's grant tests.
+func TestGrantRecords(t *testing.T) {
+	t.Run("a failed start revokes only that Chrome's grant", func(t *testing.T) {
+		w := newWorld(t)
+		w.working("work")
+		w.working("chat")
+		w.broken["work"] = true
+		if err := w.start("work", CreateOptions{}); ExitCode(err) != 2 {
+			t.Fatal(err)
+		}
+		g := w.grant()
+		if g == nil || g.Name != "chat" || len(g.Others) != 0 {
+			t.Errorf("%+v", g)
+		}
+	})
+	t.Run("stop deletes the records of that Chrome only", func(t *testing.T) {
+		w := newWorld(t)
+		w.working("work")
+		w.working("chat")
+		w.l.Stop("work")
+		if g := w.grant(); g == nil || g.Name != "chat" || len(g.Others) != 0 {
+			t.Errorf("%+v", g)
+		}
+	})
+	t.Run("stop-display closes every Chrome and deletes all records", func(t *testing.T) {
+		w := newWorld(t)
+		w.working("work")
+		w.working("chat")
+		if err := w.l.StopDisplay(); err != nil {
+			t.Fatal(err)
+		}
+		if w.grant() != nil || w.l.running(w.chrome("work")) != nil || w.l.running(w.chrome("chat")) != nil {
+			t.Error("left")
+		}
+	})
+	t.Run("forget refuses while connected, then deletes the records", func(t *testing.T) {
+		w := newWorld(t)
+		w.working("work")
+		if err := w.l.Setup("work", true); ExitCode(err) != 1 || !strings.Contains(err.Error(), "connected") {
+			t.Errorf("%v", err)
+		}
+		w.loggedIn["work"] = false
+		if err := w.l.Setup("work", true); ExitCode(err) != 2 {
+			t.Errorf("%v", err)
+		}
+		if m, _ := state.LoadMeta(w.chrome("work").Dest); m.Device() != "" || w.grant() != nil {
+			t.Errorf("%v %+v", m, w.grant())
+		}
+	})
+	t.Run("restarting a hung Chrome keeps other sessions' records", func(t *testing.T) {
+		w := newWorld(t)
+		w.working("work")
+		other := &state.Grant{Dest: w.chrome("work").Dest, Device: "dev-work", Name: "work"}
+		w.l.Paths.SaveGrant("sess-2", other)
+		w.broken["work"] = true
+		w.hung = true
+		w.onAsk = nil
+		w.start("work", CreateOptions{})
+		if g, _ := w.l.Paths.LoadGrant("sess-2"); g == nil {
+			t.Error("another session's grant was deleted")
+		}
+	})
+}
+
+func TestIdentity(t *testing.T) {
+	t.Run("an ID that turns out not to be ours is not kept", func(t *testing.T) {
+		w := newWorld(t)
+		w.loggedIn["work"] = true
+		w.broken["work"] = true
+		if err := w.start("work", CreateOptions{}); ExitCode(err) != 2 {
+			t.Fatal(err)
+		}
+		if m, _ := state.LoadMeta(w.chrome("work").Dest); m.Device() != "" {
+			t.Errorf("kept %v", m)
+		}
+	})
+	t.Run("the browser MCP server failing starts no Chrome", func(t *testing.T) {
+		w := newWorld(t)
+		w.mcpErr = &mcp.Error{Msg: "it broke"}
+		err := w.start("work", CreateOptions{})
+		if ExitCode(err) != 1 || !strings.Contains(err.Error(), "cannot check the browsers") || len(w.chromeSpawns()) != 0 {
+			t.Errorf("%v %d", err, len(w.chromeSpawns()))
+		}
+	})
+	t.Run("the home page is opened on launch only if set", func(t *testing.T) {
+		w := newWorld(t)
+		c := w.l.Cfg.Chromes["chat"]
+		c.Home = "https://chat.example.org/app"
+		w.l.Cfg.Chromes["chat"] = c
+		w.working("chat")
+		w.working("work")
+		for _, s := range w.chromeSpawns() {
+			last := s.Cmd.Argv[len(s.Cmd.Argv)-1]
+			isChat := slices.Contains(s.Cmd.Argv, "--user-data-dir="+w.chrome("chat").Dest)
+			if isChat != (last == "https://chat.example.org/app") {
+				t.Errorf("%v", s.Cmd.Argv)
+			}
+		}
+	})
 }

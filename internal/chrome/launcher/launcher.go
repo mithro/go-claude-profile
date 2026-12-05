@@ -101,6 +101,9 @@ type Launcher struct {
 	HungAfter time.Duration
 	// IdentifyWait and IdentifyPoll pace learning a new Chrome's deviceId.
 	IdentifyWait, IdentifyPoll time.Duration
+	// IdentifiedTimeout is the least time a newly identified Chrome gets
+	// to prove its ID.
+	IdentifiedTimeout time.Duration
 	// FindPoll and TabTimeout pace validation.
 	FindPoll, TabTimeout time.Duration
 	// CloseTimeout is how long a graceful close may take.
@@ -125,6 +128,7 @@ func (l *Launcher) Defaults() {
 	set(&l.HungAfter, 30*time.Second)
 	set(&l.IdentifyWait, 60*time.Second)
 	set(&l.IdentifyPoll, time.Second)
+	set(&l.IdentifiedTimeout, 20*time.Second)
 	set(&l.FindPoll, 2*time.Second)
 	set(&l.TabTimeout, 20*time.Second)
 	set(&l.CloseTimeout, 10*time.Second)
