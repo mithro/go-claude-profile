@@ -3,9 +3,13 @@
 # build's, since the release job itself only runs on the default branch.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
+# Its own line, so set -e stops the script when mktemp fails: inside
+# $(cd "$(mktemp -d)" && pwd), dash would run `cd ""` and give the current
+# directory, which the trap below would then remove.
+work=$(mktemp -d)
 # Absolute, as the script changes directory and TMPDIR may be relative.
-work=$(cd "$(mktemp -d)" && pwd)
-trap 'rm -r "$work"' EXIT
+case $work in /*) ;; *) work=$PWD/$work ;; esac
+trap 'if [ -n "$work" ] && [ -d "$work" ]; then rm -r "$work"; fi' EXIT
 a=$work/artifacts
 mkdir -p "$a/debs-trixie-amd64" "$a/debs-raspbian-trixie-armhf" "$a/debs-sid-amd64"
 echo trixie > "$a/debs-trixie-amd64/pkg_1.0.post5~deb13_amd64.deb"

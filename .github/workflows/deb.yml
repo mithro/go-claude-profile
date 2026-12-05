@@ -48,6 +48,8 @@ jobs:
       # asset naming on every build (see packaging/release-assets.sh).
       - name: Release asset names
         run: sh packaging/release-assets-test.sh
+      - name: Release asset test fails safely
+        run: sh packaging/release-assets-test-test.sh
 
   # One job per architecture: the static binary is built once, then packaged
   # for each of its suites, since ~deb<R> gives every suite its own version.
