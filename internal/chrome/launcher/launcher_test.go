@@ -66,7 +66,7 @@ func newWorld(t *testing.T) *world {
 		inUse: map[string]string{}}
 	env := map[string]string{"HOME": filepath.Join(root, "home"), state.RuntimeEnv: filepath.Join(root, "run"),
 		"XDG_RUNTIME_DIR": filepath.Join(root, "run"), "DISPLAY": ":0", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/fake/bus",
-		SessionEnv: "sess-1", "TMPDIR": filepath.Join(root, "tmp")}
+		SessionEnv: "sess-1", "TMPDIR": filepath.Join(root, "tmp"), "PATH": "/usr/bin"}
 	paths := state.NewPaths(env)
 	cfg := &config.File{Chromes: map[string]config.Chrome{
 		"work":  {Account: "a@example.com"},
@@ -158,6 +158,10 @@ func newWorld(t *testing.T) *world {
 	}
 	w.l = &Launcher{Cfg: cfg, Paths: paths, Proc: proc, Disp: disp, Exec: w.exec, Env: env, Out: &w.out, Err: &w.err,
 		Self: "/usr/bin/claude-chrome", Claude: "claude",
+		// Programs are in /usr/bin, as the fake LookPath says, unless missing.
+		IsExec: func(p string) bool {
+			return filepath.Dir(p) == "/usr/bin" && !slices.Contains(w.exec.Missing, filepath.Base(p))
+		},
 		MCP: func() (mcp.Client, error) {
 			if w.mcpErr != nil {
 				return nil, w.mcpErr

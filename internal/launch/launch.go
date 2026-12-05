@@ -146,7 +146,7 @@ func Build(r Request) (Plan, error) {
 // the first claude on pathEnv that is not this program (self, resolved).
 func ResolveClaude(configured, pathEnv, self string) (string, error) {
 	if configured != "" {
-		if !isExecutable(configured) {
+		if !IsExecutable(configured) {
 			return "", usage.Errorf("claude_path %s is not an executable file", configured)
 		}
 		if r, err := filepath.EvalSymlinks(configured); err == nil && r == self {
@@ -154,21 +154,61 @@ func ResolveClaude(configured, pathEnv, self string) (string, error) {
 		}
 		return configured, nil
 	}
-	for _, dir := range filepath.SplitList(pathEnv) {
-		if dir == "" {
-			continue
-		}
-		cand := filepath.Join(dir, "claude")
-		if !isExecutable(cand) {
-			continue
-		}
-		if r, err := filepath.EvalSymlinks(cand); err == nil && r == self {
-			continue
-		}
-		return cand, nil
+	isSelf := func(r string) bool { return r == self }
+	if p, err := FindClaude(pathEnv, "", IsExecutable, isSelf); err == nil {
+		return p, nil
 	}
 	return "", errors.New("no claude on PATH other than claude-profile itself (set claude_path in config.json)")
 }
+
+// ClaudeHomeInstalls are where Claude Code installs itself under the
+// home directory, for when it is not on PATH (a non-interactive ssh's
+// PATH often lacks ~/.local/bin): the native installer's
+// ~/.local/bin/claude, then a local npm install's ~/.claude/local/claude.
+// The latter is always under the home directory: it does not follow
+// CLAUDE_CONFIG_DIR.
+var ClaudeHomeInstalls = []string{".local/bin/claude", ".claude/local/claude"}
+
+// FindClaude finds the claude program: the first on pathEnv, then the
+// first of ClaudeHomeInstalls under home. isExec says
+// whether a path is a program; a candidate that skip (nil: none) refuses,
+// given its path with symlinks resolved, is passed over.
+func FindClaude(pathEnv, home string, isExec, skip func(string) bool) (string, error) {
+	var cands []string
+	for _, dir := range filepath.SplitList(pathEnv) {
+		if dir != "" {
+			cands = append(cands, filepath.Join(dir, "claude"))
+		}
+	}
+	var tried []string
+	if home != "" {
+		for _, rel := range ClaudeHomeInstalls {
+			cands = append(cands, filepath.Join(home, rel))
+			tried = append(tried, "~/"+rel)
+		}
+	}
+	for _, c := range cands {
+		if !isExec(c) {
+			continue
+		}
+		r, err := filepath.EvalSymlinks(c)
+		if err != nil {
+			r = c
+		}
+		if skip != nil && skip(r) {
+			continue
+		}
+		return c, nil
+	}
+	if len(tried) == 0 {
+		return "", errors.New("claude is not on PATH")
+	}
+	return "", fmt.Errorf("claude is not on PATH, nor at %s", strings.Join(tried, " or "))
+}
+
+// IsClaudeProfile says whether path (symlinks resolved) is claude-profile,
+// which a claude on PATH may be a link to but is not Claude Code.
+func IsClaudeProfile(path string) bool { return filepath.Base(path) == "claude-profile" }
 
 // EnvList turns an environment map into sorted K=V strings.
 func EnvList(m map[string]string) []string {
@@ -179,7 +219,8 @@ func EnvList(m map[string]string) []string {
 	return out
 }
 
-func isExecutable(p string) bool {
+// IsExecutable says whether p is a regular file someone may run.
+func IsExecutable(p string) bool {
 	fi, err := os.Stat(p)
 	return err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0
 }

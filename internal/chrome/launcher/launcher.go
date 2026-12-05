@@ -26,6 +26,7 @@ import (
 	"github.com/mithro/go-claude-profile/internal/chrome/state"
 	"github.com/mithro/go-claude-profile/internal/chrome/sys"
 	"github.com/mithro/go-claude-profile/internal/config"
+	"github.com/mithro/go-claude-profile/internal/launch"
 )
 
 // ChromesEnv names the Chromes the session may use, default first; set by
@@ -185,7 +186,7 @@ func (l *Launcher) Defaults() {
 		l.Claude = "claude"
 	}
 	if l.IsExec == nil {
-		l.IsExec = isExecutable
+		l.IsExec = launch.IsExecutable
 	}
 	if l.Clock.Now == nil {
 		l.Clock = mcp.RealClock

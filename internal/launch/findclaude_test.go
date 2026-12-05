@@ -1,0 +1,66 @@
+package launch
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// FindClaude looks where Claude Code installs itself: each PATH entry,
+// then the native installer's ~/.local/bin/claude, then a local npm
+// install's ~/.claude/local/claude (a non-interactive ssh's PATH often
+// lacks ~/.local/bin).
+func TestFindClaude(t *testing.T) {
+	const home = "/home/u"
+	for _, tc := range []struct {
+		name, path, home string
+		execs            []string
+		want             string
+	}{
+		{"on PATH", "/a:/opt/bin", home, []string{"/opt/bin/claude", home + "/.local/bin/claude"}, "/opt/bin/claude"},
+		{"native installer", "/a", home, []string{home + "/.local/bin/claude", home + "/.claude/local/claude"}, home + "/.local/bin/claude"},
+		{"local npm install", "", home, []string{home + "/.claude/local/claude"}, home + "/.claude/local/claude"},
+		{"nowhere", "/a", home, nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := FindClaude(tc.path, tc.home, func(p string) bool { return slices.Contains(tc.execs, p) }, nil)
+			if got != tc.want || (err != nil) != (tc.want == "") {
+				t.Fatalf("FindClaude = %q, %v; want %q", got, err, tc.want)
+			}
+			if err != nil && tc.home == home && (!strings.Contains(err.Error(), "~/.local/bin/claude") ||
+				!strings.Contains(err.Error(), "~/.claude/local/claude")) {
+				t.Errorf("the error does not say where it looked: %v", err)
+			}
+		})
+	}
+}
+
+// A claude that is really claude-profile (a symlink to it) is skipped,
+// on PATH as under HOME.
+func TestFindClaudeSkipsClaudeProfile(t *testing.T) {
+	root := t.TempDir()
+	cp := filepath.Join(root, "bin", "claude-profile")
+	shadow := filepath.Join(root, "shadow")
+	home := filepath.Join(root, "home")
+	real := filepath.Join(home, ".claude", "local", "claude")
+	for _, d := range []string{filepath.Dir(cp), shadow, filepath.Join(home, ".local", "bin"), filepath.Dir(real)} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{cp, real} {
+		if err := os.WriteFile(f, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, l := range []string{filepath.Join(shadow, "claude"), filepath.Join(home, ".local", "bin", "claude")} {
+		if err := os.Symlink(cp, l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := FindClaude(shadow, home, IsExecutable, IsClaudeProfile); err != nil || got != real {
+		t.Fatalf("FindClaude = %q, %v; want %q", got, err, real)
+	}
+}
