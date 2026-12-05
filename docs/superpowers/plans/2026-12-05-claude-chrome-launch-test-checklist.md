@@ -274,13 +274,13 @@ Python counterpart except where named. `x11` is `internal/x11`.
 | Case | Go |
 |---|---|
 | VNC password file is `vncpasswd -f`'s format | display `TestObfuscatePassword` (vector from `vncpasswd -f`); `TestPasswordFile` (0600, 8 random characters, replaced whole); live `TestLiveVNC/the password file is vncpasswd's format`, `.../RFB offers only VncAuth, which takes the file's password` |
-| Xtigervnc command line (localhost only, VncAuth, password file, `-auth`, `-noreset`), in a scope, no secret on any command line or environment | display `TestVNCDisplay/vnc mode starts Xtigervnc with a password, a cookie and openbox`; live `TestLiveVNC/Xtigervnc listens on localhost only...` |
+| Xtigervnc command line (no TCP port: `-rfbport -1`, the 0600 `-rfbunixpath` socket; VncAuth, password file, `-auth`, `-noreset`), in a scope, no secret on any command line or environment | display `TestVNCDisplay/vnc mode starts Xtigervnc with a password, a cookie and openbox`; live `TestLiveVNC/Xtigervnc listens on a 0600 socket only...` (socket owner, mode and SO_PEERCRED pid; no TCP listener in /proc/net/tcp{,6}) |
 | openbox when installed, none when missing; no clipboard bridge on VNC | display `TestVNCDisplay` (same, and `without openbox, no window manager`); launcher `TestVNCMode` |
 | `auto` without a desktop uses VNC (with a warning); with one still nests Xephyr; `xephyr` mode still refuses | display `TestVNCDisplay/auto without a desktop...`, `.../auto with a desktop still nests Xephyr`, `.../xephyr mode without a desktop refuses` |
-| VNC display number: socket file, lock, abstract-socket answer and busy 59NN port skipped; `vnc_display` pinned, and refused when in use; none free | display `TestVNCDisplay/used numbers and ports are skipped`, `.../a pinned display is used, and refused when in use`, `.../no free display`; live (pinned to a free display from :70) |
+| VNC display number: socket file, lock and abstract-socket answer skipped; `vnc_display` pinned, and refused when in use; none free; a socket path too long refused before starting | display `TestVNCDisplay/used numbers are skipped`, `.../a socket path too long for a Unix socket is refused before starting`, `.../a pinned display is used, and refused when in use`, `.../no free display`; live (pinned to a free display from :70) |
 | Missing Xtigervnc names the package | display `TestVNCDisplay/missing Xtigervnc names the package` |
 | SO_PEERCRED: another user's server on the new number refused and stopped; a reused display checked again | display `TestVNCDisplay/another user's server...`, `.../a reused display is checked again: owner and cookie`; live (`len(PeerUIDs) == 2`, all ours) |
-| Missing or empty cookie file is a hard error (start and reuse) | display `TestVNCDisplay/a cookie file that cannot be made is a hard error`, `.../a reused display is checked again: owner and cookie`; live (emptied cookie: `start` exits 1) |
+| Missing or empty cookie file is a hard error (start and reuse); a cookie file that cannot be written stops startVNC before Xtigervnc runs | display `TestVNCDisplay/a cookie file that cannot be made stops it before Xtigervnc starts`, `.../a cookie file that cannot be made is a hard error`, `.../a reused display is checked again: owner and cookie`; live (emptied cookie: `start` exits 1) |
 | X refuses a client without the cookie | live `TestLiveVNC/the X display takes only clients with its cookie, and is ours` |
 | NEEDS USER prints the ssh tunnel, `vncviewer localhost::59NN` and where the password file is, never the password | display `TestAccess`; launcher `TestVNCMode` |
 | status, stop-display (VNC, openbox, password and cookie files), logout guard after the VNC unit | launcher `TestVNCMode`; live (stop-display: socket, port, files and openbox gone; guard unit active) |
@@ -297,3 +297,15 @@ Python counterpart except where named. `x11` is `internal/x11`.
 | driving refuses a Chrome not running, or whose display is not ours, before connecting | launcher `TestDriving` |
 | doctor: per mode required/optional programs with apt lines, linger, user manager, config error, Chromes, exit 1 | launcher `TestDoctor`; chromecli `TestDoctorCommand`; live `TestLiveVNC/doctor on a VNC host` |
 | New commands in help, usage errors exit 64 | chromecli `TestHelpHidesInternalCommands`, `TestLauncherUsage` |
+| Reused VNC server: its /proc arguments (`-auth`, `-SecurityTypes VncAuth`, `-PasswordFile`, the socket, no TCP port) and its socket (this user's, 0600, held by that Xtigervnc) checked; a new server's socket checked too | display `TestVNCDisplay/a reused server is checked again: its arguments and its socket`, `.../a socket of a new server that others can use stops it` |
+| Access: `ssh -L 59NN:<socket> HOST`, viewer and password-file recipe | display `TestAccess`; launcher `TestVNCMode` |
+| A desktop served by Xvfb, or by a Xephyr or VNC server not ours, is passed over (SO_PEERCRED, /proc); Chrome Remote Desktop's Xvfb is used | display `TestDesktopServerKind` |
+| type/key/click: focus (or the window under the point) checked under a server grab before every character, combination or click; focus moving mid-run stops all further input | display `TestInputStopsWhenFocusMoves` |
+| Keys or buttons held when something fails are released on a new connection; a held modifier, Caps Lock or button refused up front (Num Lock fine) | display `TestStuckKeysReleased`, `TestHeldModifiersRefused` |
+| screenshot raises the Chrome's window; `--window` waits until no other client's window covers it | display `TestScreenshot`, `TestScreenshotWindowCovered` |
+| `windows NAME` lists only NAME's windows, `--all` every client's | launcher `TestDriving` |
+| `screenshot -o`: new 0600 file renamed into place, a symlink refused | launcher `TestScreenshotOutput` |
+| `x` checks the display's owner | launcher `TestXChecksTheDisplayOwner` |
+| `key A` is Shift+a; `plus` names `+` | x11 `TestKeysyms`; display `TestKeys` |
+| `stop` closes the browser a Chrome relaunched itself as (its uid and --user-data-dir), gracefully then SIGTERM | launcher `TestStopRelaunched` |
+| doctor: the VNC display and socket it would take; a pinned `vnc_display` in use FAILs; Chrome Remote Desktop set up but no session | launcher `TestDoctor/vnc mode names...`, `.../a pinned vnc_display in use fails`, `.../Chrome Remote Desktop set up, but no session` |
