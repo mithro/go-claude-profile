@@ -2,6 +2,7 @@ package launcher
 
 import (
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -92,6 +93,36 @@ func TestDoctor(t *testing.T) {
 		if code != 1 || !strings.Contains(out, "auto: no desktop, so claude-chrome's own VNC display") ||
 			!strings.Contains(out, "Xtigervnc MISSING") {
 			t.Errorf("exit %d\n%s", code, out)
+		}
+	})
+	t.Run("vnc mode names the display and socket it would take", func(t *testing.T) {
+		w := doctorWorld(t, "yes")
+		w.l.Cfg.Display.Mode = config.DisplayVNC
+		out, code := w.doctor(nil)
+		want := "vnc       ok       would take display :50, its viewers through ssh -L 5950:" + w.l.Disp.VNCSocket()
+		if code != 0 || !strings.Contains(out, want) {
+			t.Errorf("exit %d; %q not in\n%s", code, want, out)
+		}
+	})
+	t.Run("a pinned vnc_display in use fails", func(t *testing.T) {
+		w := doctorWorld(t, "yes")
+		w.l.Cfg.Display.Mode = config.DisplayVNC
+		n := 77
+		w.l.Disp.VNCDisplay = &n
+		w.files["/tmp/.X77-lock"] = true
+		out, code := w.doctor(nil)
+		if code != 1 || !strings.Contains(out, "vnc       FAIL     display.vnc_display :77 cannot be used: its X lock file exists") {
+			t.Errorf("exit %d\n%s", code, out)
+		}
+	})
+	t.Run("Chrome Remote Desktop set up, but no session", func(t *testing.T) {
+		w := doctorWorld(t, "yes")
+		delete(w.l.Env, "DISPLAY")
+		w.files[filepath.Join(w.l.Paths.ConfigHome, "chrome-remote-desktop")] = true
+		w.l.Disp.ScanRoot = t.TempDir() // no processes
+		out, _ := w.doctor(nil)
+		if !strings.Contains(out, "crd       warn     Chrome Remote Desktop is set up, but no session runs") {
+			t.Errorf("%s", out)
 		}
 	})
 	t.Run("no user manager", func(t *testing.T) {

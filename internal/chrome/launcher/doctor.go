@@ -19,6 +19,7 @@ const (
 	docMissing = "MISSING" // required for this host's display mode: exit 1
 	docWarn    = "warn"    // optional; something will not work
 	docUnused  = "-"       // not needed in this mode
+	docFail    = "FAIL"    // would not work as configured: exit 1
 )
 
 type doctorLine struct{ what, status, detail string }
@@ -44,6 +45,14 @@ func (l *Launcher) Doctor(cfgErr error) error {
 		mode = config.DisplayAuto
 	}
 	kind := l.doctorDisplay(mode, add)
+	if kind == config.DisplayVNC && l.Disp.Server() == nil {
+		if n, sock, err := l.Disp.VNCPlan(); err != nil {
+			add("vnc", docFail, "%v", err)
+		} else {
+			add("vnc", docOK, "would take display :%d, its viewers through ssh -L %d:%s %s", n, 5900+n, sock,
+				orNone(l.Disp.Hostname))
+		}
+	}
 
 	need := func(on bool) string {
 		if on {
@@ -110,7 +119,7 @@ func (l *Launcher) Doctor(cfgErr error) error {
 	l.say("claude-chrome doctor on %s", orNone(l.Disp.Hostname))
 	missing := 0
 	for _, d := range lines {
-		if d.status == docMissing {
+		if d.status == docMissing || d.status == docFail {
 			missing++
 		}
 		l.say("%s", strings.TrimRight(fmt.Sprintf("%-9s %-8s %s", d.what, d.status, d.detail), " "))
@@ -122,7 +131,7 @@ func (l *Launcher) Doctor(cfgErr error) error {
 		}
 	}
 	if missing > 0 {
-		l.say("%d required thing(s) missing (MISSING above)", missing)
+		l.say("%d required thing(s) missing or failing (MISSING or FAIL above)", missing)
 		return &Exit{1}
 	}
 	return nil
@@ -133,7 +142,7 @@ func (l *Launcher) Doctor(cfgErr error) error {
 func (l *Launcher) doctorDisplay(mode string, add func(what, status, format string, args ...any)) string {
 	if st := l.Disp.Server(); st != nil {
 		if st.Mode == state.ModeVNC {
-			add("display", docOK, "%s: the nested display :%d runs (VNC, localhost port %d)", mode, st.Display, st.RFBPort)
+			add("display", docOK, "%s: the nested display :%d runs (VNC, socket %s)", mode, st.Display, st.RFBSocket)
 			return config.DisplayVNC
 		}
 		add("display", docOK, "%s: the nested display :%d runs (Xephyr)", mode, st.Display)
@@ -144,6 +153,10 @@ func (l *Launcher) doctorDisplay(mode string, add func(what, status, format stri
 		return config.DisplayVNC
 	}
 	d, _, err := l.Disp.Choose(mode, -1)
+	if why := l.Disp.CRDStatus(); err != nil && why != "" {
+		add("crd", docWarn, "Chrome Remote Desktop is set up, but %s: start a session from "+
+			"remotedesktop.google.com to nest the display in it", why)
+	}
 	var nd *display.NoDesktop
 	switch {
 	case err == nil:

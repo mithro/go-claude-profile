@@ -81,11 +81,11 @@ type State struct {
 	Clipbridge int               `json:"clipbridge,omitempty"`
 	// Mode is the nested display's kind: "" Xephyr, ModeVNC its own VNC
 	// server (VNC, with the window manager WM), whose viewers connect to
-	// RFBPort on localhost.
-	Mode    string `json:"mode,omitempty"`
-	VNC     int    `json:"vnc,omitempty"`
-	WM      int    `json:"wm,omitempty"`
-	RFBPort int    `json:"rfb_port,omitempty"`
+	// the Unix socket RFBSocket (through ssh -L).
+	Mode      string `json:"mode,omitempty"`
+	VNC       int    `json:"vnc,omitempty"`
+	WM        int    `json:"wm,omitempty"`
+	RFBSocket string `json:"rfb_socket,omitempty"`
 	// Device is the deviceId validated last; nil when not known.
 	Device *string `json:"device"`
 	// SetupPages is whether the login pages were opened already.

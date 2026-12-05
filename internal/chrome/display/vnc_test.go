@@ -75,28 +75,38 @@ func TestPasswordFile(t *testing.T) {
 func vncWorld(t *testing.T) *world {
 	w := newWorld(t)
 	w.h.VNCBase = 50
-	w.busy = map[int]bool{}
-	w.h.PortFree = func(p int) bool { return !w.busy[p] }
+	w.h.SocketPathMax = 4096 // t.TempDir() paths are long
+	w.sock = sockInfo{uid: 1000, mode: os.ModeSocket | 0o600}
 	spawn := w.exec.OnSpawn
 	w.exec.OnSpawn = func(c sys.Cmd) error {
 		for i, a := range c.Argv {
 			if a == "Xtigervnc" {
 				n, _ := strconv.Atoi(strings.TrimPrefix(c.Argv[i+1], ":"))
 				w.files[fmt.Sprintf("%s/X%d", x11.SocketDir, n)] = true
+				w.files[argAfter(c.Argv, "-rfbunixpath")] = true
 				w.owners[n] = w.xephyrUID
 			}
 		}
 		return spawn(c)
 	}
+	w.h.SocketInfo = func(path string) (uid, pid int, mode os.FileMode, err error) {
+		if !w.files[path] {
+			return 0, 0, 0, os.ErrNotExist
+		}
+		s := w.sock
+		if s.pid == 0 {
+			if st, _ := state.Load(w.h.Paths.DisplayDir()); st != nil {
+				s.pid = st.VNC
+			}
+		}
+		return s.uid, s.pid, s.mode, nil
+	}
 	return w
 }
 
-func argAfter(argv []string, flag string) string {
-	i := slices.Index(argv, flag)
-	if i < 0 || i+1 >= len(argv) {
-		return ""
-	}
-	return argv[i+1]
+type sockInfo struct {
+	uid, pid int
+	mode     os.FileMode
 }
 
 func (w *world) spawnedArgv(prog string) []string {
@@ -117,7 +127,7 @@ func TestVNCDisplay(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if st.Mode != state.ModeVNC || st.Display != 50 || st.RFBPort != 5950 || st.VNC == 0 || st.WM == 0 {
+		if st.Mode != state.ModeVNC || st.Display != 50 || st.RFBSocket != w.h.VNCSocket() || st.VNC == 0 || st.WM == 0 {
 			t.Fatalf("%+v", st)
 		}
 		v := w.spawnedArgv("Xtigervnc")
@@ -125,8 +135,11 @@ func TestVNCDisplay(t *testing.T) {
 			t.Errorf("not in a scope: %v", v)
 		}
 		v = v[slices.Index(v, "Xtigervnc"):]
-		for _, want := range [][]string{{"Xtigervnc", ":50"}, {"-localhost=1"}, {"-rfbport", "5950"}, {"-nolisten", "tcp"},
-			{"-SecurityTypes", "VncAuth"}, {"-geometry", "1280x800"}, {"-noreset"}} {
+		// No TCP port at all: viewers come through ssh -L to the 0600
+		// socket in the 0700 display directory.
+		for _, want := range [][]string{{"Xtigervnc", ":50"}, {"-rfbport", "-1"}, {"-rfbunixpath", w.h.VNCSocket()},
+			{"-rfbunixmode", "0600"}, {"-nolisten", "tcp"}, {"-SecurityTypes", "VncAuth"}, {"-geometry", "1280x800"},
+			{"-noreset"}} {
 			i := slices.Index(v, want[0])
 			if i < 0 || !slices.Equal(v[i:i+len(want)], want) {
 				t.Errorf("%v not in %v", want, v)
@@ -227,14 +240,13 @@ func TestVNCDisplay(t *testing.T) {
 			t.Errorf("%v", err)
 		}
 	})
-	t.Run("used numbers and ports are skipped", func(t *testing.T) {
+	t.Run("used numbers are skipped", func(t *testing.T) {
 		w := vncWorld(t)
 		w.files[x11.SocketDir+"/X50"] = true
 		w.files["/tmp/.X51-lock"] = true
 		w.owners[52] = 1000 // answers on its abstract socket only
-		w.busy[5953] = true
 		st, err := w.h.Ensure(config.DisplayVNC, 10, 10)
-		if err != nil || st.Display != 54 || st.RFBPort != 5954 {
+		if err != nil || st.Display != 53 {
 			t.Errorf("%+v %v", st, err)
 		}
 	})
@@ -243,21 +255,21 @@ func TestVNCDisplay(t *testing.T) {
 		n := 77
 		w.h.VNCDisplay = &n
 		st, err := w.h.Ensure(config.DisplayVNC, 10, 10)
-		if err != nil || st.Display != 77 || st.RFBPort != 5977 {
+		if err != nil || st.Display != 77 {
 			t.Errorf("%+v %v", st, err)
 		}
 		w = vncWorld(t)
 		w.h.VNCDisplay = &n
-		w.busy[5977] = true
+		w.files["/tmp/.X77-lock"] = true
 		if _, err := w.h.Ensure(config.DisplayVNC, 10, 10); err == nil || !strings.Contains(err.Error(), "vnc_display :77") ||
-			!strings.Contains(err.Error(), "port 5977") {
+			!strings.Contains(err.Error(), "lock file") {
 			t.Errorf("%v", err)
 		}
 	})
 	t.Run("no free display", func(t *testing.T) {
 		w := vncWorld(t)
 		w.h.VNCBase = 98
-		w.busy[5998], w.busy[5999] = true, true
+		w.owners[98], w.owners[99] = 0, 1000
 		if _, err := w.h.Ensure(config.DisplayVNC, 10, 10); err == nil || !strings.Contains(err.Error(), "no free display") {
 			t.Errorf("%v", err)
 		}
@@ -297,6 +309,75 @@ func TestVNCDisplay(t *testing.T) {
 			t.Errorf("%v", err)
 		}
 	})
+	t.Run("a reused server is checked again: its arguments and its socket", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			bend func(w *world, st *state.State)
+			want string
+		}{
+			{"another server's arguments", func(w *world, st *state.State) {
+				// A server of ours, but started with another password file.
+				pid, err := w.exec.StandIn("Xtigervnc", ":50", "-rfbport", "-1", "-rfbunixpath", w.h.VNCSocket(),
+					"-SecurityTypes", "VncAuth", "-PasswordFile", "/elsewhere", "-auth", w.h.NestedXAuthority())
+				if err != nil {
+					t.Fatal(err)
+				}
+				w.h.Proc.Record(w.h.Paths.DisplayDir(), st, state.KeyVNC, pid)
+			}, "-PasswordFile"},
+			{"a socket others can use", func(w *world, _ *state.State) { w.sock.mode = os.ModeSocket | 0o666 }, "mode"},
+			{"a socket of another user", func(w *world, _ *state.State) { w.sock.uid = 0 }, "uid 0"},
+			{"a socket another process listens on", func(w *world, _ *state.State) { w.sock.pid = 1 }, "pid 1"},
+			{"no socket", func(w *world, _ *state.State) { delete(w.files, w.h.VNCSocket()) }, "vnc.sock"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				w := vncWorld(t)
+				st, err := w.h.Ensure(config.DisplayVNC, 10, 10)
+				if err != nil {
+					t.Fatal(err)
+				}
+				tc.bend(w, st)
+				if _, err := w.h.Ensure(config.DisplayVNC, 10, 10); err == nil || !strings.Contains(err.Error(), tc.want) ||
+					!strings.Contains(err.Error(), "stop-display") {
+					t.Errorf("%v", err)
+				}
+			})
+		}
+	})
+	t.Run("a socket of a new server that others can use stops it", func(t *testing.T) {
+		w := vncWorld(t)
+		w.sock.mode = os.ModeSocket | 0o660
+		if _, err := w.h.Ensure(config.DisplayVNC, 10, 10); err == nil || !strings.Contains(err.Error(), "mode") {
+			t.Errorf("%v", err)
+		}
+		if st, _ := state.Load(w.h.Paths.DisplayDir()); st != nil {
+			t.Errorf("state left: %+v", st)
+		}
+	})
+	t.Run("a socket path too long for a Unix socket is refused before starting", func(t *testing.T) {
+		w := vncWorld(t)
+		w.h.SocketPathMax = 0 // the real limit
+		if _, err := w.h.Ensure(config.DisplayVNC, 10, 10); err == nil || !strings.Contains(err.Error(), "too long") {
+			t.Errorf("%v", err)
+		}
+		if w.spawnedArgv("Xtigervnc") != nil {
+			t.Error("started")
+		}
+	})
+	t.Run("a cookie file that cannot be made stops it before Xtigervnc starts", func(t *testing.T) {
+		w := vncWorld(t)
+		// A directory with something in it where the cookie file goes:
+		// renaming the new cookie file onto it fails.
+		dir := w.h.Paths.DisplayDir()
+		if err := state.MkPrivateDir(filepath.Join(dir, "Xauthority", "x")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.h.Ensure(config.DisplayVNC, 10, 10); err == nil {
+			t.Error("no error")
+		}
+		if w.spawnedArgv("Xtigervnc") != nil {
+			t.Error("Xtigervnc started without a cookie")
+		}
+	})
 	t.Run("a cookie file that cannot be made is a hard error", func(t *testing.T) {
 		if why := authFileProblem(filepath.Join(t.TempDir(), "none")); !strings.Contains(why, "missing") {
 			t.Errorf("%q", why)
@@ -319,7 +400,8 @@ func TestAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := w.h.Access(st)
-	for _, want := range []string{"ssh -L 5950:localhost:5950 testhost", "vncviewer localhost::5950", w.h.PasswordFile(), "cat"} {
+	for _, want := range []string{"ssh -L 5950:" + w.h.VNCSocket() + " testhost", "vncviewer localhost::5950",
+		w.h.PasswordFile(), "cat"} {
 		if !strings.Contains(a, want) {
 			t.Errorf("%q not in %q", want, a)
 		}

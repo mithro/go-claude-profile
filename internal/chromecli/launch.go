@@ -113,7 +113,7 @@ func newLauncher(d Deps, cfg *config.File) *launcher.Launcher {
 	warn := func(format string, args ...any) { fmt.Fprintf(d.Stderr, "warning: "+format+"\n", args...) }
 	disp := &display.Host{Exec: e, Proc: proc, Paths: paths, Env: d.Env, Hostname: d.Hostname, UID: ld.UID,
 		Self: ld.Self, DisplayBase: ld.DisplayBase, VNCBase: ld.VNCBase, VNCDisplay: cfg.Display.VNCDisplay,
-		PortFree: display.PortFree, Exists: display.StatExists,
+		ServerPID: x11.ServerPID, Exists: display.StatExists,
 		Dial: func(dsp, xauth string) (*x11.Conn, error) {
 			return x11.Dial(dsp, xauth, d.Hostname, 5*time.Second)
 		},

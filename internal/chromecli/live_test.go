@@ -33,7 +33,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mithro/go-claude-profile/internal/chrome/display"
 	"github.com/mithro/go-claude-profile/internal/chrome/launcher"
 	"github.com/mithro/go-claude-profile/internal/chrome/mcp"
 	"github.com/mithro/go-claude-profile/internal/chrome/state"
@@ -772,12 +771,12 @@ func (w *live) clickOpen(n int, chooser string) {
 }
 
 // freeVNC is the lowest display from from up with no socket file, no lock
-// file, nothing answering on either socket and its 59NN port free.
+// file and nothing answering on either socket.
 func freeVNC(from int) int {
 	for n := from; n < 99; n++ {
 		_, e1 := os.Lstat(fmt.Sprintf("/tmp/.X11-unix/X%d", n))
 		_, e2 := os.Lstat(fmt.Sprintf("/tmp/.X%d-lock", n))
-		if e1 != nil && e2 != nil && len(x11.PeerUIDs(n)) == 0 && display.PortFree(5900+n) {
+		if e1 != nil && e2 != nil && len(x11.PeerUIDs(n)) == 0 {
 			return n
 		}
 	}

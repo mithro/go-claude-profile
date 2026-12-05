@@ -39,20 +39,28 @@ func TestLiveVNC(t *testing.T) {
 	}
 	st := w.chromeState()
 	ds := w.displayState()
-	if st == nil || ds == nil || ds.Mode != "vnc" || ds.Display != w.vnc || ds.RFBPort != 5900+w.vnc || st.Display != w.vnc {
+	if st == nil || ds == nil || ds.Mode != "vnc" || ds.Display != w.vnc || ds.RFBSocket == "" || st.Display != w.vnc {
 		t.Fatalf("chrome %+v display %+v", st, ds)
 	}
-	n, port := w.vnc, ds.RFBPort
+	n, sock := w.vnc, ds.RFBSocket
 	l := w.launcher()
 	pwf := l.Disp.PasswordFile()
 
-	t.Run("Xtigervnc listens on localhost only, with a password and a cookie", func(t *testing.T) {
+	t.Run("Xtigervnc listens on a 0600 socket only, with a password and a cookie", func(t *testing.T) {
 		cl := cmdline(ds.VNC)
-		for _, want := range []string{"Xtigervnc :", " -localhost=1 ", " -nolisten tcp ", " -SecurityTypes VncAuth ",
+		for _, want := range []string{"Xtigervnc :", " -rfbport -1 ", " -rfbunixpath " + sock + " ", " -nolisten tcp ",
+			" -SecurityTypes VncAuth ",
 			" -PasswordFile " + pwf + " ", " -auth " + w.nestedAuth() + " "} {
 			if !strings.Contains(cl, want) {
 				t.Errorf("%q not in %s", want, cl)
 			}
+		}
+		uid, pid, mode, err := display.SocketInfo(sock)
+		if err != nil || uid != os.Getuid() || pid != ds.VNC || mode.Perm() != 0o600 || mode&os.ModeSocket == 0 {
+			t.Errorf("socket: uid %d pid %d mode %v %v", uid, pid, mode, err)
+		}
+		if l := tcpListeners(ds.VNC); len(l) > 0 {
+			t.Errorf("Xtigervnc listens on TCP: %v", l)
 		}
 		if _, err := exec.LookPath("openbox"); err == nil && !strings.Contains(cmdline(ds.WM), "openbox") {
 			t.Errorf("no openbox: %+v", ds)
@@ -112,7 +120,7 @@ func TestLiveVNC(t *testing.T) {
 	})
 
 	t.Run("RFB offers only VncAuth, which takes the file's password", func(t *testing.T) {
-		if err := rfbLogin(port, pw); err != nil {
+		if err := rfbLogin(sock, pw); err != nil {
 			t.Error(err)
 		}
 	})
@@ -165,7 +173,7 @@ func TestLiveVNC(t *testing.T) {
 		d, o, _ := w.deps()
 		Run([]string{"doctor"}, d)
 		t.Logf("claude-chrome doctor:\n%s", o)
-		if !strings.Contains(o.String(), fmt.Sprintf("the nested display :%d runs (VNC, localhost port %d)", n, port)) {
+		if !strings.Contains(o.String(), fmt.Sprintf("the nested display :%d runs (VNC, socket %s)", n, sock)) {
 			t.Errorf("%s", o)
 		}
 	})
@@ -194,10 +202,10 @@ func TestLiveVNC(t *testing.T) {
 	w.claudeChrome(0, "stop-display")
 	waitFor(t, "Xtigervnc to go", 10*time.Second, func() bool {
 		_, err := os.Lstat(fmt.Sprintf("/tmp/.X11-unix/X%d", n))
-		return err != nil && display.PortFree(port)
+		return err != nil && len(x11.PeerUIDs(n)) == 0
 	})
-	for _, p := range []string{pwf, w.nestedAuth()} {
-		if _, err := os.Stat(p); !os.IsNotExist(err) {
+	for _, p := range []string{pwf, w.nestedAuth(), sock} {
+		if _, err := os.Lstat(p); !os.IsNotExist(err) {
 			t.Errorf("%s left: %v", p, err)
 		}
 	}
@@ -206,11 +214,11 @@ func TestLiveVNC(t *testing.T) {
 	}
 }
 
-// rfbLogin speaks RFB 3.8 to localhost:port up to the security result,
+// rfbLogin speaks RFB 3.8 to the socket sock up to the security result,
 // with VNC authentication: the challenge DES-encrypted with the password,
 // each key byte's bits reversed.
-func rfbLogin(port int, pw []byte) error {
-	c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 5*time.Second)
+func rfbLogin(sock string, pw []byte) error {
+	c, err := net.DialTimeout("unix", sock, 5*time.Second)
 	if err != nil {
 		return err
 	}
@@ -279,4 +287,28 @@ func colours(img image.Image) int {
 		}
 	}
 	return len(seen)
+}
+
+// tcpListeners are the TCP sockets pid listens on: the inodes of its
+// socket fds that /proc/net/tcp{,6} lists in state LISTEN (0A).
+func tcpListeners(pid int) []string {
+	fds, _ := os.ReadDir(fmt.Sprintf("/proc/%d/fd", pid))
+	inodes := map[string]bool{}
+	for _, fd := range fds {
+		l, err := os.Readlink(fmt.Sprintf("/proc/%d/fd/%s", pid, fd.Name()))
+		if err == nil && strings.HasPrefix(l, "socket:[") {
+			inodes[strings.TrimSuffix(strings.TrimPrefix(l, "socket:["), "]")] = true
+		}
+	}
+	var out []string
+	for _, f := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
+		data, _ := os.ReadFile(f)
+		for _, line := range strings.Split(string(data), "\n")[1:] {
+			fs := strings.Fields(line)
+			if len(fs) > 9 && fs[3] == "0A" && inodes[fs[9]] {
+				out = append(out, fs[1])
+			}
+		}
+	}
+	return out
 }

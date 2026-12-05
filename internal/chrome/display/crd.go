@@ -2,6 +2,7 @@ package display
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -102,4 +103,66 @@ func readArgs(dir string) []string {
 		return nil
 	}
 	return strings.Split(strings.TrimRight(string(raw), "\x00"), "\x00")
+}
+
+// notDesktops are X servers that are no one's desktop: a virtual
+// framebuffer, and nested or VNC displays (claude-chrome's own is excluded
+// before, by number).
+var notDesktops = map[string]string{
+	"Xvfb":      "a virtual display no one sees (xvfb-run's, say)",
+	"Xephyr":    "another program's nested display",
+	"Xtigervnc": "a VNC server that is not claude-chrome's",
+	"Xvnc":      "a VNC server that is not claude-chrome's",
+}
+
+// serverProblem says why the X server on display n is no desktop, "" when
+// it may be one: the process listening on its socket (SO_PEERCRED) must
+// not be an Xvfb, Xephyr or VNC server, except the Xvfb or Xorg that
+// Chrome Remote Desktop's daemon started for its session.
+func (h *Host) serverProblem(n int) string {
+	if h.ServerPID == nil {
+		return ""
+	}
+	pid := h.ServerPID(n)
+	if pid <= 0 {
+		return ""
+	}
+	root := h.ScanRoot
+	if root == "" {
+		root = h.Proc.Root
+	}
+	dir := filepath.Join(root, strconv.Itoa(pid))
+	names := []string{}
+	if args := readArgs(dir); len(args) > 0 {
+		names = append(names, filepath.Base(args[0]))
+	}
+	if exe, err := os.Readlink(filepath.Join(dir, "exe")); err == nil {
+		names = append(names, filepath.Base(strings.TrimSuffix(exe, " (deleted)")))
+	}
+	for _, name := range names {
+		what, ok := notDesktops[name]
+		if !ok {
+			continue
+		}
+		if name == "Xvfb" {
+			if f, err := chromeproc.StatFields(nil, dir); err == nil && len(f) > 1 &&
+				slices.ContainsFunc(readArgs(filepath.Join(root, f[1])), func(a string) bool {
+					return strings.HasSuffix(a, crdDaemon)
+				}) {
+				return "" // Chrome Remote Desktop's session
+			}
+		}
+		return fmt.Sprintf(":%d is served by %s (pid %d), %s, not a desktop", n, name, pid, what)
+	}
+	return ""
+}
+
+// CRDStatus is "" when Chrome Remote Desktop is not set up for this user
+// or a session of it runs, else why none can be used ("no session runs").
+func (h *Host) CRDStatus() string {
+	if !h.Exists(filepath.Join(h.Paths.ConfigHome, "chrome-remote-desktop")) {
+		return ""
+	}
+	_, why := h.crdSessions()
+	return why
 }

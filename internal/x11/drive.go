@@ -496,3 +496,14 @@ func PeerPID(addr string) (pid, uid int, err error) {
 	}
 	return int(cred.Pid), int(cred.Uid), nil
 }
+
+// ServerPID is the pid of the X server listening on display n (its socket
+// file, else its abstract socket), 0 when none answers.
+func ServerPID(n int) int {
+	for _, a := range []string{fmt.Sprintf("%s/X%d", SocketDir, n), fmt.Sprintf("@%s/X%d", SocketDir, n)} {
+		if pid, _, err := PeerPID(a); err == nil {
+			return pid
+		}
+	}
+	return 0
+}

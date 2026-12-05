@@ -23,7 +23,7 @@ func TestVNCMode(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 	pwf := w.l.Disp.PasswordFile()
-	for _, want := range []string{"NEEDS USER: chat on DISPLAY=:50", "ssh -L 5950:localhost:5950 testhost",
+	for _, want := range []string{"NEEDS USER: chat on DISPLAY=:50", "ssh -L 5950:" + w.l.Disp.VNCSocket() + " testhost",
 		"vncviewer localhost::5950", "ssh testhost cat " + pwf} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("%q not in %s", want, err)
@@ -60,7 +60,7 @@ func TestVNCMode(t *testing.T) {
 
 	w.out.Reset()
 	w.l.Status("")
-	if out := w.out.String(); !strings.Contains(out, "display :50 VNC running (localhost port 5950), window manager running") {
+	if out := w.out.String(); !strings.Contains(out, "display :50 VNC running (socket "+w.l.Disp.VNCSocket()+"), window manager running") {
 		t.Errorf("%s", out)
 	}
 

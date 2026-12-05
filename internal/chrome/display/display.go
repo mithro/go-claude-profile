@@ -53,8 +53,11 @@ type Host struct {
 	// (0: DefaultVNCBase), and VNCDisplay the one config.json pins.
 	VNCBase    int
 	VNCDisplay *int
-	// PortFree reports whether a TCP port is free on localhost; nil: all are.
-	PortFree func(port int) bool
+	// SocketInfo reports a Unix socket's owner, listening pid and mode;
+	// nil: SocketInfo.
+	SocketInfo func(path string) (uid, pid int, mode os.FileMode, err error)
+	// SocketPathMax is the longest Unix socket path; 0: the kernel's.
+	SocketPathMax int
 	// Exists reports whether a path exists (for free display numbers).
 	Exists func(path string) bool
 	// Dial connects to a local display with an Xauthority file ("" none).
@@ -64,6 +67,9 @@ type Host struct {
 	Answers func(display, xauthority string) error
 	// PeerUIDs is x11.PeerUIDs.
 	PeerUIDs func(n int) map[string]int
+	// ServerPID is the pid listening on display n's socket, 0 when not
+	// known; nil: not checked.
+	ServerPID func(n int) int
 	// WindowsOf, if set, replaces looking Chrome's windows up over X.
 	WindowsOf func(n, pid int) []uint32
 	// RaiseWindows, if set, replaces raising Chrome's windows over X.
@@ -101,6 +107,9 @@ func (h *Host) usable(display string, own int, xauths []string) (xauth string, w
 		if uid != h.UID {
 			return "", fmt.Sprintf("%s (%s) belongs to uid %d, not to this user", display, addr, uid)
 		}
+	}
+	if why := h.serverProblem(n); why != "" {
+		return "", why
 	}
 	var whys []string
 	for _, xa := range xauths {
@@ -407,6 +416,10 @@ func (h *Host) Ensure(mode string, width, height int) (*state.State, error) {
 			return nil, fmt.Errorf("the VNC display :%d cannot be trusted: %s, and then it takes every local client; "+
 				"run claude-chrome stop-display, then start again", st.Display, why)
 		}
+		if why := h.vncProblem(st); why != "" {
+			return nil, fmt.Errorf("the VNC display :%d cannot be trusted: %s; run claude-chrome stop-display, "+
+				"then start again", st.Display, why)
+		}
 	}
 	if st.Mode == state.ModeVNC {
 		return st, nil // no desktop to bridge a clipboard to
@@ -518,6 +531,7 @@ func (h *Host) StopRecorded(dir string, st *state.State, keys []string) (stopped
 			}
 			if slices.Contains(keys, state.KeyVNC) {
 				os.Remove(filepath.Join(dir, "vncpasswd"))
+				os.Remove(filepath.Join(dir, "vnc.sock"))
 			}
 		}
 	}()

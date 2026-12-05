@@ -63,7 +63,7 @@ func (l *Launcher) Status(name string) error {
 		disp = fmt.Sprint(ds.Display)
 	}
 	if ds != nil && ds.Mode == state.ModeVNC {
-		l.say("display :%s VNC %s (localhost port %d), window manager %s", disp, run(state.KeyVNC), ds.RFBPort,
+		l.say("display :%s VNC %s (socket %s), window manager %s", disp, run(state.KeyVNC), ds.RFBSocket,
 			run(state.KeyWM))
 	} else {
 		l.say("display :%s %s, clipboard bridge %s", disp, run(state.KeyXephyr), run(state.KeyClipbridge))

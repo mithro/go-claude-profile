@@ -1,6 +1,7 @@
 package display
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -139,6 +140,54 @@ func TestChromeRemoteDesktop(t *testing.T) {
 		w.h.Env["DISPLAY"] = ":0"
 		if d, _, _ := w.h.Choose(config.DisplayAuto, -1); d != ":0" {
 			t.Errorf("%s", d)
+		}
+	})
+}
+
+// A "desktop" served by Xvfb (xvfb-run's, say), or by a Xephyr or a VNC
+// server that is not claude-chrome's, is no desktop: no one sees it. The
+// server is found by SO_PEERCRED; Chrome Remote Desktop's own Xvfb is the
+// exception.
+func TestDesktopServerKind(t *testing.T) {
+	daemon := []string{"/usr/bin/python3", "/opt/google/chrome-remote-desktop/chrome-remote-desktop", "--start"}
+	setup := func(t *testing.T) (*world, fakeProc) {
+		w, p := crdWorld(t)
+		p.add(600, 1, []string{"Xvfb", ":5", "-screen", "0", "1280x1024x24"}, nil)
+		p.add(640, 1, []string{"/usr/bin/Xephyr", ":40", "-auth", "/elsewhere"}, nil)
+		p.add(650, 1, []string{"/usr/bin/Xtigervnc", ":45", "-rfbport", "5945"}, nil)
+		p.add(700, 1, []string{"/usr/lib/xorg/Xorg", ":0", "vt2"}, nil)
+		p.add(500, 1, daemon, nil)
+		p.add(520, 500, []string{"Xvfb", ":20", "-auth", "/a"}, nil)
+		w.h.ServerPID = func(n int) int { return map[int]int{5: 600, 40: 640, 45: 650, 0: 700, 20: 520}[n] }
+		w.h.Answers = func(string, string) error { return nil }
+		for _, n := range []int{5, 40, 45, 0, 20} {
+			w.owners[n] = w.h.UID
+		}
+		return w, p
+	}
+	for _, tc := range []struct{ display, want string }{
+		{":5", "Xvfb"}, {":40", "Xephyr"}, {":45", "Xtigervnc"},
+	} {
+		t.Run(tc.display+" is refused, and the next candidate used", func(t *testing.T) {
+			w, _ := setup(t)
+			w.h.Env["DISPLAY"] = tc.display
+			d, _, err := w.h.Choose(config.DisplayAuto, -1)
+			if err != nil || d != ":20" {
+				t.Errorf("%q %v", d, err)
+			}
+			delete(w.files, filepath.Join(w.h.Paths.ConfigHome, "chrome-remote-desktop"))
+			_, _, err = w.h.Choose(config.DisplayAuto, -1)
+			var nd *NoDesktop
+			if !errors.As(err, &nd) || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("%v", err)
+			}
+		})
+	}
+	t.Run("a real Xorg is used", func(t *testing.T) {
+		w, _ := setup(t)
+		w.h.Env["DISPLAY"] = ":0"
+		if d, _, err := w.h.Choose(config.DisplayAuto, -1); err != nil || d != ":0" {
+			t.Errorf("%q %v", d, err)
 		}
 	})
 }

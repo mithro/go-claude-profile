@@ -28,7 +28,9 @@ type world struct {
 	logins  string          // loginctl list-sessions output
 	shows   map[string]string
 	systemd bool
-	busy    map[int]bool // TCP ports in use
+	// sock is what the VNC socket's SO_PEERCRED and mode report; its pid
+	// 0 means the recorded Xtigervnc's.
+	sock sockInfo
 	// xephyrUID is the uid a started Xephyr's sockets report.
 	xephyrUID int
 }

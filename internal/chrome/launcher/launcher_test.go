@@ -78,6 +78,9 @@ func newWorld(t *testing.T) *world {
 			if a == "Xephyr" || a == "Xtigervnc" {
 				w.mu.Lock()
 				w.files[x11.SocketDir+"/X"+strings.TrimPrefix(c.Argv[i+1], ":")] = true
+				if j := slices.Index(c.Argv, "-rfbunixpath"); j > 0 {
+					w.files[c.Argv[j+1]] = true
+				}
 				w.mu.Unlock()
 			}
 		}
@@ -104,7 +107,7 @@ func newWorld(t *testing.T) *world {
 	}
 	quick := func(d time.Duration) { time.Sleep(min(d, 2*time.Millisecond)) }
 	disp := &display.Host{Exec: w.exec, Proc: proc, Paths: paths, Env: env, UID: 1000, Self: "/usr/bin/claude-chrome",
-		Hostname: "testhost", VNCBase: 50, PortFree: func(int) bool { return true },
+		Hostname: "testhost", VNCBase: 50, SocketPathMax: 4096,
 		DisplayBase: 70,
 		Exists:      func(p string) bool { w.mu.Lock(); defer w.mu.Unlock(); return w.files[p] },
 		Dial:        func(string, string) (*x11.Conn, error) { return nil, errors.New("no X in unit tests") },
@@ -113,6 +116,19 @@ func newWorld(t *testing.T) *world {
 				return nil
 			}
 			return errors.New("refused")
+		},
+		SocketInfo: func(p string) (int, int, os.FileMode, error) {
+			w.mu.Lock()
+			ok := w.files[p]
+			w.mu.Unlock()
+			if !ok {
+				return 0, 0, 0, os.ErrNotExist
+			}
+			st, _ := state.Load(paths.DisplayDir())
+			if st == nil {
+				return 0, 0, 0, os.ErrNotExist
+			}
+			return 1000, st.VNC, os.ModeSocket | 0o600, nil
 		},
 		// The desktop :0 and every display Xephyr made are this user's.
 		PeerUIDs: func(n int) map[string]int {
