@@ -75,7 +75,7 @@ func newWorld(t *testing.T) *world {
 	w.exec.Answer = w.answer
 	w.exec.OnSpawn = func(c sys.Cmd) error {
 		for i, a := range c.Argv {
-			if a == "Xephyr" {
+			if a == "Xephyr" || a == "Xtigervnc" {
 				w.mu.Lock()
 				w.files[x11.SocketDir+"/X"+strings.TrimPrefix(c.Argv[i+1], ":")] = true
 				w.mu.Unlock()
@@ -91,6 +91,8 @@ func newWorld(t *testing.T) *world {
 		switch {
 		case slices.Contains(c.Argv, "Xephyr"):
 			unit = "xephyr-test.scope"
+		case slices.Contains(c.Argv, "Xtigervnc"):
+			unit = "vnc-test.scope"
 		case slices.Contains(c.Argv, "scope-exec"):
 			unit = fmt.Sprintf("chrome-test-%d.scope", pid)
 		default:
@@ -102,6 +104,7 @@ func newWorld(t *testing.T) *world {
 	}
 	quick := func(d time.Duration) { time.Sleep(min(d, 2*time.Millisecond)) }
 	disp := &display.Host{Exec: w.exec, Proc: proc, Paths: paths, Env: env, UID: 1000, Self: "/usr/bin/claude-chrome",
+		Hostname: "testhost", VNCBase: 50, PortFree: func(int) bool { return true },
 		DisplayBase: 70,
 		Exists:      func(p string) bool { w.mu.Lock(); defer w.mu.Unlock(); return w.files[p] },
 		Dial:        func(string, string) (*x11.Conn, error) { return nil, errors.New("no X in unit tests") },

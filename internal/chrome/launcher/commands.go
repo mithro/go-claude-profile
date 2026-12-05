@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mithro/go-claude-profile/internal/chrome/display"
 	"github.com/mithro/go-claude-profile/internal/chrome/mcp"
 	"github.com/mithro/go-claude-profile/internal/chrome/prep"
 	"github.com/mithro/go-claude-profile/internal/chrome/state"
@@ -61,7 +62,12 @@ func (l *Launcher) Status(name string) error {
 	if ds != nil {
 		disp = fmt.Sprint(ds.Display)
 	}
-	l.say("display :%s %s, clipboard bridge %s", disp, run(state.KeyXephyr), run(state.KeyClipbridge))
+	if ds != nil && ds.Mode == state.ModeVNC {
+		l.say("display :%s VNC %s (localhost port %d), window manager %s", disp, run(state.KeyVNC), ds.RFBPort,
+			run(state.KeyWM))
+	} else {
+		l.say("display :%s %s, clipboard bridge %s", disp, run(state.KeyXephyr), run(state.KeyClipbridge))
+	}
 	// A Chrome that crashed or was killed loses its grants, but only under
 	// the start lock: a start running now may be launching it again. status
 	// does not wait for one; that start revokes them itself.
@@ -217,7 +223,7 @@ func (l *Launcher) StopDisplay() error {
 	if err != nil {
 		return err
 	}
-	if ds == nil || !l.Proc.Alive(ds, state.KeyXephyr) {
+	if ds == nil || !l.Proc.Alive(ds, ds.ServerKey()) {
 		return refuse("no nested display is running")
 	}
 	// Chromes the Python version (or anyone) started on the same display,
@@ -234,7 +240,7 @@ func (l *Launcher) StopDisplay() error {
 			l.closeChrome(c.Dest, st)
 		}
 	}
-	l.Disp.StopRecorded(dir, ds, []string{state.KeyClipbridge, state.KeyXephyr})
+	l.Disp.StopRecorded(dir, ds, display.ServerKeys)
 	l.say("closed the nested display :%d", ds.Display)
 	return nil
 }
