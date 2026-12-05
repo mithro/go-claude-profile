@@ -1,12 +1,17 @@
 package cli
 
 import (
+	"bytes"
+	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/mithro/go-claude-profile/internal/launch"
 	"github.com/mithro/go-claude-profile/internal/migrate"
 	"github.com/mithro/go-claude-profile/internal/profile"
 	"github.com/mithro/go-claude-profile/internal/resume"
@@ -110,8 +115,8 @@ func cmdMigrate(args []string, d Deps) int {
 	for _, it := range plan.Items {
 		res.Paths = append(res.Paths, migratePath{it.Src, it.Dst})
 	}
-	if dst.Account == "" {
-		warn(d, "profile %s is not logged in", dst.Name)
+	if !loggedIn(d, w, dst) {
+		warn(d, "profile %s is not logged in, so Claude Code cannot resume the session there yet (log it in with: CLAUDE_CONFIG_DIR=%s claude auth login)", dst.Name, dst.Dir)
 	}
 	if !strings.EqualFold(src.Account, dst.Account) && migrate.Restricted(hit.Transcript) {
 		warn(d, "session %s started in an organisation with limited retention; Claude Code may refuse to resume it on %s's sign-in", hit.SessionID, dst.Name)
@@ -152,6 +157,36 @@ func cmdMigrate(args []string, d Deps) int {
 	fmt.Fprintf(d.Stdout, "verified: %d files, %s, identical to the source\n", res.Verified.Files, humanBytes(res.Verified.Bytes))
 	fmt.Fprintf(d.Stdout, "resume it with: %s run -- --resume %s\n", toolName, res.SessionID)
 	return exitOK
+}
+
+// loggedIn reports whether Claude Code can use profile p's login. The
+// account named in .claude.json outlives a login that has expired, so Claude
+// Code itself is asked (claude auth status); when it gives no answer, the
+// account's presence is all there is to go by.
+func loggedIn(d Deps, w *world, p profile.Profile) bool {
+	if p.Account == "" {
+		return false
+	}
+	claude, err := launch.ResolveClaude(w.cfg.ClaudePath, d.Env["PATH"], d.Self)
+	if err != nil {
+		return true
+	}
+	env := maps.Clone(d.Env)
+	if p.Default {
+		delete(env, "CLAUDE_CONFIG_DIR")
+	} else {
+		env["CLAUDE_CONFIG_DIR"] = p.Dir
+	}
+	// It exits 1 when not logged in, having printed the same JSON.
+	var out bytes.Buffer
+	d.Run([]string{claude, "auth", "status"}, launch.EnvList(env), nil, &out, io.Discard)
+	var st struct {
+		LoggedIn *bool `json:"loggedIn"`
+	}
+	if json.Unmarshal(out.Bytes(), &st) != nil || st.LoggedIn == nil {
+		return true
+	}
+	return *st.LoggedIn
 }
 
 // migrateSource finds the one session value names, in profile from when that

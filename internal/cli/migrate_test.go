@@ -2,8 +2,11 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -166,4 +169,58 @@ func TestMigrateWarnings(t *testing.T) {
 			t.Errorf("warnings lack %q:\n%s", want, f.errb)
 		}
 	}
+}
+
+// An expired login leaves the account in .claude.json: Claude Code is asked.
+func TestMigrateWarnsOfAnExpiredLogin(t *testing.T) {
+	for _, tc := range []struct {
+		name, status string
+		warns        bool
+	}{
+		{"expired", `{"loggedIn": false, "authMethod": "none"}`, true},
+		{"valid", `{"loggedIn": true}`, false},
+		{"no answer", ``, false},
+		{"not JSON", `claude: unknown command auth`, false},
+		{"no loggedIn key", `{"authMethod": "none"}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, def, _ := migrateFixture(t)
+			var asked [][]string
+			f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
+				asked = append(asked, append(argv[1:], env...))
+				io.WriteString(stdout, tc.status)
+				return errors.New("exit status 1")
+			}
+			if got := f.run("claude-profile", "migrate", "--copy", "--to", "default", sid); got != exitOK {
+				t.Fatalf("exit %d: %s", got, f.errb)
+			}
+			if got := strings.Contains(f.errb.String(), "profile default is not logged in"); got != tc.warns {
+				t.Errorf("warned %v, want %v:\n%s", got, tc.warns, f.errb)
+			}
+			// It asked once, about the destination: the default profile is the
+			// one without CLAUDE_CONFIG_DIR.
+			if len(asked) != 1 || !slices.Equal(asked[0][:2], []string{"auth", "status"}) ||
+				slices.ContainsFunc(asked[0], func(kv string) bool { return strings.HasPrefix(kv, "CLAUDE_CONFIG_DIR=") }) {
+				t.Errorf("asked %q", asked)
+			}
+			if tc.warns && !strings.Contains(f.errb.String(), "CLAUDE_CONFIG_DIR="+def+" claude auth login") {
+				t.Errorf("the warning does not say how to log in:\n%s", f.errb)
+			}
+		})
+	}
+	t.Run("a named profile is asked through CLAUDE_CONFIG_DIR", func(t *testing.T) {
+		f, def, work := migrateFixture(t)
+		f.write(filepath.Join(def, "projects", "-src", sid2+".jsonl"), "{}\n", 0o600)
+		var envs [][]string
+		f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
+			envs = append(envs, env)
+			return nil
+		}
+		if got := f.run("claude-profile", "migrate", "--copy", "--to", "work", sid2); got != exitOK {
+			t.Fatalf("exit %d: %s", got, f.errb)
+		}
+		if len(envs) != 1 || !slices.Contains(envs[0], "CLAUDE_CONFIG_DIR="+work) {
+			t.Errorf("asked with %q", envs)
+		}
+	})
 }

@@ -153,6 +153,8 @@ Limits:
 - Claude Code decides whether the destination's account may resume the
   session. It refuses one that started in an organisation with limited
   retention on another organisation's sign-in; `migrate` warns about those.
+  It also warns when the destination is not logged in, including a login
+  that has expired (it asks `claude auth status`), and says how to log it in.
 - A fork's records carry the new ID in their `sessionId` fields; message
   text is copied byte for byte.
 
