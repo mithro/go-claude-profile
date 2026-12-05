@@ -21,14 +21,17 @@ const (
 )
 
 type world struct {
-	t *testing.T
-	g *Guard
+	t    *testing.T
+	g    *Guard
+	dead map[string]bool // user-data-dirs whose Chrome is not running
 }
 
 func newWorld(t *testing.T) *world {
 	run := t.TempDir()
 	env := map[string]string{"HOME": t.TempDir(), state.RuntimeEnv: run}
-	return &world{t: t, g: &Guard{Paths: state.NewPaths(env), Env: env}}
+	w := &world{t: t, dead: map[string]bool{}}
+	w.g = &Guard{Paths: state.NewPaths(env), Env: env, Alive: func(dest string) bool { return !w.dead[dest] }}
+	return w
 }
 
 func (w *world) eventAs(id *string, tool string, inp any, hook string, out any) string {
@@ -269,11 +272,51 @@ func TestOddSessionIDsRefused(t *testing.T) {
 	}
 }
 
-func TestChromeBeingDeadIsNotTheHooksBusiness(t *testing.T) {
+// Unlike the Python hook, a selected Chrome that is no longer running (its
+// state file and /proc say so; nothing is started or asked) is refused, so
+// that its deviceId cannot reach whatever answers to it now.
+func TestDeadSelectedChromeRefused(t *testing.T) {
 	w := newWorld(t)
-	w.ready() // /nested/a does not even exist
+	w.ready()
+	w.dead["/nested/a"] = true
+	r := w.event("navigate", nil)
+	if !strings.Contains(r, "is not running") || !strings.Contains(r, "claude-chrome start work") {
+		t.Errorf("%q", r)
+	}
+	// Choosing among the granted browsers is still allowed.
+	if r := w.event("list_connected_browsers", nil); r != "" {
+		t.Error(r)
+	}
+	delete(w.dead, "/nested/a")
 	if r := w.event("navigate", nil); r != "" {
 		t.Error(r)
+	}
+}
+
+// ChromeAlive reads the Chrome's state file and /proc only.
+func TestChromeAlive(t *testing.T) {
+	alive := ChromeAlive(state.Proc{Root: "/proc"})
+	dir := t.TempDir()
+	if alive(dir) {
+		t.Error("no state file, yet alive")
+	}
+	if err := state.Save(dir, &state.State{Chrome: 999999999, Starts: map[string]uint64{"chrome": 1}}); err != nil {
+		t.Fatal(err)
+	}
+	if alive(dir) {
+		t.Error("a pid that does not run, yet alive")
+	}
+	cmd := exec.Command("sh", "-c", "while :; do sleep 60; done", "google-chrome")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { cmd.Process.Kill(); cmd.Wait() }()
+	p := state.Proc{Root: "/proc"}
+	if err := p.Record(dir, &state.State{Starts: map[string]uint64{}}, state.KeyChrome, cmd.Process.Pid); err != nil {
+		t.Fatal(err)
+	}
+	if !alive(dir) {
+		t.Error("a running Chrome is not alive")
 	}
 }
 

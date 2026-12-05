@@ -399,7 +399,8 @@ to a grant file holds a lock on the directory's `.lock`.
 
 `claude-chrome guard` reads a hook event on stdin. Claude in Chrome tools
 are allowed only with a Chrome that `start` granted to the session, after
-the session selected it; Playwright asks the user before it could open a
+the session selected it, and while that Chrome still runs (checked from its
+state file and /proc only); Playwright asks the user before it could open a
 browser on their desktop. It fails closed: on a bug it exits 1 with the
 error on stderr, so the entries need `onFailure: block`:
 

@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -42,6 +43,9 @@ type Guard struct {
 	Env map[string]string
 	// Playwright judges the Playwright servers; nil skips that rule.
 	Playwright *Playwright
+	// Alive reports whether the Chrome in a user-data-dir still runs
+	// (ChromeAlive); nil skips the check.
+	Alive func(dest string) bool
 	// Config names the Chromes in refusals when CLAUDE_CHROMES is unset;
 	// nil when it could not be read.
 	Config *config.File
@@ -198,7 +202,32 @@ func (g *Guard) before(tool string, inp map[string]any, sid string, grant *state
 	case grant.Selection() == "":
 		return deny("No browser set up for this session is selected. %s", sel), nil
 	}
+	// The selected Chrome must still run: once it is gone, its deviceId may
+	// answer for nothing, or for a Chrome started since. Only its state file
+	// and /proc are read, so the hook stays fast and starts nothing.
+	if g.Alive != nil {
+		for _, c := range grant.All() {
+			if c.Device != grant.Selection() || g.Alive(c.Dest) {
+				continue
+			}
+			name := c.Name
+			if name == "" { // a grant the Python wrote
+				name = strings.TrimPrefix(strings.TrimPrefix(filepath.Base(c.Dest), "chrome-nested-"), "chrome-purpose-")
+			}
+			return deny("The selected Chrome %s is not running. Run `claude-chrome start %s`, then select_browser the "+
+				"deviceId it prints. Do not use any other browser.", name, name), nil
+		}
+	}
 	return Decision{}, nil
+}
+
+// ChromeAlive reports whether the Chrome in a user-data-dir runs, from its
+// state file and /proc alone.
+func ChromeAlive(proc state.Proc) func(dest string) bool {
+	return func(dest string) bool {
+		st, err := state.Load(dest)
+		return err == nil && st != nil && proc.Alive(st, state.KeyChrome)
+	}
 }
 
 // choosesBrowser: a batch that selects or switches the browser, or one

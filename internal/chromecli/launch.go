@@ -289,7 +289,8 @@ func init() {
 			ld := d.launch()
 			paths := state.NewPaths(d.Env)
 			g := &guard.Guard{Paths: paths, Env: d.Env,
-				Playwright: guard.RealPlaywright(d.ProcRoot, os.Getppid(), d.Env)}
+				Playwright: guard.RealPlaywright(d.ProcRoot, os.Getppid(), d.Env),
+				Alive:      guard.ChromeAlive(state.Proc{Root: d.ProcRoot})}
 			if cfg, err := config.Load(config.Path(d.Env, paths.Home), paths.Home); err == nil {
 				g.Config = cfg // only for naming Chromes in refusals
 			}

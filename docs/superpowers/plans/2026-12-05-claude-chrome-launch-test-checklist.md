@@ -220,7 +220,7 @@ gone: a Chrome that cannot be reused is refused, never routed around.
 | new_start_needs_a_new_select | `TestNewStartNeedsANewSelect` |
 | record_is_for_one_session | `TestRecordIsForOneSession` |
 | odd_session_ids_refused | `TestOddSessionIDsRefused` |
-| chrome_being_dead_is_not_the_hooks_business | `TestChromeBeingDeadIsNotTheHooksBusiness` |
+| chrome_being_dead_is_not_the_hooks_business | **Changed on purpose:** a selected Chrome that no longer runs is refused, from its state file and /proc only (`TestDeadSelectedChromeRefused`, `TestChromeAlive`) |
 | session_start_deletes_only_its_own_record | `TestSessionStartDeletesOnlyItsOwnRecord` |
 | other_tools_untouched | `TestOtherToolsUntouched` |
 | refusal_reaches_the_model | `TestRefusalReachesTheModel`; chromecli `TestGuardCommand` |
