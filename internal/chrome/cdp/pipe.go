@@ -155,7 +155,7 @@ func RunBroker(socket string, maxConn time.Duration, ready *os.File, log func(fo
 }
 
 // ErrUsage is cdp-broker's usage error.
-var ErrUsage = errors.New("usage: claude-chrome cdp-broker --socket SOCKET [--ready-fd N] (with the DevTools pipe on fds 3 and 4)")
+var ErrUsage = errors.New("usage: claude-chrome cdp-broker --socket SOCKET [--ready-fd N, N > 2] (with the DevTools pipe on fds 3 and 4)")
 
 // BrokerMain is `claude-chrome cdp-broker --socket SOCKET [--ready-fd N]`.
 func BrokerMain(args []string, stderr io.Writer) error {
@@ -169,7 +169,9 @@ func BrokerMain(args []string, stderr io.Writer) error {
 		}
 		return ErrUsage
 	}
-	if *socket == "" || fs.NArg() != 0 {
+	// The ready descriptor is written and closed: never stdin, stdout or
+	// stderr.
+	if *socket == "" || fs.NArg() != 0 || (*readyFD >= 0 && *readyFD <= 2) {
 		return ErrUsage
 	}
 	var ready *os.File
