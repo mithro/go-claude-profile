@@ -238,8 +238,7 @@ func (c *copier) copy(src, dst string, rewrite bool) error {
 			return err
 		}
 	case fi.Mode().IsRegular():
-		ext := filepath.Ext(src)
-		if err := c.copyFile(src, dst, fi.Mode().Perm(), rewrite && c.old != c.new && (ext == ".jsonl" || ext == ".json")); err != nil {
+		if err := c.copyFile(src, dst, fi.Mode().Perm(), c.rewrites(src, rewrite)); err != nil {
 			return err
 		}
 	default:
@@ -263,8 +262,20 @@ func (c *copier) copyFile(src, dst string, perm fs.FileMode, rewrite bool) (err 
 			err = cerr
 		}
 	}()
+	return c.transfer(out, in, rewrite)
+}
+
+// rewrites reports whether the file at src gets the new session ID: a JSON
+// file of a fork, where rewriting is on.
+func (c *copier) rewrites(src string, rewrite bool) bool {
+	ext := filepath.Ext(src)
+	return rewrite && c.old != c.new && (ext == ".jsonl" || ext == ".json")
+}
+
+// transfer writes to w what the destination's copy of in holds.
+func (c *copier) transfer(w io.Writer, in io.Reader, rewrite bool) error {
 	if !rewrite {
-		_, err = io.Copy(out, in)
+		_, err := io.Copy(w, in)
 		return err
 	}
 	// Line by line: a transcript can be far larger than is worth holding.
@@ -272,7 +283,7 @@ func (c *copier) copyFile(src, dst string, perm fs.FileMode, rewrite bool) (err 
 	for {
 		line, rerr := br.ReadBytes('\n')
 		if len(line) > 0 {
-			if _, err := out.Write(reID(line, c.old, c.new)); err != nil {
+			if _, err := w.Write(reID(line, c.old, c.new)); err != nil {
 				return err
 			}
 		}
@@ -345,10 +356,18 @@ func appendFile(path string, data []byte) error {
 }
 
 // Running reports whether a live process has session id open in the profile
-// at dir, and its PID. Claude Code registers running sessions in
+// at dir, and its PID.
+func Running(dir, procRoot, id string) (pid int, ok bool) {
+	pid, ok = RunningSessions(dir, procRoot)[id]
+	return pid, ok
+}
+
+// RunningSessions returns the PID of each session a live process has open
+// in the profile at dir. Claude Code registers running sessions in
 // sessions/<pid>.json; an entry counts when its process is in procRoot with
 // the start time the entry recorded, so a reused PID does not.
-func Running(dir, procRoot, id string) (pid int, ok bool) {
+func RunningSessions(dir, procRoot string) map[string]int {
+	out := map[string]int{}
 	files, _ := filepath.Glob(filepath.Join(dir, "sessions", "*.json"))
 	for _, f := range files {
 		data, err := os.ReadFile(f)
@@ -360,15 +379,15 @@ func Running(dir, procRoot, id string) (pid int, ok bool) {
 			SessionID string `json:"sessionId"`
 			ProcStart string `json:"procStart"`
 		}
-		if json.Unmarshal(data, &e) != nil || e.SessionID != id || e.PID <= 0 {
+		if json.Unmarshal(data, &e) != nil || e.SessionID == "" || e.PID <= 0 {
 			continue
 		}
 		start, alive := startTime(procRoot, e.PID)
 		if alive && (e.ProcStart == "" || start == e.ProcStart) {
-			return e.PID, true
+			out[e.SessionID] = e.PID
 		}
 	}
-	return 0, false
+	return out
 }
 
 // startTime is field 22 of /proc/<pid>/stat. The fields are counted from
