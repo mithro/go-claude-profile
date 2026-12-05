@@ -214,8 +214,8 @@ func (x *Conn) Title(w uint32) string {
 	return t
 }
 
-// MaxCapture bounds a capture's width and height.
-const MaxCapture = 8192
+// MaxCapture bounds a capture's width and height (64 MiB of RGBA).
+const MaxCapture = 4096
 
 // captureReplyBytes bounds the image data of one GetImage reply, below
 // the reply cap.
@@ -394,4 +394,10 @@ func KeysymNamed(name string) (uint32, bool) {
 		return 0xffbe + uint32(n-1), true
 	}
 	return 0, false
+}
+
+// NewKeymap is a keyboard mapping with per keysyms for each keycode from
+// first on (for tests of its users).
+func NewKeymap(first byte, per int, syms []uint32) *Keymap {
+	return &Keymap{min: first, per: per, syms: syms}
 }

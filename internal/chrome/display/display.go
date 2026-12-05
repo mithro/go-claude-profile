@@ -68,6 +68,8 @@ type Host struct {
 	WindowsOf func(n, pid int) []uint32
 	// RaiseWindows, if set, replaces raising Chrome's windows over X.
 	RaiseWindows func(n, pid int)
+	// Screen, if set, replaces connecting to nested display n for driving it.
+	Screen func(n int) (Screen, error)
 	// Sleep waits; tests make it instant.
 	Sleep func(time.Duration)
 	// Warn reports something the user should know.

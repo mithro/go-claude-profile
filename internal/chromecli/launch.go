@@ -283,7 +283,43 @@ func init() {
 		[2]int{2, -1}, func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
 			return func(l *launcher.Launcher, pos []string) error { return l.X(pos[0], pos[1:]) }
 		})
-	launcherCommand("stop-display", "close every Chrome on the nested display, then the display", "", [2]int{0, 0},
+	launcherCommand("screenshot", "write a PNG of Chrome NAME's nested display (or of its window)",
+		"NAME [--window] -o FILE.png", [2]int{1, 1}, func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
+			window := fs.Bool("window", false, "only the Chrome's topmost window")
+			out := fs.String("o", "", "the PNG file to write")
+			return func(l *launcher.Launcher, pos []string) error {
+				if *out == "" {
+					return usage.Errorf("-o FILE.png is required")
+				}
+				return l.Screenshot(pos[0], *window, *out)
+			}
+		})
+	launcherCommand("click", "click at X Y on Chrome NAME's nested display (only on that Chrome's windows)",
+		"NAME X Y [--button N] [--window]", [2]int{3, 3}, func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
+			button := fs.Int("button", 1, "1 left, 2 middle, 3 right, 4/5 wheel")
+			window := fs.Bool("window", false, "X and Y are relative to the Chrome's topmost window")
+			return func(l *launcher.Launcher, pos []string) error {
+				x, err1 := strconv.Atoi(pos[1])
+				y, err2 := strconv.Atoi(pos[2])
+				if err1 != nil || err2 != nil {
+					return usage.Errorf("X and Y must be numbers, not %q %q", pos[1], pos[2])
+				}
+				return l.Click(pos[0], x, y, *button, *window)
+			}
+		})
+	launcherCommand("type", "type TEXT (- reads it from stdin) into Chrome NAME", "NAME TEXT|-", [2]int{2, 2},
+		func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
+			return func(l *launcher.Launcher, pos []string) error { return l.Type(pos[0], pos[1]) }
+		})
+	launcherCommand("key", "press key combinations (ctrl+l, Return, shift+Tab) in Chrome NAME", "NAME COMBO...",
+		[2]int{2, -1}, func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
+			return func(l *launcher.Launcher, pos []string) error { return l.Key(pos[0], pos[1:]) }
+		})
+	launcherCommand("windows", "list the windows on Chrome NAME's nested display, with titles and geometry", "NAME",
+		[2]int{1, 1}, func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
+			return func(l *launcher.Launcher, pos []string) error { return l.Windows(pos[0]) }
+		})
+	launcherCommand("stop-display","close every Chrome on the nested display, then the display", "", [2]int{0, 0},
 		func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
 			return func(l *launcher.Launcher, _ []string) error { return l.StopDisplay() }
 		})
