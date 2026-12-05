@@ -49,6 +49,9 @@ const ProfileNameSeparator = " · "
 // Docs"), or "Generic" for an account Chrome, followed by " CDP" for a CDP
 // Chrome (an account Chrome's is only "CDP").
 func (c Chrome) Usage() string {
+	// w[:1] is one whole character only because validateChromes holds a
+	// purpose to profileNameRE (ASCII lower-case letters, digits and
+	// dashes); a purpose with other characters would need rune handling.
 	var words []string
 	for _, w := range strings.Split(c.Purpose, "-") {
 		if w != "" {

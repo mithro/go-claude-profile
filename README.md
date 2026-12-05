@@ -462,8 +462,9 @@ to a grant file holds a lock on the directory's `.lock`.
   user-data-dir's `Local State` (marked as not Chrome's default name, so
   Chrome keeps it), so a profile copied from your Chrome, or named
   `Person 1` or `<purpose> (Claude)` by an older claude-chrome, is renamed
-  at its next start. It cannot be configured. The profile picture stays
-  Chrome's default.
+  at its next start. It cannot be configured. A purpose is title-cased word
+  by word, with no list of special spellings, so `github-pr` becomes
+  `Github Pr`. The profile picture stays Chrome's default.
 - **Theme.** `start` writes a theme extension in the account's colour to
   `~/.local/share/claude-chrome/themes/<account>/` (a purpose Chrome with
   its own `color`: `purpose-<name>/`), and reports `theme: missing` until
