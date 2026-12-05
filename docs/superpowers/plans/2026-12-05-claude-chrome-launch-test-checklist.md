@@ -104,6 +104,7 @@ Abbreviations: `launcher` is `internal/chrome/launcher`, `prep`
 | general_profiles_unchanged | prep `TestHardenPrefs/account Chromes keep the defaults` |
 | (new) the profile name is the usage and the account | `internal/config` `TestChromeProfileName` |
 | (new) every start names the profile in Preferences and Local State | prep `TestSetProfileName`; launcher `TestStartNamesTheProfile`, `TestStartRenamesAnExistingProfile` (an older name is replaced; the `deviceId` stays) |
+| (new) Preferences and Local State are replaced atomically, keeping their mode; an empty one reads as `{}` | prep `TestWriteJSONIsAtomic`, `TestReadJSONEmptyFile`, `TestSetProfileName` (missing `Default/`, empty Local State, entries that are not objects) |
 | (new) status and `claude-profile list --json` show the name | launcher `TestStatusShowsTheProfileName`; `internal/cli` `TestListJSONChromes` (`profile_name`) |
 | settings_survive_and_are_checked | Settings live in config.json now (claude-profile's config tests); launcher `TestStartCommandLine` (hosts reach the command line) |
 | limited_to_its_hosts | prep `TestChromeArgs`; launcher `TestStartCommandLine` |
