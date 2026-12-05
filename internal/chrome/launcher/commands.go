@@ -353,13 +353,9 @@ func (l *Launcher) Setup(name string, forget bool) error {
 // X runs a command on the nested display with the Chrome in front, so that
 // input cannot reach the user's desktop or another nested Chrome.
 func (l *Launcher) X(name string, argv []string) error {
-	c, err := l.chrome(name)
+	c, st, err := l.driven(name)
 	if err != nil {
 		return err
-	}
-	st := l.running(c)
-	if st == nil {
-		return refuse("%s is not running", c.Name)
 	}
 	if len(argv) == 0 {
 		return refuse("no command given: claude-chrome x %s -- COMMAND...", c.Name)

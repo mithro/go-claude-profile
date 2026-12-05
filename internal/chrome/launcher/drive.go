@@ -1,9 +1,12 @@
 package launcher
 
 import (
+	"errors"
+	"image"
 	"image/png"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
@@ -41,15 +44,7 @@ func (l *Launcher) Screenshot(name string, window bool, out string) error {
 	if err != nil {
 		return refuse("%s: %v", c.Name, err)
 	}
-	f, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return refuse("%v", err)
-	}
-	if err := png.Encode(f, img); err != nil {
-		f.Close()
-		return refuse("%s: %v", out, err)
-	}
-	if err := f.Close(); err != nil {
+	if err := writePNG(out, img); err != nil {
 		return refuse("%s: %v", out, err)
 	}
 	l.say("%s: %dx%d", out, img.Bounds().Dx(), img.Bounds().Dy())
@@ -110,9 +105,9 @@ func (l *Launcher) Key(name string, combos []string) error {
 	return nil
 }
 
-// Windows lists the windows on Chrome name's nested display, topmost
-// first, naming that Chrome's.
-func (l *Launcher) Windows(name string) error {
+// Windows lists Chrome name's windows on its nested display, topmost
+// first (with all, every client's, naming that Chrome's).
+func (l *Launcher) Windows(name string, all bool) error {
 	c, st, err := l.driven(name)
 	if err != nil {
 		return err
@@ -125,8 +120,37 @@ func (l *Launcher) Windows(name string) error {
 		whose := "other"
 		if w.PID == st.Chrome {
 			whose = c.Name
+		} else if !all {
+			continue
 		}
 		l.say("%#x %-8s %d,%d %dx%d %q", w.ID, whose, w.X, w.Y, w.W, w.H, w.Title)
 	}
 	return nil
+}
+
+// writePNG writes img to out as a new 0600 file renamed into place, so
+// that it never writes through a symlink or into a file another user can
+// read. A symlink at out is refused rather than replaced.
+func writePNG(out string, img image.Image) error {
+	if fi, err := os.Lstat(out); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		return errors.New("is a symlink; not written")
+	} else if err == nil && !fi.Mode().IsRegular() {
+		return errors.New("is not a regular file; not written")
+	}
+	f, err := os.CreateTemp(filepath.Dir(out), "."+filepath.Base(out)+".*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	err = png.Encode(f, img)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, out)
+	}
+	if err != nil {
+		os.Remove(tmp)
+	}
+	return err
 }

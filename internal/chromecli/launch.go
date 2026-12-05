@@ -311,13 +311,14 @@ func init() {
 		func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
 			return func(l *launcher.Launcher, pos []string) error { return l.Type(pos[0], pos[1]) }
 		})
-	launcherCommand("key", "press key combinations (ctrl+l, Return, shift+Tab) in Chrome NAME", "NAME COMBO...",
+	launcherCommand("key", "press key combinations (ctrl+l, Return, shift+Tab, ctrl+plus) in Chrome NAME", "NAME COMBO...",
 		[2]int{2, -1}, func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
 			return func(l *launcher.Launcher, pos []string) error { return l.Key(pos[0], pos[1:]) }
 		})
-	launcherCommand("windows", "list the windows on Chrome NAME's nested display, with titles and geometry", "NAME",
-		[2]int{1, 1}, func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
-			return func(l *launcher.Launcher, pos []string) error { return l.Windows(pos[0]) }
+	launcherCommand("windows", "list Chrome NAME's windows on its nested display, with titles and geometry",
+		"NAME [--all]", [2]int{1, 1}, func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
+			all := fs.Bool("all", false, "list every client's windows on the display, not only this Chrome's")
+			return func(l *launcher.Launcher, pos []string) error { return l.Windows(pos[0], *all) }
 		})
 	launcherCommand("stop-display", "close every Chrome on the nested display, then the display", "", [2]int{0, 0},
 		func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {

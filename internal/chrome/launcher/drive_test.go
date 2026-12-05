@@ -20,16 +20,23 @@ type oneWindow struct {
 	events *[]string
 }
 
-func (s oneWindow) Root() uint32                        { return 1 }
-func (s oneWindow) Size() (int, int)                    { return 640, 480 }
-func (s oneWindow) Close() error                        { return nil }
-func (s oneWindow) Sync() error                         { return nil }
-func (s oneWindow) Children(w uint32) ([]uint32, error) { return map[uint32][]uint32{1: {5}}[w], nil }
-func (s oneWindow) Parent(uint32) (uint32, error)       { return 1, nil }
-func (s oneWindow) MapState(uint32) (int, error)        { return x11.Viewable, nil }
-func (s oneWindow) PID(w uint32) int                    { return map[uint32]int{5: s.pid}[w] }
-func (s oneWindow) Title(uint32) string                 { return "about:blank - Google Chrome" }
-func (s oneWindow) Geometry(uint32) (int, int, int, int, error) {
+func (s oneWindow) Root() uint32     { return 1 }
+func (s oneWindow) Size() (int, int) { return 640, 480 }
+func (s oneWindow) Close() error     { return nil }
+func (s oneWindow) Sync() error      { return nil }
+func (s oneWindow) Children(w uint32) ([]uint32, error) {
+	return map[uint32][]uint32{1: {6, 5}}[w], nil
+}
+func (s oneWindow) Parent(uint32) (uint32, error) { return 1, nil }
+func (s oneWindow) MapState(uint32) (int, error)  { return x11.Viewable, nil }
+func (s oneWindow) PID(w uint32) int              { return map[uint32]int{5: s.pid, 6: 4242}[w] }
+func (s oneWindow) Title(w uint32) string {
+	return map[uint32]string{5: "about:blank - Google Chrome", 6: "a terminal"}[w]
+}
+func (s oneWindow) Geometry(w uint32) (int, int, int, int, error) {
+	if w == 6 {
+		return 0, 0, 5, 5, nil // another client's window, under Chrome's
+	}
 	return 0, 0, 640, 480, nil
 }
 func (s oneWindow) Focus() (uint32, error) { return 5, nil }
@@ -106,8 +113,12 @@ func TestDriving(t *testing.T) {
 		t.Error(err)
 	}
 	w.out.Reset()
-	if err := w.l.Windows("work"); err != nil || !strings.Contains(w.out.String(), `0x5 work     0,0 640x480 "about:blank - Google Chrome"`) {
+	if err := w.l.Windows("work", false); err != nil || w.out.String() != "0x5 work     0,0 640x480 \"about:blank - Google Chrome\"\n" {
 		t.Errorf("%v %q", err, w.out.String())
+	}
+	w.out.Reset()
+	if err := w.l.Windows("work", true); err != nil || !strings.Contains(w.out.String(), `0x6 other    0,0 5x5 "a terminal"`) {
+		t.Errorf("--all: %v %q", err, w.out.String())
 	}
 	want := []string{"move 10,20", "button 1 true", "button 1 false", "key 8 true", "key 8 false", "key 10 true",
 		"key 8 true", "key 8 false", "key 10 false", "key 9 true", "key 9 false"}
@@ -130,5 +141,67 @@ func TestDriving(t *testing.T) {
 	}
 	if len(dialled) != n {
 		t.Error("dialled it")
+	}
+}
+
+// screenshot -o never writes through a symlink, and replaces a file it
+// can write (by renaming a new 0600 file over it).
+func TestScreenshotOutput(t *testing.T) {
+	w := newWorld(t)
+	w.loggedIn["work"] = true
+	if err := w.start("work", CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	st := w.l.running(w.chrome("work"))
+	var events []string
+	w.l.Disp.Screen = func(int) (display.Screen, error) { return oneWindow{pid: st.Chrome, events: &events}, nil }
+	dir := t.TempDir()
+	target := filepath.Join(dir, "precious")
+	if err := os.WriteFile(target, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "shot.png")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.l.Screenshot("work", false, link); ExitCode(err) != 1 || !strings.Contains(err.Error(), "symlink") {
+		t.Errorf("%v", err)
+	}
+	if b, _ := os.ReadFile(target); string(b) != "keep" {
+		t.Errorf("wrote through the symlink: %q", b)
+	}
+	old := filepath.Join(dir, "old.png")
+	if err := os.WriteFile(old, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.l.Screenshot("work", false, old); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(old); err != nil || fi.Mode().Perm() != 0o600 || fi.Size() < 100 {
+		t.Errorf("%v %v", fi, err)
+	}
+	if ents, _ := os.ReadDir(dir); len(ents) != 3 {
+		t.Errorf("left behind: %v", ents)
+	}
+}
+
+// x runs its command only against this user's nested display.
+func TestXChecksTheDisplayOwner(t *testing.T) {
+	w := newWorld(t)
+	w.loggedIn["work"] = true
+	if err := w.start("work", CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	w.mu.Lock()
+	w.l.Disp.PeerUIDs = func(int) map[string]int { return map[string]int{"@": 0} }
+	w.mu.Unlock()
+	n := len(w.exec.Ran)
+	if err := w.l.X("work", []string{"xdotool", "getactivewindow"}); ExitCode(err) != 1 || !strings.Contains(err.Error(), "uid 0") {
+		t.Errorf("%v", err)
+	}
+	for _, c := range w.exec.Ran[n:] {
+		if c.Argv[0] == "xdotool" {
+			t.Error("ran it")
+		}
 	}
 }
