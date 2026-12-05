@@ -1,6 +1,7 @@
 package chromecli
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -460,17 +461,13 @@ func holder(procRoot string, uid int, home, configHome string) func(udd string) 
 
 func init() {
 	register(command{name: "cdp-broker", run: func(args []string, d Deps) int {
-		fs := flag.NewFlagSet("cdp-broker", flag.ContinueOnError)
-		fs.SetOutput(d.Stderr)
-		socket := fs.String("socket", "", "the socket to serve the DevTools pipe on")
-		if code, ok := parseFlags(fs, args); !ok {
-			return code
-		}
-		if *socket == "" || fs.NArg() != 0 {
-			return fail(d, usage.Errorf("usage: %s cdp-broker --socket SOCKET (with the DevTools pipe on fds 3 and 4)", toolName))
-		}
-		log := func(format string, a ...any) { fmt.Fprintf(d.Stderr, toolName+" cdp-broker: "+format+"\n", a...) }
-		if err := cdp.RunBroker(*socket, 10*time.Minute, log); err != nil {
+		if err := cdp.BrokerMain(args, d.Stderr); err != nil {
+			switch {
+			case errors.Is(err, flag.ErrHelp):
+				return exitOK
+			case errors.Is(err, cdp.ErrUsage):
+				return fail(d, usage.Errorf("%v", err))
+			}
 			return fail(d, err)
 		}
 		return exitOK

@@ -3,6 +3,7 @@ package cdp
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,8 +14,8 @@ import (
 
 // TestMain lets the test binary stand in for claude-chrome cdp-broker.
 func TestMain(m *testing.M) {
-	if len(os.Args) == 4 && os.Args[1] == "cdp-broker" && os.Args[2] == "--socket" {
-		err := RunBroker(os.Args[3], time.Minute, func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) })
+	if len(os.Args) > 1 && os.Args[1] == "cdp-broker" {
+		err := BrokerMain(os.Args[2:], os.Stderr)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -96,5 +97,30 @@ func TestWrapBrokerFails(t *testing.T) {
 	}
 	if after := inherited(); after != before {
 		t.Errorf("a child inherits %q after Wrap failed, %q before", strings.Fields(after), strings.Fields(before))
+	}
+}
+
+// A socket something else answers on is not taken for the broker's: the
+// broker refuses it and exits, and Wrap fails.
+func TestWrapSocketInUse(t *testing.T) {
+	sock := filepath.Join(shortDir(t), "s")
+	other, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	go func() {
+		for {
+			c, err := other.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	self, _ := os.Executable()
+	_, _, err = Wrap(self, sock, []string{"true"}, os.Environ(), 5*time.Second)
+	if err == nil || !strings.Contains(err.Error(), "in use") {
+		t.Fatalf("Wrap: %v", err)
 	}
 }

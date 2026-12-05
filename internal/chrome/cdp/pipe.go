@@ -2,11 +2,13 @@ package cdp
 
 import (
 	"errors"
+	"flag"
 	"fmt"
-	"net"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -34,39 +36,45 @@ func Wrap(self, socket string, argv, env []string, ready time.Duration) ([]strin
 	}
 	toChrome := os.NewFile(uintptr(in[1]), "cdp-to-chrome")
 	fromChrome := os.NewFile(uintptr(out[0]), "cdp-from-chrome")
-	broker := exec.Command(self, "cdp-broker", "--socket", socket)
+	// The broker says on fd 5 that it listens, or why it cannot.
+	readyR, readyW, err := os.Pipe()
+	if err != nil {
+		closeAll(in[0], out[1])
+		toChrome.Close()
+		fromChrome.Close()
+		return nil, nil, err
+	}
+	defer readyR.Close()
+	broker := exec.Command(self, "cdp-broker", "--socket", socket, "--ready-fd", "5")
 	broker.Env = env
 	broker.Stdout, broker.Stderr = os.Stderr, os.Stderr
-	broker.ExtraFiles = []*os.File{toChrome, fromChrome}
-	if err := broker.Start(); err != nil {
+	broker.ExtraFiles = []*os.File{toChrome, fromChrome, readyW}
+	err = broker.Start()
+	readyW.Close()
+	if err != nil {
 		closeAll(in[0], out[1])
 		toChrome.Close()
 		fromChrome.Close()
 		return nil, nil, fmt.Errorf("cannot start the CDP broker: %w", err)
 	}
 	fromChrome.Close()
-	exited := make(chan error, 1)
-	go func() { exited <- broker.Wait() }()
+	go broker.Wait()
 	fail := func(err error) ([]string, []int, error) {
 		broker.Process.Kill()
 		closeAll(in[0], out[1])
 		toChrome.Close()
 		return nil, nil, err
 	}
-	// Ready once something answers on the socket: the broker listens.
-	for end := time.Now().Add(ready); ; time.Sleep(20 * time.Millisecond) {
-		if c, err := net.DialTimeout("unix", socket, time.Second); err == nil {
-			c.Close()
-			break
-		}
-		select {
-		case err := <-exited:
-			return fail(fmt.Errorf("the CDP broker exited: %v", err))
-		default:
-		}
-		if time.Now().After(end) {
-			return fail(errors.New("the CDP broker did not make its socket"))
-		}
+	readyR.SetReadDeadline(time.Now().Add(ready))
+	msg, err := io.ReadAll(io.LimitReader(readyR, 4096))
+	switch {
+	case string(msg) == ReadyMsg:
+	case len(msg) > 0:
+		return fail(fmt.Errorf("the CDP broker cannot start: %s", strings.TrimSpace(string(msg))))
+	case err != nil:
+		return fail(fmt.Errorf("the CDP broker did not get ready: %w", err))
+	default:
+		return fail(errors.New("the CDP broker exited before it was ready"))
 	}
 	var fds []int
 	for _, fd := range []int{in[0], out[1], in[1]} {
@@ -107,18 +115,33 @@ func closeAll(fds ...int) {
 // (to Chrome) and 4 (from Chrome) on socket until Chrome's end closes or
 // it is told to stop (SIGTERM, SIGINT, SIGHUP); either way the socket is
 // removed.
-func RunBroker(socket string, maxConn time.Duration, log func(format string, args ...any)) error {
+// ReadyMsg is what the broker writes on its ready descriptor once it
+// listens; anything else there is why it cannot.
+const ReadyMsg = "ready"
+
+func RunBroker(socket string, maxConn time.Duration, ready *os.File, log func(format string, args ...any)) error {
+	say := func(s string) {
+		if ready != nil {
+			ready.WriteString(s)
+			ready.Close()
+			ready = nil
+		}
+	}
+	defer say("the broker failed")
 	for _, fd := range []int{3, 4} {
 		var st syscall.Stat_t
 		if syscall.Fstat(fd, &st) != nil || st.Mode&syscall.S_IFMT != syscall.S_IFIFO {
+			say("no DevTools pipe on fds 3 and 4")
 			return errors.New("cdp-broker needs the DevTools pipe on fds 3 and 4")
 		}
 	}
 	toChrome, fromChrome := os.NewFile(3, "cdp-to-chrome"), os.NewFile(4, "cdp-from-chrome")
 	ln, err := Listen(socket)
 	if err != nil {
+		say(err.Error())
 		return err
 	}
+	say(ReadyMsg)
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	go func() {
@@ -129,4 +152,30 @@ func RunBroker(socket string, maxConn time.Duration, log func(format string, arg
 	}()
 	b := &Broker{ToChrome: toChrome, FromChrome: fromChrome, UID: os.Getuid(), PeerUID: PeerUID, MaxConn: maxConn, Log: log}
 	return b.Serve(ln)
+}
+
+// ErrUsage is cdp-broker's usage error.
+var ErrUsage = errors.New("usage: claude-chrome cdp-broker --socket SOCKET [--ready-fd N] (with the DevTools pipe on fds 3 and 4)")
+
+// BrokerMain is `claude-chrome cdp-broker --socket SOCKET [--ready-fd N]`.
+func BrokerMain(args []string, stderr io.Writer) error {
+	fs := flag.NewFlagSet("cdp-broker", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	socket := fs.String("socket", "", "the socket to serve the DevTools pipe on")
+	readyFD := fs.Int("ready-fd", -1, "a pipe to say on that the socket listens (or why not)")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return err
+		}
+		return ErrUsage
+	}
+	if *socket == "" || fs.NArg() != 0 {
+		return ErrUsage
+	}
+	var ready *os.File
+	if *readyFD >= 0 {
+		ready = os.NewFile(uintptr(*readyFD), "cdp-ready")
+	}
+	log := func(format string, a ...any) { fmt.Fprintf(stderr, "claude-chrome cdp-broker: "+format+"\n", a...) }
+	return RunBroker(*socket, 10*time.Minute, ready, log)
 }
