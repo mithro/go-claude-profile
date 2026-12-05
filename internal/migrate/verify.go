@@ -1,8 +1,10 @@
 package migrate
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
@@ -10,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Verified is what Verify found to be the same on both sides.
@@ -27,17 +30,26 @@ const maxDiffs = 10
 // each symlink's target, and the prompt-history lines. A move must not
 // remove the source unless it returns no error.
 func (p *Plan) Verify() (Verified, error) {
-	v := verifier{copier: copier{old: p.SessionID, new: p.TargetID()}}
+	v := verifier{copier: copier{old: p.SessionID, new: p.TargetID()}, seen: map[string]stamp{}}
 	for _, it := range p.Items {
-		v.compare(it.Src, it.Dst, true)
+		v.compare(it.Src, it.Dst, !it.raw)
 	}
 	if len(p.history) > 0 {
 		path := filepath.Join(p.DstDir, "history.jsonl")
-		if data, err := os.ReadFile(path); err != nil {
+		if have, err := lineSet(path); err != nil {
 			v.diff("%v", err)
-		} else if !bytes.Contains(data, p.history) {
-			v.diff("%s: lacks the session's prompt history", path)
+		} else {
+			for _, line := range bytes.Split(bytes.TrimSuffix(p.history, []byte{'\n'}), []byte{'\n'}) {
+				if !have[string(line)] {
+					v.diff("%s: lacks the session's prompt history", path)
+					break
+				}
+			}
 		}
+	}
+	p.verified = nil
+	if v.count == 0 {
+		p.verified = v.seen
 	}
 	if v.count > 0 {
 		more := ""
@@ -54,6 +66,7 @@ type verifier struct {
 	done  Verified
 	diffs []string
 	count int
+	seen  map[string]stamp // each source path, as it was when compared
 }
 
 func (v *verifier) diff(format string, a ...any) {
@@ -70,6 +83,7 @@ func (v *verifier) compare(src, dst string, rewrite bool) {
 		v.diff("%v", err)
 		return
 	}
+	v.seen[src] = stampOf(sfi)
 	dfi, err := os.Lstat(dst)
 	if err != nil {
 		v.diff("%v", err)
@@ -128,6 +142,18 @@ func (v *verifier) compare(src, dst string, rewrite bool) {
 			v.diff("%s: content differs", dst)
 			return
 		}
+		// A fork's records, read as JSON this time: the copy and the digest
+		// above share the code that rewrites the ID, and would share its
+		// mistakes.
+		if v.rewrites(src, rewrite) {
+			if stale, err := staleID(dst, v.old); err != nil {
+				v.diff("%v", err)
+				return
+			} else if stale {
+				v.diff("%s: a record still has the source's session ID", dst)
+				return
+			}
+		}
 		v.done.Files++
 		v.done.Bytes += n
 	default:
@@ -137,8 +163,72 @@ func (v *verifier) compare(src, dst string, rewrite bool) {
 	if sfi.Mode().Perm() != dfi.Mode().Perm() {
 		v.diff("%s: mode %v, the source %v", dst, dfi.Mode().Perm(), sfi.Mode().Perm())
 	}
-	if !sfi.ModTime().Equal(dfi.ModTime()) {
+	if !sameTime(sfi.ModTime(), dfi.ModTime()) {
 		v.diff("%s: modified %v, the source %v", dst, dfi.ModTime(), sfi.ModTime())
+	}
+}
+
+// sameTime reports whether a file with the source's modification time src
+// can have dst after the copy: the same, or cut down to what a coarser
+// filesystem keeps.
+func sameTime(src, dst time.Time) bool {
+	if src.Equal(dst) {
+		return true
+	}
+	for _, g := range []time.Duration{time.Microsecond, time.Millisecond, time.Second, 2 * time.Second} {
+		if src.Truncate(g).Equal(dst) {
+			return true
+		}
+	}
+	return false
+}
+
+// staleID reports whether a record of the JSON or JSON Lines file at path
+// has a session ID field, at any depth, that still holds old.
+func staleID(path, old string) (bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	var walk func(x any) bool
+	walk = func(x any) bool {
+		switch x := x.(type) {
+		case map[string]any:
+			for k, val := range x {
+				if s, ok := val.(string); ok && s == old && (k == "sessionId" || k == "session_id") {
+					return true
+				}
+				if walk(val) {
+					return true
+				}
+			}
+		case []any:
+			return slices.ContainsFunc(x, walk)
+		}
+		return false
+	}
+	has := func(data []byte) bool {
+		var x any
+		// What is not JSON has no fields to be stale.
+		return bytes.Contains(data, []byte(old)) && json.Unmarshal(data, &x) == nil && walk(x)
+	}
+	if filepath.Ext(path) == ".json" {
+		data, err := io.ReadAll(f)
+		return err == nil && has(data), err
+	}
+	br := bufio.NewReaderSize(f, 1<<20)
+	for {
+		line, err := br.ReadBytes('\n')
+		if has(line) {
+			return true, nil
+		}
+		if err == io.EOF {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
 	}
 }
 
