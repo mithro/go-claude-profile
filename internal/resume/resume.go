@@ -3,10 +3,7 @@
 package resume
 
 import (
-	"bytes"
 	"encoding/json"
-	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -92,46 +89,15 @@ func Lookup(profiles []profile.Profile, value string) ([]Hit, error) {
 	return l.result(), nil
 }
 
-// tailBytes is how much of each transcript Names reads. Claude Code repeats
-// the name records with every turn, so the newest one is near the end.
+// tailBytes is how much of each transcript Describe reads. Claude Code
+// repeats the name records with every turn, so the newest one is near the end.
 const tailBytes = 256 << 10
 
 // Names returns the last custom-title and agent-name recorded in the last
 // 256 KiB of a transcript.
 func Names(path string) (title, agent string) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", ""
-	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return "", ""
-	}
-	off := max(st.Size()-tailBytes, 0)
-	buf := make([]byte, st.Size()-off)
-	if _, err := f.ReadAt(buf, off); err != nil && !errors.Is(err, io.EOF) {
-		return "", ""
-	}
-	for _, line := range bytes.Split(buf, []byte{'\n'}) {
-		switch {
-		case bytes.Contains(line, []byte(`"type":"custom-title"`)):
-			var r struct {
-				CustomTitle string `json:"customTitle"`
-			}
-			if json.Unmarshal(line, &r) == nil && r.CustomTitle != "" {
-				title = r.CustomTitle
-			}
-		case bytes.Contains(line, []byte(`"type":"agent-name"`)):
-			var r struct {
-				AgentName string `json:"agentName"`
-			}
-			if json.Unmarshal(line, &r) == nil && r.AgentName != "" {
-				agent = r.AgentName
-			}
-		}
-	}
-	return title, agent
+	info := Describe(path)
+	return info.Title, info.Agent
 }
 
 type owner struct{ name, dir string }
