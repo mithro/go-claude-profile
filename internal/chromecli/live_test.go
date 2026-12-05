@@ -341,9 +341,9 @@ func (w *live) deps() (Deps, *bytes.Buffer, *bytes.Buffer) {
 				l.Width, l.Height = 1280, 900
 				// The private Xvfb stands in for a desktop, which an Xvfb is
 				// otherwise not taken for (x11 TestLiveXvfb checks ServerPID).
-				l.Disp.ServerPID = func(n int) int {
+				l.Disp.ServerPID = func(n int) (int, error) {
 					if n == w.host {
-						return 0
+						return 0, nil
 					}
 					return x11.ServerPID(n)
 				}

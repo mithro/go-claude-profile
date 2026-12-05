@@ -377,7 +377,7 @@ var namedKeys = map[string]uint32{
 	"return": 0xff0d, "enter": 0xff0d, "tab": 0xff09, "escape": 0xff1b, "esc": 0xff1b, "backspace": 0xff08,
 	"delete": 0xffff, "insert": 0xff63, "home": 0xff50, "end": 0xff57, "left": 0xff51, "up": 0xff52,
 	"right": 0xff53, "down": 0xff54, "page_up": 0xff55, "prior": 0xff55, "pageup": 0xff55, "page_down": 0xff56,
-	"next": 0xff56, "pagedown": 0xff56, "space": 0x20, "plus": '+', "menu": 0xff67,
+	"next": 0xff56, "pagedown": 0xff56, "space": 0x20, "plus": '+', "caps_lock": 0xffe5, "capslock": 0xffe5, "menu": 0xff67,
 	"shift": 0xffe1, "shift_l": 0xffe1, "ctrl": 0xffe3, "control": 0xffe3, "control_l": 0xffe3,
 	"alt": 0xffe9, "alt_l": 0xffe9, "super": 0xffeb, "super_l": 0xffeb, "win": 0xffeb,
 }
@@ -497,13 +497,45 @@ func PeerPID(addr string) (pid, uid int, err error) {
 	return int(cred.Pid), int(cred.Uid), nil
 }
 
-// ServerPID is the pid of the X server listening on display n (its socket
-// file, else its abstract socket), 0 when none answers.
-func ServerPID(n int) int {
-	for _, a := range []string{fmt.Sprintf("%s/X%d", SocketDir, n), fmt.Sprintf("@%s/X%d", SocketDir, n)} {
-		if pid, _, err := PeerPID(a); err == nil {
-			return pid
+// ServerPID is the pid of the X server listening on display n, 0 when
+// none answers. Its socket file and its abstract socket must name the
+// same process (either alone will do): two servers on one number cannot
+// be told apart, and are refused.
+func ServerPID(n int) (int, error) {
+	return serverPID([]string{fmt.Sprintf("%s/X%d", SocketDir, n), fmt.Sprintf("@%s/X%d", SocketDir, n)}, PeerPID)
+}
+
+func serverPID(addrs []string, peer func(string) (int, int, error)) (int, error) {
+	pid := 0
+	for _, a := range addrs {
+		p, _, err := peer(a)
+		if err != nil {
+			continue
+		}
+		if pid != 0 && p != pid {
+			return 0, fmt.Errorf("its sockets are held by two processes, pids %d and %d (%s)", pid, p, strings.Join(addrs, ", "))
+		}
+		pid = p
+	}
+	return pid, nil
+}
+
+// KeysDown are the keycodes held down now (QueryKeymap).
+func (x *Conn) KeysDown() ([]byte, error) {
+	r, err := x.request([]byte{44, 0, 0, 0}, true)
+	if err != nil {
+		return nil, err
+	}
+	if len(r) < 40 {
+		return nil, errors.New("short QueryKeymap reply")
+	}
+	var out []byte
+	for i, b := range r[8:40] {
+		for bit := 0; bit < 8; bit++ {
+			if b&(1<<bit) != 0 {
+				out = append(out, byte(i*8+bit))
+			}
 		}
 	}
-	return 0
+	return out, nil
 }

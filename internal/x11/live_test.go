@@ -98,8 +98,8 @@ func TestLiveXvfb(t *testing.T) {
 	}
 	// SO_PEERCRED names the server process: claude-chrome tells an Xvfb
 	// from a desktop by it.
-	if pid := ServerPID(n); pid != cmd.Process.Pid {
-		t.Errorf("ServerPID %d, want the Xvfb's %d", pid, cmd.Process.Pid)
+	if pid, err := ServerPID(n); pid != cmd.Process.Pid || err != nil {
+		t.Errorf("ServerPID %d %v, want the Xvfb's %d", pid, err, cmd.Process.Pid)
 	}
 	uids := PeerUIDs(n)
 	if len(uids) == 0 {

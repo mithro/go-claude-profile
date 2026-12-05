@@ -123,7 +123,10 @@ func (h *Host) serverProblem(n int) string {
 	if h.ServerPID == nil {
 		return ""
 	}
-	pid := h.ServerPID(n)
+	pid, err := h.ServerPID(n)
+	if err != nil {
+		return fmt.Sprintf("which program serves :%d cannot be told: %v", n, err)
+	}
 	if pid <= 0 {
 		return ""
 	}

@@ -2,7 +2,9 @@ package x11
 
 import (
 	"encoding/binary"
+	"errors"
 	"image/color"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -93,6 +95,11 @@ func driveServer() *fakeServer {
 			binary.LittleEndian.PutUint16(d[5:], 5)
 			binary.LittleEndian.PutUint16(d[7:], 6)
 			return reply(seq, d, nil)
+		case 44: // QueryKeymap: keycodes 9 and 50 down
+			d := make([]byte, 32)
+			d[1] = 1 << 1
+			d[6] = 1 << 2
+			return reply(seq, append([]byte{0}, d[:24]...), d[24:])
 		case 38:
 			d := make([]byte, 19)
 			binary.LittleEndian.PutUint16(d[9:], 3)
@@ -191,7 +198,7 @@ func TestKeysyms(t *testing.T) {
 		}
 	}
 	for name, want := range map[string]uint32{"Return": 0xff0d, "enter": 0xff0d, "ctrl": 0xffe3, "Escape": 0xff1b,
-		"F12": 0xffc9, "l": 'l', "L": 'L', "plus": '+', "+": '+', "Page_Down": 0xff56, "space": ' ', "super": 0xffeb} {
+		"F12": 0xffc9, "l": 'l', "L": 'L', "plus": '+', "+": '+', "caps_lock": 0xffe5, "Caps_Lock": 0xffe5, "Page_Down": 0xff56, "space": ' ', "super": 0xffeb} {
 		if got, ok := KeysymNamed(name); !ok || got != want {
 			t.Errorf("%s: %#x %v", name, got, ok)
 		}
@@ -269,5 +276,42 @@ func TestActivate(t *testing.T) {
 	if binary.LittleEndian.Uint32(ev[4:]) != 1 || binary.LittleEndian.Uint32(ev[8:]) != 0x180000 ||
 		binary.LittleEndian.Uint32(ev[16:]) != 10 || binary.LittleEndian.Uint32(ev[20:]) != f.atoms["_NET_ACTIVE_WINDOW"] {
 		t.Errorf("message %v", ev)
+	}
+}
+
+func TestKeysDown(t *testing.T) {
+	c, _ := dialFakeWith(t, driveServer())
+	if got, err := c.KeysDown(); err != nil || !slices.Equal(got, []byte{9, 50}) {
+		t.Errorf("%v %v", got, err)
+	}
+}
+
+// The server's pid must be the same on its socket file and its abstract
+// socket; either alone is enough.
+func TestServerPIDAgrees(t *testing.T) {
+	peers := func(m map[string]int) func(string) (int, int, error) {
+		return func(a string) (int, int, error) {
+			if pid, ok := m[a]; ok {
+				return pid, 1000, nil
+			}
+			return 0, 0, errors.New("refused")
+		}
+	}
+	addrs := []string{"file", "@abstract"}
+	for _, tc := range []struct {
+		m    map[string]int
+		pid  int
+		fail bool
+	}{
+		{map[string]int{"file": 7, "@abstract": 7}, 7, false},
+		{map[string]int{"file": 7}, 7, false},
+		{map[string]int{"@abstract": 8}, 8, false},
+		{map[string]int{}, 0, false},
+		{map[string]int{"file": 7, "@abstract": 8}, 0, true},
+	} {
+		pid, err := serverPID(addrs, peers(tc.m))
+		if pid != tc.pid || (err != nil) != tc.fail {
+			t.Errorf("%v: %d %v", tc.m, pid, err)
+		}
 	}
 }

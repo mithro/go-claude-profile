@@ -158,15 +158,20 @@ func TestDesktopServerKind(t *testing.T) {
 		p.add(700, 1, []string{"/usr/lib/xorg/Xorg", ":0", "vt2"}, nil)
 		p.add(500, 1, daemon, nil)
 		p.add(520, 500, []string{"Xvfb", ":20", "-auth", "/a"}, nil)
-		w.h.ServerPID = func(n int) int { return map[int]int{5: 600, 40: 640, 45: 650, 0: 700, 20: 520}[n] }
+		w.h.ServerPID = func(n int) (int, error) {
+			if n == 6 {
+				return 0, errors.New("its sockets are held by two processes")
+			}
+			return map[int]int{5: 600, 40: 640, 45: 650, 0: 700, 20: 520}[n], nil
+		}
 		w.h.Answers = func(string, string) error { return nil }
-		for _, n := range []int{5, 40, 45, 0, 20} {
+		for _, n := range []int{5, 6, 40, 45, 0, 20} {
 			w.owners[n] = w.h.UID
 		}
 		return w, p
 	}
 	for _, tc := range []struct{ display, want string }{
-		{":5", "Xvfb"}, {":40", "Xephyr"}, {":45", "Xtigervnc"},
+		{":5", "Xvfb"}, {":6", "two processes"}, {":40", "Xephyr"}, {":45", "Xtigervnc"},
 	} {
 		t.Run(tc.display+" is refused, and the next candidate used", func(t *testing.T) {
 			w, _ := setup(t)

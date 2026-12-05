@@ -67,9 +67,9 @@ type Host struct {
 	Answers func(display, xauthority string) error
 	// PeerUIDs is x11.PeerUIDs.
 	PeerUIDs func(n int) map[string]int
-	// ServerPID is the pid listening on display n's socket, 0 when not
-	// known; nil: not checked.
-	ServerPID func(n int) int
+	// ServerPID is the pid listening on display n's sockets, 0 when not
+	// known, an error when they disagree; nil: not checked.
+	ServerPID func(n int) (int, error)
 	// WindowsOf, if set, replaces looking Chrome's windows up over X.
 	WindowsOf func(n, pid int) []uint32
 	// RaiseWindows, if set, replaces raising Chrome's windows over X.
