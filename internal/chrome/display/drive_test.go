@@ -241,4 +241,3 @@ func TestScreenshot(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 }
-

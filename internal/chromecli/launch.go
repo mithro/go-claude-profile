@@ -319,7 +319,7 @@ func init() {
 		[2]int{1, 1}, func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
 			return func(l *launcher.Launcher, pos []string) error { return l.Windows(pos[0]) }
 		})
-	launcherCommand("stop-display","close every Chrome on the nested display, then the display", "", [2]int{0, 0},
+	launcherCommand("stop-display", "close every Chrome on the nested display, then the display", "", [2]int{0, 0},
 		func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
 			return func(l *launcher.Launcher, _ []string) error { return l.StopDisplay() }
 		})
