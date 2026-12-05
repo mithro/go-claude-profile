@@ -3,6 +3,7 @@ package x11
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -267,6 +268,11 @@ func TestRequestDeadline(t *testing.T) {
 	}
 	if d := time.Since(start); d > 2*time.Second {
 		t.Errorf("took %v", d)
+	}
+	// The late reply would put the stream out of step: the connection is
+	// closed, so the next request fails at once.
+	if _, err := c.Atom("WM_NAME"); !errors.Is(err, net.ErrClosed) {
+		t.Errorf("after a timeout: %v", err)
 	}
 }
 

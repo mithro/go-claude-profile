@@ -199,7 +199,10 @@ func (x *Conn) request(body []byte, reply bool) ([]byte, error) {
 	}
 	body = pad(body)
 	binary.LittleEndian.PutUint16(body[2:], uint16(len(body)/4))
+	// After any failed read or write (a deadline included) the stream is
+	// out of step with the server, so the connection is closed.
 	if _, err := x.c.Write(body); err != nil {
+		x.c.Close()
 		return nil, err
 	}
 	x.seq++
@@ -210,6 +213,7 @@ func (x *Conn) request(body []byte, reply bool) ([]byte, error) {
 	for {
 		head := make([]byte, 32)
 		if _, err := io.ReadFull(x.c, head); err != nil {
+			x.c.Close()
 			return nil, err
 		}
 		seq := binary.LittleEndian.Uint16(head[2:])
@@ -227,6 +231,7 @@ func (x *Conn) request(body []byte, reply bool) ([]byte, error) {
 			}
 			extra := make([]byte, 4*int(words))
 			if _, err := io.ReadFull(x.c, extra); err != nil {
+				x.c.Close()
 				return nil, err
 			}
 			if seq == want {
