@@ -241,3 +241,22 @@ func TestDeselect(t *testing.T) {
 		t.Errorf("%+v %+v", s, u)
 	}
 }
+
+// MkPrivateDir makes the directory 0700, tightening one that exists, and
+// refuses a symbolic link in its place.
+func TestMkPrivateDir(t *testing.T) {
+	root := t.TempDir()
+	open := filepath.Join(root, "open")
+	os.Mkdir(open, 0o755)
+	if err := MkPrivateDir(open); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(open); fi.Mode().Perm() != 0o700 {
+		t.Errorf("mode %v", fi.Mode())
+	}
+	link := filepath.Join(root, "link")
+	os.Symlink(open, link)
+	if err := MkPrivateDir(link); err == nil {
+		t.Error("a symbolic link was taken")
+	}
+}

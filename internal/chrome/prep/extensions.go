@@ -189,7 +189,9 @@ func copyTreeInto(src, dest string) error {
 			return err
 		}
 	}
-	return copyTree(src, dest, false)
+	// Links out of the extension are left out, as in a profile copy.
+	var skipped []string
+	return copyTree(src, dest, false, src, &skipped)
 }
 
 // NativeHost is the Claude Code native-messaging manifest's file name.

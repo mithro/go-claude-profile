@@ -7,6 +7,7 @@
 package state
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -78,6 +79,17 @@ func MkPrivateDir(dir string) error {
 	}
 	if err := os.Mkdir(dir, 0o700); err != nil && !os.IsExist(err) {
 		return err
+	}
+	// One made before (by an older version, or someone else) is tightened.
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("%s is not a directory", dir)
+	}
+	if fi.Mode().Perm() != 0o700 {
+		return os.Chmod(dir, 0o700)
 	}
 	return nil
 }

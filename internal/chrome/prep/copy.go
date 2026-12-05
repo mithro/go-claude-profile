@@ -46,16 +46,29 @@ func excluded(name string, top bool) bool {
 }
 
 // CopyProfile copies the user's profile directory src to build/Default,
-// which must not exist. Symbolic links are copied as links.
-func CopyProfile(src, build string) error {
+// which must not exist. Symbolic links are copied as links when they stay
+// inside src; skipped lists those that do not (relative to src), which are
+// left out.
+func CopyProfile(src, build string) (skipped []string, err error) {
 	dest := filepath.Join(build, "Default")
 	if _, err := os.Lstat(dest); err == nil {
-		return fmt.Errorf("%s exists already", dest)
+		return nil, fmt.Errorf("%s exists already", dest)
 	}
-	return copyTree(src, dest, true)
+	err = copyTree(src, dest, true, src, &skipped)
+	return skipped, err
 }
 
-func copyTree(src, dest string, top bool) error {
+// inside reports whether the link at path, whose text is target, points to
+// root or below it, judged by its text alone.
+func inside(root, path, target string) bool {
+	if filepath.IsAbs(target) {
+		return false
+	}
+	rel, err := filepath.Rel(root, filepath.Join(filepath.Dir(path), target))
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, "../")
+}
+
+func copyTree(src, dest string, top bool, root string, skipped *[]string) error {
 	st, err := os.Stat(src)
 	if err != nil {
 		return err
@@ -78,11 +91,16 @@ func copyTree(src, dest string, top bool) error {
 			if err != nil {
 				return err
 			}
+			if !inside(root, s, t) {
+				rel, _ := filepath.Rel(root, s)
+				*skipped = append(*skipped, rel)
+				continue
+			}
 			if err := os.Symlink(t, d); err != nil {
 				return err
 			}
 		case e.IsDir():
-			if err := copyTree(s, d, false); err != nil {
+			if err := copyTree(s, d, false, root, skipped); err != nil {
 				return err
 			}
 		case e.Type().IsRegular():

@@ -93,7 +93,11 @@ func (l *Launcher) create(c Chrome, o CreateOptions) (err error) {
 	meta := state.Meta{"profile": nil}
 	if copying {
 		l.say("copying profile %q (%s) -> %s", src.Dir, src.Name, c.Dest)
-		if err := prep.CopyProfile(filepath.Join(l.Paths.UserChromeDir(), src.Dir), tmp); err != nil {
+		skipped, err := prep.CopyProfile(filepath.Join(l.Paths.UserChromeDir(), src.Dir), tmp)
+		for _, s := range skipped {
+			l.warn("not copied: %s is a symbolic link out of the profile", s)
+		}
+		if err != nil {
 			return err
 		}
 		if err := prep.ScrubIdentity(tmp, l.SQL); err != nil {

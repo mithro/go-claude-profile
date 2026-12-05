@@ -508,7 +508,7 @@ func sqlite3(t *testing.T) SQL {
 	}
 	return func(db, script string) (string, error) {
 		var out, errb bytes.Buffer
-		cmd := exec.Command(path, "-bail", db)
+		cmd := exec.Command(path, "-init", os.DevNull, "-bail", db)
 		cmd.Stdin = strings.NewReader(script)
 		cmd.Stdout, cmd.Stderr = &out, &errb
 		if err := cmd.Run(); err != nil {
@@ -570,7 +570,7 @@ func (w *scrubWorld) db(name string, tables ...string) {
 
 func (w *scrubWorld) make() (string, error) {
 	os.MkdirAll(w.build, 0o700)
-	if err := CopyProfile(w.src, w.build); err != nil {
+	if _, err := CopyProfile(w.src, w.build); err != nil {
 		return "", err
 	}
 	if err := ScrubIdentity(w.build, w.sql); err != nil {
@@ -676,6 +676,41 @@ func TestHomeChanged(t *testing.T) {
 		old, changed := HomeChanged(args(tc.running), tc.now)
 		if old != tc.old || changed != tc.changed {
 			t.Errorf("%+v: %q %v", tc, old, changed)
+		}
+	}
+}
+
+// Symbolic links are copied only when they stay inside the profile: one
+// pointing out of it would let the copy reach (and Chrome write through
+// it into) files that are not the profile's.
+func TestCopyProfileSymlinks(t *testing.T) {
+	root := t.TempDir()
+	src, build := filepath.Join(root, "Profile"), filepath.Join(root, "build")
+	os.MkdirAll(filepath.Join(src, "sub"), 0o700)
+	os.MkdirAll(build, 0o700)
+	os.WriteFile(filepath.Join(src, "Preferences"), []byte("{}"), 0o600)
+	os.Symlink("Preferences", filepath.Join(src, "inside"))
+	os.Symlink("../Preferences", filepath.Join(src, "sub", "inside-up"))
+	os.Symlink("../outside", filepath.Join(src, "out-relative"))
+	os.Symlink(filepath.Join(root, "outside"), filepath.Join(src, "out-absolute"))
+	os.Symlink("../../outside", filepath.Join(src, "sub", "out-deep"))
+	skipped, err := CopyProfile(src, build)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := filepath.Join(build, "Default")
+	for _, kept := range []string{"inside", "sub/inside-up"} {
+		if _, err := os.Lstat(filepath.Join(d, kept)); err != nil {
+			t.Errorf("%s not copied", kept)
+		}
+	}
+	slices.Sort(skipped)
+	if !slices.Equal(skipped, []string{"out-absolute", "out-relative", "sub/out-deep"}) {
+		t.Errorf("skipped %v", skipped)
+	}
+	for _, s := range skipped {
+		if _, err := os.Lstat(filepath.Join(d, s)); err == nil {
+			t.Errorf("%s copied", s)
 		}
 	}
 }

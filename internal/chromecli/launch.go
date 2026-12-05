@@ -80,7 +80,7 @@ func sqlite(e sys.Exec, env []string) prep.SQL {
 		if err != nil {
 			return "", fmt.Errorf("sqlite3 is not installed, and copying a profile needs it: sudo apt install sqlite3")
 		}
-		r, err := e.Run(sys.Cmd{Argv: []string{path, "-bail", db}, Env: env, Stdin: strings.NewReader(script),
+		r, err := e.Run(sys.Cmd{Argv: []string{path, "-init", "/dev/null", "-bail", db}, Env: env, Stdin: strings.NewReader(script),
 			Timeout: 5 * time.Minute})
 		if err != nil {
 			return "", err

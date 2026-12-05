@@ -10,6 +10,7 @@ import (
 
 	"github.com/mithro/go-claude-profile/internal/chrome/launcher"
 	"github.com/mithro/go-claude-profile/internal/chrome/state"
+	"github.com/mithro/go-claude-profile/internal/chrome/sys/systest"
 )
 
 func (f *fixture) launchDeps(stdin string) {
@@ -144,5 +145,16 @@ func TestInUseJudge(t *testing.T) {
 	os.Symlink("otherhost-5", lock)
 	if why := judge(udd); !strings.Contains(why, "other_host") {
 		t.Errorf("another host's lock: %q", why)
+	}
+}
+
+// sqlite3 reads no ~/.sqliterc: -init /dev/null.
+func TestSQLiteIgnoresRC(t *testing.T) {
+	e := systest.New(t)
+	if _, err := sqlite(e, nil)("/p/Web Data", "select 1;"); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.Ran) != 1 || !slices.Equal(e.Ran[0].Argv, []string{"/usr/bin/sqlite3", "-init", "/dev/null", "-bail", "/p/Web Data"}) {
+		t.Errorf("%v", e.Ran)
 	}
 }
