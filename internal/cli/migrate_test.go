@@ -1,0 +1,169 @@
+package cli
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const sid2 = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+
+func exists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
+}
+
+// migrateFixture has profiles default and work, and session sid, named
+// "my-session", in work.
+func migrateFixture(t *testing.T) (f *fixture, def, work string) {
+	t.Helper()
+	f = newFixture(t)
+	def = f.profile("default", "me@example.com")
+	work = f.profile("work", "c@example.com")
+	f.write(filepath.Join(work, "projects", "-src", sid+".jsonl"),
+		`{"type":"custom-title","customTitle":"my-session","sessionId":"`+sid+`"}`+"\n", 0o600)
+	f.write(filepath.Join(work, "file-history", sid, "abc@v1"), "old", 0o644)
+	f.write(filepath.Join(work, "history.jsonl"), `{"display":"hi","sessionId":"`+sid+`"}`+"\n", 0o600)
+	return f, def, work
+}
+
+func TestMigrateMove(t *testing.T) {
+	f, def, work := migrateFixture(t)
+	if got := f.run("claude-profile", "migrate", "--move", "--to", "default", sid); got != exitOK {
+		t.Fatalf("exit %d: %s", got, f.errb)
+	}
+	for _, want := range []string{"moved session " + sid + " from work to default", "claude-profile run -- --resume " + sid} {
+		if !strings.Contains(f.out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, f.out)
+		}
+	}
+	for _, rel := range []string{filepath.Join("projects", "-src", sid+".jsonl"), filepath.Join("file-history", sid, "abc@v1")} {
+		if exists(filepath.Join(work, rel)) || !exists(filepath.Join(def, rel)) {
+			t.Errorf("%s did not move", rel)
+		}
+	}
+	// The launcher and which now find it in the destination.
+	if got := f.run("claude-profile", "which", sid); got != exitOK || !strings.HasPrefix(f.out.String(), "default\t") {
+		t.Errorf("which: exit %d, %q", got, f.out)
+	}
+}
+
+func TestMigrateCopyByName(t *testing.T) {
+	f, def, work := migrateFixture(t)
+	if got := f.run("claude-profile", "migrate", "--copy", "--json", "--to", "default", "my-session"); got != exitOK {
+		t.Fatalf("exit %d: %s", got, f.errb)
+	}
+	var res migrateResult
+	if err := json.Unmarshal(f.out.Bytes(), &res); err != nil {
+		t.Fatalf("%v in %s", err, f.out)
+	}
+	if res.Action != "copy" || res.DryRun || res.From != "work" || res.To != "default" || res.SourceSessionID != sid ||
+		res.SessionID == sid || res.SessionID == "" || len(res.Paths) != 2 {
+		t.Errorf("result = %+v", res)
+	}
+	if want := filepath.Join(def, "projects", "-src", res.SessionID+".jsonl"); res.Transcript != want || !exists(want) {
+		t.Errorf("transcript = %s, want %s", res.Transcript, want)
+	}
+	data, err := os.ReadFile(res.Transcript)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"type":"custom-title","customTitle":"my-session","sessionId":"` + res.SessionID + `"}` + "\n"; string(data) != want {
+		t.Errorf("fork transcript = %s", data)
+	}
+	if !exists(filepath.Join(work, "projects", "-src", sid+".jsonl")) || !exists(filepath.Join(work, "file-history", sid, "abc@v1")) {
+		t.Error("the copy removed the source")
+	}
+}
+
+func TestMigrateDryRun(t *testing.T) {
+	f, def, work := migrateFixture(t)
+	if got := f.run("claude-profile", "migrate", "--move", "--dry-run", "--to", "default", sid); got != exitOK {
+		t.Fatalf("exit %d: %s", got, f.errb)
+	}
+	src, dst := filepath.Join(work, "projects", "-src", sid+".jsonl"), filepath.Join(def, "projects", "-src", sid+".jsonl")
+	for _, want := range []string{"would move session " + sid + " from work to default", src + " -> " + dst} {
+		if !strings.Contains(f.out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, f.out)
+		}
+	}
+	if !exists(src) || exists(filepath.Join(def, "projects")) || exists(filepath.Join(def, "history.jsonl")) {
+		t.Error("a dry run changed something")
+	}
+}
+
+func TestMigrateRefusals(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(f *fixture, def, work string)
+		args  []string
+		exit  int
+		want  string
+	}{
+		{"no mode", nil, []string{"--to", "default", sid}, exitUsage, "--move or --copy"},
+		{"both modes", nil, []string{"--move", "--copy", "--to", "default", sid}, exitUsage, "--move or --copy"},
+		{"no destination", nil, []string{"--move", sid}, exitUsage, "--to"},
+		{"no session", nil, []string{"--move", "--to", "default"}, exitUsage, "usage:"},
+		{"unknown destination", nil, []string{"--move", "--to", "nope", sid}, exitUsage, `no profile named "nope"`},
+		{"unknown source", nil, []string{"--move", "--from", "nope", "--to", "default", sid}, exitUsage, `no profile named "nope"`},
+		{"unknown session", nil, []string{"--move", "--to", "default", sid2}, exitFail, "no session"},
+		{"not in --from", nil, []string{"--move", "--from", "default", "--to", "work", sid}, exitFail, "no session"},
+		{"already there", nil, []string{"--move", "--to", "work", sid}, exitUsage, "already in profile work"},
+		{"running", func(f *fixture, def, work string) {
+			f.write(filepath.Join(work, "sessions", "4242.json"), `{"pid":4242,"sessionId":"`+sid+`"}`, 0o644)
+			f.write(filepath.Join(f.root, "proc", "4242", "stat"), "4242 (claude) S 1\n", 0o644)
+		}, []string{"--copy", "--to", "default", sid}, exitFail, "is running (PID 4242)"},
+		{"in two profiles", func(f *fixture, def, work string) {
+			f.write(filepath.Join(def, "projects", "-src", sid+".jsonl"), "{}\n", 0o600)
+			f.profile("third", "t@example.com")
+		}, []string{"--move", "--to", "third", sid}, exitUsage, "--from"},
+		{"destination has it", func(f *fixture, def, work string) {
+			f.write(filepath.Join(def, "projects", "-other", sid+".jsonl"), "{}\n", 0o600)
+		}, []string{"--move", "--from", "work", "--to", "default", sid}, exitFail, "already in the destination"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, def, work := migrateFixture(t)
+			if tc.setup != nil {
+				tc.setup(f, def, work)
+			}
+			got := f.run("claude-profile", append([]string{"migrate"}, tc.args...)...)
+			if got != tc.exit || !strings.Contains(f.errb.String(), tc.want) {
+				t.Errorf("exit %d, want %d with %q:\n%s", got, tc.exit, tc.want, f.errb)
+			}
+			if !exists(filepath.Join(work, "projects", "-src", sid+".jsonl")) {
+				t.Error("the source transcript is gone")
+			}
+		})
+	}
+}
+
+func TestMigrateFromPicksAmongProfiles(t *testing.T) {
+	f, def, work := migrateFixture(t)
+	f.write(filepath.Join(def, "projects", "-src", sid+".jsonl"), "{}\n", 0o600)
+	third := f.profile("third", "t@example.com")
+	if got := f.run("claude-profile", "migrate", "--move", "--from", "work", "--to", "third", sid); got != exitOK {
+		t.Fatalf("exit %d: %s", got, f.errb)
+	}
+	if exists(filepath.Join(work, "projects", "-src", sid+".jsonl")) || !exists(filepath.Join(def, "projects", "-src", sid+".jsonl")) ||
+		!exists(filepath.Join(third, "projects", "-src", sid+".jsonl")) {
+		t.Error("the wrong profile's session moved")
+	}
+}
+
+func TestMigrateWarnings(t *testing.T) {
+	f, _, work := migrateFixture(t)
+	f.profile("fresh", "")
+	f.write(filepath.Join(work, "projects", "-src", sid+".jsonl"),
+		`{"type":"session-owner","accountUuid":"a","restricted":["ldr"],"sessionId":"`+sid+`"}`+"\n", 0o600)
+	if got := f.run("claude-profile", "migrate", "--copy", "--to", "fresh", sid); got != exitOK {
+		t.Fatalf("exit %d: %s", got, f.errb)
+	}
+	for _, want := range []string{"profile fresh is not logged in", "limited retention"} {
+		if !strings.Contains(f.errb.String(), want) {
+			t.Errorf("warnings lack %q:\n%s", want, f.errb)
+		}
+	}
+}
