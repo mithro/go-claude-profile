@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 )
 
 // Granted is one Chrome a session may drive.
@@ -99,8 +100,57 @@ func (p Paths) LoadGrant(sid string) (*Grant, error) {
 	return &g, nil
 }
 
+// grantsLock is held around every read-modify-write of a grant, by
+// claude-chrome and its hook alike, so that one never writes back what
+// another removed meanwhile (a stop's Revoke, a select_browser's result).
+func (p Paths) grantsLock() (*Lock, error) {
+	if err := MkPrivateDir(p.GrantsDir()); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(p.GrantsDir(), ".lock"), os.O_CREATE|os.O_WRONLY|syscall.O_CLOEXEC, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return &Lock{f}, nil
+}
+
+// UpdateGrant writes f's answer as session sid's grant (nil deletes it),
+// holding the grants lock. f gets the grant as read under the lock, nil for
+// none, and may change it in place and return it. Nothing is written when
+// both are nil.
+func (p Paths) UpdateGrant(sid string, f func(g *Grant) *Grant) error {
+	if p.GrantFile(sid) == "" {
+		return nil
+	}
+	lock, err := p.grantsLock()
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+	g, err := p.LoadGrant(sid)
+	if err != nil {
+		return err
+	}
+	next := f(g)
+	if g == nil && next == nil {
+		return nil
+	}
+	return p.saveGrant(sid, next)
+}
+
 // SaveGrant writes a session's grant; nil deletes it.
 func (p Paths) SaveGrant(sid string, g *Grant) error {
+	if _, err := os.Stat(p.GrantsDir()); g == nil && errors.Is(err, fs.ErrNotExist) {
+		return nil // nothing to delete; SessionStart makes no directory
+	}
+	return p.UpdateGrant(sid, func(*Grant) *Grant { return g })
+}
+
+func (p Paths) saveGrant(sid string, g *Grant) error {
 	path := p.GrantFile(sid)
 	if path == "" {
 		return nil
@@ -122,29 +172,28 @@ func (p Paths) SaveGrant(sid string, g *Grant) error {
 // device, keeping the other Chromes it was granted; the session has to
 // select a browser again.
 func (p Paths) GrantChrome(sid, name, dest, device string) error {
-	g, err := p.LoadGrant(sid)
-	if err != nil {
-		return err
-	}
-	var others []Granted
-	if g != nil {
-		for _, c := range g.All() {
-			if c.Dest != dest && c.Device != device {
-				others = append(others, c)
+	return p.UpdateGrant(sid, func(g *Grant) *Grant {
+		var others []Granted
+		if g != nil {
+			for _, c := range g.All() {
+				if c.Dest != dest && c.Device != device {
+					others = append(others, c)
+				}
 			}
 		}
-	}
-	return p.SaveGrant(sid, &Grant{Dest: dest, Device: device, Name: name, Others: others})
+		return &Grant{Dest: dest, Device: device, Name: name, Others: others}
+	})
 }
 
 // RevokeSession removes the Chrome in dest from session sid's grant (the
 // whole grant when it was the only one).
 func (p Paths) RevokeSession(sid, dest string) error {
-	g, err := p.LoadGrant(sid)
-	if err != nil || g == nil {
-		return err
-	}
-	return p.SaveGrant(sid, without(g, dest))
+	return p.UpdateGrant(sid, func(g *Grant) *Grant {
+		if g == nil {
+			return nil
+		}
+		return without(g, dest)
+	})
 }
 
 // without is g without the Chrome in dest; nil when nothing is left.
@@ -171,10 +220,15 @@ func without(g *Grant, dest string) *Grant {
 // Revoke removes the Chrome in dest from every session's grant; dest ""
 // deletes every grant.
 func (p Paths) Revoke(dest string) error {
-	entries, err := os.ReadDir(p.GrantsDir())
-	if errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(p.GrantsDir()); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
+	lock, err := p.grantsLock()
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+	entries, err := os.ReadDir(p.GrantsDir())
 	if err != nil {
 		return err
 	}
@@ -197,7 +251,7 @@ func (p Paths) Revoke(dest string) error {
 			next = without(g, dest)
 		}
 		if next != g {
-			errs = append(errs, p.SaveGrant(sid, next))
+			errs = append(errs, p.saveGrant(sid, next))
 		}
 	}
 	return errors.Join(errs...)

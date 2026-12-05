@@ -397,3 +397,24 @@ func TestStartsNoProcess(t *testing.T) {
 		t.Error(r)
 	}
 }
+
+// stop revokes a Chrome while the hook handles select_browser's result: the
+// hook reads the grant again under the grants lock, so it does not write
+// the revoked Chrome back.
+func TestStopDuringPostToolUse(t *testing.T) {
+	w := newWorld(t)
+	w.record()
+	if r := w.event("select_browser", map[string]any{"deviceId": "NEST"}); r != "" {
+		t.Fatal(r)
+	}
+	afterLoad = func() {
+		if err := w.g.Paths.Revoke("/nested/a"); err != nil {
+			t.Error(err)
+		}
+	}
+	defer func() { afterLoad = func() {} }()
+	w.post("select_browser", map[string]any{"deviceId": "NEST"}, []any{map[string]any{"type": "text", "text": `Selected browser "x".`}})
+	if g, err := w.g.Paths.LoadGrant(sid); g != nil || err != nil {
+		t.Errorf("the revoked Chrome was granted again: %+v %v", g, err)
+	}
+}

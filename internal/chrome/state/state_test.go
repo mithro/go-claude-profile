@@ -185,3 +185,41 @@ func TestLockSerialises(t *testing.T) {
 		t.Fatal("second lock never taken")
 	}
 }
+
+// Every read-modify-write of a grant holds the grants lock and reads the
+// grant again under it, so a Revoke that comes in the middle of an update
+// waits for it and then removes the Chrome: it is never written back.
+func TestUpdateGrantIsLocked(t *testing.T) {
+	p := NewPaths(map[string]string{"HOME": t.TempDir(), RuntimeEnv: t.TempDir()})
+	if err := p.GrantChrome("s", "a", "/d/a", "A"); err != nil {
+		t.Fatal(err)
+	}
+	revoked := make(chan error)
+	err := p.UpdateGrant("s", func(g *Grant) *Grant {
+		go func() { revoked <- p.Revoke("/d/a") }()
+		select {
+		case err := <-revoked:
+			t.Errorf("Revoke did not wait for the update: %v", err)
+		case <-time.After(100 * time.Millisecond):
+		}
+		g.Selected, g.SelectedDevice = true, "A"
+		return g
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-revoked; err != nil {
+		t.Fatal(err)
+	}
+	if g, _ := p.LoadGrant("s"); g != nil {
+		t.Errorf("the revoked Chrome is still granted: %+v", g)
+	}
+	// The update sees the grant as it is under the lock: none.
+	called := false
+	if err := p.UpdateGrant("s", func(g *Grant) *Grant { called = g == nil; return g }); err != nil || !called {
+		t.Errorf("%v %v", err, called)
+	}
+	if _, err := os.Stat(p.GrantFile("s")); !os.IsNotExist(err) {
+		t.Errorf("a nil update wrote a grant: %v", err)
+	}
+}

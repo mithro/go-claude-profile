@@ -115,6 +115,10 @@ func (g *Guard) how() string {
 	return s + then
 }
 
+// afterLoad is a test seam: it runs between Handle's first read of the
+// grant and any update of it.
+var afterLoad = func() {}
+
 // Handle decides on one event.
 func (g *Guard) Handle(ev Event) (Decision, error) {
 	sid := g.sid(ev)
@@ -132,6 +136,7 @@ func (g *Guard) Handle(ev Event) (Decision, error) {
 	if err != nil {
 		return Decision{}, err
 	}
+	afterLoad()
 	var inp map[string]any
 	if len(ev.ToolInput) > 0 && string(ev.ToolInput) != "null" {
 		if err := json.Unmarshal(ev.ToolInput, &inp); err != nil {
@@ -145,8 +150,13 @@ func (g *Guard) Handle(ev Event) (Decision, error) {
 		dev, _ := inp["deviceId"].(string)
 		if tool == "select_browser" && grant != nil && slices.Contains(grant.Devices(), dev) &&
 			strings.HasPrefix(textOf(ev.ToolResponse), "Selected browser") {
-			grant.Selected, grant.SelectedDevice = true, dev
-			return Decision{}, g.Paths.SaveGrant(sid, grant)
+			// Read again under the lock: a stop may have revoked it since.
+			return Decision{}, g.Paths.UpdateGrant(sid, func(now *state.Grant) *state.Grant {
+				if now != nil && slices.Contains(now.Devices(), dev) {
+					now.Selected, now.SelectedDevice = true, dev
+				}
+				return now
+			})
 		}
 	}
 	return Decision{}, nil
@@ -176,8 +186,13 @@ func (g *Guard) before(tool string, inp map[string]any, sid string, grant *state
 		if !slices.Contains(grant.Devices(), dev) {
 			return deny("That is not a browser set up for this session. %s", sel), nil
 		}
-		grant.Selected, grant.SelectedDevice = false, "" // until it succeeded
-		return Decision{}, g.Paths.SaveGrant(sid, grant)
+		// Unselected until it succeeded; read again under the lock.
+		return Decision{}, g.Paths.UpdateGrant(sid, func(now *state.Grant) *state.Grant {
+			if now != nil {
+				now.Selected, now.SelectedDevice = false, ""
+			}
+			return now
+		})
 	case tool == "switch_browser" || tool == "browser_batch" && choosesBrowser(inp):
 		return deny("%s must not choose the browser. %s", tool, sel), nil
 	case grant.Selection() == "":
