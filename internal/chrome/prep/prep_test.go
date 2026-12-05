@@ -652,3 +652,30 @@ func TestScrub(t *testing.T) {
 		}
 	})
 }
+
+// A Chrome opens its home only when started, so a home changed in
+// config.json while it runs is reported, not taken for a wrong setup.
+func TestHomeChanged(t *testing.T) {
+	args := func(home string) []string {
+		a := append([]string{"google-chrome"}, ChromeArgs("/d", 5, 5, nil)...)
+		if home != "" {
+			a = append(a, home)
+		}
+		return a
+	}
+	for _, tc := range []struct {
+		running, now, old string
+		changed           bool
+	}{
+		{"", "", "", false},
+		{"https://a.example.com/", "https://a.example.com/", "https://a.example.com/", false},
+		{"https://a.example.com/", "https://b.example.com/", "https://a.example.com/", true},
+		{"", "https://b.example.com/", "", true},
+		{"https://a.example.com/", "", "https://a.example.com/", true},
+	} {
+		old, changed := HomeChanged(args(tc.running), tc.now)
+		if old != tc.old || changed != tc.changed {
+			t.Errorf("%+v: %q %v", tc, old, changed)
+		}
+	}
+}

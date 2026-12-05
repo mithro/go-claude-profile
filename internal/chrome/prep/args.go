@@ -41,6 +41,19 @@ func ChromeArgs(dest string, width, height int, hosts []string) []string {
 // WrongSetup says why a running Chrome with these arguments cannot be
 // reused for dest with hosts, or "". It looks at the real command line,
 // not at what was recorded.
+// HomeChanged compares the home a running Chrome was started with (its
+// https argument, as ChromeArgs' caller appends it) with home, the one
+// config.json names now. old is the one it was started with, "" for none.
+func HomeChanged(running []string, home string) (old string, changed bool) {
+	for _, a := range running {
+		if strings.HasPrefix(a, "https://") {
+			old = a
+			break
+		}
+	}
+	return old, old != home
+}
+
 func WrongSetup(running []string, dest string, hosts []string) string {
 	have := map[string]bool{}
 	for _, a := range running {

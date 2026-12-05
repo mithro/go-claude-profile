@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mithro/go-claude-profile/internal/chrome/mcp"
+	"github.com/mithro/go-claude-profile/internal/chrome/prep"
 	"github.com/mithro/go-claude-profile/internal/chrome/state"
 	"github.com/mithro/go-claude-profile/internal/chrome/sys"
 )
@@ -76,6 +77,9 @@ func (l *Launcher) Status(name string) error {
 			}
 			if st.Device != nil {
 				dev = *st.Device
+			}
+			if _, changed := prep.HomeChanged(l.Proc.Args(st.Chrome), c.C.Home); changed {
+				line += " (home changed: restart to open it)"
 			}
 		}
 		line += " deviceId=" + dev

@@ -172,6 +172,13 @@ func (l *Launcher) start(c Chrome, account string, o CreateOptions) error {
 	return l.setUpWithUser(c, l.reload(c, ns), pages, false)
 }
 
+func orNone(s string) string {
+	if s == "" {
+		return "(none)"
+	}
+	return s
+}
+
 func isNotConnected(err error) bool {
 	var nc *mcp.NotConnected
 	return errors.As(err, &nc)
@@ -259,6 +266,10 @@ func (l *Launcher) report(c Chrome, st *state.State, dev string) error {
 		if err := l.Paths.GrantChrome(sid, c.Name, c.Dest, dev); err != nil {
 			return err
 		}
+	}
+	if old, changed := prep.HomeChanged(l.Proc.Args(st.Chrome), c.C.Home); changed {
+		l.warn("%s was started with home %s, and config.json now says %s; it opens the new one when it is next "+
+			"started (claude-chrome stop %s, then start)", c.Name, orNone(old), orNone(c.C.Home), c.Name)
 	}
 	th := l.themeStatus(c)
 	l.say("%s: DISPLAY=:%d theme: %s", c.Name, st.Display, th)

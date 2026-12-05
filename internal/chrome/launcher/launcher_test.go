@@ -855,3 +855,32 @@ func TestStopDisplayWithUnknownChromes(t *testing.T) {
 		t.Error("still running")
 	}
 }
+
+// A home changed in config.json while the Chrome runs is reported by start
+// and status; the Chrome is kept, as only a new start opens the home.
+func TestHomeChangedWhileRunning(t *testing.T) {
+	w := newWorld(t)
+	w.loggedIn["chat"] = true
+	if err := w.start("chat", CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	pid := w.l.running(w.chrome("chat")).Chrome
+	c := w.l.Cfg.Chromes["chat"]
+	c.Home = "https://chat.example.org/app"
+	w.l.Cfg.Chromes["chat"] = c
+	w.err.Reset()
+	if err := w.start("chat", CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if st := w.l.running(w.chrome("chat")); st == nil || st.Chrome != pid {
+		t.Error("restarted")
+	}
+	if !strings.Contains(w.err.String(), "home") || !strings.Contains(w.err.String(), "https://chat.example.org/app") {
+		t.Errorf("not reported: %q", w.err.String())
+	}
+	w.out.Reset()
+	w.l.Status("chat")
+	if !strings.Contains(w.out.String(), "home changed") {
+		t.Errorf("%s", w.out.String())
+	}
+}
