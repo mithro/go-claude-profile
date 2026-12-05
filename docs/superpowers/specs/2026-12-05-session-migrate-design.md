@@ -12,12 +12,15 @@ moved outright, or forked so both profiles have their own copy.
 ## Command
 
 ```
-claude-profile migrate (--move | --copy) --to PROFILE [--from PROFILE]
-                       [--dry-run] [--json] SESSION-UUID|SESSION-NAME
+claude-profile migrate [--move | --copy] [--to PROFILE] [--from PROFILE]
+                       [--dry-run] [--json] [SESSION-UUID|SESSION-NAME]
 ```
 
-- Exactly one of `--move` and `--copy` is required. There is no default, so
-  the mode that deletes is never chosen by omission.
+- With a session named, exactly one of `--move` and `--copy` and `--to` are
+  required. There is no default, so the mode that deletes is never chosen by
+  omission.
+- With no session named, everything not given by a flag is picked from menus
+  on the terminal (see Picking).
 - The session is found the way `which` and `--resume` find it. `--from` is
   needed only when more than one profile (or more than one session) matches.
 - `--dry-run` prints what would be transferred and changes nothing.
@@ -120,6 +123,46 @@ For the fork's identity:
   `session-owner` record is `restricted` (an organisation with limited
   retention), which Claude Code refuses to resume on another organisation's
   sign-in.
+
+## Picking
+
+Asked for on 5 December 2026: no session ID should have to be known or typed.
+
+- The steps, each skipped when its flag was given: source profile, session,
+  destination profile (the source is not offered), move or copy, then a
+  summary and `Proceed? [y/N]` (not for a dry run). Quitting or end of input
+  at any step changes nothing.
+- Profile menus are `run`'s menu without configs and "+ new profile", each
+  profile with its number of sessions.
+- A profile can hold a thousand sessions, so the session list is newest
+  first, 20 at a time, and typed text filters it by substring of the row.
+  A row is: last written (local time, ISO), working directory (from the
+  transcript, `~`-shortened, else the project directory's name), label
+  (custom title, else agent name, else Claude Code's title, else the last
+  prompt), size, and `running (PID n)`. A running session's row cannot be
+  chosen.
+- A row's label needs the last 256 KiB of the transcript, so it is read when
+  the row is first shown; a filter reads them all.
+
+## Verification
+
+Asked for on 5 December 2026: show that a migration is complete.
+
+- `Plan.Verify` runs after every apply, before a move removes anything. It
+  walks source and destination again and compares the set of entries, every
+  file's SHA-256 (the source's taken through the same ID rewrite the copy
+  used), mode and mtime, every symlink's target, and that the destination's
+  `history.jsonl` holds the session's lines. Any difference fails the
+  command with the first ten listed, and the source is left alone.
+- Success prints the count: `verified: N files, SIZE, identical to the
+  source`; `--json` has `verified: {files, bytes}`.
+- Whether the real Claude Code resumes a migrated session cannot be shown by
+  comparing files. `make test-migrate-live` shows it, between two logged-in
+  profiles named in the environment: Claude is told a random word in a new
+  session, the session is moved and resumed in the other profile, forked
+  back and the fork resumed, and each time Claude must repeat the word. It
+  checks both logins with `claude auth status` before creating anything and
+  removes the sessions it made.
 
 ## Limits
 

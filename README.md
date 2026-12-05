@@ -58,7 +58,7 @@ make build      # ./claude-profile and ./claude-chrome
 | `claude-profile run [--profile P \| --config C] [--] [claude args]` | Launch Claude. |
 | `claude-profile list [--json]` | Accounts, profiles, config directories, configs. |
 | `claude-profile which [--json] <session-uuid \| session-name \| pid>` | The profile, config directory and account that own a session or a running Claude. |
-| `claude-profile migrate (--move \| --copy) --to P [--from P] [--dry-run] [--json] <session-uuid \| session-name>` | Move a session to another profile, or fork it there (see [Migrating a session](#migrating-a-session)). |
+| `claude-profile migrate [--move \| --copy] [--to P] [--from P] [--dry-run] [--json] [session-uuid \| session-name]` | Move a session to another profile, or fork it there; with no session, pick everything from menus (see [Migrating a session](#migrating-a-session)). |
 | `claude-profile new [--account EMAIL] NAME` | Create `~/.claude-NAME` and run Claude's own login in it. |
 | `claude-profile setup install \| status \| uninstall` | Per-user files: slice units, the temp-dir cleanup rule, config symlinks. |
 | `claude-profile doctor` | Check that launching will work, that the config loads, and that each Chrome matches its profiles' accounts (with a warning for a Chrome whose account is neither in `accounts` nor logged in to any profile). |
@@ -87,19 +87,47 @@ A session lives in the profile it was started in. `migrate` carries it to
 another one, to continue it on that profile's account:
 
 ```
+claude-profile migrate                                  # pick from menus
 claude-profile migrate --move --to work ac-issues       # by name
 claude-profile migrate --copy --to work 0b1f…-…         # by session ID
 claude-profile run -- --resume ac-issues                # now launches in work
 ```
+
+With no session named, `migrate` asks on the terminal: the profile to take
+a session from, which of its sessions, the profile to put it in, and
+whether to move or copy. Then it shows what it is about to do and asks for
+a go-ahead. `--from`, `--to`, `--move` and `--copy` each answer their
+question in advance.
+
+```
+Sessions in default, newest first (1029)
+    1) 2026-12-05 20:13  ~/src/chrome-rewrite-bitly      Chrome extension to fix bit.ly links            5.1 MiB  running (PID 16535)
+    2) 2026-12-05 14:42  ~/local                         claude hook startup failure                     4.2 MiB
+    3) 2026-12-01 19:22  …rees/nested-chrome-scrub-sync  "Test of a safety hook on my machine. Load …  447.8 KiB
+Number, Enter for more, text to filter, q to quit:
+```
+
+Each row is when the session was last written, the directory it worked in,
+its name (else Claude Code's title for it, else its last prompt) and its
+transcript's size. Enter shows the next 20; any text narrows the list to
+the rows containing it (`/text` if the text is a number, `/` alone to show
+all again). A running session is listed but cannot be picked.
 
 - **`--move`** keeps the session ID. Everything is copied to the destination
   first and removed from the source only once that succeeded, so a failure
   part-way leaves the session where it was.
 - **`--copy`** forks: the source is untouched and the destination gets the
   session under a new ID, which the command prints. The two then diverge.
-- One of the two is required; neither is the default.
+- With a session named, one of the two is required; neither is the default.
 - `--from` is needed only when the session is found in more than one
   profile. `--dry-run` lists every path that would be transferred.
+- **Verified before it is reported.** After copying, both sides are read
+  again and compared: the same files, each one's content (for a fork, the
+  source's with the new session ID in its `sessionId` fields), mode and
+  time, each symlink's target, and the prompt-history lines. Only then is a
+  move's source removed, and the result says what was checked:
+  `verified: 128 files, 96.3 MiB, identical to the source`. If anything
+  differs the command fails, lists the differences, and removes nothing.
 
 What travels is everything Claude Code keeps under the session's ID: the
 transcript (messages, the session's name, mode and permission mode), its
@@ -318,8 +346,10 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
 - `claude-profile migrate --json …` prints one object: `action` (`move` or
   `copy`), `dry_run`, `from` and `to` (profile names), `source_session_id`,
   `session_id` and `transcript` (both at the destination; `session_id`
-  differs from the source's only for a copy), and `paths`, a list of
-  `{"from", "to"}` for each file or directory transferred.
+  differs from the source's only for a copy), `paths`, a list of
+  `{"from", "to"}` for each file or directory transferred, and, unless it
+  was a dry run, `verified`: `{"files", "bytes"}` read back and found
+  identical.
 
 ## claude-chrome
 
@@ -747,6 +777,11 @@ config.json has to describe each one exactly:
 make test        # unit tests; temp files go to ./_tmp, never /tmp
 make test-live   # also starts real systemd user scopes
 make test-chrome-live  # real Chromes on private displays (see internal/chromecli/live_test.go)
+make test-migrate-live MIGRATE_LIVE_FROM=default MIGRATE_LIVE_TO=other
+                 # moves and forks a throwaway session between two of your
+                 # logged-in profiles and resumes it in the real Claude Code
+                 # on each side (four small requests; see
+                 # internal/cli/live_migrate_test.go)
 make vet fmt-check
 ```
 
