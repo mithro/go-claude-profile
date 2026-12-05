@@ -128,8 +128,8 @@ func TestUsageErrors(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
-			if got := f.run(tc.args...); got != exitUsage {
-				t.Fatalf("exit %d, want %d", got, exitUsage)
+			if got := f.run(tc.args...); got != 64 {
+				t.Fatalf("exit %d, want 64 (EX_USAGE)", got)
 			}
 			if !strings.Contains(f.errb.String(), tc.stderr) {
 				t.Errorf("stderr = %q, want %q", f.errb.String(), tc.stderr)

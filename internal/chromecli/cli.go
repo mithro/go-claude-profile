@@ -25,7 +25,7 @@ const toolName = "claude-chrome"
 const (
 	exitOK    = 0
 	exitFail  = 1
-	exitUsage = 2
+	exitUsage = 64 // EX_USAGE; 2 means NEEDS USER (launcher.ExitCode)
 )
 
 // Deps is everything the program touches outside its own memory.

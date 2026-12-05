@@ -182,9 +182,13 @@ func launcherCommand(name, summary, use string, npos [2]int, setup func(fs *flag
 			return exitOK
 		}
 		var ex *launcher.Exit
-		if !asExit(err, &ex) {
-			fmt.Fprintf(d.Stderr, "%s: %v\n", toolName, err)
+		if asExit(err, &ex) {
+			return ex.Code // x: its command's status, printed by the command
 		}
+		if usage.Is(err) {
+			return fail(d, err)
+		}
+		fmt.Fprintf(d.Stderr, "%s: %v\n", toolName, err)
 		return launcher.ExitCode(err)
 	}})
 }
@@ -254,7 +258,7 @@ func init() {
 			return func(l *launcher.Launcher, pos []string) error { return l.Setup(pos[0], *forget) }
 		})
 	launcherCommand("x", "run a command on the nested display with Chrome NAME in front", "NAME -- COMMAND...",
-		[2]int{1, -1}, func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
+		[2]int{2, -1}, func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
 			return func(l *launcher.Launcher, pos []string) error { return l.X(pos[0], pos[1:]) }
 		})
 	launcherCommand("stop-display", "close every Chrome on the nested display, then the display", "", [2]int{0, 0},

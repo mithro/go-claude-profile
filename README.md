@@ -318,6 +318,9 @@ and writes the same records, so the two can be switched between.
 | `claude-chrome stop-display` | Closes every Chrome on the nested display, then the display. |
 | `claude-chrome guard` | The Claude Code hook (below). |
 
+Usage errors (an unknown flag, a missing or extra argument) exit 64,
+EX_USAGE; exit 2 means only NEEDS USER.
+
 `start`:
 
 1. **Name check.** With `CLAUDE_CHROMES` set (by `claude-profile run`),

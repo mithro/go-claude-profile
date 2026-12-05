@@ -52,11 +52,21 @@ func TestGuardCommandFailsClosed(t *testing.T) {
 	}
 }
 
+// Usage errors exit 64 (EX_USAGE), whether the flag parser, the argument
+// count or the command itself finds them; 2 is kept for NEEDS USER.
 func TestLauncherUsage(t *testing.T) {
-	for _, args := range [][]string{{"stop"}, {"close-chrome", "x"}, {"adopt", "d"}, {"status", "a", "b"}, {"start", "--nope"}} {
+	for _, args := range [][]string{{"stop"}, {"close-chrome", "x"}, {"adopt", "d"}, {"status", "a", "b"}, {"start", "--nope"},
+		{"start", "--fresh", "--profile", "Default"}, {"close-chrome", "x", "notapid"}, {"x", "a"}, {"x", "a", "--"}} {
 		f := newFixture(t)
 		f.launchDeps("")
-		if code := Run(args, f.d); code != exitUsage {
+		if code := Run(args, f.d); code != 64 || f.errb.Len() == 0 {
+			t.Errorf("%v: %d %q", args, code, f.errb.String())
+		}
+	}
+	for _, args := range [][]string{{"clipbridge"}, {"scope-exec"}} {
+		f := newFixture(t)
+		f.launchDeps("")
+		if code := Run(args, f.d); code != 64 {
 			t.Errorf("%v: %d", args, code)
 		}
 	}
@@ -66,10 +76,6 @@ func TestLauncherRefusalExitsOne(t *testing.T) {
 	f := newFixture(t)
 	f.launchDeps("")
 	if code := Run([]string{"stop", "nope"}, f.d); code != 1 || !strings.Contains(f.errb.String(), `no Chrome named "nope"`) {
-		t.Errorf("%d %s", code, f.errb.String())
-	}
-	f.errb.Reset()
-	if code := Run([]string{"close-chrome", "x", "notapid"}, f.d); code != 1 || !strings.Contains(f.errb.String(), "not a number") {
 		t.Errorf("%d %s", code, f.errb.String())
 	}
 }
