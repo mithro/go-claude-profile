@@ -3,7 +3,8 @@
 # build's, since the release job itself only runs on the default branch.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-work=$(mktemp -d)
+# Absolute, as the script changes directory and TMPDIR may be relative.
+work=$(cd "$(mktemp -d)" && pwd)
 trap 'rm -r "$work"' EXIT
 a=$work/artifacts
 mkdir -p "$a/debs-trixie-amd64" "$a/debs-raspbian-trixie-armhf" "$a/debs-sid-amd64"
