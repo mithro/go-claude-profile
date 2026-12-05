@@ -6,8 +6,11 @@
 # so a regression can only remove that scratch directory.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-scratch=$(mktemp -d)
-case $scratch in /*) ;; *) scratch=$PWD/$scratch ;; esac
+# The scratch directory goes in the repository's _tmp (as the Makefile's
+# tests do), never the RAM-backed default.
+mkdir -p "$here/../_tmp"
+scratch=$(mktemp -d -p "$here/../_tmp")
+scratch=$(cd "$scratch" && pwd)
 mkdir "$scratch/cwd"
 touch "$scratch/cwd/marker"
 shell=dash
