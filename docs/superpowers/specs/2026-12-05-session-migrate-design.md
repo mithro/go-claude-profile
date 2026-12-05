@@ -112,7 +112,8 @@ For the fork's identity:
   sequences, with unescaped quotes, only occur as JSON structure, never
   inside a string, so message text and signed thinking blocks are unchanged
   and key order is kept.
-- **Move.** After a successful apply, remove the source paths. The source's
+- **Move.** After a successful apply, remove the source paths, and the project
+  directory if that emptied it. The source's
   `history.jsonl` lines stay: other sessions append to that file, and
   rewriting it would race with them.
 - **Warnings.** The destination profile is not logged in; or the transcript's

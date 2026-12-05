@@ -162,6 +162,9 @@ func (p *Plan) RemoveSource() error {
 	for _, it := range p.Items {
 		errs = append(errs, os.RemoveAll(it.Src))
 	}
+	// The project directory, if the session was all it held; Remove leaves a
+	// directory that still has anything in it.
+	os.Remove(filepath.Dir(p.Request.Transcript))
 	return errors.Join(errs...)
 }
 

@@ -3,6 +3,7 @@ package cli
 import (
 	"flag"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -76,7 +77,13 @@ func cmdMigrate(args []string, d Deps) int {
 	if pid, running := migrate.Running(src.Dir, d.ProcRoot, hit.SessionID); running {
 		return fail(d, fmt.Errorf("session %s is running (PID %d) in profile %s; exit it first", hit.SessionID, pid, src.Name))
 	}
-	req := migrate.Request{SrcDir: src.Dir, DstDir: dst.Dir, SessionID: hit.SessionID, Transcript: hit.Transcript}
+	// The transcript's path is symlink-resolved; resolve the profile's
+	// directory too, so every source path is reported the same way.
+	srcDir := src.Dir
+	if r, err := filepath.EvalSymlinks(srcDir); err == nil {
+		srcDir = r
+	}
+	req := migrate.Request{SrcDir: srcDir, DstDir: dst.Dir, SessionID: hit.SessionID, Transcript: hit.Transcript}
 	res := migrateResult{Action: "move", DryRun: *dryRun, From: src.Name, To: dst.Name, SourceSessionID: hit.SessionID}
 	if *cp {
 		res.Action = "copy"

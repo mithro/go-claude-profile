@@ -313,6 +313,9 @@ func TestTranscriptOnly(t *testing.T) {
 	if exists(tr) || !exists(p.Transcript()) {
 		t.Error("the transcript did not move")
 	}
+	if exists(filepath.Dir(tr)) || !exists(filepath.Join(src, "projects")) {
+		t.Error("the emptied project directory was left, or more than it was removed")
+	}
 }
 
 func TestSymlinksAreRecreated(t *testing.T) {
