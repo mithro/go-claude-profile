@@ -161,12 +161,14 @@ jobs:
           PLATFORM: ${{ matrix.platform }}
           SUITES: ${{ join(matrix.suites, ' ') }}
           BINARY_VERSION: ${{ steps.v-sid.outputs.version }}
+          # Pinned by digest, as it runs privileged: qemu-v10.2.3-68.
+          BINFMT: tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
         run: |
           set -euo pipefail
           case "$ARCH" in
-            riscv64) docker run --privileged --rm tonistiigi/binfmt --install riscv64 ;;
+            riscv64) docker run --privileged --rm "$BINFMT" --install riscv64 ;;
             # Some arm64 runners have no AArch32: "exec format error".
-            armhf) docker run --privileged --rm tonistiigi/binfmt --install arm ;;
+            armhf) docker run --privileged --rm "$BINFMT" --install arm ;;
           esac
           for suite in $SUITES; do
             # A Raspbian suite's package is tested in Debian armhf of the same
