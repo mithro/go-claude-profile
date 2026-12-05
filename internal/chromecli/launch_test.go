@@ -22,7 +22,8 @@ func TestHelpHidesInternalCommands(t *testing.T) {
 	f := newFixture(t)
 	Run([]string{"help"}, f.d)
 	out := f.out.String()
-	for _, c := range []string{"start", "status", "check", "stop", "close-chrome", "adopt", "guard", "stop-display"} {
+	for _, c := range []string{"start", "status", "check", "stop", "close-chrome", "adopt", "guard", "stop-display",
+		"screenshot", "click", "type", "key", "release", "windows", "doctor"} {
 		if !strings.Contains(out, "  "+c+" ") {
 			t.Errorf("%s missing from help:\n%s", c, out)
 		}
@@ -58,7 +59,9 @@ func TestGuardCommandFailsClosed(t *testing.T) {
 // count or the command itself finds them; 2 is kept for NEEDS USER.
 func TestLauncherUsage(t *testing.T) {
 	for _, args := range [][]string{{"stop"}, {"close-chrome", "x"}, {"adopt", "d"}, {"status", "a", "b"}, {"start", "--nope"},
-		{"start", "--fresh", "--profile", "Default"}, {"close-chrome", "x", "notapid"}, {"x", "a"}, {"x", "a", "--"}} {
+		{"start", "--fresh", "--profile", "Default"}, {"close-chrome", "x", "notapid"}, {"x", "a"}, {"x", "a", "--"},
+		{"screenshot", "a"}, {"click", "a", "x", "1"}, {"click", "a", "1"}, {"type", "a"}, {"key", "a"}, {"release"}, {"release", "a", "b"}, {"windows"},
+		{"doctor", "x"}} {
 		f := newFixture(t)
 		f.launchDeps("")
 		if code := Run(args, f.d); code != 64 || f.errb.Len() == 0 {
@@ -169,5 +172,28 @@ func TestClipbridgeFlags(t *testing.T) {
 	}
 	if code := Run([]string{"clipbridge", "--nested-xauthority", "/n/auth", ":0"}, f.d); code != 64 {
 		t.Errorf("%d", code)
+	}
+}
+
+// doctor reports a config.json that does not load, and goes on with the
+// rest of the checklist.
+func TestDoctorCommand(t *testing.T) {
+	f := newFixture(t)
+	f.launchDeps("")
+	f.d.Env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=/fake/bus"
+	f.write(filepath.Join(f.home, ".config", "claude-profile", "config.json"), `{"display": {"mode": "vnc"}, "nope": 1}`)
+	e := systest.New(t)
+	e.Missing = []string{"Xtigervnc"}
+	f.d.Launch.Customize = func(l *launcher.Launcher) { l.Exec, l.Disp.Exec = e, e }
+	code := Run([]string{"doctor"}, f.d)
+	out := f.out.String()
+	if code != 1 || !strings.Contains(out, "config    MISSING") || !strings.Contains(out, "nope") ||
+		!strings.Contains(out, "claude-chrome doctor on testhost") || !strings.Contains(out, "xdg-dbus-proxy ok") {
+		t.Errorf("%d\n%s\n%s", code, out, f.errb.String())
+	}
+	for _, c := range e.Commands() {
+		if strings.HasPrefix(c, "claude") || strings.Contains(c, "apt") {
+			t.Errorf("ran %s", c)
+		}
 	}
 }

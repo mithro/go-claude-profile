@@ -65,9 +65,41 @@ func TestLiveXvfb(t *testing.T) {
 	if err := c.Sync(); err != nil {
 		t.Error(err)
 	}
+	// XTEST, GetImage and the keyboard mapping, as claude-chrome's
+	// screenshot, click and type use them.
+	if err := c.FakeMotion(123, 45); err != nil {
+		t.Fatal(err)
+	}
+	if px, py, err := c.Pointer(); px != 123 || py != 45 || err != nil {
+		t.Errorf("pointer at %d,%d: %v", px, py, err)
+	}
+	img, err := c.Capture(-10, 0, 10000, 10000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := img.Bounds(); b.Dx() != 640 || b.Dy() != 480 {
+		t.Errorf("captured %v", b)
+	}
+	km, err := c.Keymap()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []uint32{'a', 'A', '<', 0xff0d, 0xffe1, 0xffe3} {
+		if _, _, ok := km.Lookup(s); !ok {
+			t.Errorf("keysym %#x not in the keymap", s)
+		}
+	}
+	if code, shift, _ := km.Lookup('A'); !shift || code == 0 {
+		t.Errorf("A: %d %v", code, shift)
+	}
 	// Without the cookie the server refuses.
 	if _, err := Dial(fmt.Sprintf(":%d", n), "", host, time.Second); err == nil {
 		t.Error("connected without the cookie")
+	}
+	// SO_PEERCRED names the server process: claude-chrome tells an Xvfb
+	// from a desktop by it.
+	if pid, err := ServerPID(n); pid != cmd.Process.Pid || err != nil {
+		t.Errorf("ServerPID %d %v, want the Xvfb's %d", pid, err, cmd.Process.Pid)
 	}
 	uids := PeerUIDs(n)
 	if len(uids) == 0 {

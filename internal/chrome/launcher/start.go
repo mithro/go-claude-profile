@@ -284,7 +284,8 @@ func (l *Launcher) report(c Chrome, st *state.State, dev string) error {
 	if th == theme.Missing {
 		dir, _, _ := l.themeDir(c)
 		l.warn("%s does not have its colour theme yet: in chrome://extensions turn on Developer mode, click "+
-			"Load unpacked, press Ctrl+L, type %s and click Open", c.Name, dir)
+			"Load unpacked, click Home in the folder chooser's sidebar (a typed path is ignored in its Recent view), "+
+			"press Ctrl+L, type %s and click Open", c.Name, dir)
 	}
 	l.say("deviceId=%s", dev)
 	return nil
@@ -320,10 +321,14 @@ func (l *Launcher) setUpWithUser(c Chrome, st *state.State, pages []string, agai
 		l.Clock.Sleep(time.Second)
 	}
 	l.Disp.Raise(st.Display, st.Chrome)
-	return &NeedsUser{fmt.Sprintf("NEEDS USER: %s on DISPLAY=:%d, in front on the nested display.\n"+
+	msg := fmt.Sprintf("NEEDS USER: %s on DISPLAY=:%d, in front on the nested display.\n"+
 		"Its Claude extension is not connected; its settings page is open. Take a screenshot and click through "+
 		"it yourself; ask the user only for passwords, 2FA, CAPTCHAs and a yes for account access. Then run "+
-		"`claude-chrome start %s` again.", c.Name, st.Display, c.Name)}
+		"`claude-chrome start %s` again.", c.Name, st.Display, c.Name)
+	if a := l.Disp.Access(l.Disp.Server()); a != "" {
+		msg += "\n" + a
+	}
+	return &NeedsUser{msg}
 }
 
 // repair fixes what can be fixed without the user in a Chrome that stopped
@@ -489,7 +494,7 @@ func (l *Launcher) ensureLogoutGuard(c Chrome, st *state.State) {
 		after = append(after, own)
 	}
 	if ds, err := state.Load(l.Paths.DisplayDir()); err == nil && ds != nil {
-		if u := l.Proc.Unit(ds.Xephyr); u != "" {
+		if u := l.Proc.Unit(ds.PID(ds.ServerKey())); u != "" {
 			after = append(after, u)
 		}
 	}

@@ -5,7 +5,10 @@
 package systest
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
+	"os"
 	"os/exec"
 	"slices"
 	"strconv"
@@ -92,6 +95,13 @@ func (e *Exec) StandIn(words ...string) (int, error) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		return 0, err
+	}
+	// Until it has exec'd, its /proc cmdline is this test binary's.
+	for i := 0; i < 400; i++ {
+		if b, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", cmd.Process.Pid)); err == nil && bytes.Contains(b, []byte("stand-in")) {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 	go cmd.Wait()
 	e.mu.Lock()

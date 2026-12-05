@@ -212,7 +212,9 @@ Adds checks:
 | `start [NAME]` | Makes NAME (default: first of `CLAUDE_CHROMES`) run and be validated, then grants it to the calling session |
 | `status [NAME]` | Process, display, scope, grant and `deviceId` state |
 | `check [NAME]` | Re-validates the extension and refreshes the grant |
-| `stop NAME` / `close-chrome NAME PID` | Graceful close (WM_DELETE_WINDOW, then SIGTERM); the second form is the logout guard's |
+| `stop NAME` / `close-chrome NAME PID` | Graceful close (WM_DELETE_WINDOW, then SIGTERM); the second form is the logout guard's. A Chrome that relaunched itself (a new process outside its scope) is stopped too: `stop` finds the browser of our uid whose own `--user-data-dir` is NAME's directory, checks it again before signalling, and closes it the same way |
+| `screenshot`, `click`, `type`, `key`, `windows` NAME | Drive the Chrome's window on its nested display over X from Go (XTEST, GetImage). Input goes only to that Chrome: each character, combination or click is sent under a server grab right after checking the focus (or the window under the point) and that no modifier, Caps Lock or button is held; the first mismatch stops it |
+| `release NAME` | Lets go of every key and button held on that Chrome's nested display (QueryKeymap, QueryPointer) and turns Caps Lock off: what clears the held-key refusal. Same display checks; not itself refused for held keys |
 | `adopt DIR NAME` | Moves an existing single-purpose user-data-dir in as a purpose Chrome |
 | `guard` | Hook entry point: reads the PreToolUse JSON on stdin, writes the decision |
 | `doctor` | Per-host checklist of what each display mode needs, with the install line |
@@ -259,7 +261,12 @@ Exit codes:
 
 1. The calling environment has a usable `DISPLAY`: it answers, it is ours
    (checked with SO_PEERCRED), and it is not one of claude-chrome's own
-   Xephyr or VNC displays. That means a desktop session exists, either a
+   Xephyr or VNC displays. Its server must be a desktop's: the process
+   SO_PEERCRED names on its sockets (the socket file and the abstract socket
+   must agree) is looked up in `/proc`, and an Xvfb (`xvfb-run`'s, say), or a
+   Xephyr or VNC server that is not ours, is passed over for the next
+   candidate. The Xvfb or Xorg that Chrome Remote Desktop's daemon starts is
+   the exception. That means a desktop session exists, either a
    local one or Chrome Remote Desktop's virtual session. Start, or reuse, a
    Xephyr on it, as today.
 2. Otherwise, look for an existing graphical session of this user:
@@ -275,17 +282,26 @@ display's existing Xephyr or VNC server.
 
 ### Own VNC server
 
-- `Xtigervnc :N -localhost=1 -rfbport 59NN -nolisten tcp -SecurityTypes VncAuth`,
-  with a password file (mode 0600) and an `-auth` file holding a fresh
-  MIT-MAGIC-COOKIE-1.
+- `Xtigervnc :N -rfbport -1 -rfbunixpath <display dir>/vnc.sock
+  -rfbunixmode 0600 -nolisten tcp -SecurityTypes VncAuth`, with a password
+  file (mode 0600) and an `-auth` file holding a fresh MIT-MAGIC-COOKIE-1,
+  all in the 0700 display directory. There is no TCP port, so no port can
+  collide or be reached by other local users; only the display number is
+  chosen.
+- After it starts and each time it is reused, the server's own arguments
+  (from `/proc`) must be these, and the socket must be ours, mode 0600, and
+  held by that Xtigervnc (SO_PEERCRED).
 - A missing or empty auth file is a hard error. Xtigervnc otherwise accepts
   every local client.
 - Before connecting, every client checks with SO_PEERCRED that the display's
   sockets (abstract and filesystem) belong to our uid.
 - It runs as a user unit, with a window manager, like Xephyr today.
 - On NEEDS USER, `start` prints the exact line for the user:
-  `ssh -L 59NN:localhost:59NN <host>` plus the viewer command. The password
-  stays in the file, which the user reads over ssh.
+  `ssh -L 59NN:<display dir>/vnc.sock <host>` (59NN a suggested local port;
+  any free one will do) plus `vncviewer localhost::59NN`. That needs an
+  OpenSSH server that allows stream-local forwarding. The password stays in
+  the file, which the user reads over ssh into a 0600 file of their own and
+  gives the viewer with `-passwd`.
 
 ### Filtered session bus
 

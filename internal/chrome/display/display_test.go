@@ -28,6 +28,9 @@ type world struct {
 	logins  string          // loginctl list-sessions output
 	shows   map[string]string
 	systemd bool
+	// sock is what the VNC socket's SO_PEERCRED and mode report; its pid
+	// 0 means the recorded Xtigervnc's.
+	sock sockInfo
 	// xephyrUID is the uid a started Xephyr's sockets report.
 	xephyrUID int
 }
@@ -155,7 +158,8 @@ func TestChoose(t *testing.T) {
 		w.logins = "3 1000 someone seat0 tty2\n"
 		w.shows["3"] = "Type=wayland\nDisplay=\nActive=yes\n"
 		_, _, err := w.h.Choose(config.DisplayAuto, -1)
-		if err == nil || !strings.Contains(err.Error(), NotYet) {
+		var nd *NoDesktop
+		if !errors.As(err, &nd) || !strings.Contains(err.Error(), "display.mode to auto or vnc") {
 			t.Errorf("%v", err)
 		}
 	})
@@ -166,12 +170,12 @@ func TestChoose(t *testing.T) {
 			t.Errorf("%v", err)
 		}
 	})
-	t.Run("vnc mode is not yet supported", func(t *testing.T) {
+	t.Run("vnc mode nests in no desktop", func(t *testing.T) {
 		w := newWorld(t)
 		w.desktop(0)
 		w.h.Env["DISPLAY"] = ":0"
 		_, _, err := w.h.Choose(config.DisplayVNC, -1)
-		if err == nil || !strings.Contains(err.Error(), NotYet) {
+		if err == nil || !strings.Contains(err.Error(), "display.mode is vnc") {
 			t.Errorf("%v", err)
 		}
 	})

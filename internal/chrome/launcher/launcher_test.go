@@ -75,9 +75,12 @@ func newWorld(t *testing.T) *world {
 	w.exec.Answer = w.answer
 	w.exec.OnSpawn = func(c sys.Cmd) error {
 		for i, a := range c.Argv {
-			if a == "Xephyr" {
+			if a == "Xephyr" || a == "Xtigervnc" {
 				w.mu.Lock()
 				w.files[x11.SocketDir+"/X"+strings.TrimPrefix(c.Argv[i+1], ":")] = true
+				if j := slices.Index(c.Argv, "-rfbunixpath"); j > 0 {
+					w.files[c.Argv[j+1]] = true
+				}
 				w.mu.Unlock()
 			}
 		}
@@ -91,6 +94,8 @@ func newWorld(t *testing.T) *world {
 		switch {
 		case slices.Contains(c.Argv, "Xephyr"):
 			unit = "xephyr-test.scope"
+		case slices.Contains(c.Argv, "Xtigervnc"):
+			unit = "vnc-test.scope"
 		case slices.Contains(c.Argv, "scope-exec"):
 			unit = fmt.Sprintf("chrome-test-%d.scope", pid)
 		default:
@@ -102,6 +107,7 @@ func newWorld(t *testing.T) *world {
 	}
 	quick := func(d time.Duration) { time.Sleep(min(d, 2*time.Millisecond)) }
 	disp := &display.Host{Exec: w.exec, Proc: proc, Paths: paths, Env: env, UID: 1000, Self: "/usr/bin/claude-chrome",
+		Hostname: "testhost", VNCBase: 50, SocketPathMax: 4096,
 		DisplayBase: 70,
 		Exists:      func(p string) bool { w.mu.Lock(); defer w.mu.Unlock(); return w.files[p] },
 		Dial:        func(string, string) (*x11.Conn, error) { return nil, errors.New("no X in unit tests") },
@@ -110,6 +116,19 @@ func newWorld(t *testing.T) *world {
 				return nil
 			}
 			return errors.New("refused")
+		},
+		SocketInfo: func(p string) (int, int, os.FileMode, error) {
+			w.mu.Lock()
+			ok := w.files[p]
+			w.mu.Unlock()
+			if !ok {
+				return 0, 0, 0, os.ErrNotExist
+			}
+			st, _ := state.Load(paths.DisplayDir())
+			if st == nil {
+				return 0, 0, 0, os.ErrNotExist
+			}
+			return 1000, st.VNC, os.ModeSocket | 0o600, nil
 		},
 		// The desktop :0 and every display Xephyr made are this user's.
 		PeerUIDs: func(n int) map[string]int {
@@ -518,13 +537,6 @@ func TestStartRefusals(t *testing.T) {
 	t.Run("a purpose Chrome is never a copy", func(t *testing.T) {
 		w := newWorld(t)
 		if err := w.start("chat", CreateOptions{Profile: "Default"}); ExitCode(err) != 1 {
-			t.Errorf("%v", err)
-		}
-	})
-	t.Run("vnc mode is not yet supported", func(t *testing.T) {
-		w := newWorld(t)
-		w.l.Cfg.Display.Mode = config.DisplayVNC
-		if err := w.start("work", CreateOptions{}); err == nil || !strings.Contains(err.Error(), display.NotYet) {
 			t.Errorf("%v", err)
 		}
 	})

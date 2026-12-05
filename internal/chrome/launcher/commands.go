@@ -7,8 +7,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
+	"github.com/mithro/go-claude-profile/internal/chrome/display"
 	"github.com/mithro/go-claude-profile/internal/chrome/mcp"
 	"github.com/mithro/go-claude-profile/internal/chrome/prep"
 	"github.com/mithro/go-claude-profile/internal/chrome/state"
@@ -61,7 +63,12 @@ func (l *Launcher) Status(name string) error {
 	if ds != nil {
 		disp = fmt.Sprint(ds.Display)
 	}
-	l.say("display :%s %s, clipboard bridge %s", disp, run(state.KeyXephyr), run(state.KeyClipbridge))
+	if ds != nil && ds.Mode == state.ModeVNC {
+		l.say("display :%s VNC %s (socket %s), window manager %s", disp, run(state.KeyVNC), ds.RFBSocket,
+			run(state.KeyWM))
+	} else {
+		l.say("display :%s %s, clipboard bridge %s", disp, run(state.KeyXephyr), run(state.KeyClipbridge))
+	}
 	// A Chrome that crashed or was killed loses its grants, but only under
 	// the start lock: a start running now may be launching it again. status
 	// does not wait for one; that start revokes them itself.
@@ -168,6 +175,9 @@ func (l *Launcher) Stop(name string) error {
 	defer lock.Release()
 	st := l.running(c)
 	if st == nil {
+		if pid, disp := l.Holder(c.Dest); pid > 0 {
+			return l.stopRelaunched(c, pid, disp)
+		}
 		return refuse("%s is not running", c.Name)
 	}
 	if err := l.Paths.Revoke(c.Dest); err != nil {
@@ -217,7 +227,7 @@ func (l *Launcher) StopDisplay() error {
 	if err != nil {
 		return err
 	}
-	if ds == nil || !l.Proc.Alive(ds, state.KeyXephyr) {
+	if ds == nil || !l.Proc.Alive(ds, ds.ServerKey()) {
 		return refuse("no nested display is running")
 	}
 	// Chromes the Python version (or anyone) started on the same display,
@@ -234,7 +244,7 @@ func (l *Launcher) StopDisplay() error {
 			l.closeChrome(c.Dest, st)
 		}
 	}
-	l.Disp.StopRecorded(dir, ds, []string{state.KeyClipbridge, state.KeyXephyr})
+	l.Disp.StopRecorded(dir, ds, display.ServerKeys)
 	l.say("closed the nested display :%d", ds.Display)
 	return nil
 }
@@ -347,13 +357,9 @@ func (l *Launcher) Setup(name string, forget bool) error {
 // X runs a command on the nested display with the Chrome in front, so that
 // input cannot reach the user's desktop or another nested Chrome.
 func (l *Launcher) X(name string, argv []string) error {
-	c, err := l.chrome(name)
+	c, st, err := l.driven(name)
 	if err != nil {
 		return err
-	}
-	st := l.running(c)
-	if st == nil {
-		return refuse("%s is not running", c.Name)
 	}
 	if len(argv) == 0 {
 		return refuse("no command given: claude-chrome x %s -- COMMAND...", c.Name)
@@ -368,5 +374,33 @@ func (l *Launcher) X(name string, argv []string) error {
 	if r.Code != 0 {
 		return &Exit{r.Code}
 	}
+	return nil
+}
+
+// stopRelaunched closes the browser pid that holds Chrome c's directory
+// after the Chrome relaunched itself: its windows' close buttons when it
+// is on this user's nested display, then SIGTERM. Holder has checked that
+// it is this user's and runs with --user-data-dir c.Dest; it is checked
+// again before the signal, so that a pid reused meanwhile is not hit.
+func (l *Launcher) stopRelaunched(c Chrome, pid int, disp string) error {
+	if err := l.Paths.Revoke(c.Dest); err != nil {
+		return err
+	}
+	alive := func() bool { p, _ := l.Holder(c.Dest); return p == pid }
+	if n, ok := l.Disp.ServerDisplay(); ok && disp == fmt.Sprintf(":%d", n) && l.Disp.Ours(n) == "" {
+		l.Disp.CloseWindows(n, pid, alive, l.CloseTimeout)
+	}
+	if alive() {
+		if err := l.Kill(pid, syscall.SIGTERM); err != nil && alive() {
+			return refuse("%s: the browser it relaunched as (pid %d) could not be stopped: %v", c.Name, pid, err)
+		}
+		for end := time.Now().Add(l.CloseTimeout); alive() && time.Now().Before(end); {
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	if alive() {
+		return refuse("%s: the browser it relaunched as (pid %d) did not exit; end it (kill -KILL %d)", c.Name, pid, pid)
+	}
+	l.say("stopped %s (the browser it relaunched as, pid %d, outside claude-chrome's scope)", c.Name, pid)
 	return nil
 }

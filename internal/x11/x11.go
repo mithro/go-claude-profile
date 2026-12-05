@@ -16,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -54,6 +53,9 @@ type Conn struct {
 	atoms  map[string]uint32
 	// timeout bounds each request, reply included; 0: none.
 	timeout time.Duration
+	setup   setup
+	// xtest is the XTEST extension's major opcode, 0 until looked up.
+	xtest byte
 }
 
 // maxReplyWords caps the extra data of one reply (4 MiB): more is a broken
@@ -166,8 +168,10 @@ func NewConn(c net.Conn, cookie *Cookie) (*Conn, error) {
 		return nil, errors.New("connection setup: no screen")
 	}
 	s := rest[off:]
-	return &Conn{c: c, root: binary.LittleEndian.Uint32(s), width: int(binary.LittleEndian.Uint16(s[20:])),
-		height: int(binary.LittleEndian.Uint16(s[22:])), atoms: map[string]uint32{}}, nil
+	x := &Conn{c: c, root: binary.LittleEndian.Uint32(s), width: int(binary.LittleEndian.Uint16(s[20:])),
+		height: int(binary.LittleEndian.Uint16(s[22:])), atoms: map[string]uint32{}}
+	x.setup = parseSetup(rest, off)
+	return x, nil
 }
 
 func pad(b []byte) []byte {
@@ -474,24 +478,6 @@ func PeerUIDs(n int) map[string]int {
 
 // PeerUID is the uid of the process listening on the Unix socket addr.
 func PeerUID(addr string) (int, error) {
-	c, err := net.DialTimeout("unix", addr, 2*time.Second)
-	if err != nil {
-		return 0, err
-	}
-	defer c.Close()
-	raw, err := c.(*net.UnixConn).SyscallConn()
-	if err != nil {
-		return 0, err
-	}
-	var cred *syscall.Ucred
-	var serr error
-	if err := raw.Control(func(fd uintptr) {
-		cred, serr = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
-	}); err != nil {
-		return 0, err
-	}
-	if serr != nil {
-		return 0, serr
-	}
-	return int(cred.Uid), nil
+	_, uid, err := PeerPID(addr)
+	return uid, err
 }

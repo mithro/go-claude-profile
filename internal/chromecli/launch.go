@@ -38,6 +38,9 @@ type LaunchDeps struct {
 	Self string
 	// DisplayBase is the lowest display number a new nested display takes.
 	DisplayBase int
+	// VNCBase is the lowest display number a new VNC display takes (0:
+	// display.DefaultVNCBase).
+	VNCBase int
 	// Customize, if set, changes the launcher before a command runs (the
 	// integration tests replace Claude Code with fakes there).
 	Customize func(*launcher.Launcher)
@@ -109,7 +112,8 @@ func newLauncher(d Deps, cfg *config.File) *launcher.Launcher {
 	proc := state.Proc{Root: d.ProcRoot}
 	warn := func(format string, args ...any) { fmt.Fprintf(d.Stderr, "warning: "+format+"\n", args...) }
 	disp := &display.Host{Exec: e, Proc: proc, Paths: paths, Env: d.Env, Hostname: d.Hostname, UID: ld.UID,
-		Self: ld.Self, DisplayBase: ld.DisplayBase, Exists: display.StatExists,
+		Self: ld.Self, DisplayBase: ld.DisplayBase, VNCBase: ld.VNCBase, VNCDisplay: cfg.Display.VNCDisplay,
+		ServerPID: x11.ServerPID, Exists: display.StatExists,
 		Dial: func(dsp, xauth string) (*x11.Conn, error) {
 			return x11.Dial(dsp, xauth, d.Hostname, 5*time.Second)
 		},
@@ -141,6 +145,7 @@ func newLauncher(d Deps, cfg *config.File) *launcher.Launcher {
 		return out
 	}
 	l.InUse = inUse(d.ProcRoot, d.Hostname, ld.UID, paths.Home, paths.ConfigHome)
+	l.Holder = holder(d.ProcRoot, ld.UID, paths.Home, paths.ConfigHome)
 	l.Defaults()
 	if ld.Customize != nil {
 		ld.Customize(l)
@@ -279,10 +284,70 @@ func init() {
 		[2]int{2, -1}, func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
 			return func(l *launcher.Launcher, pos []string) error { return l.X(pos[0], pos[1:]) }
 		})
+	launcherCommand("screenshot", "write a PNG of Chrome NAME's nested display (or of its window)",
+		"NAME [--window] -o FILE.png", [2]int{1, 1}, func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
+			window := fs.Bool("window", false, "only the Chrome's topmost window")
+			out := fs.String("o", "", "the PNG file to write")
+			return func(l *launcher.Launcher, pos []string) error {
+				if *out == "" {
+					return usage.Errorf("-o FILE.png is required")
+				}
+				return l.Screenshot(pos[0], *window, *out)
+			}
+		})
+	launcherCommand("click", "click at X Y on Chrome NAME's nested display (only on that Chrome's windows)",
+		"NAME X Y [--button N] [--window]", [2]int{3, 3}, func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
+			button := fs.Int("button", 1, "1 left, 2 middle, 3 right, 4/5 wheel")
+			window := fs.Bool("window", false, "X and Y are relative to the Chrome's topmost window")
+			return func(l *launcher.Launcher, pos []string) error {
+				x, err1 := strconv.Atoi(pos[1])
+				y, err2 := strconv.Atoi(pos[2])
+				if err1 != nil || err2 != nil {
+					return usage.Errorf("X and Y must be numbers, not %q %q", pos[1], pos[2])
+				}
+				return l.Click(pos[0], x, y, *button, *window)
+			}
+		})
+	launcherCommand("type", "type TEXT (- reads it from stdin) into Chrome NAME", "NAME TEXT|-", [2]int{2, 2},
+		func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
+			return func(l *launcher.Launcher, pos []string) error { return l.Type(pos[0], pos[1]) }
+		})
+	launcherCommand("key", "press key combinations (ctrl+l, Return, shift+Tab, ctrl+plus) in Chrome NAME", "NAME COMBO...",
+		[2]int{2, -1}, func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
+			return func(l *launcher.Launcher, pos []string) error { return l.Key(pos[0], pos[1:]) }
+		})
+	launcherCommand("release", "let go of every key and button held on Chrome NAME's nested display, and turn Caps Lock off",
+		"NAME", [2]int{1, 1}, func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
+			return func(l *launcher.Launcher, pos []string) error { return l.Release(pos[0]) }
+		})
+	launcherCommand("windows", "list Chrome NAME's windows on its nested display, with titles and geometry",
+		"NAME [--all]", [2]int{1, 1}, func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
+			all := fs.Bool("all", false, "list every client's windows on the display, not only this Chrome's")
+			return func(l *launcher.Launcher, pos []string) error { return l.Windows(pos[0], *all) }
+		})
 	launcherCommand("stop-display", "close every Chrome on the nested display, then the display", "", [2]int{0, 0},
 		func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
 			return func(l *launcher.Launcher, _ []string) error { return l.StopDisplay() }
 		})
+	register(command{name: "doctor", summary: "what this host's display mode needs, and what is missing (with the apt line)",
+		run: func(args []string, d Deps) int {
+			if len(args) > 0 {
+				return fail(d, usage.Errorf("usage: %s doctor", toolName))
+			}
+			l, cfgErr := NewLauncher(d)
+			if cfgErr != nil {
+				l = newLauncher(d, &config.File{})
+			}
+			err := l.Doctor(cfgErr)
+			var ex *launcher.Exit
+			if asExit(err, &ex) {
+				return ex.Code
+			}
+			if err != nil {
+				return fail(d, err)
+			}
+			return exitOK
+		}})
 
 	register(command{name: "guard", summary: "the Claude Code hook: reads a hook event on stdin, writes the decision",
 		run: func(args []string, d Deps) int {
@@ -361,5 +426,24 @@ func inUse(procRoot, hostname string, uid int, home, configHome string) func(udd
 			why += ": " + *lk.Detail
 		}
 		return why
+	}
+}
+
+// holder finds the browser of uid running with --user-data-dir udd (given
+// on its command line, not a default), as a Chrome that relaunched itself
+// is.
+func holder(procRoot string, uid int, home, configHome string) func(udd string) (int, string) {
+	return func(udd string) (int, string) {
+		real := chromeproc.Realpath(udd)
+		ps, err := chromeproc.Scan(chromeproc.Roots{ProcRoot: procRoot, UID: uid, Home: home, ConfigHome: configHome})
+		if err != nil {
+			return 0, ""
+		}
+		for _, p := range ps {
+			if p.UserDataDir != "" && p.Dir == real && chromeproc.Realpath(p.UserDataDir) == real {
+				return p.PID, p.Display()
+			}
+		}
+		return 0, ""
 	}
 }
