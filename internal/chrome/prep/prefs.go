@@ -77,11 +77,13 @@ func HardenPrefs(dir, dest string, purpose Purpose, seed *SeedColour) error {
 
 // SetProfileName names the profile in dir/Default as Chrome shows it in its
 // profile menu and picker: in its Preferences (profile.name) and in the
-// user-data-dir's Local State (profile.info_cache.Default), marked as not
-// Chrome's default name, so that Chrome keeps it rather than reverting to
-// "Person 1" or a copied profile's name. Nothing else in either file
-// changes; a Local State that cannot be read is an error and is left as it
-// is.
+// user-data-dir's Local State (profile.info_cache.Default), marked in both
+// as not Chrome's default name (profile.using_default_name,
+// is_using_default_name), so that Chrome keeps it rather than reverting to
+// "Person 1" or a copied profile's name. dir/Default is made if missing. A
+// profile, info_cache or Default entry that is not an object is replaced,
+// as Chrome ignores it; nothing else in either file changes. A file that
+// cannot be read as JSON is an error and is left as it is.
 func SetProfileName(dir, name string) error {
 	prefsPath := filepath.Join(dir, "Default", "Preferences")
 	prefs, _, err := readJSON(prefsPath)
@@ -92,6 +94,7 @@ func SetProfileName(dir, name string) error {
 		prefs = Obj{}
 	}
 	put(prefs, name, "profile", "name")
+	put(prefs, false, "profile", "using_default_name")
 	statePath := filepath.Join(dir, "Local State")
 	local, _, err := readJSON(statePath)
 	if err != nil {
