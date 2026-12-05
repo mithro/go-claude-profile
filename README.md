@@ -320,7 +320,8 @@ and writes the same records, so it can take over the Python's Chromes (see
 | `claude-chrome screenshot NAME [--window] -o FILE.png` | A PNG (0600) of NAME's nested display, or of its topmost window (at most 4096x4096). NAME's window is raised first; `--window` captures only when no other client's window covers it. FILE is written as a new file renamed into place; a symlink there is refused. |
 | `claude-chrome click NAME X Y [--button N] [--window]` | Clicks at X,Y of the nested display (with `--window`, of NAME's topmost window). The point must be on one of NAME's windows, which gets the focus; a click on another client's window is refused. |
 | `claude-chrome type NAME TEXT` | Types TEXT (`-`: stdin, without its last newline) into NAME: ASCII and the Latin characters the display's keyboard has. Text with a character it cannot type is refused before any key is pressed. |
-| `claude-chrome key NAME COMBO...` | Presses each combination in turn, as xdotool names them: `ctrl+l`, `Return`, `shift+Tab`, `alt+Left`, `F5`; `plus` is `+` (`ctrl+plus`). A single character keeps its case: `A` is Shift+a. |
+| `claude-chrome key NAME COMBO...` | Presses each combination in turn, as xdotool names them: `ctrl+l`, `Return`, `shift+Tab`, `alt+Left`, `F5`; `plus` is `+` (`ctrl+plus`), `caps_lock` is Caps Lock. A single character keeps its case: `A` is Shift+a. |
+| `claude-chrome release NAME` | Lets go of every key and pointer button held on NAME's nested display and turns Caps Lock off. Driving refuses while something is held (someone at a viewer, or a key left down); this clears it. |
 | `claude-chrome windows NAME [--all]` | NAME's windows on its nested display, topmost first: id, NAME, position, size and title. `--all` lists every client's, with `other` for those not NAME's. |
 | `claude-chrome doctor` | This host's checklist (below). Exit 1 when something the display mode needs is missing. |
 | `claude-chrome guard` | The Claude Code hook (below). |
@@ -397,9 +398,9 @@ to a grant file holds a lock on the directory's `.lock`.
   vncpasswd -auth Xauthority`, in a user scope like the Xephyr, with
   openbox as its window manager when it is installed. It has no TCP port:
   viewers reach its RFB socket, 0600 in the 0700
-  `$XDG_RUNTIME_DIR/nested-chrome/`, through `ssh -L` (OpenSSH forwards a
-  local port to a remote Unix socket; TigerVNC 1.15, as in Debian trixie,
-  has the socket options). N is `display.vnc_display`, else the lowest
+  `$XDG_RUNTIME_DIR/nested-chrome/`, through `ssh -L` to that socket. The
+  socket options were checked with TigerVNC 1.15 (Debian trixie's and
+  Ubuntu's version); older versions were not tried. N is `display.vnc_display`, else the lowest
   display from `:50` whose socket and lock files do not exist and on which
   nothing answers. After it starts and each time it is reused, the
   server's own arguments (in `/proc`) must be these, and the socket this
@@ -417,7 +418,10 @@ to a grant file holds a lock on the directory's `.lock`.
   vncviewer localhost::5950
   ```
 
-  (5950 is 5900 + N, a suggestion: any free local port will do.)
+  (5950 is 5900 + N, a suggestion: any free local port will do.) The
+  host's ssh server must forward to Unix sockets: OpenSSH does unless its
+  `sshd_config` sets `AllowStreamLocalForwarding no` (the default is yes)
+  or `DisableForwarding yes`; Dropbear cannot.
 
   and that the password is in `$XDG_RUNTIME_DIR/nested-chrome/vncpasswd`
   on HOST, never the password itself. Read that file over ssh into one of
@@ -480,8 +484,9 @@ each click is sent with the X server grabbed, right after checking that
 the Chrome still has the focus (or, for a click, that its window is under
 the point), and the first time it has not, nothing more is sent. A
 modifier held down, Caps Lock on or a pointer button down on the display
-(a viewer's, say) is refused before anything is sent, and keys or buttons
-held when something fails are released. For example, loading the
+(a viewer's, say) is refused, checked before each step as well, and keys
+or buttons held when something fails are released; `claude-chrome release
+NAME` lets go of whatever is held. For example, loading the
 theme in a Chrome on the display:
 
 ```

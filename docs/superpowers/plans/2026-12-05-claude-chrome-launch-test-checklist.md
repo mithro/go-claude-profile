@@ -283,7 +283,7 @@ Python counterpart except where named. `x11` is `internal/x11`.
 | Missing or empty cookie file is a hard error (start and reuse); a cookie file that cannot be written stops startVNC before Xtigervnc runs | display `TestVNCDisplay/a cookie file that cannot be made stops it before Xtigervnc starts`, `.../a cookie file that cannot be made is a hard error`, `.../a reused display is checked again: owner and cookie`; live (emptied cookie: `start` exits 1) |
 | X refuses a client without the cookie | live `TestLiveVNC/the X display takes only clients with its cookie, and is ours` |
 | NEEDS USER prints the ssh tunnel, `vncviewer localhost::59NN` and where the password file is, never the password | display `TestAccess`; launcher `TestVNCMode` |
-| status, stop-display (VNC, openbox, password and cookie files), logout guard after the VNC unit | launcher `TestVNCMode`; live (stop-display: socket, port, files and openbox gone; guard unit active) |
+| status, stop-display (VNC, openbox, password and cookie files), logout guard after the VNC unit | launcher `TestVNCMode`; live (stop-display: X socket, VNC socket, files and openbox gone; guard unit active) |
 | Chrome Remote Desktop: daemon's Xvfb or Xorg with its `-auth`, host process environment, not another Xvfb, not without `~/.config/chrome-remote-desktop`, not another uid's, still checked by `usable`, after the caller's DISPLAY | display `TestChromeRemoteDesktop` (fake /proc) |
 | XTEST FakeInput bytes, no XTEST | x11 `TestFakeInput`, `TestNoXTEST`; live `TestLiveXvfb` (motion moves the pointer) |
 | GetImage in strips, masks, clipping, size cap | x11 `TestCapture`, `TestCaptureLimit`; live `TestLiveXvfb`, `TestLiveVNC/click and screenshot` |
@@ -309,3 +309,7 @@ Python counterpart except where named. `x11` is `internal/x11`.
 | `key A` is Shift+a; `plus` names `+` | x11 `TestKeysyms`; display `TestKeys` |
 | `stop` closes the browser a Chrome relaunched itself as (its uid and --user-data-dir), gracefully then SIGTERM | launcher `TestStopRelaunched` |
 | doctor: the VNC display and socket it would take; a pinned `vnc_display` in use FAILs; Chrome Remote Desktop set up but no session | launcher `TestDoctor/vnc mode names...`, `.../a pinned vnc_display in use fails`, `.../Chrome Remote Desktop set up, but no session` |
+| A held modifier, Caps Lock or button appearing mid-run stops type/key/click at the next step (checked inside each grab) | display `TestHeldModifierMidRun` |
+| `release`: every key and button QueryKeymap/QueryPointer report down released, Caps Lock toggled off, nothing sent when nothing is held; same display checks as driving; not refused for held keys | x11 `TestKeysDown`; display `TestRelease`; launcher `TestRelease`; chromecli `TestLauncherUsage`; live `TestLiveVNC/windows, key, type...` (`release live`) |
+| `caps_lock` names Caps Lock | x11 `TestKeysyms` |
+| ServerPID: the socket file and the abstract socket must name the same pid (either alone will do); disagreeing sockets refuse the desktop | x11 `TestServerPIDAgrees`, live `TestLiveXvfb`; display `TestDesktopServerKind` (`:6`) |

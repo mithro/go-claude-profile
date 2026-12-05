@@ -146,6 +146,9 @@ func TestLiveVNC(t *testing.T) {
 			return strings.Contains(o.String(), token)
 		})
 		w.claudeChrome(1, "type", "live", "bell\x07")
+		if out := w.claudeChrome(0, "release", "live"); !strings.Contains(out, "nothing was held") {
+			t.Errorf("release: %s", out)
+		}
 	})
 
 	t.Run("click and screenshot", func(t *testing.T) {
