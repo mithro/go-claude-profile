@@ -52,6 +52,20 @@ type Conn struct {
 	width  int
 	height int
 	atoms  map[string]uint32
+	// timeout bounds each request, reply included; 0: none.
+	timeout time.Duration
+}
+
+// maxReplyWords caps the extra data of one reply (4 MiB): more is a broken
+// or hostile server, not a reply to the requests this package makes.
+const maxReplyWords = 1 << 20
+
+// SetTimeout bounds each request from now on, its reply included, so that
+// a stuck server cannot hang the caller; 0 for none. Dial sets it.
+func (x *Conn) SetTimeout(d time.Duration) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.timeout = d
 }
 
 // Error is an X protocol error.
@@ -106,6 +120,7 @@ func Dial(display, xauthority, hostname string, timeout time.Duration) (*Conn, e
 		return nil, fmt.Errorf("display %s: %w", display, err)
 	}
 	_ = c.SetDeadline(time.Time{})
+	conn.timeout = timeout
 	return conn, nil
 }
 
@@ -178,6 +193,10 @@ func (x *Conn) Size() (width, height int) { return x.width, x.height }
 func (x *Conn) request(body []byte, reply bool) ([]byte, error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	if x.timeout > 0 {
+		_ = x.c.SetDeadline(time.Now().Add(x.timeout))
+		defer x.c.SetDeadline(time.Time{})
+	}
 	body = pad(body)
 	binary.LittleEndian.PutUint16(body[2:], uint16(len(body)/4))
 	if _, err := x.c.Write(body); err != nil {
@@ -200,7 +219,13 @@ func (x *Conn) request(body []byte, reply bool) ([]byte, error) {
 				return nil, &Error{Code: head[1], Request: head[10]}
 			}
 		case 1:
-			extra := make([]byte, 4*int(binary.LittleEndian.Uint32(head[4:])))
+			words := binary.LittleEndian.Uint32(head[4:])
+			if words > maxReplyWords {
+				// The stream cannot be followed past it.
+				x.c.Close()
+				return nil, fmt.Errorf("X reply too long: %d words", words)
+			}
+			extra := make([]byte, 4*int(words))
 			if _, err := io.ReadFull(x.c, extra); err != nil {
 				return nil, err
 			}
@@ -263,11 +288,12 @@ func (x *Conn) Property(w, prop uint32) (format byte, data []byte, err error) {
 		return 0, nil, err
 	}
 	format = r[1]
-	n := int(binary.LittleEndian.Uint32(r[16:])) * int(format) / 8
-	if len(r) < 32+n {
+	// In uint64: the item count times the format can overflow an int.
+	n := uint64(binary.LittleEndian.Uint32(r[16:])) * uint64(format) / 8
+	if n > uint64(len(r)-32) {
 		return 0, nil, errors.New("GetProperty: short reply")
 	}
-	return format, r[32 : 32+n], nil
+	return format, r[32 : 32+int(n)], nil
 }
 
 // Map states.

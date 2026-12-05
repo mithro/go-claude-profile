@@ -6,8 +6,10 @@ import (
 	"io"
 	"net"
 	"os"
+	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // fakeServer answers the requests this package makes, for a fixed tree:
@@ -17,6 +19,12 @@ type fakeServer struct {
 	t     *testing.T
 	sent  [][]byte // requests without a reply, as received
 	atoms map[string]uint32
+	// silent: a stuck server, which never answers a request.
+	silent bool
+	// huge: every reply claims 0xffffffff words of extra data.
+	huge bool
+	// hugeProperty: GetProperty claims more items than it sends.
+	hugeProperty bool
 }
 
 func (f *fakeServer) serve(c net.Conn) {
@@ -47,13 +55,28 @@ func (f *fakeServer) serve(c net.Conn) {
 		io.ReadFull(c, body)
 		seq++
 		req := append(h, body...)
+		if f.silent {
+			continue
+		}
 		send := func(data []byte, extra []byte) {
 			r := make([]byte, 32)
 			r[0] = 1
 			binary.LittleEndian.PutUint16(r[2:], seq)
 			binary.LittleEndian.PutUint32(r[4:], uint32(len(extra)/4))
+			if f.huge {
+				binary.LittleEndian.PutUint32(r[4:], 0xffffffff)
+			}
 			copy(r[8:], data)
 			c.Write(append(r, extra...))
+		}
+		if f.hugeProperty && req[0] == 20 {
+			r := make([]byte, 32)
+			r[0], r[1] = 1, 32
+			binary.LittleEndian.PutUint16(r[2:], seq)
+			binary.LittleEndian.PutUint32(r[4:], 1)
+			binary.LittleEndian.PutUint32(r[16:], 0x7fffffff)
+			c.Write(append(r, 0, 0, 0, 0))
+			continue
 		}
 		fail := func(code byte) {
 			r := make([]byte, 32)
@@ -130,8 +153,12 @@ func (f *fakeServer) serve(c net.Conn) {
 }
 
 func dialFake(t *testing.T) (*Conn, *fakeServer) {
+	return dialFakeWith(t, &fakeServer{})
+}
+
+func dialFakeWith(t *testing.T, f *fakeServer) (*Conn, *fakeServer) {
 	a, b := socketPair(t)
-	f := &fakeServer{t: t, atoms: map[string]uint32{}}
+	f.t, f.atoms = t, map[string]uint32{}
 	go f.serve(b)
 	c, err := NewConn(a, &Cookie{Name: "MIT-MAGIC-COOKIE-1", Data: []byte("0123456789abcdef")})
 	if err != nil {
@@ -227,4 +254,33 @@ func socketPair(t *testing.T) (net.Conn, net.Conn) {
 		out[i] = c
 	}
 	return out[0], out[1]
+}
+
+// A stuck server cannot hang a request (stop holds the start lock while
+// it closes windows): each one has a deadline.
+func TestRequestDeadline(t *testing.T) {
+	c, _ := dialFakeWith(t, &fakeServer{silent: true})
+	c.SetTimeout(100 * time.Millisecond)
+	start := time.Now()
+	if _, err := c.Atom("WM_STATE"); err == nil {
+		t.Fatal("answered")
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("took %v", d)
+	}
+}
+
+// Lengths the server claims are capped before anything is allocated, and
+// computed without overflowing int on 32-bit.
+func TestReplyLengthCaps(t *testing.T) {
+	c, _ := dialFakeWith(t, &fakeServer{huge: true})
+	c.SetTimeout(time.Second)
+	if _, err := c.Atom("WM_STATE"); err == nil || !strings.Contains(err.Error(), "too long") {
+		t.Errorf("%v", err)
+	}
+	c, _ = dialFakeWith(t, &fakeServer{hugeProperty: true})
+	c.SetTimeout(time.Second)
+	if _, _, err := c.Property(1, 2); err == nil {
+		t.Error("a property longer than its reply was taken")
+	}
 }
