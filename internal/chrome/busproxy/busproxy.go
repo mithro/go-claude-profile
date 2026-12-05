@@ -33,9 +33,12 @@ func ProxyArgs(upstream, socket string) []string {
 
 // Exec starts the proxy on socket and then replaces this process with
 // argv, whose session bus is the proxy. The proxy lives as long as the
-// program (and any child that keeps fd 3 open): it is its child, and it
-// exits when the other end of its fd closes.
-func Exec(upstream, socket string, argv, env []string) error {
+// program (and any child that keeps the descriptor it inherits for it
+// open): it is its child, and it exits when the other end of its fd
+// closes. wrap, if set, may replace argv once the proxy runs (the CDP
+// broker is started there); the descriptor the program inherits for the
+// proxy is at least 10, so that 3 and 4 stay free for it.
+func Exec(upstream, socket string, argv, env []string, wrap func(argv []string) ([]string, error)) error {
 	if len(argv) == 0 {
 		return errors.New("scope-exec: no program to run")
 	}
@@ -67,14 +70,24 @@ func Exec(upstream, socket string, argv, env []string) error {
 		proxy.Wait()
 		return fmt.Errorf("xdg-dbus-proxy did not get ready: %v", err)
 	}
-	// Chrome inherits our end; when it exits, the proxy does too.
-	if _, _, e := syscall.Syscall(syscall.SYS_FCNTL, mine.Fd(), syscall.F_SETFD, 0); e != 0 {
+	if wrap != nil {
+		if argv, err = wrap(argv); err != nil {
+			proxy.Process.Kill()
+			proxy.Wait()
+			return err
+		}
+		if prog, err = exec.LookPath(argv[0]); err != nil {
+			return err
+		}
+	}
+	// Chrome inherits a copy of our end; when it exits, the proxy does too.
+	if _, _, e := syscall.Syscall(syscall.SYS_FCNTL, mine.Fd(), syscall.F_DUPFD, 10); e != 0 {
 		return e
 	}
+	// mine itself is closed on exec. Until then it must stay reachable: were
+	// it collected first, its finalizer would close it, and the proxy would
+	// exit before the copy above is made.
 	err = syscall.Exec(prog, argv, WithBus(env, socket))
-	// Exec returns only on failure. Until then mine must stay reachable: were
-	// it collected first, its finalizer would close the descriptor Chrome is
-	// to inherit, and the proxy would exit at once.
 	runtime.KeepAlive(mine)
 	return err
 }

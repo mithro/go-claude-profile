@@ -246,7 +246,11 @@ func (l *Launcher) launch(c Chrome, o CreateOptions) (*state.State, error) {
 	if c.C.Home != "" {
 		chrome = append(chrome, c.C.Home)
 	}
-	inner := append([]string{l.Self, "scope-exec", "--bus", l.busSocket(c), "--upstream", upstream, "--"}, chrome...)
+	inner := []string{l.Self, "scope-exec", "--bus", l.busSocket(c)}
+	if c.C.CDP {
+		inner = append(inner, "--cdp", l.CDPSocket(c))
+	}
+	inner = append(append(inner, "--upstream", upstream, "--"), chrome...)
 	cmd := l.Disp.Scoped(inner, l.Cfg.Display.Limits, "Chrome "+c.Name)
 	// Without WAYLAND_DISPLAY (and with --ozone-platform=x11) Chrome
 	// cannot open its window on a Wayland desktop instead of the nested one.

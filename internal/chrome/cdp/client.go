@@ -13,7 +13,7 @@ import (
 
 // Client speaks to a broker.
 type Client struct {
-	conn *net.UnixConn
+	conn net.Conn
 	r    *bufio.Reader
 	next int64
 }
@@ -41,7 +41,12 @@ func Dial(path string, uid int, deadline time.Time) (*Client, error) {
 		return nil, fmt.Errorf("%s is served by uid %d, not %d (%v)", path, peer, uid, err)
 	}
 	conn.SetDeadline(deadline)
-	return &Client{conn: conn, r: bufio.NewReaderSize(conn, 1<<16)}, nil
+	return NewClient(conn), nil
+}
+
+// NewClient speaks over conn, already connected and checked.
+func NewClient(conn net.Conn) *Client {
+	return &Client{conn: conn, r: bufio.NewReaderSize(conn, 1<<16)}
 }
 
 // Close ends the connection; the broker detaches what it attached.

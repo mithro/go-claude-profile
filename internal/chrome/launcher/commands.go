@@ -111,6 +111,12 @@ func (l *Launcher) Status(name string) error {
 		if len(c.C.Hosts) > 0 {
 			line += " only " + strings.Join(c.C.Hosts, ",")
 		}
+		if c.C.CDP {
+			line += " cdp"
+			if st != nil {
+				line += " " + l.cdpState(c)
+			}
+		}
 		if g != nil && slices.ContainsFunc(g.All(), func(x state.Granted) bool { return x.Dest == c.Dest }) {
 			line += " granted"
 		}
@@ -186,6 +192,7 @@ func (l *Launcher) Stop(name string) error {
 	if !l.closeChrome(c.Dest, st) {
 		return survived(c.Name, st.Chrome)
 	}
+	l.removeStaleSocket(c)
 	l.say("stopped %s; the nested display stays open", c.Name)
 	return nil
 }

@@ -101,7 +101,13 @@ func (l *Launcher) wrongSetup(c Chrome, st *state.State) string {
 	if why := l.onNestedDisplay(st); why != "" {
 		return why
 	}
-	return prep.WrongSetup(l.Proc.Args(st.Chrome), c.Dest, c.C.Hosts, c.C.CDP)
+	if why := prep.WrongSetup(l.Proc.Args(st.Chrome), c.Dest, c.C.Hosts, c.C.CDP); why != "" {
+		return why
+	}
+	if c.C.CDP && l.cdpState(c) != CDPUp {
+		return "its CDP broker is gone"
+	}
+	return ""
 }
 
 func (l *Launcher) start(c Chrome, account string, o CreateOptions) error {
