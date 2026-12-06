@@ -689,29 +689,39 @@ reader can make Chrome's own writes fail). Instead:
 
 - **Each file is copied until it holds still.** It is looked at (size,
   mtime, ctime, inode) before and after its copy, and copied again if
-  either changed, up to 5 copies with a short wait between (at most a
-  third of a second). A file written in the last 25 ms waits too: the
-  kernel's clock for file times is coarse; one whose mtime is a whole
-  second (a filesystem that keeps only seconds) must be 2 s old. A SQLite
+  either changed, up to 5 copies with waits of 20, 40, 80 and 160 ms
+  between. A file written in the last 25 ms is not judged yet and the
+  next wait is long enough for it: the kernel's clock for file times is
+  coarse. One whose mtime is a whole second (a filesystem that keeps only
+  seconds) must be 2 s old, so such a busy file can take up to about 8 s.
+  An mtime more than 1 s in the future (a clock that was ahead) says
+  nothing about recency, and only the looks decide. A SQLite
   database is copied with its `-journal` and `-wal` as one group (its
   `-shm` is never copied: SQLite remakes it). A file still changing after
   the last copy is copied as last read, with a warning.
 - **A LevelDB directory** (Local Storage, IndexedDB, …) is one group. One
-  whose log alone still changes on the 5th copy is taken (LevelDB drops a
-  torn end of its log); one whose tables or MANIFEST still change is tried
-  on for up to 3 s, then left out with a warning: that site storage starts
-  empty in the copy (a copy whose MANIFEST names tables it lacks would be
-  deleted by Chrome as corrupt anyway).
+  whose logs alone (`*.log`, `LOG`, `LOG.old`) still change on the 5th
+  copy is taken (LevelDB drops a torn end of its log); one whose tables or
+  MANIFEST still change is copied again until 3 s have passed since its
+  first copy, then once more after a wait of at most 0.5 s (2 s for
+  whole-second mtimes), so about 3.5 to 5 s in all, then left out with a
+  warning: that site storage starts empty in the copy (a copy whose
+  MANIFEST names tables it lacks would be deleted by Chrome as corrupt
+  anyway).
 - **Every database is checked in the copy.** A file that starts with
   SQLite's header, whatever its name, must have held still through one of
-  its copies, and is opened in the copy (which rolls back a transaction
+  its copies (one still empty but for its `-wal` too), and is opened in the copy (which rolls back a transaction
   the copy caught mid-write) and must pass `pragma quick_check`; an
   essential one (below) that is not empty must have the header. One that
   fails is copied again, up to 3 copies. Then `Cookies`,
   `Network/Cookies`, `Login Data`, `Web Data` and `History` (the logins,
   saved passwords, autofill and history the copy is for) stop the start
   with an error and nothing launched; any other database is left out with
-  a warning, and Chrome makes it anew.
+  a warning, and Chrome makes it anew. A database can so take up to 15
+  copies (3 checks of 5 copies each).
+- **Each busy store is bounded, not the whole copy:** a quiet profile is
+  copied once over, and the time grows with the number of files, stores
+  and databases being written while it is copied.
 - `Preferences`, `Secure Preferences` and `Bookmarks` (which Chrome
   replaces whole) must parse, or are copied again, up to 3 copies.
 
