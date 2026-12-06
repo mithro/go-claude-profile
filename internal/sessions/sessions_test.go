@@ -327,3 +327,27 @@ func TestProjectIsForALongPath(t *testing.T) {
 		t.Error("a short path fits a longer project name")
 	}
 }
+
+// Two tmux servers both have a window @3 with a pane %5. The session's
+// tmux session was renamed after Claude started, so only the processes
+// say which server's pane it is in.
+func TestLiveFindsTheRenamedSessionsPaneOnTheRightServer(t *testing.T) {
+	w := newWorld(t, "one")
+	w.process(10, 1, "1", "bash") // server A's pane
+	w.process(20, 1, "1", "bash") // server B's pane
+	w.process(100, 10, "555", "claude")
+	w.registry("one", 100, `{"pid":100,"sessionId":"`+idA+`","procStart":"555","tmux":"main:@3.%5"}`)
+	panes := []tmux.Pane{
+		{Socket: "/B", Session: "other", WindowID: "@3", WindowIndex: "1", PaneID: "%5", PID: 20},
+		{Socket: "/A", Session: "renamed", WindowID: "@3", WindowIndex: "2", PaneID: "%5", PID: 10},
+	}
+	got := Live(w.profiles, w.proc, panes)
+	if len(got) != 1 || got[0].Tmux == nil || got[0].Tmux.Socket != "/A" {
+		t.Fatalf("got %+v, want the pane on /A", got)
+	}
+	// Without the pane on A, B's pane of the same IDs is not the session's.
+	got = Live(w.profiles, w.proc, panes[:1])
+	if len(got) != 1 || got[0].Tmux != nil {
+		t.Fatalf("an unrelated server's pane was taken: %+v", got[0].Tmux)
+	}
+}

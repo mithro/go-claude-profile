@@ -113,8 +113,14 @@ func AllPanes(run Runner, sockets []string) []Pane {
 }
 
 // Find returns the pane a session's record names ("session:@window.%pane").
-// With several servers, the first that has that pane in that session wins.
-func Find(panes []Pane, ref string) (Pane, bool) {
+// The record does not name the server, and window and pane IDs are small
+// numbers every server counts for itself, so holds says whether a pane is
+// really the session's (its process runs below the pane's): the pane it
+// holds for wins, in the named tmux session first, then in any (the tmux
+// session was renamed since). When it holds for none, only a pane in the
+// named tmux session is taken, the first server's first. A nil holds
+// takes the first pane with those IDs.
+func Find(panes []Pane, ref string, holds func(Pane) bool) (Pane, bool) {
 	session, rest, ok := strings.Cut(ref, ":@")
 	if !ok {
 		return Pane{}, false
@@ -124,16 +130,26 @@ func Find(panes []Pane, ref string) (Pane, bool) {
 		return Pane{}, false
 	}
 	win = "@" + win
+	var named, renamed []Pane
 	for _, p := range panes {
-		if p.Session == session && p.WindowID == win && p.PaneID == pane {
-			return p, true
+		switch {
+		case p.WindowID != win || p.PaneID != pane:
+		case p.Session == session:
+			named = append(named, p)
+		default:
+			renamed = append(renamed, p)
 		}
 	}
-	// The session was renamed since: the window and pane still identify it.
-	for _, p := range panes {
-		if p.WindowID == win && p.PaneID == pane {
-			return p, true
+	if holds != nil {
+		for _, p := range append(slices.Clone(named), renamed...) {
+			if holds(p) {
+				return p, true
+			}
 		}
+		renamed = nil
+	}
+	for _, p := range append(named, renamed...) {
+		return p, true
 	}
 	return Pane{}, false
 }

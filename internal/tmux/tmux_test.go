@@ -69,20 +69,20 @@ func TestListPanesAndFind(t *testing.T) {
 	if len(panes) != 3 {
 		t.Fatalf("got %d panes: %+v", len(panes), panes)
 	}
-	p, ok := Find(panes, "chrome:@68.%69")
+	p, ok := Find(panes, "chrome:@68.%69", nil)
 	if !ok || p.Session != "chrome" || p.WindowIndex != "9" || p.PID != 1234 || p.Socket != "/sock" {
 		t.Errorf("Find: %+v %v", p, ok)
 	}
 	// A renamed session is still found by its window and pane.
-	if p, ok := Find(panes, "gone:@5.%6"); !ok || p.Session != "default" {
+	if p, ok := Find(panes, "gone:@5.%6", nil); !ok || p.Session != "default" {
 		t.Errorf("Find by ids: %+v %v", p, ok)
 	}
 	for _, ref := range []string{"", "default", "default:@68", "default:@1.%1"} {
-		if _, ok := Find(panes, ref); ok {
+		if _, ok := Find(panes, ref, nil); ok {
 			t.Errorf("Find(%q) found something", ref)
 		}
 	}
-	p, _ = Find(panes, "chrome:@68.%69")
+	p, _ = Find(panes, "chrome:@68.%69", nil)
 	if got := p.Label("chrome"); got != "9" {
 		t.Errorf("Label in the same session = %q", got)
 	}
@@ -141,5 +141,31 @@ func TestGoto(t *testing.T) {
 		if !exec || strings.Join(cmds[len(cmds)-1], " ") != "tmux -S /sock attach-session -t chrome" {
 			t.Errorf("outside (%v): %v %v", env, cmds, exec)
 		}
+	}
+}
+
+// Window and pane IDs are counted by each server for itself: the same
+// "@3.%5" on two servers is two unrelated panes.
+func TestFindTakesThePaneTheSessionRunsIn(t *testing.T) {
+	onB := Pane{Socket: "/B", Session: "other", WindowID: "@3", PaneID: "%5", PID: 20}
+	onA := Pane{Socket: "/A", Session: "renamed", WindowID: "@3", PaneID: "%5", PID: 10}
+	panes := []Pane{onB, onA}
+	holdsA := func(p Pane) bool { return p.PID == 10 }
+	none := func(Pane) bool { return false }
+	if p, ok := Find(panes, "main:@3.%5", holdsA); !ok || p.Socket != "/A" {
+		t.Errorf("a renamed session: %+v %v, want the pane on /A", p, ok)
+	}
+	if p, ok := Find(panes, "main:@3.%5", none); ok {
+		t.Errorf("a pane the session does not run in, in a tmux session of another name, was taken: %+v", p)
+	}
+	// Two servers with a tmux session of the same name.
+	sameB := Pane{Socket: "/B", Session: "main", WindowID: "@3", PaneID: "%5", PID: 20}
+	sameA := Pane{Socket: "/A", Session: "main", WindowID: "@3", PaneID: "%5", PID: 10}
+	if p, ok := Find([]Pane{sameB, sameA}, "main:@3.%5", holdsA); !ok || p.Socket != "/A" {
+		t.Errorf("the same name on two servers: %+v %v, want the pane on /A", p, ok)
+	}
+	// The process table says nothing: the named tmux session is believed.
+	if p, ok := Find([]Pane{onA, sameB}, "main:@3.%5", none); !ok || p.Socket != "/B" {
+		t.Errorf("nothing known of the processes: %+v %v, want the pane in the named session", p, ok)
 	}
 }

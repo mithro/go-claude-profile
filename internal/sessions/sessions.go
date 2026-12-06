@@ -137,6 +137,26 @@ func scalar(raw json.RawMessage) string {
 func Live(profiles []profile.Profile, procRoot string, panes []tmux.Pane) []Session {
 	var out []Session
 	seen := map[string]bool{}
+	// below is the processes below each pane's first one, read once and
+	// only when a registry names a pane.
+	var below map[int]map[int]bool
+	inPane := func(pid int) func(tmux.Pane) bool {
+		return func(pane tmux.Pane) bool {
+			if below == nil {
+				below = map[int]map[int]bool{}
+				procs := readProcs(procRoot)
+				for _, p := range panes {
+					if below[p.PID] == nil && p.PID > 0 {
+						below[p.PID] = map[int]bool{}
+						for _, c := range procs.subtree(p.PID) {
+							below[p.PID][c] = true
+						}
+					}
+				}
+			}
+			return below[pane.PID][pid]
+		}
+	}
 	for _, p := range profiles {
 		files, _ := filepath.Glob(filepath.Join(p.Dir, "sessions", "*.json"))
 		for _, f := range files {
@@ -169,7 +189,7 @@ func Live(profiles []profile.Profile, procRoot string, panes []tmux.Pane) []Sess
 			if s.StatusAt.IsZero() {
 				s.StatusAt = millis(e.UpdatedAt)
 			}
-			if pane, ok := tmux.Find(panes, e.Tmux); ok {
+			if pane, ok := tmux.Find(panes, e.Tmux, inPane(e.PID)); ok {
 				s.Tmux = &pane
 			}
 			out = append(out, s)
