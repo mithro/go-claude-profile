@@ -47,6 +47,19 @@ func (o *object) set(key string, val any) {
 	*o = append(*o, member{key, val})
 }
 
+// field is the key the object has for a field of the config: Load reads a
+// field's name whatever its case ("Profiles" is profiles), so an edit must
+// change that key and not add a second one beside it. A key that names a
+// profile or a Chrome is not a field: there case matters.
+func (o object) field(name string) string {
+	for _, m := range o {
+		if strings.EqualFold(m.key, name) {
+			return m.key
+		}
+	}
+	return name
+}
+
 // child returns the object at key, making it if the key is absent.
 func (o *object) child(key string) (*object, error) {
 	for i, m := range *o {
@@ -98,6 +111,11 @@ func parseValue(dec *json.Decoder) (any, error) {
 			v, err := parseValue(dec)
 			if err != nil {
 				return nil, err
+			}
+			if _, twice := obj.get(k.(string)); twice {
+				// Load would use the last, an edit would change the
+				// first: neither is what the file's owner meant.
+				return nil, fmt.Errorf("the key %q is there twice in one object", k)
 			}
 			*obj = append(*obj, member{k.(string), v})
 		}
@@ -190,7 +208,7 @@ func SetDefaultChrome(path, home, profile, chrome string) error {
 		if _, ok := f.Chromes[chrome]; !ok {
 			return fmt.Errorf("no Chrome named %q in %s (chromes: %s)", chrome, path, strings.Join(f.ChromeNames(), ", "))
 		}
-		profiles, err := root.child("profiles")
+		profiles, err := root.child(root.field("profiles"))
 		if err != nil {
 			return err
 		}
@@ -204,14 +222,22 @@ func SetDefaultChrome(path, home, profile, chrome string) error {
 				list = append(list, name)
 			}
 		}
-		prof.set("chromes", list)
+		prof.set(prof.field("chromes"), list)
+		return nil
+	}, func(after *File) error {
+		if got := after.ProfileChromes(profile); len(got) == 0 || got[0] != chrome {
+			return fmt.Errorf("%s would still not be the default Chrome of %s", chrome, profile)
+		}
 		return nil
 	})
 }
 
 // edit loads the config at path, lets change alter its ordered form, and
-// replaces the file with the result if that still loads.
-func edit(path, home string, change func(root *object, f *File) error) error {
+// replaces the file with the result if that still loads and check accepts
+// what it loads as: the change is judged by what Load makes of the new
+// file, not by what was meant. The new text is written beside the file
+// and renamed over it, so a crash leaves the old file or the new one.
+func edit(path, home string, change func(root *object, f *File) error, check func(after *File) error) error {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		data = []byte("{}")
@@ -237,14 +263,29 @@ func edit(path, home string, change func(root *object, f *File) error) error {
 	writeOrdered(&b, root, "")
 	b.WriteByte('\n')
 
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	// A config.json that is a symlink (kept in a dotfiles repository) stays
+	// one: the file it leads to is the one replaced. A symlinked directory
+	// above it needs nothing special.
+	target := path
+	if fi, err := os.Lstat(path); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+		if target, err = filepath.EvalSymlinks(path); err != nil {
+			// It leads to a file that is not there yet.
+			if target, err = os.Readlink(path); err != nil {
+				return err
+			}
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(filepath.Dir(path), target)
+			}
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return err
 	}
 	mode := fs.FileMode(0o644)
-	if fi, err := os.Stat(path); err == nil {
+	if fi, err := os.Stat(target); err == nil {
 		mode = fi.Mode().Perm()
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".config.json.*")
+	tmp, err := os.CreateTemp(filepath.Dir(target), ".config.json.*")
 	if err != nil {
 		return err
 	}
@@ -257,20 +298,19 @@ func edit(path, home string, change func(root *object, f *File) error) error {
 		tmp.Close()
 		return err
 	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if _, err := Load(tmp.Name(), home); err != nil {
+	after, err := Load(tmp.Name(), home)
+	if err != nil {
 		return fmt.Errorf("the change would leave a config that does not load, so nothing was written: %w", err)
 	}
-	// A config.json that is a symlink (kept in a dotfiles repository) is
-	// written through, not replaced by a regular file.
-	target := path
-	if r, err := filepath.EvalSymlinks(path); err == nil {
-		target = r
+	if err := check(after); err != nil {
+		return fmt.Errorf("%s was not changed: %w (is a key there in two spellings?)", path, err)
 	}
-	if target != path {
-		return os.WriteFile(target, []byte(b.String()), mode)
-	}
-	return os.Rename(tmp.Name(), path)
+	return os.Rename(tmp.Name(), target)
 }
