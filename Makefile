@@ -8,7 +8,7 @@ GO ?= go
 export TMPDIR := $(CURDIR)/_tmp
 export GOTMPDIR := $(CURDIR)/_tmp
 
-.PHONY: test test-live test-chrome-live vet fmt-check check build
+.PHONY: test test-live test-chrome-live test-migrate-live vet fmt-check check build
 
 test: | _tmp
 	$(GO) test -race ./...
@@ -23,6 +23,13 @@ test-live: | _tmp
 # -p 1: both packages start an Xvfb from :70 up, so they must not race for it.
 test-chrome-live: | _tmp
 	$(GO) test -race -tags chromelive -count=1 -p 1 -v ./internal/x11/ ./internal/chromecli/
+
+# Migrates a throwaway session between two of your real, logged-in profiles
+# and resumes it in the real Claude Code on each side (four small requests):
+#   make test-migrate-live MIGRATE_LIVE_FROM=default MIGRATE_LIVE_TO=other
+# See internal/cli/live_migrate_test.go.
+test-migrate-live: | _tmp
+	$(GO) test -race -tags claudelive -count=1 -v -run TestLiveMigrateResume ./internal/cli/
 
 vet: | _tmp
 	$(GO) vet ./...
