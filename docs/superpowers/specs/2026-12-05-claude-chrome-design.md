@@ -270,7 +270,9 @@ Adds checks:
      changed, up to 5 copies (a file with a whole-second mtime must be 2 s
      old to be judged; one more than 1 s in the future, whose mtime cannot
      tell, only once the same look has held that long on this machine's
-     clock); `-shm` is never copied. A LevelDB directory whose
+     clock, every file being looked at once before the copy so that this
+     costs one wait in all; a file server whose clock is behind is not
+     covered); `-shm` is never copied. A LevelDB directory whose
      tables or MANIFEST still change is copied again until 3 s after its
      first copy, then once more (about 3.5 to 5 s), then left out with a
      warning (its store starts empty); a change to its logs only (`*.log`,

@@ -697,7 +697,13 @@ reader can make Chrome's own writes fail). Instead:
   An mtime more than 1 s in the future (a clock that was ahead, or an NFS
   or SMB server ahead of this machine) says nothing about recency: such a
   file is taken only once the same look has held for those 25 ms (2 s),
-  timed on this machine's clock, which costs one more copy. A SQLite
+  timed on this machine's clock. Every file is looked at once before the
+  copy starts, so however many such files there are, the cost is about
+  one wait of 25 ms (2 s) in all, plus one more copy of the files the
+  first wait reaches early. Not covered: a file server whose clock is
+  *behind* this machine by more than 25 ms (2 s) makes a file just
+  written there look old, so a same-size rewrite within its timestamp
+  tick can go unseen, as on any filesystem whose clock is behind. A SQLite
   database is copied with its `-journal` and `-wal` as one group (its
   `-shm` is never copied: SQLite remakes it). A file still changing after
   the last copy is copied as last read, with a warning.
