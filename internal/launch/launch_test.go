@@ -1,6 +1,7 @@
 package launch
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -394,4 +395,96 @@ func TestResolveClaudeSkipsHardLink(t *testing.T) {
 	if err == nil || err.Error() != "no claude other than claude-profile itself on PATH (set claude_path in config.json)" {
 		t.Errorf("ResolveClaude with only claude-profile on PATH err = %v", err)
 	}
+}
+
+// A launch from inside a config's session does not inherit what that config
+// set: a new session starts from the environment the parent started from.
+func TestBuildChildOfConfigSession(t *testing.T) {
+	cfg := &config.Config{
+		Profile:     "west-corp",
+		Env:         map[string]string{"FOO": "bar"},
+		EnvDefault:  map[string]string{"MODEL": "sonnet", "KEPT": "default"},
+		PathPrepend: []string{"/w1", "/w2"},
+		NameArg:     &config.NameArg{Env: "AC_SESSION", Prefix: "ac-"},
+	}
+	parentReq := base()
+	parentReq.Env["KEPT"] = "users"
+	parentReq.Config, parentReq.ConfigName, parentReq.Args = cfg, "claude-ac", []string{"issues"}
+	parent, err := Build(parentReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	penv := envOf(parent)
+	if penv[ConfigEnv] != "claude-ac" || penv[SetEnv] == "" {
+		t.Fatalf("parent %s = %q, %s = %q", ConfigEnv, penv[ConfigEnv], SetEnv, penv[SetEnv])
+	}
+	child := func(env map[string]string, c *config.Config, name string, args ...string) (map[string]string, error) {
+		t.Helper()
+		r := base()
+		r.Env, r.Config, r.ConfigName, r.Args = env, c, name, args
+		p, err := Build(r)
+		return envOf(p), err
+	}
+
+	t.Run("plain profile", func(t *testing.T) {
+		env, err := child(maps.Clone(penv), nil, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, k := range []string{"FOO", "MODEL", "AC_SESSION", ConfigEnv, SetEnv} {
+			if v, ok := env[k]; ok {
+				t.Errorf("%s = %q inherited", k, v)
+			}
+		}
+		if env["PATH"] != "/usr/bin" || env["KEPT"] != "users" {
+			t.Errorf("PATH = %q, KEPT = %q", env["PATH"], env["KEPT"])
+		}
+	})
+	t.Run("same config needs its own NAME", func(t *testing.T) {
+		if _, err := child(maps.Clone(penv), cfg, "claude-ac"); !usage.Is(err) || !strings.Contains(err.Error(), "needs a NAME") {
+			t.Errorf("err = %v, want the NAME usage error", err)
+		}
+		env, err := child(maps.Clone(penv), cfg, "claude-ac", "other")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if env["AC_SESSION"] != "ac-other" || env["PATH"] != "/w1:/w2:/usr/bin" || env[ConfigEnv] != "claude-ac" {
+			t.Errorf("AC_SESSION = %q, PATH = %q, %s = %q", env["AC_SESSION"], env["PATH"], ConfigEnv, env[ConfigEnv])
+		}
+	})
+	t.Run("values changed since are kept", func(t *testing.T) {
+		env := maps.Clone(penv)
+		env["FOO"], env["AC_SESSION"], env["PATH"] = "mine", "ac-explicit", "/x:"+penv["PATH"]
+		got, err := child(env, nil, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got["FOO"] != "mine" || got["AC_SESSION"] != "ac-explicit" || got["PATH"] != "/x:/w1:/w2:/usr/bin" {
+			t.Errorf("FOO = %q, AC_SESSION = %q, PATH = %q", got["FOO"], got["AC_SESSION"], got["PATH"])
+		}
+	})
+	t.Run("malformed record", func(t *testing.T) {
+		r := base()
+		r.Env[SetEnv] = "{nonsense"
+		p, err := Build(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(p.Warnings) != 1 || !strings.Contains(p.Warnings[0], SetEnv) {
+			t.Errorf("warnings = %q", p.Warnings)
+		}
+		if _, ok := envOf(p)[SetEnv]; ok {
+			t.Errorf("malformed %s passed on", SetEnv)
+		}
+	})
+	t.Run("NeedsName", func(t *testing.T) {
+		if !NeedsName(penv, cfg, nil) || NeedsName(penv, cfg, []string{"x"}) || NeedsName(penv, nil, nil) {
+			t.Errorf("NeedsName wrong")
+		}
+		env := maps.Clone(penv)
+		env["AC_SESSION"] = "ac-explicit"
+		if NeedsName(env, cfg, nil) {
+			t.Errorf("NeedsName with AC_SESSION set explicitly")
+		}
+	})
 }

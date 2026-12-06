@@ -403,6 +403,14 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
   `CLAUDE_CHROMES=<name>,<name>…` (the profile's Chromes, default first)
   when the profile lists any. `run` only passes the names; it starts no
   Chrome.
+- Launched with a config, it also has `CLAUDE_PROFILE_CONFIG=<config>`, and
+  `CLAUDE_PROFILE_SET`: JSON recording what the config put in the
+  environment (`{"env": {VAR: value}, "path": "<dirs put in front of
+  PATH>"}`). A launch from inside that session takes those out first, so
+  the new session does not inherit the config's variables, its `name_arg`
+  session name (a `name_arg` config asks for a NAME again) or its `PATH`
+  entries. A variable whose value changed since, or a `PATH` no longer
+  starting with the recorded entries, is left alone.
 - `claude-profile which --json <uuid|name|pid>` prints a list of
   objects. `profile`, `config_dir` and `account` are always present (an empty
   string when unknown), and so is `chromes` (the profile's Chromes, possibly

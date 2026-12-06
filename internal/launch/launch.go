@@ -3,6 +3,7 @@
 package launch
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -23,6 +24,65 @@ const ChromesEnv = "CLAUDE_CHROMES"
 
 // NoCgroupEnv, set to 1, runs Claude without a new scope.
 const NoCgroupEnv = "CLAUDE_PROFILE_NO_CGROUP"
+
+// ConfigEnv names the config a session was launched with; unset without one.
+const ConfigEnv = "CLAUDE_PROFILE_CONFIG"
+
+// SetEnv records, as JSON, what the launch's config put in the environment
+// (see setRecord), so that a launch from inside the session can take it out
+// again: a new session starts from the environment its parent started from,
+// not with the parent config's variables, session name and PATH entries.
+const SetEnv = "CLAUDE_PROFILE_SET"
+
+// setRecord is SetEnv's value.
+type setRecord struct {
+	Env  map[string]string `json:"env,omitempty"`  // variables set, with their values
+	Path string            `json:"path,omitempty"` // what was put in front of PATH
+}
+
+// stripInherited takes out of env what the launch that started this
+// process's session recorded in SetEnv: each variable that still has the
+// value it was given, and the PATH entries put in front if PATH still
+// starts with them. A value changed since was set by someone else and is
+// kept. A variable the config overwrote cannot be given back its earlier
+// value: it is removed.
+func stripInherited(env map[string]string) (warning string) {
+	raw, ok := env[SetEnv]
+	delete(env, SetEnv)
+	delete(env, ConfigEnv)
+	if !ok || raw == "" {
+		return ""
+	}
+	var rec setRecord
+	if err := json.Unmarshal([]byte(raw), &rec); err != nil {
+		return fmt.Sprintf("ignoring a malformed %s inherited from the parent session: %v", SetEnv, err)
+	}
+	for k, v := range rec.Env {
+		if cur, ok := env[k]; ok && cur == v {
+			delete(env, k)
+		}
+	}
+	if rec.Path != "" {
+		switch p := env["PATH"]; {
+		case p == rec.Path:
+			delete(env, "PATH")
+		case strings.HasPrefix(p, rec.Path+":"):
+			env["PATH"] = strings.TrimPrefix(p, rec.Path+":")
+		}
+	}
+	return ""
+}
+
+// NeedsName says whether launching with c from env with args would stop
+// for want of c's name_arg NAME.
+func NeedsName(env map[string]string, c *config.Config, args []string) bool {
+	if c == nil || c.NameArg == nil {
+		return false
+	}
+	env = maps.Clone(env)
+	stripInherited(env)
+	return env[c.NameArg.Env] == "" && (len(args) == 0 || strings.HasPrefix(args[0], "-"))
+}
 
 // Request is everything a launch depends on.
 type Request struct {
@@ -59,6 +119,11 @@ func Build(r Request) (Plan, error) {
 	if env == nil {
 		env = map[string]string{}
 	}
+	var plan Plan
+	if w := stripInherited(env); w != "" {
+		plan.Warnings = append(plan.Warnings, w)
+	}
+	rec := setRecord{Env: map[string]string{}}
 	c := r.Config
 	if c == nil {
 		c = &config.Config{}
@@ -76,6 +141,7 @@ func Build(r Request) (Plan, error) {
 		name := c.NameArg.Prefix + args[0]
 		args = args[1:]
 		env[c.NameArg.Env] = name
+		rec.Env[c.NameArg.Env] = name
 		nameArgs = []string{"--name", name}
 	}
 	for _, k := range c.RequireEnv {
@@ -99,20 +165,32 @@ func Build(r Request) (Plan, error) {
 		delete(env, ChromesEnv)
 	}
 	maps.Copy(env, c.Env)
+	maps.Copy(rec.Env, c.Env)
 	for k, v := range c.EnvDefault {
 		if env[k] == "" {
 			env[k] = v
+			rec.Env[k] = v
 		}
 	}
 	if len(c.PathPrepend) > 0 {
+		rec.Path = strings.Join(c.PathPrepend, ":")
 		parts := slices.Clone(c.PathPrepend)
 		if p := env["PATH"]; p != "" {
 			parts = append(parts, p)
 		}
 		env["PATH"] = strings.Join(parts, ":")
 	}
+	if r.ConfigName != "" {
+		env[ConfigEnv] = r.ConfigName
+	}
+	if len(rec.Env) > 0 || rec.Path != "" {
+		b, err := json.Marshal(rec)
+		if err != nil {
+			return Plan{}, err
+		}
+		env[SetEnv] = string(b)
+	}
 
-	var plan Plan
 	if r.Profile.Mismatch() {
 		plan.Warnings = append(plan.Warnings, fmt.Sprintf("profile %s is logged in as %s, but config.json expects %s",
 			r.Profile.Name, r.Profile.Account, r.Profile.Expected))

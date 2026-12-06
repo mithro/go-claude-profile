@@ -273,9 +273,22 @@ stops with a usage error listing the profiles.
    `claude` on `PATH`, then `~/.local/bin/claude`, then `~/.claude/local/claude`
    (`launch.FindClaude`, shared with claude-chrome), passing over any that
    resolves to claude-profile.
-2. Build the environment: `CLAUDE_CONFIG_DIR` per the rule above,
-   `CLAUDE_PROFILE=<name>`, `CLAUDE_CODE_TMPDIR` and `TMPDIR`, then the
-   config's `env`, `env_default` and `path_prepend`.
+2. Build the environment. First take out what the parent session's config
+   put there, as recorded in `CLAUDE_PROFILE_SET` (below), so a session
+   launched from inside another one does not inherit its config's
+   variables, `name_arg` session name or `PATH` entries. Then
+   `CLAUDE_CONFIG_DIR` per the rule above, `CLAUDE_PROFILE=<name>`,
+   `CLAUDE_CODE_TMPDIR` and `TMPDIR`, then the config's `env`, `env_default`
+   and `path_prepend`, `CLAUDE_PROFILE_CONFIG=<config>` with a config, and
+   `CLAUDE_PROFILE_SET` when the config set anything: JSON
+   `{"env": {VAR: value, …}, "path": "<dirs put in front of PATH>"}`
+   naming the variables it set (`env`, the `env_default` ones that were
+   unset, the `name_arg` variable when the NAME came from the arguments).
+   When taking them out, a variable is removed only if it still has the
+   recorded value, and the `PATH` entries only if `PATH` still starts with
+   them; anything changed since was set by someone else and is kept. A
+   variable the parent's config overwrote is removed, not restored: its
+   earlier value is not recorded.
 3. Print the expected-account warning if it applies.
 4. Make sure the slice unit files are current (see below).
 5. Replace the process with:
