@@ -225,7 +225,8 @@ First match wins:
    wrapped session).
 5. The interactive menu.
 
-Bare `claude-profile` skips 1 to 4: it always shows the menu.
+Bare `claude-profile` gives no flags, name or arguments for 1 to 3, and
+ignores 4 (an inherited `CLAUDE_PROFILE`): it always shows the menu.
 
 If 1 or 2 selected a profile and the resume lookup finds the session only in
 a different profile, the launch stops with a usage error naming both
@@ -263,7 +264,12 @@ stops with a usage error listing the profiles.
   profile, then "not logged in". Within a group: each profile, each config
   under its profile, and "new profile under this account".
 - The entry used last time is the default (stored in
-  `$XDG_STATE_HOME/claude-profile/last.json`).
+  `$XDG_STATE_HOME/claude-profile/last.json`). A choice is stored only once
+  its launch is built, so one that cannot launch (a `require_env` variable
+  unset, a NAME not given) does not become the default.
+- Choosing a config with `name_arg`, when the arguments give no NAME and
+  its variable is not set (after taking out a parent session's record, see
+  "Launch"), asks for the NAME; an empty answer cancels.
 - Choosing "new profile" asks for a name and runs the `new` flow, then
   launches in it.
 

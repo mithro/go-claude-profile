@@ -132,7 +132,11 @@ argument to Claude. If the name is a config's name, that config is used.
 If 1 or 2 picked a profile but the resumed session belongs to another one,
 the launch stops with an error naming both.
 
-Bare `claude-profile` skips 1 to 4 and goes straight to the menu.
+Bare `claude-profile` gives no flags, name or arguments for 1 to 3, and
+ignores 4 (an inherited `CLAUDE_PROFILE`): it always shows the menu. In the
+menu, a config with `name_arg` asks for its NAME when the arguments give
+none and its variable is not set, and a choice becomes the next default
+(Enter) only once its launch could be built.
 
 ### Migrating a session
 
