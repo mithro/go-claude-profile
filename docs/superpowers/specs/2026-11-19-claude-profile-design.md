@@ -275,24 +275,33 @@ stops with a usage error listing the profiles.
 
 ## Launch
 
+0. Choose the starting environment. A launch that selects its own profile
+   or config (1 to 3 of "Selecting the profile", or the menu) first takes
+   out what the parent session's config put there, as recorded in
+   `CLAUDE_PROFILE_SET` (below), so it does not inherit that config's
+   variables, `name_arg` session name or `PATH` entries. A launch that
+   takes the inherited `CLAUDE_PROFILE` (4: a plain `claude -p` from a hook
+   inside a config's session, or `run` with nothing chosen) keeps the
+   environment unchanged, the records included, so a later chosen launch
+   can still take them out. Everything below (the `PATH` searched for
+   Claude, the scope decision, the environment built) uses this
+   environment, and the menu uses the stripped one to decide whether a
+   `name_arg` config still needs its NAME.
 1. Resolve the real Claude binary: `claude_path` if set, otherwise the first
    `claude` on `PATH`, then `~/.local/bin/claude`, then `~/.claude/local/claude`
    (`launch.FindClaude`, shared with claude-chrome), passing over any that
    resolves to claude-profile.
-2. Build the environment. First take out what the parent session's config
-   put there, as recorded in `CLAUDE_PROFILE_SET` (below), so a session
-   launched from inside another one does not inherit its config's
-   variables, `name_arg` session name or `PATH` entries. Then
-   `CLAUDE_CONFIG_DIR` per the rule above, `CLAUDE_PROFILE=<name>`,
+2. Build the environment: `CLAUDE_CONFIG_DIR` per the rule above, `CLAUDE_PROFILE=<name>`,
    `CLAUDE_CODE_TMPDIR` and `TMPDIR`, then the config's `env`, `env_default`
    and `path_prepend`, `CLAUDE_PROFILE_CONFIG=<config>` with a config, and
    `CLAUDE_PROFILE_SET` when the config set anything: JSON
    `{"env": {VAR: value, …}, "path": "<dirs put in front of PATH>"}`
-   naming the variables it set (`env`, the `env_default` ones that were
-   unset, the `name_arg` variable when the NAME came from the arguments).
-   When taking them out, a variable is removed only if it still has the
+   naming the variables it set (the `env` ones it changed or added, not one
+   that already had the config's value; the `env_default` ones that were
+   unset; the `name_arg` variable when the NAME came from the arguments).
+   When taking them out (step 0), a variable is removed only if it still has the
    recorded value, and the `PATH` entries only if `PATH` still starts with
-   them; anything changed since was set by someone else and is kept. A
+   them as whole entries; anything changed since was set by someone else and is kept. A
    variable the parent's config overwrote is removed, not restored: its
    earlier value is not recorded.
 3. Print the expected-account warning if it applies.

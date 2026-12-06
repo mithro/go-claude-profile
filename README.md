@@ -410,11 +410,17 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
 - Launched with a config, it also has `CLAUDE_PROFILE_CONFIG=<config>`, and
   `CLAUDE_PROFILE_SET`: JSON recording what the config put in the
   environment (`{"env": {VAR: value}, "path": "<dirs put in front of
-  PATH>"}`). A launch from inside that session takes those out first, so
-  the new session does not inherit the config's variables, its `name_arg`
-  session name (a `name_arg` config asks for a NAME again) or its `PATH`
-  entries. A variable whose value changed since, or a `PATH` no longer
-  starting with the recorded entries, is left alone.
+  PATH>"}`; an `env` variable that already had the config's value is not
+  recorded). A launch from inside that session that chooses its own profile
+  or config (the menu, `run --profile`/`--config`, a launcher named after a
+  config, or a resume lookup) takes those out first, so the new session
+  does not inherit the config's variables, its `name_arg` session name (a
+  `name_arg` config asks for a NAME again) or its `PATH` entries, and finds
+  `claude` on the `PATH` the parent started from. A variable whose value
+  changed since, or a `PATH` no longer starting with the recorded entries,
+  is left alone. A launch that takes the inherited `CLAUDE_PROFILE` (a plain
+  `claude -p` from a hook, `run` with nothing chosen) inherits everything
+  unchanged, these two variables included.
 - `claude-profile which --json <uuid|name|pid>` prints a list of
   objects. `profile`, `config_dir` and `account` are always present (an empty
   string when unknown), and so is `chromes` (the profile's Chromes, possibly
