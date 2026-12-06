@@ -184,9 +184,9 @@ The binary dispatches on the name it was invoked as.
 
 ### Invoked as `claude-profile`: management
 
-With no arguments, it shows the interactive menu (always, even with
-`CLAUDE_PROFILE` inherited) and launches a new session in the choice
-exactly as `run --profile`/`--config` would, with no Claude arguments.
+With no arguments, it shows the picker (always, even with
+`CLAUDE_PROFILE` inherited; see "Picker and menu") and launches a session
+in the choice exactly as `run --profile`/`--config` would.
 Without a terminal it stops with the usage error listing the profiles. Any
 other first argument must be a command: an unknown one is a usage error and
 is never passed to Claude, so a typo starts nothing. Bare `claude-profile`
@@ -197,8 +197,12 @@ or `claude-profile run` launches Claude.
 - `new <name> [--account <email>]`: see above.
 - `which [--json] <session-uuid | session-name | pid>`: the profile, config
   directory and account that own a session.
-- `run [--profile <p> | --config <c>] [--] <claude args>`: launch with an
-  explicit selection.
+- `run [--profile <p> | --config <c>] [--window here | new] [--] <claude
+  args>`: launch with an explicit selection; `--window new` in a new tmux
+  window.
+- `sessions`, `show`, `resume`, `goto`, `chrome`, `settings`: the picker's
+  views and actions as commands. See
+  `2026-12-06-profile-picker-design.md`.
 - `setup install | status | uninstall`: per-user files, see "Setup".
 - `doctor`: checks listed under "Doctor".
 - `version`, `--version`, `help`.
@@ -256,10 +260,19 @@ stops with a usage error listing the profiles.
 - One owning profile: use it. None, or more than one: fall to the menu and
   list the candidates above it. With no terminal, stop with a usage error.
 
-### Menu
+### Picker and menu
+
+On a real terminal the choice is made in the full-screen picker, which
+also shows each profile's sessions and resumes them: its design is
+`2026-12-06-profile-picker-design.md`. Without a real terminal (the
+reader is not a tty), with `TERM=dumb`, or with
+`CLAUDE_PROFILE_MENU=plain`, the numbered menu described here is shown
+instead. Both use the same groups, remember the choice in the same file,
+and hand the same selection to the launch.
 
 - Plain numbered list on the terminal, standard library only, written to
-  stderr and read from `/dev/tty`.
+  stderr and read from `/dev/tty`. On a terminal the account headings are
+  in the account's colour.
 - Grouped by account: detected accounts, then pinned accounts with no
   profile, then "not logged in". Within a group: each profile, each config
   under its profile, and "new profile under this account".
@@ -404,6 +417,7 @@ output and exit status unchanged.
 - `claude-profile list --json`.
 - `claude-profile run --profile <p> -- --resume <id>` as the stable way to
   resume in a known profile.
+- `claude-profile sessions --json` and `show --json`.
 
 The JSON output of `which` and `list` is documented in the README and
 covered by tests, since later work in other repositories depends on it.
@@ -416,8 +430,10 @@ covered by tests, since later work in other repositories depends on it.
 - `internal/config`: load and validate `config.json`.
 - `internal/profile`: discovery, account detection, creation.
 - `internal/resume`: argument scanning and session lookup.
-- `internal/menu`: rendering and choice parsing, with injected reader and
-  writer.
+- `internal/menu`: the groups, the numbered menu's rendering and choice
+  parsing (with injected reader and writer), and the remembered state.
+- `internal/tui`, `internal/term`, `internal/tmux`, `internal/sessions`,
+  `internal/inventory`: the picker and what it reads (see its design).
 - `internal/launch`: environment, `systemd-run` argument list, exec.
 - `internal/slice`: unit naming, escaping, rendering, sync.
 - `internal/setup`: install, status, uninstall, doctor checks.
@@ -435,7 +451,8 @@ touching the real home directory.
   logged in" with a note in `list` and `doctor`; it never stops other
   profiles from working.
 - The tool never writes inside a profile directory except to create it in
-  `new`.
+  `new`. It writes `config.json` only for `chrome PROFILE CHROME` (and the
+  picker's Chrome chooser), keeping the rest of the file.
 
 ## Testing
 
