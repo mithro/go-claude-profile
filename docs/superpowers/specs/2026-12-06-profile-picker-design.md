@@ -276,12 +276,13 @@ setup of a **template profile** (default: `default`) unless told
 otherwise, and an advanced path chooses which settings, plugins, skills
 and MCP servers to take.
 
+Decided by the owner (6 December 2026): the template's `settings.json`
+is **copied** into the new profile, not symlinked. A profile may then
+differ from the template, at the price that a later change to the
+template does not reach profiles already made.
+
 Open, to settle with the owner before building:
 
-- Shared or copied. A symlink to the template's `settings.json` keeps
-  every profile in step ("the shared settings" the picker opens) but
-  makes per-profile differences impossible; a copy drifts. The picker
-  already shows `→ target (shared)` for a symlinked settings file.
 - Plugins are installed per profile (`<dir>/plugins/`): enabling them in
   settings is not enough, and installing needs the profile's own login.
 - Which keys never transfer (`model`? `permissions`?), and whether MCP
