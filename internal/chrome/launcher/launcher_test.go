@@ -545,7 +545,7 @@ func TestStartRefusals(t *testing.T) {
 			t.Errorf("%v", err)
 		}
 	})
-	t.Run("the user's Chrome holds the profile to copy", func(t *testing.T) {
+	t.Run("a copy is taken while the user's Chrome runs", func(t *testing.T) {
 		w := newWorld(t)
 		chrome := w.l.Paths.UserChromeDir()
 		os.MkdirAll(filepath.Join(chrome, "Default"), 0o700)
@@ -553,19 +553,14 @@ func TestStartRefusals(t *testing.T) {
 		os.WriteFile(filepath.Join(chrome, "Default", "Preferences"), []byte(`{"account_info":[{"account_id":"1","email":"a@example.com"}],"google":{"services":{"account_id":"1"}}}`), 0o600)
 		os.Symlink("host-1", filepath.Join(chrome, "SingletonLock"))
 		w.inUse[chrome] = "browser pid 5 runs on it"
-		err := w.start("work", CreateOptions{})
-		if ExitCode(err) != 1 || !strings.Contains(err.Error(), "--fresh") {
+		if err := w.start("work", CreateOptions{}); ExitCode(err) != 2 {
 			t.Errorf("%v", err)
 		}
-		if exists(w.chrome("work").Dest) || exists(w.chrome("work").Dest+".partial") {
-			t.Error("profile left")
-		}
-		// --fresh makes an empty one instead.
-		if err := w.start("work", CreateOptions{Fresh: true}); ExitCode(err) != 2 {
-			t.Errorf("%v", err)
-		}
-		if m, _ := state.LoadMeta(w.chrome("work").Dest); m["profile"] != nil {
+		if m, _ := state.LoadMeta(w.chrome("work").Dest); m["profile"] != "Default" {
 			t.Errorf("meta %v", m)
+		}
+		if out := w.out.String(); !strings.Contains(out, "while it runs") {
+			t.Errorf("not said: %s", out)
 		}
 	})
 }

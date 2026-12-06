@@ -57,11 +57,10 @@ func (l *Launcher) source(c Chrome, o CreateOptions) (prep.UserProfile, bool, er
 			return p, false, nil
 		}
 	}
-	// A copy taken while Chrome writes the profile can catch a database
-	// mid-write and lose logins.
+	// The user's Chrome is never disturbed: prep.CopyProfile copies its
+	// profile while it runs, and makes the copy whole.
 	if why := l.InUse(chromeDir); why != "" {
-		return p, false, refuse("your Chrome is running on %s (%s), which holds %s's profile %q to copy; close it and "+
-			"run this again, or pass --fresh for an empty profile", chromeDir, why, c.C.Account, p.Dir)
+		l.say("your Chrome is running on %s (%s); the copy is taken while it runs, and checked", chromeDir, why)
 	}
 	return p, true, nil
 }
