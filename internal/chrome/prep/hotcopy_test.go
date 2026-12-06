@@ -931,3 +931,39 @@ func TestManyFutureMtimes(t *testing.T) {
 		})
 	}
 }
+
+// A future-stamped file whose look changes starts its wait again: the
+// time an earlier look held says nothing about the new one.
+func TestFutureClockWriterLookChanges(t *testing.T) {
+	w := newHotWorld(t)
+	freshWindow = 25 * time.Millisecond
+	path := filepath.Join(w.src, "Data")
+	set := func(body string, stamp time.Time) {
+		w.write("Data", body)
+		if err := os.Chtimes(path, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, second := time.Now().Add(time.Hour+123), time.Now().Add(2*time.Hour+456)
+	set("version A", first)
+	lookHook = func(p string, st fileState) fileState { // the server's ctime, in its own tick
+		st.ctime = st.mtime
+		return st
+	}
+	afterCopy = w.count(func(rel, dest string, try int) {
+		switch {
+		case rel != "Data":
+		case w.tries[rel] == 1: // A has been seen for longer than its window by try 1
+			time.Sleep(2 * freshWindow)
+			set("version B1", second) // a new look
+		case w.tries[rel] == 2:
+			set("version B2", second) // same size, same stamp: in the writer's tick
+		}
+	})
+	if _, err := w.copy(noSQL); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.read("Data"); got != "version B2" || w.tries["Data"] < 3 {
+		t.Errorf("copy %q after %d tries: the time A was seen counted for B", got, w.tries["Data"])
+	}
+}
