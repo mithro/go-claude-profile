@@ -180,3 +180,27 @@ func TestAltKeyIsNotEscapeThenTheKey(t *testing.T) {
 		t.Errorf("Escape = %v", got)
 	}
 }
+
+func TestWideTableIsInOrderAndCoversTheEmojiDrawnAsPictures(t *testing.T) {
+	for i, w := range wide {
+		if w[0] > w[1] || (i > 0 && wide[i-1][1] >= w[0]) {
+			t.Fatalf("wide[%d] = %X is out of order", i, w)
+		}
+	}
+	for _, r := range "🟢🟡🟠🟥🟫🀄🆎🆑🆚😀🚀🤖🫠⌚✅日本한ｆ" {
+		if RuneWidth(r) != 2 {
+			t.Errorf("RuneWidth(%q U+%X) = %d, want 2", r, r, RuneWidth(r))
+		}
+	}
+	// One column: Latin, the picker's own symbols, and signs that are text
+	// unless a variation selector asks for the picture.
+	for _, r := range "aé●◐○‖▲▸⇄·…↑↓─│✓✔☀❤" {
+		if RuneWidth(r) != 1 {
+			t.Errorf("RuneWidth(%q U+%X) = %d, want 1", r, r, RuneWidth(r))
+		}
+	}
+	// A Hangul syllable written as its three parts is one two-column cell.
+	if got := Width("한"); got != 2 {
+		t.Errorf("a decomposed Hangul syllable = %d columns, want 2", got)
+	}
+}
