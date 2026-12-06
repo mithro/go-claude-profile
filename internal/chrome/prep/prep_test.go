@@ -640,7 +640,7 @@ func TestScrub(t *testing.T) {
 	t.Run("unreadable database aborts", func(t *testing.T) {
 		w := newScrubWorld(t)
 		os.WriteFile(filepath.Join(w.src, "Web Data"), []byte(strings.Repeat("not a database", 200)), 0o644)
-		if _, err := w.make(); err == nil || !strings.Contains(err.Error(), "Nothing was launched") {
+		if _, err := w.make(); err == nil || !strings.Contains(err.Error(), "Web Data") {
 			t.Errorf("%v", err)
 		}
 	})

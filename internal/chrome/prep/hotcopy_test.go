@@ -411,10 +411,10 @@ func TestHotCopyChecksDatabases(t *testing.T) {
 	}
 	t.Run("a database is told by its header, not its name", func(t *testing.T) {
 		w := newHotWorld(t)
-		w.write("Web Data", strings.Repeat("not a database", 100))
+		w.write("Favicons", strings.Repeat("not a database", 100))
 		w.write("random.bin", "SQLite format 3\x00 but nothing after")
 		r, err := w.copy(sql)
-		if err != nil || !slices.Equal(r.Dropped, []string{"random.bin"}) || !w.has("Web Data") {
+		if err != nil || !slices.Equal(r.Dropped, []string{"random.bin"}) || !w.has("Favicons") {
 			t.Errorf("%v %+v", err, r)
 		}
 	})
@@ -495,4 +495,73 @@ func TestCopyTreeIntoMissingSource(t *testing.T) {
 	if err := copyTreeInto(filepath.Join(root, "gone"), filepath.Join(root, "out", "ext")); err == nil {
 		t.Error("no error")
 	}
+}
+
+// touch gives a file the nth of a series of mtimes (in the past, so not
+// too fresh to judge), as a write of the same size would.
+func touch(path string, n int) {
+	t := time.Now().Add(-time.Hour + time.Duration(n)*time.Second)
+	os.Chtimes(path, t, t)
+}
+
+// A database that never held still may hold pages from two moments even
+// when its structure checks out (a restarted WAL with one new commit):
+// quick_check cannot tell, so it is copied again, then refused or left out.
+func TestHotCopyUnsettledDatabases(t *testing.T) {
+	sql := sqlite3(t)
+	t.Run("an essential one that never settles is an error", func(t *testing.T) {
+		w := newHotWorld(t)
+		sqliteDB(t, sql, filepath.Join(w.src, "History"), 10)
+		n := 0
+		afterCopy = w.count(func(rel, dest string, try int) {
+			if rel == "History" {
+				n++
+				touch(filepath.Join(w.src, "History"), n)
+			}
+		})
+		_, err := w.copy(sql)
+		if err == nil || !strings.Contains(err.Error(), "History") || !strings.Contains(err.Error(), "kept changing") {
+			t.Errorf("%v", err)
+		}
+		if w.tries["History"] != copyTries*checkTries {
+			t.Errorf("tries %v", w.tries)
+		}
+	})
+	t.Run("another that never settles is left out", func(t *testing.T) {
+		w := newHotWorld(t)
+		sqliteDB(t, sql, filepath.Join(w.src, "Favicons"), 10)
+		n := 0
+		afterCopy = func(rel, dest string, try int) {
+			if rel == "Favicons" {
+				n++
+				touch(filepath.Join(w.src, "Favicons"), n)
+			}
+		}
+		r, err := w.copy(sql)
+		if err != nil || !slices.Equal(r.Dropped, []string{"Favicons"}) || len(r.Unsettled) != 0 || w.has("Favicons") {
+			t.Errorf("%v %+v", err, r)
+		}
+	})
+	t.Run("one that settles on a later copy is kept", func(t *testing.T) {
+		w := newHotWorld(t)
+		sqliteDB(t, sql, filepath.Join(w.src, "History"), 10)
+		afterCopy = w.count(func(rel, dest string, try int) {
+			if rel == "History" && w.tries[rel] <= copyTries {
+				touch(filepath.Join(w.src, "History"), w.tries[rel])
+			}
+		})
+		r, err := w.copy(sql)
+		if err != nil || len(r.Dropped)+len(r.Unsettled) != 0 || w.tries["History"] != copyTries+1 {
+			t.Errorf("%v %+v %v", err, r, w.tries)
+		}
+	})
+	t.Run("an essential one without a SQLite header is a failed check", func(t *testing.T) {
+		w := newHotWorld(t)
+		w.write("Login Data", string(make([]byte, 4096))) // a zeroed first page
+		w.write("Web Data", "")                           // empty: nothing to check
+		_, err := w.copy(sql)
+		if err == nil || !strings.Contains(err.Error(), "Login Data") || !strings.Contains(err.Error(), "no SQLite header") {
+			t.Errorf("%v", err)
+		}
+	})
 }

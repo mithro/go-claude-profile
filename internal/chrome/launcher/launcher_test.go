@@ -1188,8 +1188,13 @@ func TestStartChecklist(t *testing.T) {
 		os.MkdirAll(filepath.Join(chrome, "Default"), 0o700)
 		os.WriteFile(filepath.Join(chrome, "Local State"), []byte(`{"profile":{"info_cache":{"Default":{"name":"P","user_name":"a@example.com"}}}}`), 0o600)
 		os.WriteFile(filepath.Join(chrome, "Default", "Preferences"), []byte(`{"account_info":[{"account_id":"1","email":"a@example.com"}],"google":{"services":{"account_id":"1"}}}`), 0o600)
-		os.WriteFile(filepath.Join(chrome, "Default", "Web Data"), []byte("not a database"), 0o600)
-		w.l.SQL = func(db, script string) (string, error) { return "", errors.New("file is not a database") }
+		os.WriteFile(filepath.Join(chrome, "Default", "Web Data"), []byte("SQLite format 3\x00 not a database"), 0o600)
+		w.l.SQL = func(db, script string) (string, error) {
+			if script == "select 1;" || script == "pragma quick_check;" { // the copy checks out; the scrub fails
+				return "ok\n", nil
+			}
+			return "", errors.New("file is not a database")
+		}
 		if err := w.start("work", CreateOptions{}); err == nil || !strings.Contains(err.Error(), "not a database") {
 			t.Fatalf("%v", err)
 		}

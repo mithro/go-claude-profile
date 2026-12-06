@@ -93,6 +93,8 @@ type group struct {
 	main      string // the file in dest (the directory, for LevelDB)
 	base      string // the file's name; "" for LevelDB
 	leveldb   bool
+	settled   bool // its last copy was taken while it held still
+	dropped   bool // left out of the copy
 }
 
 // names lists the group's files as they are now: a file and its sidecars
@@ -140,6 +142,7 @@ func (g *group) look(names []string) (map[string]fileState, error) {
 // changes were to its logs counts as settled: LevelDB drops a torn record
 // at the end of its log when it opens.
 func (g *group) copy() (settled bool, err error) {
+	defer func() { g.settled = settled }()
 	if err := os.MkdirAll(g.dest, 0o700); err != nil {
 		return false, err
 	}
@@ -248,6 +251,7 @@ func (g *group) clean(names []string) error {
 
 // drop removes the group's files from the copy.
 func (g *group) drop() error {
+	g.dropped = true
 	for _, n := range []string{g.base, g.base + "-journal", g.base + "-wal", g.base + "-shm"} {
 		if err := os.Remove(filepath.Join(g.dest, n)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
@@ -317,10 +321,14 @@ func isSQLite(path string) bool {
 }
 
 // checkCopy checks the copy of each group: a JSON file must parse, and a
-// SQLite database must pass quick_check. Opening the copied database
-// rolls back a hot journal (or replays a log) the copy caught. A group
-// that does not check out is copied again from the live profile, up to
-// checkTries copies in all.
+// SQLite database must have held still while it was copied and pass
+// quick_check. Opening the copied database rolls back a hot journal (or
+// replays a log) the copy caught; but quick_check checks the structure
+// only, and a database that never held still may hold pages from two
+// moments that still look sound (a restarted WAL with a commit after it),
+// so that is a failure too. An essential database that is not empty must
+// have SQLite's header. A group that does not check out is copied again
+// from the live profile, up to checkTries copies in all.
 func (c *copier) checkCopy() error {
 	probed := false
 	for _, g := range c.groups {
@@ -329,11 +337,16 @@ func (c *copier) checkCopy() error {
 		}
 		for i := 1; ; i++ {
 			var why string
-			if jsonFiles[g.rel] {
+			switch {
+			case jsonFiles[g.rel]:
 				if _, _, err := readJSON(g.main); err != nil {
 					why = err.Error()
 				}
-			} else if isSQLite(g.main) {
+			case isSQLite(g.main):
+				if !g.settled {
+					why = "it kept changing while it was copied"
+					break
+				}
 				if !probed {
 					if err := c.probe(); err != nil {
 						return err
@@ -341,23 +354,25 @@ func (c *copier) checkCopy() error {
 					probed = true
 				}
 				why = checkDB(c.sql, g.main)
+			case essentialDBs[g.rel]:
+				if st, err := os.Stat(g.main); err == nil && st.Size() > 0 {
+					why = "no SQLite header"
+				}
 			}
 			if why == "" {
 				break
 			}
 			if i < checkTries {
-				settled, err := g.copy()
-				if err != nil {
+				if _, err := g.copy(); err != nil {
 					return err
 				}
-				c.unsettled(g, settled)
 				continue
 			}
 			switch {
 			case jsonFiles[g.rel]:
 				return fmt.Errorf("%s in your Chrome profile is not valid JSON in any of %d copies: %s", g.rel, checkTries, why)
 			case essentialDBs[g.rel]:
-				return fmt.Errorf("%s in your Chrome profile failed SQLite's check in each of %d copies (%s): either "+
+				return fmt.Errorf("%s in your Chrome profile failed its check in each of %d copies (last: %s): either "+
 					"Chrome kept writing it all the while, or it is damaged in your profile too", g.rel, checkTries, why)
 			}
 			if err := g.drop(); err != nil {

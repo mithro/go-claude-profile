@@ -72,6 +72,11 @@ func CopyProfile(src, build string, sql SQL) (CopyReport, error) {
 		return c.report, err
 	}
 	err := c.checkCopy()
+	for _, g := range c.groups {
+		if !g.settled && !g.dropped {
+			c.report.Unsettled = append(c.report.Unsettled, g.rel)
+		}
+	}
 	return c.report, err
 }
 
@@ -98,19 +103,11 @@ func (c *copier) rel(path string) string {
 	return filepath.ToSlash(r)
 }
 
-func (c *copier) unsettled(g *group, settled bool) {
-	if !settled && !slices.Contains(c.report.Unsettled, g.rel) {
-		c.report.Unsettled = append(c.report.Unsettled, g.rel)
-	}
-}
-
 // add copies one group and keeps it for checkCopy.
 func (c *copier) add(g *group) error {
-	settled, err := g.copy()
-	if err != nil {
+	if _, err := g.copy(); err != nil {
 		return err
 	}
-	c.unsettled(g, settled)
 	c.groups = append(c.groups, g)
 	return nil
 }
