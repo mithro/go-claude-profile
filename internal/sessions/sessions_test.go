@@ -1,0 +1,280 @@
+package sessions
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mithro/go-claude-profile/internal/profile"
+	"github.com/mithro/go-claude-profile/internal/tmux"
+)
+
+const (
+	idA = "aaaaaaaa-0000-4000-8000-000000000001"
+	idB = "bbbbbbbb-0000-4000-8000-000000000002"
+	idC = "cccccccc-0000-4000-8000-000000000003"
+	idD = "dddddddd-0000-4000-8000-000000000004"
+)
+
+type world struct {
+	t        *testing.T
+	root     string
+	proc     string
+	profiles []profile.Profile
+}
+
+func newWorld(t *testing.T, names ...string) *world {
+	t.Helper()
+	root := t.TempDir()
+	w := &world{t: t, root: root, proc: filepath.Join(root, "proc")}
+	for _, n := range names {
+		dir := filepath.Join(root, "home", ".claude-"+n)
+		if err := os.MkdirAll(filepath.Join(dir, "sessions"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		w.profiles = append(w.profiles, profile.Profile{Name: n, Dir: dir})
+	}
+	return w
+}
+
+func (w *world) write(path, body string) {
+	w.t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		w.t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// process makes /proc/<pid> with a parent, a start time and a command line.
+func (w *world) process(pid, ppid int, start, cmdline string) {
+	dir := filepath.Join(w.proc, fmt.Sprint(pid))
+	// Field 2 holds spaces and a ")" to check the fields are counted from
+	// the last one.
+	stat := fmt.Sprintf("%d (a b) c) S %d", pid, ppid)
+	for i := 5; i <= 21; i++ {
+		stat += " 0"
+	}
+	w.write(filepath.Join(dir, "stat"), stat+" "+start+" 0 0\n")
+	w.write(filepath.Join(dir, "cmdline"), strings.ReplaceAll(cmdline, " ", "\x00")+"\x00")
+}
+
+func (w *world) dir(name string) string {
+	for _, p := range w.profiles {
+		if p.Name == name {
+			return p.Dir
+		}
+	}
+	w.t.Fatalf("no profile %s", name)
+	return ""
+}
+
+func (w *world) registry(profileName string, pid int, body string) {
+	w.write(filepath.Join(w.dir(profileName), "sessions", fmt.Sprintf("%d.json", pid)), body)
+}
+
+// transcript writes a session's transcript in the project directory for cwd.
+func (w *world) transcript(profileName, id, cwd, title string, mod time.Time) string {
+	path := filepath.Join(w.dir(profileName), "projects", Munge(cwd), id+".jsonl")
+	w.write(path, fmt.Sprintf(`{"type":"user","cwd":"%s"}`+"\n"+`{"type":"custom-title","customTitle":"%s"}`+"\n", cwd, title))
+	if err := os.Chtimes(path, mod, mod); err != nil {
+		w.t.Fatal(err)
+	}
+	return path
+}
+
+func TestLiveChecksTheProcessStartTime(t *testing.T) {
+	w := newWorld(t, "one", "two")
+	w.process(100, 1, "555", "claude")
+	w.process(101, 1, "777", "claude")
+	w.process(102, 1, "888", "claude")
+	w.registry("one", 100, `{"pid":100,"sessionId":"`+idA+`","cwd":"/src/a","procStart":"555","version":"2.1.337",
+		"status":"busy","name":"alpha","tmux":"main:@3.%4","statusUpdatedAt":1700000000000,"startedAt":1690000000000,
+		"bridgeSessionId":"session_x","entrypoint":"cli"}`)
+	// The PID was reused by a process that started later: not this session.
+	w.registry("one", 101, `{"pid":101,"sessionId":"`+idB+`","procStart":"556","status":"idle"}`)
+	// procStart written as a number, as older versions did.
+	w.registry("two", 102, `{"pid":102,"sessionId":"`+idC+`","procStart":888,"status":"idle"}`)
+	// No such process.
+	w.registry("two", 103, `{"pid":103,"sessionId":"`+idD+`","procStart":"1","status":"idle"}`)
+	// Not a registry entry at all.
+	w.registry("two", 104, `not json`)
+	w.write(filepath.Join(w.dir("two"), "sessions", "102.abc.key"), "secret")
+
+	panes := []tmux.Pane{{Socket: "/s", Session: "main", WindowID: "@3", WindowIndex: "7", WindowName: "work", PaneID: "%4", PID: 50}}
+	got := Live(w.profiles, w.proc, panes)
+	if len(got) != 2 {
+		t.Fatalf("got %d live sessions, want 2: %+v", len(got), got)
+	}
+	a := got[0]
+	if a.Profile != "one" || a.ID != idA || a.State != Running || a.Status != "busy" || a.Label != "alpha" ||
+		a.Version != "2.1.337" || a.PID != 100 || a.Remote != "session_x" || a.Cwd != "/src/a" {
+		t.Errorf("first: %+v", a)
+	}
+	if a.Tmux == nil || a.Tmux.WindowIndex != "7" || a.TmuxRef != "main:@3.%4" {
+		t.Errorf("tmux: %+v %q", a.Tmux, a.TmuxRef)
+	}
+	if !a.StatusAt.Equal(time.UnixMilli(1700000000000)) || !a.StartedAt.Equal(time.UnixMilli(1690000000000)) {
+		t.Errorf("times: %v %v", a.StatusAt, a.StartedAt)
+	}
+	if got[1].Profile != "two" || got[1].ID != idC || got[1].Tmux != nil {
+		t.Errorf("second: %+v", got[1])
+	}
+}
+
+func TestPlaceholderSession(t *testing.T) {
+	yes := []string{
+		"/home/u/bin/claude-resume " + idA,
+		"claude-resume " + idA + " --saved-output /x/y.txt",
+		"/usr/bin/go-tmux-saver claude-resume " + idA + " --no-saved",
+		"python3 /home/u/rcfiles/bin/claude-resume " + idA,
+		"claude-teleport placeholder --resume " + idA + " --now",
+		"claude-teleport placeholder --from host --resume " + idA,
+	}
+	for _, c := range yes {
+		if id, ok := PlaceholderSession(c); !ok || id != idA {
+			t.Errorf("%q: got %q, %v", c, id, ok)
+		}
+	}
+	no := []string{
+		"claude --resume " + idA, // that is Claude itself, running
+		"claude-resume",
+		"claude-resume not-a-uuid",
+		"myclaude-resume " + idA,
+		"claude-resume " + idA + "x",
+		"vim claude-resume.txt",
+	}
+	for _, c := range no {
+		if id, ok := PlaceholderSession(c); ok {
+			t.Errorf("%q: matched %q", c, id)
+		}
+	}
+}
+
+func TestScanFindsSuspendedSessionsAndTheirProfile(t *testing.T) {
+	w := newWorld(t, "one", "two")
+	now := time.Now()
+	w.transcript("two", idB, "/src/b", "beta", now.Add(-time.Hour))
+	// A pane: shell 200 → placeholder 201 for idB.
+	w.process(200, 1, "1", "bash")
+	w.process(201, 200, "2", "/usr/bin/go-tmux-saver claude-resume "+idB)
+	// A pane whose placeholder's session is running elsewhere: not suspended.
+	w.process(210, 1, "1", "bash")
+	w.process(211, 210, "2", "claude-resume "+idA)
+	w.process(300, 1, "9", "claude")
+	w.registry("one", 300, `{"pid":300,"sessionId":"`+idA+`","procStart":"9","status":"idle"}`)
+	// A placeholder for a session no profile has.
+	w.process(220, 1, "1", "bash")
+	w.process(221, 220, "2", "claude-resume "+idD)
+	// A placeholder that is not under any pane is not found.
+	w.process(400, 1, "1", "claude-resume "+idC)
+
+	panes := []tmux.Pane{
+		{Socket: "/s", Session: "main", WindowID: "@1", WindowIndex: "1", PaneID: "%1", PID: 200},
+		{Socket: "/s", Session: "main", WindowID: "@2", WindowIndex: "2", PaneID: "%2", PID: 210},
+		{Socket: "/s", Session: "main", WindowID: "@3", WindowIndex: "3", PaneID: "%3", PID: 220},
+		// The same pane listed again for a grouped session.
+		{Socket: "/s", Session: "other", WindowID: "@1", WindowIndex: "1", PaneID: "%1", PID: 200},
+	}
+	snap := Scan(w.profiles, w.proc, panes)
+	if len(snap.Live) != 1 || len(snap.Suspended) != 2 {
+		t.Fatalf("live %d, suspended %d: %+v", len(snap.Live), len(snap.Suspended), snap)
+	}
+	b := snap.Suspended[0]
+	if b.ID != idB || b.Profile != "two" || b.State != Suspended || b.Tmux == nil || b.Tmux.WindowIndex != "1" || b.Tmux.Session != "main" {
+		t.Errorf("suspended: %+v", b)
+	}
+	if b.Transcript == "" {
+		t.Error("the suspended session's transcript was not found")
+	}
+	if d := snap.Suspended[1]; d.ID != idD || d.Profile != "" {
+		t.Errorf("orphan: %+v", d)
+	}
+	if c := snap.Count("two", ""); c.Suspended != 1 || c.Running != 0 {
+		t.Errorf("counts for two: %+v", c)
+	}
+	if c := snap.Count("one", "9.9.9"); c.Running != 1 || c.Outdated != 0 {
+		t.Errorf("counts for one (version unknown is not outdated): %+v", c)
+	}
+}
+
+func TestListOrder(t *testing.T) {
+	w := newWorld(t, "one")
+	now := time.Now()
+	w.transcript("one", idA, "/src/a", "idle one", now.Add(-10*time.Minute))
+	w.transcript("one", idB, "/src/b", "busy one", now.Add(-20*time.Minute))
+	w.transcript("one", idC, "/src/c", "suspended one", now.Add(-30*time.Minute))
+	w.transcript("one", idD, "/src/d", "past one", now.Add(-time.Minute))
+	snap := Snapshot{
+		Live: []Session{
+			{Profile: "one", ID: idA, State: Running, Status: "idle", StatusAt: now},
+			{Profile: "one", ID: idB, State: Running, Status: "busy", StatusAt: now.Add(-time.Hour)},
+		},
+		Suspended: []Session{{Profile: "one", ID: idC, State: Suspended}},
+	}
+	got, err := List(w.profiles, "one", snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var order []string
+	for _, s := range got {
+		order = append(order, s.ID+" "+s.State)
+	}
+	want := []string{idB + " running", idA + " running", idC + " suspended", idD + " past"}
+	if strings.Join(order, ",") != strings.Join(want, ",") {
+		t.Errorf("order:\n got %v\nwant %v", order, want)
+	}
+	for _, s := range got {
+		if s.Transcript == "" || s.ModTime.IsZero() {
+			t.Errorf("%s has no transcript attached", s.ID)
+		}
+	}
+	Describe(&got[3])
+	if got[3].Label != "past one" || got[3].Cwd != "/src/d" {
+		t.Errorf("Describe: %+v", got[3])
+	}
+}
+
+func TestFresh(t *testing.T) {
+	now := time.Now()
+	cases := []struct {
+		s    Session
+		want bool
+	}{
+		{Session{State: Running, Status: "busy", StatusAt: now.Add(-time.Hour)}, true},
+		{Session{State: Running, Status: "idle", StatusAt: now.Add(-time.Minute)}, true},
+		{Session{State: Running, Status: "idle", StatusAt: now.Add(-time.Hour)}, false},
+		{Session{State: Running, Status: "idle"}, false},
+		{Session{State: Past, ModTime: now}, false},
+	}
+	for i, c := range cases {
+		if got := c.s.Fresh(now); got != c.want {
+			t.Errorf("case %d: Fresh = %v", i, got)
+		}
+	}
+}
+
+func TestLaunchDir(t *testing.T) {
+	w := newWorld(t, "one")
+	real := filepath.Join(w.root, "work.dir")
+	if err := os.MkdirAll(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := w.transcript("one", idA, real, "x", time.Now())
+	// The registry's cwd is a subdirectory the session moved to: the
+	// transcript's own directory is the one that fits the project.
+	if got := LaunchDir(Session{Transcript: path, Cwd: filepath.Join(real, "sub")}); got != real {
+		t.Errorf("LaunchDir = %q, want %q", got, real)
+	}
+	gone := w.transcript("one", idB, filepath.Join(w.root, "deleted"), "x", time.Now())
+	if got := LaunchDir(Session{Transcript: gone}); got != "" {
+		t.Errorf("LaunchDir for a directory that no longer exists = %q", got)
+	}
+	if got := Munge("/home/u/a.b/c"); got != "-home-u-a-b-c" {
+		t.Errorf("Munge = %q", got)
+	}
+}
