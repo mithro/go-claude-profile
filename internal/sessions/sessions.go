@@ -59,8 +59,8 @@ type Session struct {
 
 	// Tmux is the pane it runs in (running) or waits in (suspended).
 	Tmux *tmux.Pane `json:"tmux,omitempty"`
-	// TmuxRef is the registry's own "session:@window.%pane", kept when no
-	// server has such a pane any more.
+	// TmuxRef is the registry's own "session:@window.%pane", when it
+	// records one: all there is when no server has such a pane any more.
 	TmuxRef string `json:"tmux_ref,omitempty"`
 
 	// From the transcript; empty for a running session that has not

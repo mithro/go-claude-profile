@@ -212,7 +212,7 @@ a full-screen picker:
 | `q`, Ctrl-C | Quit. |
 
 The picker needs a terminal of at least 72×14; in a smaller one it says
-so and takes no key but `q`. Where there is no real
+so and takes no key but `q`, Esc and Ctrl-C, which leave it. Where there is no real
 terminal, with `TERM=dumb`, or with `CLAUDE_PROFILE_MENU=plain`, a
 numbered menu is shown instead (it starts new sessions and creates
 profiles only). `NO_COLOR` turns the colours off.
@@ -571,8 +571,9 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
   `status_at`, `entrypoint` and `remote_session` (the remote-control
   session attached to it) for a running session; `tmux` (`socket`,
   `session`, `window_id`, `window_index`, `window_name`, `pane_id`) for
-  one in a tmux pane, or `tmux_ref` (the registry's own
-  `session:@window.%pane`) when no server has that pane any more;
+  one in a tmux pane; `tmux_ref` (the registry's own
+  `session:@window.%pane`) whenever the registry records one, which is
+  all there is when no server has that pane any more;
   `transcript`, `last_written`, `size` and `last_active`. Times are
   RFC 3339.
 - `claude-profile show --json <profile>` prints one object: `profile`,

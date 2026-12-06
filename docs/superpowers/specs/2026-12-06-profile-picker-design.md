@@ -75,12 +75,18 @@ profile's directory and three other tools.
 Agreed with go-tmux-saver and go-claude-teleport, which read the same
 records. None of them stores a state: it is read from what is there.
 
+- **Project directories.** A transcript is in
+  `<profile>/projects/<name>/`, where `<name>` is the session's directory
+  with every character that is not an ASCII letter or digit turned into
+  `-` (counted in UTF-16 units; past 200 characters it is cut and given a
+  hash). Claude Code finds a session to resume only from that directory.
 - **Running.** Claude Code writes `<profile>/sessions/<pid>.json` while it
   runs: `sessionId`, `cwd`, `procStart`, `version`, `status` (`busy`,
   `idle`, …), `statusUpdatedAt`, `tmux` (`<session>:@<window>.%<pane>`),
   `name`, `bridgeSessionId`. An entry counts only while `/proc/<pid>/stat`
   field 22 equals its `procStart`: a PID that was reused is not that
-  session. (claude-fleet-status checks only that the PID exists.)
+  session. An entry without a `procStart`, or whose process's start time
+  cannot be read, counts while the PID exists. (claude-fleet-status checks only that the PID exists.)
 - **Recently active.** Running, and busy or its status changed in the
   last 15 minutes.
 - **Suspended.** A tmux pane whose processes include a placeholder command
@@ -175,7 +181,8 @@ list drops, as the right pane narrows, the version column (the `▲`
 stays), the state's word (its symbol stays), then the directory: the
 session's name is what tells one from another, so it goes last. The
 top line and the action rows have shorter forms too. Below 72×14 the
-picker says so and takes no key but `q`, so that nothing is done blind.
+picker says so and takes no key but those that leave it (`q`, Esc,
+Ctrl-C), so that nothing is done blind.
 Scroll positions are in the borders (`↑ 3 more`, `↓ 45 more`), where
 they move nothing.
 
