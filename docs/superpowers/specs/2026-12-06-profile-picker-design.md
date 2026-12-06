@@ -198,8 +198,11 @@ number only. The model keeps its own copy of each list it is sent.
 
 Names, titles, paths and versions come from files and from tmux. Control
 characters in them become spaces, and characters that turn the text
-direction are dropped, before anything is drawn (`term.Printable`); the
-text of `sessions` and `show` is cleaned the same way. Widths come from
+direction are dropped, before anything is drawn (`term.Printable`). In
+the text of `sessions` and `show` each value is made one line of plain
+text before it is put in its place, so a tab or a newline in a name is
+not a column or a row, and a writer below replaces any control character
+that is left. Widths come from
 Unicode's East_Asian_Width (W and F are two columns): a width that is
 wrong by one moves every row below it.
 

@@ -182,3 +182,22 @@ func TestRunPutsTheTerminalBackWhenDrawingPanics(t *testing.T) {
 	}
 	p.shown(leaveScreen)
 }
+
+// SIGTERM and SIGHUP end the picker as q does, with the terminal put back,
+// instead of killing the process with the terminal raw.
+func TestRunEndsOnASignalWithTheTerminalPutBack(t *testing.T) {
+	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP} {
+		p := openPty(t)
+		before := p.termios()
+		done := runOn(p, testModel("default"), nil)
+		if err := syscall.Kill(os.Getpid(), sig); err != nil {
+			t.Fatal(err)
+		}
+		if r := p.ended(done); r.err != nil || r.act.Kind != ActQuit {
+			t.Errorf("%v: Run = %+v, %v; want quit", sig, r.act, r.err)
+		}
+		if after := p.termios(); after != before {
+			t.Errorf("%v: the terminal was not put back", sig)
+		}
+	}
+}

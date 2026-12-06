@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // RuneWidth is the number of columns r takes: 0 for combining marks,
@@ -65,10 +66,14 @@ func Clean(s string) string {
 }
 
 // Printable is s with nothing in it that a terminal would act on rather
-// than draw: each control character becomes a space, and the characters
-// that change the direction of the text after them are dropped. Its Width
-// is that of s.
+// than draw: each control character becomes a space, the characters that
+// change the direction of the text after them are dropped, and bytes that
+// are not UTF-8 (a lone 0x9B is an escape to a terminal in 8-bit mode)
+// become "?". What is measured and cut is always the result, never s.
 func Printable(s string) string {
+	if !utf8.ValidString(s) {
+		s = strings.ToValidUTF8(s, "?")
+	}
 	bad := func(r rune) bool { return unicode.IsControl(r) || bidi(r) }
 	if strings.IndexFunc(s, bad) < 0 {
 		return s

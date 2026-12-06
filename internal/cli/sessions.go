@@ -156,8 +156,10 @@ func cmdSessions(args []string, d Deps) int {
 		if !s.LastActive.IsZero() {
 			active = s.LastActive.Local().Format("2006-01-02 15:04")
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", dash(s.Profile), state, active, win, version, remote,
-			s.ID, dash(s.Cwd), dash(strings.Join(strings.Fields(s.Label), " ")))
+		// One line of plain text per cell: a tab or a newline in a
+		// directory's name would start a column or a row of its own.
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", plainArgs([]any{dash(s.Profile), state, active, win, version, remote,
+			s.ID, dash(printable(s.Cwd)), dash(printable(s.Label))})...)
 	}
 	tw.Flush()
 	return exitOK
@@ -216,15 +218,18 @@ func cmdShow(args []string, d Deps) int {
 		return writeJSON(d, out)
 	}
 	o := printableWriter{d.Stdout}
-	fmt.Fprintf(o, "profile          %s\nconfig directory %s\naccount          %s\n", p.Name, p.Dir, cmp.Or(p.Account, "(not logged in)"))
-	fmt.Fprintf(o, "sessions         %d running (%d busy), %d suspended", counts.Running, counts.Busy, counts.Suspended)
+	// Each value is made one line of plain text before it is put in its
+	// place: a newline in a skill's name must not start a line of its own.
+	say := func(format string, args ...any) { fmt.Fprintf(o, format, plainArgs(args)...) }
+	say("profile          %s\nconfig directory %s\naccount          %s\n", p.Name, p.Dir, cmp.Or(p.Account, "(not logged in)"))
+	say("sessions         %d running (%d busy), %d suspended", counts.Running, counts.Busy, counts.Suspended)
 	if counts.Outdated > 0 {
-		fmt.Fprintf(o, ", %d not on the installed Claude Code %s", counts.Outdated, installed)
+		say(", %d not on the installed Claude Code %s", counts.Outdated, installed)
 	}
-	fmt.Fprintln(o)
-	fmt.Fprintf(o, "remote control   %s at startup; %d of %d running sessions attached\n", out.RemoteControl, counts.Remote, counts.Running)
+	say("\n")
+	say("remote control   %s at startup; %d of %d running sessions attached\n", out.RemoteControl, counts.Remote, counts.Running)
 	if len(out.Chromes) == 0 {
-		fmt.Fprintln(o, "chrome           none set")
+		say("chrome           none set\n")
 	}
 	for _, c := range out.Chromes {
 		state := "stopped"
@@ -235,7 +240,7 @@ func cmdShow(args []string, d Deps) int {
 		if !c.Default {
 			label = "may also use"
 		}
-		fmt.Fprintf(o, "%-16s %s (%s)\n", label, c.Name, state)
+		say("%-16s %s (%s)\n", label, c.Name, state)
 	}
 	settings := out.Settings
 	switch {
@@ -244,12 +249,12 @@ func cmdShow(args []string, d Deps) int {
 	case !out.SettingsExists:
 		settings += " (not created yet)"
 	}
-	fmt.Fprintf(o, "settings         %s\n", settings)
+	say("settings         %s\n", settings)
 	if out.Model != "" {
-		fmt.Fprintf(o, "model            %s\n", out.Model)
+		say("model            %s\n", out.Model)
 	}
 	on, off := out.Counts()
-	fmt.Fprintf(o, "\nplugins (%d on, %d off):\n", on, off)
+	say("\nplugins (%d on, %d off):\n", on, off)
 	for _, pl := range out.Plugins {
 		note := pl.Version
 		switch {
@@ -258,17 +263,17 @@ func cmdShow(args []string, d Deps) int {
 		case !pl.Installed && pl.State == inventory.Enabled:
 			note = "not installed yet"
 		}
-		fmt.Fprintf(o, "  %-9s %s  %s\n", pl.State, pl.ID, note)
+		say("  %-9s %s  %s\n", pl.State, pl.ID, note)
 	}
-	fmt.Fprintf(o, "\nskills in the profile's skills directory (%d):\n", len(out.Skills))
+	say("\nskills in the profile's skills directory (%d):\n", len(out.Skills))
 	for _, s := range out.Skills {
-		fmt.Fprintf(o, "  %s\n", s)
+		say("  %s\n", s)
 	}
-	fmt.Fprintf(o, "\nMCP servers for every project (%d):\n", len(out.MCP))
+	say("\nMCP servers for every project (%d):\n", len(out.MCP))
 	for _, s := range out.MCP {
-		fmt.Fprintf(o, "  %s  %s\n", s.Name, s.Type)
+		say("  %s  %s\n", s.Name, s.Type)
 	}
-	fmt.Fprintf(o, "\nplugin marketplaces: %s\n", cmp.Or(strings.Join(out.Marketplaces, ", "), "none"))
+	say("\nplugin marketplaces: %s\n", cmp.Or(strings.Join(out.Marketplaces, ", "), "none"))
 	for _, n := range out.Notes {
 		warn(d, "%s", n)
 	}
@@ -446,6 +451,18 @@ func cmdResume(args []string, d Deps) int {
 	}
 	return launchClaude(d, launchOpts{invoked: toolName, profile: hit.Profile, window: *window, dir: dir,
 		args: []string{"--resume", hit.SessionID}})
+}
+
+// plainArgs is args with every string made one line of plain text.
+func plainArgs(args []any) []any {
+	out := make([]any, len(args))
+	for i, a := range args {
+		if s, ok := a.(string); ok {
+			a = printable(s)
+		}
+		out[i] = a
+	}
+	return out
 }
 
 // printableWriter writes text to a terminal with each control character but the

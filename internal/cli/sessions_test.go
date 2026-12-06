@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -296,6 +297,18 @@ func TestSettingsCommand(t *testing.T) {
 	f.run("claude-profile", "settings", "work")
 	if len(f.execs) != 1 || f.execs[0].path != "/usr/bin/myedit" || !slices.Equal(f.execs[0].argv, []string{"myedit", "-w", want}) {
 		t.Errorf("EDITOR: %+v", f.execs)
+	}
+	// A path or an argument with a space is quoted, as for a shell.
+	f.execs = nil
+	f.d.Env["EDITOR"] = `"my edit" -c 'set ft=json'`
+	f.run("claude-profile", "settings", "work")
+	if len(f.execs) != 1 || !slices.Equal(f.execs[0].argv, []string{"my edit", "-c", "set ft=json", want}) {
+		t.Errorf("a quoted EDITOR: %+v", f.execs)
+	}
+	f.execs = nil
+	f.d.Env["EDITOR"] = `vi "unclosed`
+	if code := f.run("claude-profile", "settings", "work"); code == exitOK || len(f.execs) != 0 || !strings.Contains(f.errb.String(), "EDITOR") {
+		t.Errorf("an EDITOR with an open quote: exit %d, %+v, %s", code, f.execs, f.errb)
 	}
 	// VISUAL wins over EDITOR; with neither, the first editor found.
 	f.execs = nil
@@ -655,5 +668,103 @@ func TestSplitCommand(t *testing.T) {
 		if got, err := splitCommand(in); err == nil {
 			t.Errorf("splitCommand(%q) = %q, want an error", in, got)
 		}
+	}
+}
+
+// A choice that starts in a new tmux window is remembered just before
+// tmux takes over, and not when the window cannot be opened.
+func TestNewWindowLaunchRemembersOnlyWhenTmuxIsStarted(t *testing.T) {
+	f := newFixture(t)
+	f.profile("default", "a@example.com")
+	remembered := 0
+	before := func() { remembered++ }
+	// Not in tmux: refused, nothing remembered, nothing run.
+	if code := launchInWindow(f.d, "default", "", "", nil, before); code != exitUsage || remembered != 0 || len(f.execs) != 0 {
+		t.Fatalf("outside tmux: exit %d, remembered %d, execs %+v", code, remembered, f.execs)
+	}
+	f.d.Env["TMUX"] = "/sock,1,0"
+	// tmux cannot be found.
+	look := f.d.LookPath
+	f.d.LookPath = func(name string) (string, error) { return "", errors.New("not found") }
+	if code := launchInWindow(f.d, "default", "", "", nil, before); code == exitOK || remembered != 0 || len(f.execs) != 0 {
+		t.Fatalf("no tmux program: exit %d, remembered %d, execs %+v", code, remembered, f.execs)
+	}
+	f.d.LookPath = look
+	launchInWindow(f.d, "default", "", "", []string{"--resume", "x"}, before)
+	if remembered != 1 || len(f.execs) != 1 || f.execs[0].argv[3] != "new-window" {
+		t.Fatalf("in tmux: remembered %d, execs %+v", remembered, f.execs)
+	}
+}
+
+func TestPickerRefusesToResumeASessionThatIsRunningNow(t *testing.T) {
+	f, _ := sessionWorld(t)
+	w, err := load(f.d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := notRunning(f.d, w, sidRun); err == nil || !strings.Contains(err.Error(), "already running") || !strings.Contains(err.Error(), "goto "+sidRun) {
+		t.Errorf("a running session: %v", err)
+	}
+	for _, id := range []string{sidPast, sidSusp} {
+		if err := notRunning(f.d, w, id); err != nil {
+			t.Errorf("session %s is not running: %v", id, err)
+		}
+	}
+}
+
+// A load that is stopped ends, also while nobody takes what it sends.
+func TestPickerLoadEndsWhenStopped(t *testing.T) {
+	f, _ := sessionWorld(t)
+	w, err := load(f.d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel := make(chan struct{})
+	fin := loadPicker(f.d, w, f.d.Env, "work", 0, make(chan any), make(chan struct{}), cancel)
+	select {
+	case <-fin:
+		t.Fatal("the load ended with nobody taking its messages: the test checks nothing")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(cancel)
+	select {
+	case <-fin:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the load did not end when stopped")
+	}
+}
+
+// A tab or a newline in a directory's or a skill's name is not a column
+// or a line of the output.
+func TestSessionsAndShowKeepEachValueOnItsLine(t *testing.T) {
+	f, work := sessionWorld(t)
+	cwd := filepath.Join(f.root, "src", "odd")
+	if err := os.MkdirAll(cwd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	id := "eeeeeeee-0000-4000-8000-00000000000f"
+	told, _ := json.Marshal(map[string]string{"type": "user", "cwd": cwd + "\nfake\trow"})
+	f.write(filepath.Join(work, "projects", sessions.Munge(cwd), id+".jsonl"), string(told)+"\n", 0o644)
+	f.write(filepath.Join(work, "skills", "one\ntwo", "SKILL.md"), "x", 0o644)
+	if code := f.run("claude-profile", "sessions", "--state", "all"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	rows := 0
+	for _, l := range strings.Split(f.out.String(), "\n") {
+		if strings.Contains(l, "fake") {
+			rows++
+			if !strings.Contains(l, id) || !strings.Contains(l, "fake row") {
+				t.Errorf("the directory's name broke its row: %q", l)
+			}
+		}
+	}
+	if rows != 1 {
+		t.Errorf("the session is on %d lines:\n%s", rows, f.out)
+	}
+	if code := f.run("claude-profile", "show", "work"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	if !strings.Contains(f.out.String(), "  one two\n") {
+		t.Errorf("show: the skill's name is not one line:\n%s", f.out)
 	}
 }

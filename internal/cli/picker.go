@@ -371,10 +371,8 @@ func pick(d Deps, w *world, o launchOpts, stripped map[string]string, note strin
 		if act.Kind == tui.ActResume {
 			// What the picker shows was read when it loaded: the session
 			// may have been resumed somewhere else since.
-			for _, s := range sessions.Scan(w.profiles, d.ProcRoot, d.panes()).Live {
-				if s.ID == act.Session.ID {
-					return selection{}, fmt.Errorf("session %s is already running (PID %d): %s goto %s", s.ID, s.PID, toolName, s.ID)
-				}
+			if err := notRunning(d, w, act.Session.ID); err != nil {
+				return selection{}, err
 			}
 			sel.args = append([]string{"--resume", act.Session.ID}, o.args...)
 			if sel.dir = sessions.LaunchDir(act.Session); sel.dir == "" {
@@ -409,7 +407,9 @@ func pick(d Deps, w *world, o launchOpts, stripped map[string]string, note strin
 // the same profile, config and arguments. The window starts from tmux's
 // own environment, so the new session inherits nothing from the session
 // the request came from.
-func launchInWindow(d Deps, profileName, cfgName, dir string, args []string) int {
+// before, unless nil, runs once nothing is left that can refuse the launch,
+// just before tmux replaces this process: there is no after to do it in.
+func launchInWindow(d Deps, profileName, cfgName, dir string, args []string, before func()) int {
 	socket, _, ok := tmux.Current(d.Env)
 	if !ok {
 		return fail(d, usage.Errorf("--window new needs tmux: this is not inside a tmux session"))
@@ -431,6 +431,9 @@ func launchInWindow(d Deps, profileName, cfgName, dir string, args []string) int
 		dir = d.Env["PWD"]
 	}
 	argv := tmux.NewWindow(socket, name, dir, cmd)
+	if before != nil {
+		before()
+	}
 	err = d.Exec(tmuxPath, argv, launch.EnvList(d.Env))
 	return fail(d, fmt.Errorf("exec %s: %w", tmuxPath, err))
 }
@@ -548,7 +551,7 @@ func editorFor(d Deps, w *world, name string) (bin string, argv []string, err er
 // splitCommand splits the value of EDITOR or VISUAL into a program and its
 // arguments as a shell would split it into words: white space separates,
 // single quotes keep everything, double quotes keep all but a backslash
-// before a quote or a backslash, and a backslash outside quotes keeps the
+// before a quote, a backslash, $ or `, and a backslash outside quotes keeps the
 // next character. Nothing is expanded and no shell is run.
 func splitCommand(s string) ([]string, error) {
 	var words []string
@@ -568,7 +571,7 @@ func splitCommand(s string) ([]string, error) {
 			switch {
 			case c == '"':
 				quote = 0
-			case c == '\\' && i+1 < len(r) && (r[i+1] == '"' || r[i+1] == '\\'):
+			case c == '\\' && i+1 < len(r) && strings.ContainsRune("\"\\$`", r[i+1]):
 				i++
 				cur.WriteRune(r[i])
 			default:
@@ -601,4 +604,14 @@ func splitCommand(s string) ([]string, error) {
 		words = append(words, cur.String())
 	}
 	return words, nil
+}
+
+// notRunning is an error when the session with that ID is running now.
+func notRunning(d Deps, w *world, id string) error {
+	for _, s := range sessions.Scan(w.profiles, d.ProcRoot, d.panes()).Live {
+		if s.ID == id {
+			return fmt.Errorf("session %s is already running (PID %d): %s goto %s", s.ID, s.PID, toolName, s.ID)
+		}
+	}
+	return nil
 }

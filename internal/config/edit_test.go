@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -288,5 +289,31 @@ func TestSetDefaultChromeThroughASymlinkToAFileNotThereYet(t *testing.T) {
 	}
 	if _, err := os.Stat(real); err == nil {
 		t.Error("a refused change made the file")
+	}
+}
+
+// A change is judged by what loading the new text gives: one that would
+// not have the effect asked for writes nothing.
+func TestEditWritesNothingWhenItsCheckRefuses(t *testing.T) {
+	path, home := editConfig(t, editBefore)
+	changed := false
+	err := edit(path, home, func(root *object, f *File) error {
+		root.set("tmp_dir", "/elsewhere")
+		changed = true
+		return nil
+	}, func(after *File) error {
+		if after.TmpDir != "/elsewhere" {
+			t.Errorf("the check was not given the new config: %q", after.TmpDir)
+		}
+		return errors.New("not what was asked for")
+	})
+	if !changed || err == nil || !strings.Contains(err.Error(), "not what was asked for") {
+		t.Fatalf("err = %v", err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != editBefore {
+		t.Errorf("the file was changed:\n%s", got)
+	}
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(path), ".config.json.*")); len(left) != 0 {
+		t.Errorf("temporary files left: %v", left)
 	}
 }

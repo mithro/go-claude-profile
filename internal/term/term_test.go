@@ -204,3 +204,12 @@ func TestWideTableIsInOrderAndCoversTheEmojiDrawnAsPictures(t *testing.T) {
 		t.Errorf("a decomposed Hangul syllable = %d columns, want 2", got)
 	}
 }
+
+func TestPrintableReplacesBytesThatAreNotUTF8(t *testing.T) {
+	if got := Printable("a\x9b2Jb"); got != "a?2Jb" {
+		t.Errorf("a lone 0x9B: %q", got)
+	}
+	if got := Fit("a\xffb", 5); got != "a?b  " {
+		t.Errorf("Fit: %q", got)
+	}
+}

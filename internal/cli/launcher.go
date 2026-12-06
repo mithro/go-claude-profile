@@ -143,11 +143,7 @@ func launchClaude(d Deps, o launchOpts) int {
 	if window == windowNew {
 		// The launch above was built only to check it: the new window
 		// builds its own, from tmux's environment.
-		code := launchInWindow(d, p.Name, cfgName, dir, sel.args)
-		if code == exitOK {
-			remember()
-		}
-		return code
+		return launchInWindow(d, p.Name, cfgName, dir, sel.args, remember)
 	}
 	// Here the launch replaces this process: there is no after.
 	remember()
@@ -394,6 +390,9 @@ func cmdNew(args []string, d Deps) int {
 	if warning != "" {
 		warn(d, "%s", warning)
 	}
+	if err := checkAccount(*account); err != nil {
+		return fail(d, err)
+	}
 	if err := createProfile(d, w, env, name, *account); err != nil {
 		return fail(d, err)
 	}
@@ -424,9 +423,10 @@ func checkNewProfile(w *world, name string) error {
 	return nil
 }
 
-// checkAccount says whether account can be the email to log a new profile
-// in as: it is handed to claude as an argument, and names the account the
-// profile is shown under. "" is no account asked for.
+// checkAccount says whether account can be new's --account: the email to
+// log the new profile in as. It is handed to claude as an argument. "" is
+// no account asked for. The menus' "+ new profile" is not checked: its
+// account is one config.json names, in whatever form it has there.
 func checkAccount(account string) error {
 	if account == "" {
 		return nil
@@ -441,9 +441,6 @@ func checkAccount(account string) error {
 
 func createProfile(d Deps, w *world, env map[string]string, name, account string) error {
 	if err := checkNewProfile(w, name); err != nil {
-		return err
-	}
-	if err := checkAccount(account); err != nil {
 		return err
 	}
 	claude, err := launch.ResolveClaude(w.cfg.ClaudePath, env["PATH"], w.home, d.Self)
