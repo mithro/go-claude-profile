@@ -31,6 +31,7 @@ type launchOpts struct {
 	invoked string // the name the program was invoked as
 	profile string // run --profile
 	config  string // run --config
+	menu    bool   // bare claude-profile: always ask, ignoring CLAUDE_PROFILE
 	args    []string
 }
 
@@ -113,8 +114,12 @@ func launchClaude(d Deps, o launchOpts) int {
 
 // selectProfile applies the spec's order: run --profile/--config, a config
 // named like the invoked name, the profile owning a --resume session, an
-// inherited CLAUDE_PROFILE, then the menu.
+// inherited CLAUDE_PROFILE, then the menu. Bare claude-profile goes straight
+// to the menu.
 func selectProfile(d Deps, w *world, o launchOpts) (profName, cfgName string, err error) {
+	if o.menu {
+		return chooseInteractively(d, w, "")
+	}
 	profName, cfgName = o.profile, o.config
 	if cfgName == "" && o.invoked != toolName {
 		if _, ok := w.cfg.Configs[o.invoked]; ok {
