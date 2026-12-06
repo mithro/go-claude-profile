@@ -102,9 +102,12 @@ type Action struct {
 	Config  string
 	Session sessions.Session
 	Window  string // Here or NewWindow
-	Account string
-	Name    string
-	Chrome  string
+	// WindowChoice is what the Tab switch stands at: Window differs from
+	// it for a one-off (N). It is what to start from next time.
+	WindowChoice string
+	Account      string
+	Name         string
+	Chrome       string
 	// Remember is the row's key and what was done there, for next time.
 	Remember string
 	Did      string
@@ -330,7 +333,7 @@ func (m *Model) jumpProfile(n int) bool {
 
 func (m *Model) launch(window string) Action {
 	r := m.row()
-	return Action{Kind: ActLaunch, Profile: r.Profile, Config: r.Config, Window: window, Remember: r.Key(), Did: DoNew}
+	return Action{Kind: ActLaunch, Profile: r.Profile, Config: r.Config, Window: window, WindowChoice: m.Window, Remember: r.Key(), Did: DoNew}
 }
 
 func (m *Model) otherWindow() string {
@@ -362,7 +365,7 @@ func (m *Model) activate() Action {
 	}
 	s := list[i]
 	if s.State == sessions.Past {
-		return Action{Kind: ActResume, Profile: r.Profile, Config: r.Config, Session: s, Window: m.Window, Remember: r.Key(), Did: DoResume}
+		return Action{Kind: ActResume, Profile: r.Profile, Config: r.Config, Session: s, Window: m.Window, WindowChoice: m.Window, Remember: r.Key(), Did: DoResume}
 	}
 	if s.Tmux == nil {
 		if s.State == sessions.Running {
@@ -646,7 +649,7 @@ func (m *Model) keyName(k term.Key) Action {
 			m.mode = modeMain
 			return Action{}
 		}
-		return Action{Kind: ActNewProfile, Account: m.row().Account, Name: name, Window: m.Window}
+		return Action{Kind: ActNewProfile, Account: m.row().Account, Name: name, Window: m.Window, WindowChoice: m.Window}
 	}
 	return Action{}
 }

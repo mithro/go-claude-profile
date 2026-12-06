@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"fmt"
 	"io"
 	"os"
@@ -135,7 +136,9 @@ func pickerRows(w *world) []tui.Row {
 	var rows []tui.Row
 	for _, g := range menu.Build(w.profiles, w.cfg) {
 		x := w.xterm(g.Account)
-		rows = append(rows, tui.Row{Kind: tui.RowHeading, Text: g.Heading, Account: g.Account, Xterm: x})
+		// The account alone: a pinned account with no profile yet shows
+		// only its "+ new profile" row, which says as much.
+		rows = append(rows, tui.Row{Kind: tui.RowHeading, Text: cmp.Or(g.Account, g.Heading), Account: g.Account, Xterm: x})
 		for _, e := range g.Entries {
 			switch e.Item.Kind {
 			case menu.KindProfile:
@@ -302,7 +305,8 @@ func pick(d Deps, w *world, o launchOpts, stripped map[string]string, note strin
 	}
 	switch act.Kind {
 	case tui.ActLaunch, tui.ActResume:
-		sel := selection{profile: act.Profile, config: act.Config, args: o.args, remember: act.Remember, did: act.Did, window: act.Window}
+		sel := selection{profile: act.Profile, config: act.Config, args: o.args, remember: act.Remember, did: act.Did,
+			window: act.Window, windowChoice: act.WindowChoice}
 		if act.Kind == tui.ActResume {
 			sel.args = append([]string{"--resume", act.Session.ID}, o.args...)
 			if sel.dir = sessions.LaunchDir(act.Session); sel.dir == "" {
@@ -325,7 +329,7 @@ func pick(d Deps, w *world, o launchOpts, stripped map[string]string, note strin
 			return selection{}, err
 		}
 		return selection{profile: act.Name, args: o.args, remember: menu.Item{Kind: menu.KindProfile, Profile: act.Name}.Key(),
-			did: tui.DoNew, window: act.Window}, nil
+			did: tui.DoNew, window: act.Window, windowChoice: act.WindowChoice}, nil
 	case tui.ActGoto:
 		s := act.Session
 		return selection{instead: func() int { return gotoSession(d, s) }}, nil

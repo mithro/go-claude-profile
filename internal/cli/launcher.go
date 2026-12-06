@@ -129,8 +129,8 @@ func launchClaude(d Deps, o launchOpts) int {
 		if sel.did != "" {
 			st.Did[sel.remember] = sel.did
 		}
-		if sel.window != "" {
-			st.Window = sel.window
+		if sel.windowChoice != "" {
+			st.Window = sel.windowChoice
 		}
 		if err := menu.SaveState(path, st); err != nil {
 			warn(d, "could not remember the choice: %v", err)
@@ -172,8 +172,9 @@ type selection struct {
 	remember        string
 	inherited       bool
 	// From the picker: what was done there (a new session or a resume),
-	// where to start it, and the directory to start it in.
-	did, window, dir string
+	// where to start it, where its Tab switch stood, and the directory to
+	// start it in.
+	did, window, windowChoice, dir string
 	// instead, if set, is run in place of a launch (going to a session's
 	// tmux window, opening a profile's settings).
 	instead func() int
