@@ -7,9 +7,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/mithro/go-claude-profile/internal/term"
 )
+
+// partWait is how long the first bytes of a key wait for the rest.
+const partWait = 50 * time.Millisecond
 
 const (
 	enterScreen = "\x1b[?1049h\x1b[?25l\x1b[2J" // alternate screen, no cursor
@@ -131,16 +135,38 @@ func Run(tty *os.File, m *Model, msgs <-chan any, stay func(Action)) (Action, er
 // readKeys sends what is typed on fd until stop is set. It waits for input
 // a tenth of a second at a time, so that it ends soon after stop is set
 // rather than taking the next key press from whoever reads the terminal
-// after the picker.
+// after the picker. The start of a key's sequence waits partWait for its
+// rest before it is taken for what it is alone (an ESC for Escape).
 func readKeys(fd int, keys chan<- []term.Key, stop *atomic.Bool, quit <-chan struct{}, done chan<- struct{}) {
 	defer close(done)
 	buf := make([]byte, 256)
+	var dec term.Decoder
+	send := func(ks []term.Key) bool {
+		if len(ks) == 0 {
+			return true
+		}
+		select {
+		case keys <- ks:
+			return true
+		case <-quit:
+			return false
+		}
+	}
 	for !stop.Load() {
 		var set syscall.FdSet
 		set.Bits[fd/64] |= 1 << (uint(fd) % 64)
 		tv := syscall.Timeval{Usec: 100_000}
+		if dec.Pending() {
+			tv.Usec = partWait.Microseconds()
+		}
 		n, err := syscall.Select(fd+1, &set, nil, nil, &tv)
-		if err == syscall.EINTR || (err == nil && n == 0) {
+		if err == syscall.EINTR {
+			continue
+		}
+		if err == nil && n == 0 {
+			if !send(dec.Flush()) {
+				return
+			}
 			continue
 		}
 		if err != nil {
@@ -155,9 +181,7 @@ func readKeys(fd int, keys chan<- []term.Key, stop *atomic.Bool, quit <-chan str
 			close(keys)
 			return
 		}
-		select {
-		case keys <- term.Parse(buf[:n]):
-		case <-quit:
+		if !send(dec.Feed(buf[:n])) {
 			return
 		}
 	}

@@ -25,7 +25,7 @@ func TestParseKeys(t *testing.T) {
 		{"application arrows", "\x1bOA\x1bOB", []KeyType{KeyUp, KeyDown}},
 		{"enter both ways", "\r\n", []KeyType{KeyEnter, KeyEnter}},
 		{"escape alone", "\x1b", []KeyType{KeyEsc}},
-		{"escape then a letter", "\x1bq", []KeyType{KeyEsc, KeyRune}},
+		{"alt and a letter is one ignored key", "\x1bq", []KeyType{KeyUnknown}},
 		{"tab and back-tab", "\t\x1b[Z", []KeyType{KeyTab, KeyBackTab}},
 		{"paging", "\x1b[5~\x1b[6~\x1b[H\x1b[F\x1b[1~\x1b[4~", []KeyType{KeyPgUp, KeyPgDn, KeyHome, KeyEnd, KeyHome, KeyEnd}},
 		{"backspace both ways", "\x7f\x08", []KeyType{KeyBackspace, KeyBackspace}},
@@ -121,5 +121,62 @@ func TestPrintableLeavesNothingATerminalActsOn(t *testing.T) {
 	}
 	if fit := Fit("\x1b[31mred", 12); strings.Contains(fit, "\x1b") || Width(fit) != 12 {
 		t.Errorf("Fit = %q", fit)
+	}
+}
+
+// A slow link delivers a key's bytes in two reads: they are one key, and
+// never an Escape (which quits the picker) followed by letters.
+func TestDecoderJoinsAKeySplitAcrossReads(t *testing.T) {
+	feed := func(parts ...string) (got []Key, pending bool) {
+		var d Decoder
+		for _, p := range parts {
+			got = append(got, d.Feed([]byte(p))...)
+		}
+		return got, d.Pending()
+	}
+	for _, c := range []struct {
+		name  string
+		parts []string
+		want  []Key
+	}{
+		{"an arrow cut after ESC", []string{"\x1b", "[A"}, []Key{{Type: KeyUp}}},
+		{"an arrow cut after ESC [", []string{"\x1b[", "A"}, []Key{{Type: KeyUp}}},
+		{"page down cut in its number", []string{"x\x1b[", "6", "~y"}, []Key{{KeyRune, 'x'}, {Type: KeyPgDn}, {KeyRune, 'y'}}},
+		{"a character cut in two", []string{"a\xe6\x97", "\xa5b"}, []Key{{KeyRune, 'a'}, {KeyRune, '日'}, {KeyRune, 'b'}}},
+		{"whole keys are not kept back", []string{"a\r"}, []Key{{KeyRune, 'a'}, {Type: KeyEnter}}},
+	} {
+		got, pending := feed(c.parts...)
+		if !reflect.DeepEqual(got, c.want) || pending {
+			t.Errorf("%s: got %v (pending %v), want %v", c.name, got, pending, c.want)
+		}
+	}
+
+	var d Decoder
+	if got := d.Feed([]byte("\x1b")); len(got) != 0 || !d.Pending() {
+		t.Fatalf("a lone ESC was not kept back: %v", got)
+	}
+	if got := d.Flush(); !reflect.DeepEqual(got, []Key{{Type: KeyEsc}}) || d.Pending() {
+		t.Errorf("a lone ESC that nothing followed = %v, want Escape", got)
+	}
+	d.Feed([]byte("\x1b["))
+	if got := d.Flush(); !reflect.DeepEqual(got, []Key{{Type: KeyUnknown}}) {
+		t.Errorf("an unfinished sequence = %v, want no key", got)
+	}
+	if got := d.Flush(); got != nil {
+		t.Errorf("Flush with nothing kept back = %v", got)
+	}
+}
+
+// Alt+n is ESC and n at once: not Escape and then n, which in the picker
+// would go back and start a session.
+func TestAltKeyIsNotEscapeThenTheKey(t *testing.T) {
+	if got := types(Parse([]byte("\x1bn"))); !reflect.DeepEqual(got, []KeyType{KeyUnknown}) {
+		t.Errorf("Alt+n = %v", got)
+	}
+	if got := types(Parse([]byte("\x1b\x1b"))); !reflect.DeepEqual(got, []KeyType{KeyEsc, KeyEsc}) {
+		t.Errorf("Escape twice = %v", got)
+	}
+	if got := types(Parse([]byte("\x1b"))); !reflect.DeepEqual(got, []KeyType{KeyEsc}) {
+		t.Errorf("Escape = %v", got)
 	}
 }

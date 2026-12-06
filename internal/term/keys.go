@@ -39,24 +39,74 @@ type Key struct {
 var csiFinal = map[byte]KeyType{'A': KeyUp, 'B': KeyDown, 'C': KeyRight, 'D': KeyLeft, 'H': KeyHome, 'F': KeyEnd, 'Z': KeyBackTab}
 var csiTilde = map[string]KeyType{"1": KeyHome, "7": KeyHome, "4": KeyEnd, "8": KeyEnd, "5": KeyPgUp, "6": KeyPgDn}
 
-// Parse decodes what one read from a raw terminal returned. A terminal
-// sends a key's whole escape sequence at once, so an ESC that ends the
-// input is the Escape key itself.
+// Parse decodes input that is known to be whole: an ESC that ends it is
+// the Escape key itself.
 func Parse(buf []byte) []Key {
-	var keys []Key
+	keys, rest := parse(buf)
+	return append(keys, flush(rest)...)
+}
+
+// flush is what the start of a sequence that was never finished stands
+// for: a lone ESC is the Escape key, anything else is not a key.
+func flush(rest []byte) []Key {
+	switch {
+	case len(rest) == 0:
+		return nil
+	case len(rest) == 1 && rest[0] == 0x1b:
+		return []Key{{Type: KeyEsc}}
+	}
+	return []Key{{Type: KeyUnknown}}
+}
+
+// Decoder turns what is read from a raw terminal into keys. A key's escape
+// sequence, or the bytes of one character, may arrive in two reads (a slow
+// link does that): Feed keeps an unfinished end back, and the reader calls
+// Flush when nothing more has come for a moment.
+type Decoder struct{ pending []byte }
+
+// Feed adds what one read returned and returns the keys that are whole.
+func (d *Decoder) Feed(b []byte) []Key {
+	keys, rest := parse(append(d.pending, b...))
+	d.pending = append([]byte(nil), rest...)
+	return keys
+}
+
+// Pending reports whether the start of a sequence is being kept back.
+func (d *Decoder) Pending() bool { return len(d.pending) > 0 }
+
+// Flush returns what the kept-back bytes stand for now that no more came.
+func (d *Decoder) Flush() []Key {
+	keys := flush(d.pending)
+	d.pending = nil
+	return keys
+}
+
+// parse decodes buf and returns as rest an end that may be the start of a
+// longer sequence: a lone ESC, an escape sequence without its final byte,
+// or the first bytes of a character.
+func parse(buf []byte) (keys []Key, rest []byte) {
 	for i := 0; i < len(buf); {
 		b := buf[i]
 		switch {
 		case b == 0x1b:
 			if i+1 >= len(buf) {
+				return keys, buf[i:]
+			}
+			if buf[i+1] == 0x1b {
 				keys = append(keys, Key{Type: KeyEsc})
 				i++
 				continue
 			}
 			if buf[i+1] != '[' && buf[i+1] != 'O' {
-				// Alt+key, or two keys in one read: Escape, then the rest.
-				keys = append(keys, Key{Type: KeyEsc})
-				i++
+				// Alt+key, which a terminal sends as ESC and the key at
+				// once: not a key the picker has, and never Escape
+				// followed by that key.
+				_, n := utf8.DecodeRune(buf[i+1:])
+				if !utf8.FullRune(buf[i+1:]) {
+					return keys, buf[i:]
+				}
+				keys = append(keys, Key{Type: KeyUnknown})
+				i += 1 + n
 				continue
 			}
 			j := i + 2
@@ -64,9 +114,7 @@ func Parse(buf []byte) []Key {
 				j++
 			}
 			if j >= len(buf) {
-				keys = append(keys, Key{Type: KeyUnknown})
-				i = len(buf)
-				continue
+				return keys, buf[i:]
 			}
 			params, final := string(buf[i+2:j]), buf[j]
 			t := KeyUnknown
@@ -107,6 +155,9 @@ func Parse(buf []byte) []Key {
 			keys = append(keys, Key{Type: KeyUnknown})
 			i++
 		default:
+			if !utf8.FullRune(buf[i:]) {
+				return keys, buf[i:]
+			}
 			r, n := utf8.DecodeRune(buf[i:])
 			if r == utf8.RuneError && n <= 1 {
 				keys = append(keys, Key{Type: KeyUnknown})
@@ -117,5 +168,5 @@ func Parse(buf []byte) []Key {
 			i += n
 		}
 	}
-	return keys
+	return keys, nil
 }
