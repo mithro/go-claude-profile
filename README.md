@@ -38,12 +38,49 @@ Every push to `main` is a build: it publishes the packages to the apt
 repository and creates a GitHub Release tagged `build-<version>`. The
 `vX.Y` tags are made by hand.
 
-Then, once per user:
+### Once per user on each host
+
+The package installs the programs only: it has no install script, and could
+not write each user's files if it had. Every user who runs Claude on the
+host runs, once:
 
 ```
 claude-profile setup install
 claude-profile doctor
 ```
+
+`setup install` writes the slice units (which carry `slice_limits`), the
+`tmpfiles.d` rule that cleans the temp directory and the config symlinks,
+and enables `systemd-tmpfiles-clean.timer`. Until it has run, `slice_limits`
+do nothing and the temp directory is never cleaned. Run it again after
+adding a profile or changing `slice_limits` or `tmp_dir`; `doctor` says
+which files are not set up and which are out of date.
+
+### Make `claude` run claude-profile
+
+claude-profile only governs the sessions it starts. A session started with
+Claude Code's own `claude` (the native installer puts it in
+`~/.local/bin/claude`) gets no scope, no limits and no temp directory. To
+make a plain `claude` go through claude-profile, put a symlink named
+`claude` to it in a directory that comes before Claude Code's on `PATH`:
+
+```
+mkdir -p ~/bin
+ln -s /usr/bin/claude-profile ~/bin/claude
+command -v claude    # must print the symlink
+```
+
+- Leave `~/.local/bin/claude` alone: Claude Code's installer and updater
+  rewrite it. claude-profile finds the real Claude past the symlink (see
+  `claude_path`).
+- Debian's default `~/.profile` puts `~/.local/bin` ahead of `~/bin`. Swap
+  the two there, or use another directory early on `PATH`.
+- Without the symlink, start sessions with `claude-profile` or a config's
+  command instead.
+
+`doctor`'s "claude command" line says what `claude` runs. When it is not
+claude-profile that is a warning, and a failure if `config.json` sets
+`session_limits` or `slice_limits`, which then do not take effect.
 
 ### Build from source
 
@@ -56,12 +93,12 @@ make build      # ./claude-profile and ./claude-chrome
 | Command | What it does |
 |---|---|
 | `claude-profile run [--profile P \| --config C] [--] [claude args]` | Launch Claude. |
-| `claude-profile list [--json]` | Accounts, profiles, config directories, configs. |
+| `claude-profile list [--json]` | Accounts, profiles, config directories, configs. Warns on stderr when limits set in `config.json` cannot take effect (the slice units are not set up, or `claude` is not claude-profile); the output and exit status are unchanged. |
 | `claude-profile which [--json] <session-uuid \| session-name \| pid>` | The profile, config directory and account that own a session or a running Claude. |
 | `claude-profile migrate [--move \| --copy] [--to P] [--from P] [--dry-run] [--json] [session-uuid \| session-name]` | Move a session to another profile, or fork it there; with no session, pick everything from menus (see [Migrating a session](#migrating-a-session)). |
 | `claude-profile new [--account EMAIL] NAME` | Create `~/.claude-NAME` and run Claude's own login in it. |
 | `claude-profile setup install \| status \| uninstall` | Per-user files: slice units, the temp-dir cleanup rule, config symlinks. |
-| `claude-profile doctor` | Check that launching will work, that the config loads, and that each Chrome matches its profiles' accounts (with a warning for a Chrome whose account is neither in `accounts` nor logged in to any profile). |
+| `claude-profile doctor` | Check that launching will work, that the config loads, that `setup install`'s files are there and current ("not set up" or "out of date"), that `claude` runs claude-profile (see [above](#make-claude-run-claude-profile)), and that each Chrome matches its profiles' accounts (with a warning for a Chrome whose account is neither in `accounts` nor logged in to any profile). |
 
 Invoked under any other name, the binary is a launcher and passes every
 argument to Claude. If the name is a config's name, that config is used.
@@ -323,17 +360,21 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
   `systemd-run --user --scope --slice=claude-<profile>.slice -p … -- claude …`,
   so Claude keeps the terminal, PID and exit status. The hierarchy is
   `claude.slice` → `claude-<profile>.slice` → one scope per session.
-  `setup install` (and every launch) keeps the slice unit files in
-  `~/.config/systemd/user/` current; files without the "Managed by
-  claude-profile" first line are never touched. A launch from inside a
-  session of the same profile does not nest another scope.
+  `setup install` writes the slice unit files in `~/.config/systemd/user/`,
+  and each launch through claude-profile that starts a scope brings them up
+  to date. Nothing else writes them: a session started without
+  claude-profile neither updates the files nor runs in the slices. Files
+  without the "Managed by claude-profile" first line are never touched. A
+  launch from inside a session of the same profile does not nest another
+  scope.
   `CLAUDE_PROFILE_NO_CGROUP=1` skips the scope, with a warning.
 - **Temp files.** `CLAUDE_CODE_TMPDIR` and `TMPDIR` point at `tmp_dir`.
   Programs that hard-code `/tmp` are not stopped, but tmpfs pages count
   against the session's memory limit, so they cannot grow without bound. A
   user `tmpfiles.d` rule removes entries untouched for 14 days.
   `setup install` enables the user `systemd-tmpfiles-clean.timer` that
-  applies that rule, and `doctor` checks that the timer is active.
+  applies that rule, and `doctor` checks that the rule is installed and the
+  timer is active.
 - **Session names.** Claude Code records a session's name in its transcript
   (`custom-title` and `agent-name` records, repeated every turn). The lookup
   reads the registry of running sessions, then the last 256 KiB of each

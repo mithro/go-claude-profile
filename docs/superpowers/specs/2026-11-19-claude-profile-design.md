@@ -322,7 +322,10 @@ user@<uid>.service/claude.slice
 
 ## Setup
 
-`claude-profile setup install` is idempotent and writes only per-user files:
+`claude-profile setup install` is run once by each user on each host: the
+package has no install script, and nothing else runs it. Launches through
+claude-profile keep the slice units current afterwards; sessions started
+any other way do not. It is idempotent and writes only per-user files:
 
 - `claude.slice` and one `claude-<profile>.slice` per discovered profile;
 - the `tmpfiles.d` rule and the temp directory;
@@ -337,9 +340,21 @@ that carry the marker and symlinks that point at this binary.
 
 Reports pass or fail for: the real Claude binary is found; `systemd-run
 --user` works; `cpu`, `memory` and `pids` are delegated to the user manager;
-the temp directory exists, is not tmpfs and is short enough; slice units are
-current; each profile's detected account against its expected account; every
-config names an existing profile.
+the temp directory exists, is not tmpfs and is short enough; the slice units
+and the `tmpfiles.d` rule are current, saying "not set up" when none of the
+files exist and "out of date" (naming each missing or differing file)
+otherwise; the cleanup timer is enabled ("not enabled") and active; each
+profile's detected account against its expected account; every config names
+an existing profile.
+
+"claude command" says what running `claude` starts (`launch.FindClaude`
+without passing over claude-profile). When it is not claude-profile,
+sessions started that way get no scope, limits or temp directory: a
+warning, or a failure when `config.json` sets `session_limits` or
+`slice_limits` (`config.File.ConfiguredLimits`; the default session limits
+alone do not count). Missing or stale slice units name the `slice_limits`
+that do not take effect. `list` repeats both as warnings on stderr, with its
+output and exit status unchanged.
 
 ## Interfaces for other tools
 
