@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"io"
 	"maps"
 	"os"
@@ -384,14 +385,15 @@ func TestChosenLaunchStripsParentConfig(t *testing.T) {
 	cases := map[string]struct {
 		tty     string
 		argv    []string
-		session string // AC_SESSION wanted, "" for unset
+		session string // AC_SESSION wanted (claude-ac's launches), "" for unset
+		config  string // CLAUDE_PROFILE_CONFIG wanted, "" for unset
 	}{
-		"bare menu, profile":       {"3\n", []string{"claude-profile"}, ""},
-		"bare menu, same config":   {"4\nchild\n", []string{"claude-profile"}, "ac-child"},
-		"run --profile":            {"", []string{"claude-profile", "run", "--profile", "work"}, ""},
-		"run --config":             {"", []string{"claude-profile", "run", "--config", "claude-w"}, ""},
-		"launcher named claude-ac": {"", []string{"claude-ac", "child"}, "ac-child"},
-		"resume lookup":            {"", []string{"claude", "--resume", sid}, ""},
+		"bare menu, profile":       {"3\n", []string{"claude-profile"}, "", ""},
+		"bare menu, same config":   {"4\nchild\n", []string{"claude-profile"}, "ac-child", "claude-ac"},
+		"run --profile":            {"", []string{"claude-profile", "run", "--profile", "work"}, "", ""},
+		"run --config":             {"", []string{"claude-profile", "run", "--config", "claude-w"}, "", "claude-w"},
+		"launcher named claude-ac": {"", []string{"claude-ac", "child"}, "ac-child", "claude-ac"},
+		"resume lookup":            {"", []string{"claude", "--resume", sid}, "", ""},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -407,14 +409,20 @@ func TestChosenLaunchStripsParentConfig(t *testing.T) {
 			if got, ok := env["AC_SESSION"]; got != tc.session || (tc.session == "" && ok) {
 				t.Errorf("AC_SESSION = %q (set %v), want %q", got, ok, tc.session)
 			}
-			wantPath := f.bin
+			// Only claude-ac's own launches set AC_FLAG, PATH's wrapper
+			// directory and a record; claude-w sets nothing to record.
+			wrap := filepath.Join(f.root, "wrap")
+			wantPath, wantFlag, wantSet := f.bin, "", ""
 			if tc.session != "" {
-				wantPath = filepath.Join(f.root, "wrap") + ":" + f.bin
-			} else if _, ok := env["AC_FLAG"]; ok {
-				t.Errorf("AC_FLAG inherited")
+				wantPath, wantFlag = wrap+":"+f.bin, "1"
+				b, _ := json.Marshal(map[string]any{"env": map[string]string{"AC_FLAG": "1", "AC_SESSION": tc.session}, "path": wrap})
+				wantSet = string(b)
 			}
-			if env["PATH"] != wantPath {
-				t.Errorf("PATH = %q, want %q", env["PATH"], wantPath)
+			for k, want := range map[string]string{"AC_FLAG": wantFlag, "PATH": wantPath,
+				"CLAUDE_PROFILE_CONFIG": tc.config, "CLAUDE_PROFILE_SET": wantSet} {
+				if got, ok := env[k]; got != want || (want == "" && ok) {
+					t.Errorf("%s = %q (set %v), want %q", k, got, ok, want)
+				}
 			}
 			if !slices.Contains(f.execs[0].argv, filepath.Join(f.bin, "claude")) {
 				t.Errorf("argv %q does not run %s", f.execs[0].argv, filepath.Join(f.bin, "claude"))
