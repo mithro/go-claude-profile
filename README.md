@@ -113,11 +113,11 @@ make build      # ./claude-profile and ./claude-chrome
 | `claude-profile resume [--window here \| new] <session-uuid \| session-name>` | Resume a session in the profile that owns it, from the directory it was started in. |
 | `claude-profile goto <session-uuid \| session-name \| pid>` | Go to the tmux window a running or suspended session is in. |
 | `claude-profile chrome PROFILE [CHROME]` | Show a profile's Chromes, or make CHROME its default (edits `config.json`). |
-| `claude-profile settings [--path] PROFILE` | Open the profile's `settings.json` in `$VISUAL` or `$EDITOR`; `--path` prints where it is. |
+| `claude-profile settings [--path] PROFILE` | Open the profile's `settings.json` in `$VISUAL` or `$EDITOR` (split into words as a shell would, so a path with a space may be quoted; no shell is run); `--path` prints where it is. |
 | `claude-profile list [--json]` | Accounts, profiles, config directories, configs. Warns on stderr when limits set in `config.json` cannot take effect (the slice units are not set up, or `claude` is not claude-profile); the output and exit status are unchanged. |
 | `claude-profile which [--json] <session-uuid \| session-name \| pid>` | The profile, config directory and account that own a session or a running Claude. |
 | `claude-profile migrate [--move \| --copy] [--to P] [--from P] [--dry-run] [--json] [session-uuid \| session-name]` | Move a session to another profile, or fork it there; with no session, pick everything from menus (see [Migrating a session](#migrating-a-session)). |
-| `claude-profile new [--account EMAIL] NAME` | Create `~/.claude-NAME` and run Claude's own login in it. |
+| `claude-profile new [--account EMAIL] NAME` | Create `~/.claude-NAME` and run Claude's own login in it. An `--account` that is not an email address is a usage error. |
 | `claude-profile setup install \| status \| uninstall` | Per-user files: slice units, the temp-dir cleanup rule, config symlinks. |
 | `claude-profile doctor` | Check that launching will work, that the config loads, that `setup install`'s files are there and current ("not set up" or "out of date"), that `claude` runs claude-profile (see [above](#make-claude-run-claude-profile)), and that each Chrome matches its profiles' accounts (with a warning for a Chrome whose account is neither in `accounts` nor logged in to any profile). |
 
@@ -237,8 +237,11 @@ claude-profile settings work                  # edit ~/.claude-work/settings.jso
   `--name`, as for `claude --resume`.
 - `chrome PROFILE CHROME` edits `config.json`: it puts the Chrome first in
   `profiles.<profile>.chromes`, keeps every other key in the file's own
-  order, and checks the result loads before replacing the file. The
-  layout is normalised (two-space indentation). Choosing the Chrome that
+  order, and checks that the result loads, and loads with that Chrome
+  first, before replacing the file (by a rename, so a crash leaves the
+  old file or the new one; a `config.json` that is a symlink stays one).
+  A file with the same key twice in one object is refused: fix it by
+  hand. The layout is normalised (two-space indentation). Choosing the Chrome that
   is already the default changes nothing, and one logged in as another
   account than the profile gets a warning. Sessions already running
   keep the Chromes they were started with.

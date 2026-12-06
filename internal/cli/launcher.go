@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/mithro/go-claude-profile/internal/config"
 	"github.com/mithro/go-claude-profile/internal/launch"
@@ -423,8 +424,26 @@ func checkNewProfile(w *world, name string) error {
 	return nil
 }
 
+// checkAccount says whether account can be the email to log a new profile
+// in as: it is handed to claude as an argument, and names the account the
+// profile is shown under. "" is no account asked for.
+func checkAccount(account string) error {
+	if account == "" {
+		return nil
+	}
+	local, domain, _ := strings.Cut(account, "@")
+	blank := strings.ContainsFunc(account, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) })
+	if local == "" || domain == "" || strings.Contains(domain, "@") || blank || strings.HasPrefix(account, "-") {
+		return usage.Errorf("%q is not an email address (--account EMAIL)", account)
+	}
+	return nil
+}
+
 func createProfile(d Deps, w *world, env map[string]string, name, account string) error {
 	if err := checkNewProfile(w, name); err != nil {
+		return err
+	}
+	if err := checkAccount(account); err != nil {
 		return err
 	}
 	claude, err := launch.ResolveClaude(w.cfg.ClaudePath, env["PATH"], w.home, d.Self)

@@ -105,7 +105,10 @@ records. None of them stores a state: it is read from what is there.
 
 A registry entry's `tmux` names the session and pane but not the server,
 so the panes of every server in tmux's socket directory are listed, the
-one this process is in first. The list is asked for with `:` between the
+one this process is in first. Window and pane IDs are small numbers each
+server counts for itself, so the pane taken is the one the session's
+process runs below; a pane in a tmux session of another name (it was
+renamed) is taken only on that evidence. The list is asked for with `:` between the
 fields and the window's name last: tmux prints a tab as `_` when the
 locale is not UTF-8, which made every pane unreadable from a bare
 environment.
@@ -173,6 +176,32 @@ environment.
 
 The bottom line lists the keys that do something where the cursor is,
 in the longest form that fits; `?` has all of them.
+
+### Keys as they arrive
+
+A key's escape sequence, or the bytes of one character, can arrive in two
+reads over a slow link. The reader keeps an unfinished end back for 50 ms
+and takes it for what it is alone (an ESC for Escape) only when nothing
+follows; otherwise an arrow would be Escape, which quits, and two
+letters. ESC and a key in one read is Alt+key, which the picker ignores.
+Every key of a read is acted on, also those after one the picker stays
+open for.
+
+### Loads
+
+Ctrl-R and the return from the editor load everything again. Each load
+has a number and its own stop: the one before is stopped, and what it
+had already sent is dropped by the model, which listens to the latest
+number only. The model keeps its own copy of each list it is sent.
+
+### What is drawn
+
+Names, titles, paths and versions come from files and from tmux. Control
+characters in them become spaces, and characters that turn the text
+direction are dropped, before anything is drawn (`term.Printable`); the
+text of `sessions` and `show` is cleaned the same way. Widths come from
+Unicode's East_Asian_Width (W and F are two columns): a width that is
+wrong by one moves every row below it.
 
 ### Narrow terminals
 
@@ -251,8 +280,13 @@ tools").
 write `config.json`, which is otherwise written by hand. The change keeps
 every key and the order of the keys at every level, replaces only
 `profiles.<p>.chromes` (the chosen Chrome first, the others the profile
-may use after it), is checked by loading it before the file is replaced,
-and writes through a symlink rather than replacing it. The layout is
+may use after it), and is judged by what loading the new text gives (it
+must load, with that Chrome first) before the file is replaced. The new
+text is written beside the file and renamed over it; when `config.json`
+is itself a symlink, over the file it leads to, so the symlink stays. A
+key that is there twice in one object is refused (loading would use the
+last, an edit would change the first), and a field spelt in another case
+(`"Profiles"`, which loading accepts) is the key that is changed. The layout is
 normalised (two-space indentation, a list of plain values on one line).
 
 ### Code
