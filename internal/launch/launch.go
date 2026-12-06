@@ -29,9 +29,10 @@ const NoCgroupEnv = "CLAUDE_PROFILE_NO_CGROUP"
 const ConfigEnv = "CLAUDE_PROFILE_CONFIG"
 
 // SetEnv records, as JSON, what the launch's config put in the environment
-// (see setRecord), so that a launch from inside the session can take it out
-// again: a new session starts from the environment its parent started from,
-// not with the parent config's variables, session name and PATH entries.
+// (see setRecord), so that a launch from inside the session that chooses
+// its own profile or config can take it out again (StripInherited): that
+// session starts from the environment its parent started from, not with
+// the parent config's variables, session name and PATH entries.
 const SetEnv = "CLAUDE_PROFILE_SET"
 
 // setRecord is SetEnv's value.
@@ -40,22 +41,27 @@ type setRecord struct {
 	Path string            `json:"path,omitempty"` // what was put in front of PATH
 }
 
-// stripInherited takes out of env what the launch that started this
-// process's session recorded in SetEnv: each variable that still has the
-// value it was given, and the PATH entries put in front if PATH still
-// starts with them. A value changed since was set by someone else and is
-// kept. A variable the config overwrote cannot be given back its earlier
-// value: it is removed.
-func stripInherited(env map[string]string) (warning string) {
+// StripInherited returns a copy of env without what the launch that
+// started this process's session recorded in SetEnv: each variable that
+// still has the value it was given, the PATH entries put in front if PATH
+// still starts with them, and the two markers. A value changed since was
+// set by someone else and is kept. A variable the config overwrote cannot
+// be given back its earlier value: it is removed. A malformed record is
+// dropped with a warning.
+func StripInherited(env map[string]string) (_ map[string]string, warning string) {
+	env = maps.Clone(env)
+	if env == nil {
+		env = map[string]string{}
+	}
 	raw, ok := env[SetEnv]
 	delete(env, SetEnv)
 	delete(env, ConfigEnv)
 	if !ok || raw == "" {
-		return ""
+		return env, ""
 	}
 	var rec setRecord
 	if err := json.Unmarshal([]byte(raw), &rec); err != nil {
-		return fmt.Sprintf("ignoring a malformed %s inherited from the parent session: %v", SetEnv, err)
+		return env, fmt.Sprintf("ignoring a malformed %s inherited from the parent session: %v", SetEnv, err)
 	}
 	for k, v := range rec.Env {
 		if cur, ok := env[k]; ok && cur == v {
@@ -70,17 +76,15 @@ func stripInherited(env map[string]string) (warning string) {
 			env["PATH"] = strings.TrimPrefix(p, rec.Path+":")
 		}
 	}
-	return ""
+	return env, ""
 }
 
-// NeedsName says whether launching with c from env with args would stop
-// for want of c's name_arg NAME.
+// NeedsName says whether Build, given env, c and args, would stop for want
+// of c's name_arg NAME.
 func NeedsName(env map[string]string, c *config.Config, args []string) bool {
 	if c == nil || c.NameArg == nil {
 		return false
 	}
-	env = maps.Clone(env)
-	stripInherited(env)
 	return env[c.NameArg.Env] == "" && (len(args) == 0 || strings.HasPrefix(args[0], "-"))
 }
 
@@ -113,16 +117,16 @@ func WantScope(env map[string]string, cgroup, profileName string) bool {
 	return env[NoCgroupEnv] != "1" && !slice.InSlice(cgroup, profileName)
 }
 
-// Build computes the command and environment for r.
+// Build computes the command and environment for r. r.Env is used as
+// given: a caller launching something other than the inherited session
+// passes it through StripInherited first. A launch without a config keeps
+// the inherited markers, which still describe the environment it passes on.
 func Build(r Request) (Plan, error) {
 	env := maps.Clone(r.Env)
 	if env == nil {
 		env = map[string]string{}
 	}
 	var plan Plan
-	if w := stripInherited(env); w != "" {
-		plan.Warnings = append(plan.Warnings, w)
-	}
 	rec := setRecord{Env: map[string]string{}}
 	c := r.Config
 	if c == nil {
@@ -182,6 +186,7 @@ func Build(r Request) (Plan, error) {
 	}
 	if r.ConfigName != "" {
 		env[ConfigEnv] = r.ConfigName
+		delete(env, SetEnv) // describes another config's launch
 	}
 	if len(rec.Env) > 0 || rec.Path != "" {
 		b, err := json.Marshal(rec)

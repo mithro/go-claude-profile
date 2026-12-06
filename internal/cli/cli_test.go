@@ -2,6 +2,7 @@ package cli
 
 import (
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -137,8 +138,12 @@ func bareMenuFixture(t *testing.T) *fixture {
 	f := newFixture(t)
 	f.profile("default", "me@example.com")
 	f.profile("work", "w@example.com")
+	// claude-ac's wrapper directory holds another claude, which a launch
+	// that chooses its own profile or config must not pick up from PATH.
+	f.write(filepath.Join(f.root, "wrap", "claude"), "#!/bin/sh\nexit 0\n", 0o755)
 	f.config(`{"configs": {
-		"claude-ac": {"profile": "work", "name_arg": {"env": "AC_SESSION", "prefix": "ac-"}},
+		"claude-ac": {"profile": "work", "name_arg": {"env": "AC_SESSION", "prefix": "ac-"},
+			"env": {"AC_FLAG": "1"}, "path_prepend": ["` + filepath.Join(f.root, "wrap") + `"]},
 		"claude-bl": {"profile": "work", "require_env": ["BL_SESSION"]},
 		"claude-w": {"profile": "work", "args": ["--model", "opus"]}}}`)
 	f.d.Env["CLAUDE_PROFILE"] = "default"
@@ -279,5 +284,97 @@ func TestNoArgumentsNewProfile(t *testing.T) {
 	}
 	if got := f.lastChoice(); got != "profile:fresh" {
 		t.Errorf("last choice = %q", got)
+	}
+}
+
+// parentSession launches claude-ac "parent" from the bare menu and makes its
+// environment the fixture's, as inside that session.
+func (f *fixture) parentSession() map[string]string {
+	f.t.Helper()
+	f.tty, f.execs = "4\nparent\n", nil
+	f.run("claude-profile")
+	if len(f.execs) != 1 {
+		f.t.Fatalf("parent: stderr %s", f.errb)
+	}
+	penv := envOf(f.execs[0].env)
+	if penv["AC_SESSION"] != "ac-parent" || penv["PATH"] != filepath.Join(f.root, "wrap")+":"+f.bin {
+		f.t.Fatalf("parent env: AC_SESSION %q, PATH %q", penv["AC_SESSION"], penv["PATH"])
+	}
+	f.d.Env = maps.Clone(penv)
+	f.tty, f.execs = "", nil
+	return penv
+}
+
+// A launch that takes the inherited CLAUDE_PROFILE (a plain claude from a
+// hook, or run with nothing chosen) inherits the session's environment
+// unchanged, the records included.
+func TestInheritedProfileKeepsParentConfig(t *testing.T) {
+	for name, argv := range map[string][]string{
+		"claude -p": {"claude", "-p", "hi"},
+		"run":       {"claude-profile", "run"},
+		"run -- -p": {"claude-profile", "run", "--", "-p", "hi"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := bareMenuFixture(t)
+			penv := f.parentSession()
+			f.run(argv[0], argv[1:]...)
+			if len(f.execs) != 1 {
+				t.Fatalf("%d execs; stderr %s", len(f.execs), f.errb)
+			}
+			env := envOf(f.execs[0].env)
+			for _, k := range []string{"AC_SESSION", "AC_FLAG", "PATH", "CLAUDE_PROFILE_CONFIG", "CLAUDE_PROFILE_SET"} {
+				if env[k] != penv[k] {
+					t.Errorf("%s = %q, want the parent's %q", k, env[k], penv[k])
+				}
+			}
+			if slices.Contains(f.execs[0].argv, "--name") {
+				t.Errorf("argv %q names a session", f.execs[0].argv)
+			}
+		})
+	}
+}
+
+// A launch that chooses its own profile or config does not inherit what the
+// parent's config set, and finds claude on the PATH the parent started from.
+func TestChosenLaunchStripsParentConfig(t *testing.T) {
+	cases := map[string]struct {
+		tty     string
+		argv    []string
+		session string // AC_SESSION wanted, "" for unset
+	}{
+		"bare menu, profile":       {"3\n", []string{"claude-profile"}, ""},
+		"bare menu, same config":   {"4\nchild\n", []string{"claude-profile"}, "ac-child"},
+		"run --profile":            {"", []string{"claude-profile", "run", "--profile", "work"}, ""},
+		"run --config":             {"", []string{"claude-profile", "run", "--config", "claude-w"}, ""},
+		"launcher named claude-ac": {"", []string{"claude-ac", "child"}, "ac-child"},
+		"resume lookup":            {"", []string{"claude", "--resume", sid}, ""},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := bareMenuFixture(t)
+			f.write(filepath.Join(f.home, ".claude-work", "projects", "-src", sid+".jsonl"), "{}\n", 0o644)
+			f.parentSession()
+			f.tty = tc.tty
+			f.run(tc.argv[0], tc.argv[1:]...)
+			if len(f.execs) != 1 {
+				t.Fatalf("%d execs; stderr %s", len(f.execs), f.errb)
+			}
+			env := envOf(f.execs[0].env)
+			if got, ok := env["AC_SESSION"]; got != tc.session || (tc.session == "" && ok) {
+				t.Errorf("AC_SESSION = %q (set %v), want %q", got, ok, tc.session)
+			}
+			wantPath := f.bin
+			if tc.session != "" {
+				wantPath = filepath.Join(f.root, "wrap") + ":" + f.bin
+			} else if _, ok := env["AC_FLAG"]; ok {
+				t.Errorf("AC_FLAG inherited")
+			}
+			if env["PATH"] != wantPath {
+				t.Errorf("PATH = %q, want %q", env["PATH"], wantPath)
+			}
+			if !slices.Contains(f.execs[0].argv, filepath.Join(f.bin, "claude")) {
+				t.Errorf("argv %q does not run %s", f.execs[0].argv, filepath.Join(f.bin, "claude"))
+			}
+		})
 	}
 }
