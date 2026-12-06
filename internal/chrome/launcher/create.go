@@ -93,12 +93,19 @@ func (l *Launcher) create(c Chrome, o CreateOptions) (err error) {
 	meta := state.Meta{"profile": nil}
 	if copying {
 		l.say("copying profile %q (%s) -> %s", src.Dir, src.Name, c.Dest)
-		skipped, err := prep.CopyProfile(filepath.Join(l.Paths.UserChromeDir(), src.Dir), tmp)
-		for _, s := range skipped {
+		r, err := prep.CopyProfile(filepath.Join(l.Paths.UserChromeDir(), src.Dir), tmp, l.SQL)
+		for _, s := range r.Skipped {
 			l.warn("not copied: %s is a symbolic link out of the profile", s)
 		}
 		if err != nil {
-			return err
+			return refuse("could not copy your Chrome's profile %q: %v. Nothing was launched; run this again, "+
+				"or pass --fresh for an empty profile", src.Dir, err)
+		}
+		for _, s := range r.Unsettled {
+			l.warn("%s kept changing while it was copied; copied as last read", s)
+		}
+		for _, s := range r.Dropped {
+			l.warn("not copied: %s failed SQLite's check in every copy; Chrome makes it anew", s)
 		}
 		if err := prep.ScrubIdentity(tmp, l.SQL); err != nil {
 			return refuse("%v", err)

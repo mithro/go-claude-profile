@@ -570,7 +570,7 @@ func (w *scrubWorld) db(name string, tables ...string) {
 
 func (w *scrubWorld) make() (string, error) {
 	os.MkdirAll(w.build, 0o700)
-	if _, err := CopyProfile(w.src, w.build); err != nil {
+	if _, err := CopyProfile(w.src, w.build, w.sql); err != nil {
 		return "", err
 	}
 	if err := ScrubIdentity(w.build, w.sql); err != nil {
@@ -694,10 +694,11 @@ func TestCopyProfileSymlinks(t *testing.T) {
 	os.Symlink("../outside", filepath.Join(src, "out-relative"))
 	os.Symlink(filepath.Join(root, "outside"), filepath.Join(src, "out-absolute"))
 	os.Symlink("../../outside", filepath.Join(src, "sub", "out-deep"))
-	skipped, err := CopyProfile(src, build)
+	r, err := CopyProfile(src, build, noSQL)
 	if err != nil {
 		t.Fatal(err)
 	}
+	skipped := r.Skipped
 	d := filepath.Join(build, "Default")
 	for _, kept := range []string{"inside", "sub/inside-up"} {
 		if _, err := os.Lstat(filepath.Join(d, kept)); err != nil {
