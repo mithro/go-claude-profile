@@ -3,13 +3,13 @@ package prep
 import (
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
+	"time"
 )
 
 // copyExclude are profile parts never copied: caches (large, rebuilt), the
@@ -45,17 +45,92 @@ func excluded(name string, top bool) bool {
 	return false
 }
 
+// CopyReport says what CopyProfile left out of the copy or could not
+// settle; each is a path relative to the profile.
+type CopyReport struct {
+	// Skipped are symbolic links out of the profile, not copied.
+	Skipped []string
+	// Unsettled kept changing through every copy and are copied as last
+	// read.
+	Unsettled []string
+	// Dropped are databases that failed SQLite's check in every copy and
+	// were left out, for Chrome to make anew.
+	Dropped []string
+	// DroppedStores are LevelDB directories (site storage) that kept
+	// changing for longer than leveldbBudget and were left out: those
+	// stores start empty.
+	DroppedStores []string
+}
+
 // CopyProfile copies the user's profile directory src to build/Default,
-// which must not exist. Symbolic links are copied as links when they stay
-// inside src; skipped lists those that do not (relative to src), which are
-// left out.
-func CopyProfile(src, build string) (skipped []string, err error) {
+// which must not exist. The user's Chrome may be running on src: see
+// hotcopy.go for how a copy taken while Chrome writes is made whole. sql
+// checks the copied databases. Symbolic links are copied as links when
+// they stay inside src, and skipped when they do not.
+func CopyProfile(src, build string, sql SQL) (CopyReport, error) {
 	dest := filepath.Join(build, "Default")
 	if _, err := os.Lstat(dest); err == nil {
-		return nil, fmt.Errorf("%s exists already", dest)
+		return CopyReport{}, fmt.Errorf("%s exists already", dest)
 	}
-	err = copyTree(src, dest, true, src, &skipped)
-	return skipped, err
+	c := newCopier(src, build, sql)
+	if err := c.tree(c.root, dest, true); err != nil {
+		return c.report, err
+	}
+	err := c.checkCopy()
+	for _, g := range c.groups {
+		if !g.settled && !g.dropped {
+			c.report.Unsettled = append(c.report.Unsettled, g.rel)
+		}
+	}
+	return c.report, err
+}
+
+// copier is one CopyProfile.
+type copier struct {
+	root, build string
+	sql         SQL
+	report      CopyReport
+	groups      []*group
+	seen        sightings
+}
+
+// newCopier starts a copy of the profile at src: its path made clean,
+// and every file in it looked at once (survey).
+func newCopier(src, build string, sql SQL) *copier {
+	c := &copier{root: filepath.Clean(src), build: build, sql: sql, seen: sightings{}}
+	c.survey(true)
+	return c
+}
+
+// survey looks at every file of the tree being copied once, before any is
+// copied, and records each look (sightings), by the path the copy uses.
+// It follows the root when that is a symbolic link, as the copy does; top
+// leaves out the excluded top-level entries, as for a profile. It reads
+// no content and takes no lock; a file it cannot look at is left for the
+// copy to find.
+func (c *copier) survey(top bool) {
+	walk := c.root
+	if r, err := filepath.EvalSymlinks(walk); err == nil {
+		walk = r
+	}
+	filepath.WalkDir(walk, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || path == walk {
+			return nil
+		}
+		if excluded(d.Name(), top && filepath.Dir(path) == walk) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Type().IsRegular() {
+			if st, err := look(path); err == nil && st.exists {
+				rel, _ := filepath.Rel(walk, path)
+				c.seen.note(filepath.Join(c.root, rel), st, time.Now())
+			}
+		}
+		return nil
+	})
 }
 
 // inside reports whether the link at path, whose text is target, points to
@@ -68,8 +143,28 @@ func inside(root, path, target string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, "../")
 }
 
-func copyTree(src, dest string, top bool, root string, skipped *[]string) error {
+func (c *copier) rel(path string) string {
+	r, _ := filepath.Rel(c.root, path)
+	return filepath.ToSlash(r)
+}
+
+// add copies one group and keeps it for checkCopy.
+func (c *copier) add(g *group) error {
+	g.seen = c.seen
+	if _, err := g.copy(); err != nil {
+		return err
+	}
+	c.groups = append(c.groups, g)
+	return nil
+}
+
+// tree copies the directory src to dest. A directory deleted while it is
+// copied (other than the profile) is left out.
+func (c *copier) tree(src, dest string, top bool) error {
 	st, err := os.Stat(src)
+	if !top && errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -77,8 +172,22 @@ func copyTree(src, dest string, top bool, root string, skipped *[]string) error 
 		return err
 	}
 	entries, err := os.ReadDir(src)
+	if !top && errors.Is(err, fs.ErrNotExist) {
+		return os.Remove(dest)
+	}
 	if err != nil {
 		return err
+	}
+	all := map[string]bool{}
+	leveldb := false
+	for _, e := range entries {
+		all[e.Name()] = true
+		leveldb = leveldb || (!top && e.Name() == "CURRENT" && e.Type().IsRegular())
+	}
+	if leveldb {
+		if err := c.add(&group{src: src, dest: dest, rel: c.rel(src), main: dest, leveldb: true}); err != nil {
+			return err
+		}
 	}
 	for _, e := range entries {
 		if excluded(e.Name(), top) {
@@ -88,53 +197,38 @@ func copyTree(src, dest string, top bool, root string, skipped *[]string) error 
 		switch {
 		case e.Type()&fs.ModeSymlink != 0:
 			t, err := os.Readlink(s)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
 			if err != nil {
 				return err
 			}
-			if !inside(root, s, t) {
-				rel, _ := filepath.Rel(root, s)
-				*skipped = append(*skipped, rel)
+			if !inside(c.root, s, t) {
+				c.report.Skipped = append(c.report.Skipped, c.rel(s))
 				continue
 			}
 			if err := os.Symlink(t, d); err != nil {
 				return err
 			}
 		case e.IsDir():
-			if err := copyTree(s, d, false, root, skipped); err != nil {
+			if err := c.tree(s, d, false); err != nil {
 				return err
 			}
-		case e.Type().IsRegular():
-			if err := copyFile(s, d); err != nil {
+		case e.Type().IsRegular() && !leveldb:
+			if strings.HasSuffix(e.Name(), "-shm") {
+				continue // SQLite's shared-memory index: rebuilt on open
+			}
+			if base, ok := sidecarOf(e.Name()); ok && all[base] {
+				continue // copied with its database, or left out with it
+			}
+			g := &group{src: src, dest: dest, rel: c.rel(s), main: d, base: e.Name()}
+			if err := c.add(g); err != nil {
 				return err
 			}
 		}
 		// Sockets, FIFOs and devices are not part of a profile.
 	}
 	return nil
-}
-
-func copyFile(src, dest string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	st, err := in.Stat()
-	if err != nil {
-		return err
-	}
-	out, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, st.Mode().Perm()|0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		return err
-	}
-	if err := out.Close(); err != nil {
-		return err
-	}
-	return os.Chtimes(dest, st.ModTime(), st.ModTime())
 }
 
 // identityPrefs identify the Google account in the files that are copied.
@@ -220,6 +314,6 @@ func ScrubIdentity(build string, sql SQL) error {
 }
 
 func scrubError(err error) error {
-	return fmt.Errorf("could not remove the Chrome sign-in identity from the copy: %w. Nothing was launched. "+
-		"If Chrome is running, close it and try again", err)
+	return fmt.Errorf("could not remove the Chrome sign-in identity from the copy: %w. Nothing was launched, "+
+		"and the copy was removed", err)
 }

@@ -570,7 +570,7 @@ func (w *scrubWorld) db(name string, tables ...string) {
 
 func (w *scrubWorld) make() (string, error) {
 	os.MkdirAll(w.build, 0o700)
-	if _, err := CopyProfile(w.src, w.build); err != nil {
+	if _, err := CopyProfile(w.src, w.build, w.sql); err != nil {
 		return "", err
 	}
 	if err := ScrubIdentity(w.build, w.sql); err != nil {
@@ -640,7 +640,7 @@ func TestScrub(t *testing.T) {
 	t.Run("unreadable database aborts", func(t *testing.T) {
 		w := newScrubWorld(t)
 		os.WriteFile(filepath.Join(w.src, "Web Data"), []byte(strings.Repeat("not a database", 200)), 0o644)
-		if _, err := w.make(); err == nil || !strings.Contains(err.Error(), "Nothing was launched") {
+		if _, err := w.make(); err == nil || !strings.Contains(err.Error(), "Web Data") {
 			t.Errorf("%v", err)
 		}
 	})
@@ -694,10 +694,11 @@ func TestCopyProfileSymlinks(t *testing.T) {
 	os.Symlink("../outside", filepath.Join(src, "out-relative"))
 	os.Symlink(filepath.Join(root, "outside"), filepath.Join(src, "out-absolute"))
 	os.Symlink("../../outside", filepath.Join(src, "sub", "out-deep"))
-	skipped, err := CopyProfile(src, build)
+	r, err := CopyProfile(src, build, noSQL)
 	if err != nil {
 		t.Fatal(err)
 	}
+	skipped := r.Skipped
 	d := filepath.Join(build, "Default")
 	for _, kept := range []string{"inside", "sub/inside-up"} {
 		if _, err := os.Lstat(filepath.Join(d, kept)); err != nil {

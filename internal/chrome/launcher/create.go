@@ -57,11 +57,10 @@ func (l *Launcher) source(c Chrome, o CreateOptions) (prep.UserProfile, bool, er
 			return p, false, nil
 		}
 	}
-	// A copy taken while Chrome writes the profile can catch a database
-	// mid-write and lose logins.
+	// The user's Chrome is never disturbed: prep.CopyProfile copies its
+	// profile while it runs, and makes the copy whole.
 	if why := l.InUse(chromeDir); why != "" {
-		return p, false, refuse("your Chrome is running on %s (%s), which holds %s's profile %q to copy; close it and "+
-			"run this again, or pass --fresh for an empty profile", chromeDir, why, c.C.Account, p.Dir)
+		l.say("your Chrome is running on %s (%s); the copy is taken while it runs, and checked", chromeDir, why)
 	}
 	return p, true, nil
 }
@@ -93,12 +92,23 @@ func (l *Launcher) create(c Chrome, o CreateOptions) (err error) {
 	meta := state.Meta{"profile": nil}
 	if copying {
 		l.say("copying profile %q (%s) -> %s", src.Dir, src.Name, c.Dest)
-		skipped, err := prep.CopyProfile(filepath.Join(l.Paths.UserChromeDir(), src.Dir), tmp)
-		for _, s := range skipped {
+		r, err := prep.CopyProfile(filepath.Join(l.Paths.UserChromeDir(), src.Dir), tmp, l.SQL)
+		for _, s := range r.Skipped {
 			l.warn("not copied: %s is a symbolic link out of the profile", s)
 		}
 		if err != nil {
-			return err
+			return refuse("could not copy your Chrome's profile %q: %v. Nothing was launched; run this again, "+
+				"or pass --fresh for an empty profile", src.Dir, err)
+		}
+		for _, s := range r.Unsettled {
+			l.warn("%s kept changing while it was copied; copied as last read", s)
+		}
+		for _, s := range r.Dropped {
+			l.warn("not copied: %s failed SQLite's check in every copy; Chrome makes it anew", s)
+		}
+		for _, s := range r.DroppedStores {
+			l.warn("not copied: %s kept changing while it was copied; that site storage starts empty in the copy "+
+				"(sites that keep a login there need it again)", s)
 		}
 		if err := prep.ScrubIdentity(tmp, l.SQL); err != nil {
 			return refuse("%v", err)

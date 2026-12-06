@@ -538,7 +538,8 @@ EX_USAGE; exit 2 means only NEEDS USER.
    profile signed in to its account (scrubbed of the Chrome sign-in and sync
    identity; needs `sqlite3`), or empty with `--fresh` or when there is
    none. `--profile DIR` picks the profile. A purpose Chrome is always
-   empty. The user's Chrome must be closed while its profile is copied.
+   empty. The user's Chrome may stay open: see "Copying a profile while
+   Chrome runs" below.
 5. **Prepare**, while Chrome is stopped: purpose prefs, the host limit, the
    profile name (below), the Claude extension and its native host, and the
    theme extension.
@@ -679,6 +680,69 @@ to a grant file holds a lock on the directory's `.lock`.
   browser of this user running with `--user-data-dir` NAME's directory,
   through its windows' close buttons when it is on the nested display, then
   SIGTERM. Then `claude-chrome start NAME`.
+
+#### Copying a profile while Chrome runs
+
+The copy never disturbs the user's Chrome. Its profile is only read as
+plain files: no database in it is opened and no lock is taken (a SQLite
+reader can make Chrome's own writes fail). Instead:
+
+- **Each file is copied until it holds still.** It is looked at (size,
+  mtime, ctime, inode) before and after its copy, and copied again if
+  either changed, up to 5 copies with waits of 20, 40, 80 and 160 ms
+  between. A file written in the last 25 ms is not judged yet and the
+  next wait is long enough for it: the kernel's clock for file times is
+  coarse. One whose mtime is a whole second (a filesystem that keeps only
+  seconds) must be 2 s old, so such a busy file can take up to about 8 s.
+  An mtime more than 1 s in the future (a clock that was ahead, or an NFS
+  or SMB server ahead of this machine) says nothing about recency: such a
+  file is taken only once the same look has held for those 25 ms (2 s),
+  timed on this machine's clock. Every file is looked at once before the
+  copy starts (the profile, followed if it is a symbolic link, and each
+  extension directory copied from the user's Chrome), so however many
+  such files there are, the cost is about one wait of 25 ms (2 s) per
+  tree copied, plus one more copy of the files the first wait reaches
+  early. Not covered: a file server whose clock is
+  *behind* this machine by more than 25 ms (2 s) makes a file just
+  written there look old, so a same-size rewrite within its timestamp
+  tick can go unseen, as on any filesystem whose clock is behind. A SQLite
+  database is copied with its `-journal` and `-wal` as one group (its
+  `-shm` is never copied: SQLite remakes it). A file still changing after
+  the last copy is copied as last read, with a warning.
+- **A LevelDB directory** (Local Storage, IndexedDB, …) is one group. One
+  whose logs alone (`*.log`, `LOG`, `LOG.old`) still change on the 5th
+  copy is taken (LevelDB drops a torn end of its log); one whose tables or
+  MANIFEST still change is copied again until 3 s have passed since its
+  first copy, then once more after a wait of at most 0.5 s (2 s for
+  whole-second mtimes), so about 3.5 to 5 s in all, then left out with a
+  warning: that site storage starts empty in the copy (a copy whose
+  MANIFEST names tables it lacks would be deleted by Chrome as corrupt
+  anyway).
+- **Every database is checked in the copy.** A file that starts with
+  SQLite's header, whatever its name, must have held still through one of
+  its copies, and is opened in the copy (which rolls back a transaction
+  the copy caught mid-write) and must pass `pragma quick_check`; an
+  essential one (below) that is not empty must have the header. As a
+  guard, an empty file beside a non-empty `-wal` is judged as a database,
+  and an essential one must hold still whenever any of its files is not
+  empty: SQLite itself never leaves an empty main file in WAL mode (and
+  deletes an empty one's `-wal` on open), but a live write may show one
+  for a moment. One that
+  fails is copied again, up to 3 copies. Then `Cookies`,
+  `Network/Cookies`, `Login Data`, `Web Data` and `History` (the logins,
+  saved passwords, autofill and history the copy is for) stop the start
+  with an error and nothing launched; any other database is left out with
+  a warning, and Chrome makes it anew. A database can so take up to 15
+  copies (3 checks of 5 copies each).
+- **Each busy store is bounded, not the whole copy:** a quiet profile is
+  copied once over, and the time grows with the number of files, stores
+  and databases being written while it is copied.
+- `Preferences`, `Secure Preferences` and `Bookmarks` (which Chrome
+  replaces whole) must parse, or are copied again, up to 3 copies.
+
+Only then is the copy scrubbed of the Chrome sign-in identity and its
+extensions pruned; a failure of either is an error, and the copy is
+removed before any Chrome opens it.
 
 #### Driving the window
 

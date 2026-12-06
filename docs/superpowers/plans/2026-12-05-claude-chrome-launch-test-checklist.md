@@ -56,7 +56,7 @@ Abbreviations: `launcher` is `internal/chrome/launcher`, `prep`
 | source_untouched | prep `TestScrub/source untouched` |
 | unreadable_database_aborts | prep `TestScrub/unreadable database aborts` |
 | corrupt_preferences_aborts | prep `TestScrub/corrupt Preferences aborts` |
-| start_aborts_before_launch_and_leaves_no_copy | launcher `TestStartChecklist/a scrub failure leaves no copy and launches nothing` (sqlite3 fails: no profile, no `.partial`, no Chrome started); `TestStartRefusals/the user's Chrome holds the profile to copy` |
+| start_aborts_before_launch_and_leaves_no_copy | launcher `TestStartChecklist/a scrub failure leaves no copy and launches nothing` (sqlite3 fails: no profile, no `.partial`, no Chrome started); `TestStartRefusals/a copy is taken while the user's Chrome runs` |
 | launch_flags_disable_sync_and_signin | prep `TestChromeArgs` |
 
 ### Cdp
@@ -197,7 +197,7 @@ gone: a Chrome that cannot be reused is refused, never routed around.
 | device_id_kept_with_the_profile | launcher `TestStartIdentifiesValidatesAndGrants` (meta) |
 | never_logged_in_asks_the_user_instead_of_piling_up_profiles | launcher `TestStartNewChromeNeedsUser` (second start reuses it) |
 | new_one_not_logged_in_exits_2_and_stays_running | launcher `TestStartNewChromeNeedsUser` |
-| asked_source_must_match | launcher `sourceMatches`; `TestStartRefusals/the user's Chrome holds the profile to copy` |
+| asked_source_must_match | launcher `sourceMatches` |
 | refresh_of_a_running_profile_refused | Not ported: no `--refresh` |
 | mcp_server_failure_starts_nothing | launcher `TestIdentity/the browser MCP server failing starts no Chrome` |
 | second_start_waits_for_the_first | state `TestLockSerialises` |
@@ -317,3 +317,30 @@ Python counterpart except where named. `x11` is `internal/x11`.
 | `release`: every key and button QueryKeymap/QueryPointer report down released, Caps Lock toggled off, nothing sent when nothing is held; same display checks as driving; not refused for held keys | x11 `TestKeysDown`; display `TestRelease`; launcher `TestRelease`; chromecli `TestLauncherUsage`; live `TestLiveVNC/windows, key, type...` (`release live`) |
 | `caps_lock` names Caps Lock | x11 `TestKeysyms` |
 | ServerPID: the socket file and the abstract socket must name the same pid (either alone will do); disagreeing sockets refuse the desktop | x11 `TestServerPIDAgrees`, live `TestLiveXvfb`; display `TestDesktopServerKind` (`:6`) |
+
+## Copying a profile while the user's Chrome runs
+
+No Python counterpart: the Python refused to copy while Chrome ran.
+
+| Case | Go |
+|---|---|
+| A running Chrome is copied from, not refused, and said so | launcher `TestStartRefusals/a copy is taken while the user's Chrome runs` (its fake Chrome writes nothing: the copy under writes is proven in prep) |
+| A file changed (or replaced by a rename) after its first look is copied again | prep `TestHotCopyFiles/a file changed while it is copied is copied again`, `.../a file replaced by a rename is copied again` |
+| A file changing on every try: 5 copies, then the last kept and reported | prep `TestHotCopyFiles/a file that changes on every try is given up on and reported` |
+| A file written in the last 25 ms waits; a whole-second mtime waits 2 s | prep `TestHotCopyFiles/a file written just now waits until it is quiet` (measured from the file's own mtime); `TestCoarseTimestamps` (synthetic stat, and a real file given a whole-second mtime) |
+| An mtime an hour in the future (fine or whole-second) on an essential database and a LevelDB file: settled, nothing dropped, one fresh window in all | prep `TestFutureMtimes` (real sqlite3) |
+| Many future-mtime files cost about one fresh window in all, not one each (200 fine: 5.2 s before, 0.08 s after; 50 whole-second: 15 s before, 0.31 s after) | prep `TestManyFutureMtimes` |
+| The one wait holds for a profile that is a symbolic link and for an extension directory (`copyTreeInto`); a profile path with a trailing slash keeps the survey's top-level exclusions | prep `TestFutureMtimesOneWait` (each 15 s before, 0.32 s after), `TestSurveyUncleanPath` |
+| A future-stamped file whose look changes waits again: the time an earlier look held does not count | prep `TestFutureClockWriterLookChanges` (fails when a changed look does not reset its first sighting) |
+| A writer whose clock is ahead rewrites a file, same size, within its own timestamp tick (ctime faked to its mtime): not taken as settled on that try, the copy holds the rewrite | prep `TestFutureClockWriter` (fails without the held-look rule) |
+| A source deleted mid-copy is left out; a destination that cannot be written is an error; a missing extension directory is an error; `-shm` never copied | prep `TestHotCopyFiles/a file deleted before it is copied is left out`, `TestHotCopyDestinationErrors`, `TestCopyTreeIntoMissingSource`, `TestHotCopyFiles/the shared-memory index is never copied` |
+| A goroutine rewriting a file in place while it is copied, stopped by the first try's after-copy hook after one more whole version: the copy retries, and the settled copy is one whole version | prep `TestHotCopyFiles/a writer goroutine never leaves a torn copy` (600 runs, 30 processes on one CPU each, no failure) |
+| A database, `-journal` and `-wal` copied and retried as one group: a sidecar changing or appearing, a commit (database written, journal deleted) between the database's copy and the journal's | prep `TestHotCopySQLiteGroup` |
+| A WAL-mode database with a live writer committing during the copy: retried, the rows only in its `-wal` reach the copy, the copy checks out | prep `TestHotCopyWALDatabase` (real sqlite3; fails when `-wal` is not copied) |
+| A LevelDB directory is one group: a compaction mid-copy copies it again; a log-only change is taken after 5 copies; tables changing past the budget leave the directory out, reported in `DroppedStores` | prep `TestHotCopyLevelDB` |
+| A change to LevelDB's text log only (`LOG`, `LOG.old`) is a log-only change | prep `TestLevelDBInfoLog` |
+| JSON files must parse: recopied, then an error | prep `TestHotCopyJSON` |
+| Databases told by header; quick_check in the copy; a hot journal rolled back; a torn copy recopied; unimportant ones dropped and essential ones an error after 3 copies; missing sqlite3 named | prep `TestHotCopyChecksDatabases` (real sqlite3) |
+| A database that never held still fails its check even when quick_check passes: essential an error, others dropped, one that settles on a later copy kept; an essential one without a header fails | prep `TestHotCopyUnsettledDatabases` (real sqlite3) |
+| Guard for a state SQLite never leaves but a live write may show (an empty main file beside a non-empty sidecar): an essential one whose `-wal` or `-journal` keeps changing is an error; another that is only a `-wal` and never settles is left out | prep `TestEmptyMainWithSidecar` (the `-journal` case fails without the any-file check, the non-essential `-wal` case without the empty-main-with-`-wal` case) |
+| A scrub failure after a copy that checks out still leaves no copy | launcher `TestStartChecklist/a scrub failure leaves no copy and launches nothing` |
