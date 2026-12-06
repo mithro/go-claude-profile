@@ -793,23 +793,51 @@ func TestLevelDBInfoLog(t *testing.T) {
 	}
 }
 
-// A database whose main file is still empty, with its data in its -wal,
-// must hold still while copied like any other.
-func TestEmptyDatabaseWithWAL(t *testing.T) {
-	w := newHotWorld(t)
-	w.write("History", "")
-	w.write("History-wal", "wal frames")
-	n := 0
-	afterCopy = w.count(func(rel, dest string, try int) {
-		if rel == "History" {
-			n++
-			touch(filepath.Join(w.src, "History-wal"), n)
+// An empty main file beside a non-empty sidecar is not a state SQLite
+// leaves (in WAL mode the main file is never empty, and an empty one's
+// -wal is deleted on open), but it may be a moment of a live write: as a
+// conservative guard, such a group must hold still while copied too.
+func TestEmptyMainWithSidecar(t *testing.T) {
+	// still is the hook that keeps the sidecar changing on every try.
+	still := func(w *hotWorld, rel, sidecar string) {
+		n := 0
+		afterCopy = w.count(func(r, dest string, try int) {
+			if r == rel {
+				n++
+				touch(filepath.Join(w.src, rel+sidecar), n)
+			}
+		})
+	}
+	t.Run("an essential one whose -wal keeps changing is an error", func(t *testing.T) {
+		w := newHotWorld(t)
+		w.write("History", "")
+		w.write("History-wal", "wal frames")
+		still(w, "History", "-wal")
+		_, err := w.copy(noSQL)
+		if err == nil || !strings.Contains(err.Error(), "History") || !strings.Contains(err.Error(), "kept changing") {
+			t.Errorf("%v", err)
 		}
 	})
-	_, err := w.copy(noSQL)
-	if err == nil || !strings.Contains(err.Error(), "History") || !strings.Contains(err.Error(), "kept changing") {
-		t.Errorf("%v", err)
-	}
+	t.Run("an essential one whose -journal keeps changing is an error", func(t *testing.T) {
+		w := newHotWorld(t)
+		w.write("Login Data", "")
+		w.write("Login Data-journal", "journal")
+		still(w, "Login Data", "-journal")
+		_, err := w.copy(noSQL)
+		if err == nil || !strings.Contains(err.Error(), "Login Data") || !strings.Contains(err.Error(), "kept changing") {
+			t.Errorf("%v", err)
+		}
+	})
+	t.Run("another one only a -wal that never settles is left out", func(t *testing.T) {
+		w := newHotWorld(t)
+		w.write("Favicons", "")
+		w.write("Favicons-wal", "wal frames")
+		still(w, "Favicons", "-wal")
+		r, err := w.copy(noSQL)
+		if err != nil || !slices.Equal(r.Dropped, []string{"Favicons"}) || w.has("Favicons-wal") {
+			t.Errorf("%v %+v", err, r)
+		}
+	})
 }
 
 // A writer whose clock is ahead (an NFS or SMB server's) stamps every

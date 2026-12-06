@@ -428,7 +428,11 @@ func (c *copier) checkCopy() error {
 				if _, _, err := readJSON(g.main); err != nil {
 					why = err.Error()
 				}
-			case isSQLite(g.main) || (g.size("") == 0 && g.size("-wal") > 0): // a database, maybe all in its -wal yet
+			// An empty main file beside a non-empty -wal is no state SQLite
+			// leaves (it never leaves the main file empty in WAL mode, and
+			// deletes an empty one's -wal on open), but it may be a moment
+			// of a live write: as a guard, it is judged as a database.
+			case isSQLite(g.main) || (g.size("") == 0 && g.size("-wal") > 0):
 				if !g.settled {
 					why = "it kept changing while it was copied"
 					break
