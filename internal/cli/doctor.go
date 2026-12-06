@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -163,20 +164,39 @@ func checkSlices(d Deps, w *world, limits []string) error {
 	if err == nil || len(res.Foreign) > 0 {
 		return err
 	}
-	if sl := sliceLimits(limits); len(sl) > 0 {
+	if sl := affectedSliceLimits(res, sliceLimits(limits)); len(sl) > 0 {
 		return fmt.Errorf("%w; until then %s do not take effect", err, strings.Join(sl, ", "))
 	}
 	return err
 }
 
-// sliceLimits are the profiles' slice_limits among ConfiguredLimits.
-func sliceLimits(limits []string) []string {
-	var out []string
+// sliceLimits maps each profile with slice_limits among ConfiguredLimits
+// to its config key.
+func sliceLimits(limits []string) map[string]string {
+	out := map[string]string{}
 	for _, l := range limits {
-		if strings.HasSuffix(l, ".slice_limits") {
-			out = append(out, l)
+		if rest, ok := strings.CutSuffix(l, ".slice_limits"); ok {
+			out[strings.TrimPrefix(rest, "profiles.")] = l
 		}
 	}
+	return out
+}
+
+// affectedSliceLimits are the slice_limits (by config key, sorted) that a
+// slice unit Sync would write shows not to be in effect: the profile's
+// own claude-<p>.slice, or claude.slice above every profile's.
+func affectedSliceLimits(res managed.Result, byProfile map[string]string) []string {
+	written := map[string]bool{}
+	for _, p := range res.Written {
+		written[filepath.Base(p)] = true
+	}
+	var out []string
+	for p, key := range byProfile {
+		if written[slice.Top] || written[slice.UnitName(p)] {
+			out = append(out, key)
+		}
+	}
+	slices.Sort(out)
 	return out
 }
 
@@ -203,12 +223,11 @@ func setupState(res managed.Result) error {
 		return errors.New("not set up; " + fix)
 	}
 	var what []string
-	for _, p := range res.Written {
-		if slices.Contains(res.Missing, p) {
-			what = append(what, filepath.Base(p)+" is missing")
-		} else {
-			what = append(what, filepath.Base(p)+" differs")
-		}
+	for _, p := range res.Stale() {
+		what = append(what, filepath.Base(p)+" differs")
+	}
+	for _, p := range res.Missing {
+		what = append(what, filepath.Base(p)+" is missing")
 	}
 	return fmt.Errorf("out of date (%s); %s", strings.Join(what, ", "), fix)
 }
@@ -222,6 +241,14 @@ func checkTimer(d Deps) error {
 		return nil
 	}
 	enable := strings.Join(tmpfilesTimerEnable, " ")
+	// is-active and is-enabled fail alike when there is no user manager to
+	// ask (no login session, no XDG_RUNTIME_DIR): ask it something that
+	// only fails then.
+	probe := []string{"systemctl", "--user", "show-environment"}
+	if perr := d.Run(probe, env, nil, io.Discard, d.Stdout); perr != nil {
+		return fmt.Errorf("cannot reach the systemd user manager (%s: %v); check from a login session, "+
+			"with XDG_RUNTIME_DIR set", strings.Join(probe, " "), perr)
+	}
 	if d.Run([]string{"systemctl", "--user", "is-enabled", "--quiet", tmpfilesTimer}, env, nil, d.Stdout, d.Stdout) != nil {
 		return fmt.Errorf("not enabled; run %s setup install (or run: %s)", toolName, enable)
 	}
@@ -247,8 +274,15 @@ func claudeCommand(d Deps, w *world, limits []string) (line string, bad bool) {
 	if len(limits) > 0 {
 		msg += fmt.Sprintf(", and %s do not take effect for them", strings.Join(limits, ", "))
 	}
-	msg += fmt.Sprintf("; to fix, put a symlink named claude to %s in a directory ahead of %s on PATH, "+
-		"or start sessions with %s or a config's command", d.Self, filepath.Dir(cmd), toolName)
+	if onPath(d.Env["PATH"], filepath.Dir(cmd)) {
+		msg += fmt.Sprintf("; to fix, put a symlink named claude to %s in a directory ahead of %s on PATH",
+			d.Self, filepath.Dir(cmd))
+	} else {
+		msg += fmt.Sprintf("; it is not on this PATH, but where Claude Code installs itself; to fix, "+
+			"put a symlink named claude to %s in a directory on PATH, ahead of %s where a login shell's PATH has it",
+			d.Self, filepath.Dir(cmd))
+	}
+	msg += fmt.Sprintf(", or start sessions with %s or a config's command", toolName)
 	if len(limits) > 0 {
 		return msg, true
 	}
@@ -256,14 +290,24 @@ func claudeCommand(d Deps, w *world, limits []string) (line string, bad bool) {
 }
 
 // userClaude is what running `claude` starts, "" if nothing, and whether
-// that is claude-profile.
+// that is claude-profile (launch.IsSelf: by path, hard link or name; a
+// copy under another name is not recognised). Relative PATH entries are
+// passed over, as FindClaude and exec.LookPath do: a shell would search
+// them against its working directory, which doctor cannot know.
 func userClaude(d Deps, w *world) (cmd string, isProfile bool) {
 	cmd, err := launch.FindClaude(d.Env["PATH"], w.home, launch.IsExecutable, nil)
 	if err != nil {
 		return "", false
 	}
 	r, err := filepath.EvalSymlinks(cmd)
-	return cmd, err == nil && (r == d.Self || launch.IsClaudeProfile(r))
+	return cmd, err == nil && launch.IsSelf(d.Self)(r)
+}
+
+// onPath says whether dir is one of pathEnv's entries.
+func onPath(pathEnv, dir string) bool {
+	return slices.ContainsFunc(filepath.SplitList(pathEnv), func(e string) bool {
+		return filepath.Clean(e) == filepath.Clean(dir)
+	})
 }
 
 // warnLimitsWithoutEffect warns, for list, about limits config.json sets
@@ -275,13 +319,15 @@ func warnLimitsWithoutEffect(d Deps, w *world) {
 	if len(limits) == 0 {
 		return
 	}
-	if sl := sliceLimits(limits); len(sl) > 0 {
+	if byProfile := sliceLimits(limits); len(byProfile) > 0 {
 		res, err := managed.Sync(slice.UnitDir(d.Env, w.home), slice.Desired(w.profiles, w.cfg), true)
-		if err == nil {
-			err = setupState(res)
-		}
-		if err != nil {
-			warn(d, "%s do not take effect: the slice units are %v", strings.Join(sl, ", "), err)
+		switch {
+		case err != nil:
+			warn(d, "cannot check the slice units: %v", err)
+		case len(res.Foreign) == 0:
+			if sl := affectedSliceLimits(res, byProfile); len(sl) > 0 {
+				warn(d, "%s do not take effect: the slice units are %v", strings.Join(sl, ", "), setupState(res))
+			}
 		}
 	}
 	if cmd, isProfile := userClaude(d, w); cmd != "" && !isProfile {

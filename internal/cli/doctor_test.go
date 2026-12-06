@@ -168,3 +168,97 @@ func TestDoctorClaudeCommand(t *testing.T) {
 		})
 	}
 }
+
+// Only the profiles whose own slice unit is missing or stale are named;
+// all are when claude.slice itself is.
+func TestDoctorNamesOnlyAffectedSliceLimits(t *testing.T) {
+	f := newFixture(t)
+	f.profile("default", "me@example.com")
+	f.profile("work", "c@example.com")
+	f.controllers()
+	f.claudeIsProfile()
+	f.config(`{"profiles": {"default": {"slice_limits": {"MemoryMax": "20G"}}, "work": {"slice_limits": {"MemoryMax": "10G"}}}}`)
+	f.run("claude-profile", "setup", "install")
+	units := filepath.Join(f.home, ".config", "systemd", "user")
+	if err := os.Remove(filepath.Join(units, "claude-work.slice")); err != nil {
+		t.Fatal(err)
+	}
+	if code := f.run("claude-profile", "doctor"); code != exitFail {
+		t.Fatalf("doctor: exit %d, want %d:\n%s", code, exitFail, f.out)
+	}
+	f.wantOut([]string{"FAIL  slice units: out of date (claude-work.slice is missing); run claude-profile setup install; " +
+		"until then profiles.work.slice_limits do not take effect\n"}, []string{"profiles.default.slice_limits"})
+	f.run("claude-profile", "list")
+	want := "claude-profile: warning: profiles.work.slice_limits do not take effect: the slice units are out of date"
+	if !strings.Contains(f.errb.String(), want) || strings.Contains(f.errb.String(), "profiles.default") {
+		t.Errorf("list stderr = %q, want only %q", f.errb, want)
+	}
+
+	f.run("claude-profile", "setup", "install")
+	if err := os.Remove(filepath.Join(units, "claude.slice")); err != nil {
+		t.Fatal(err)
+	}
+	f.run("claude-profile", "doctor")
+	f.wantOut([]string{"until then profiles.default.slice_limits, profiles.work.slice_limits do not take effect\n"}, nil)
+}
+
+// claude-profile is recognised by its path (Self, whatever its name) and
+// through a hard link, not only by the name claude-profile.
+func TestDoctorClaudeCommandIsSelf(t *testing.T) {
+	for _, hard := range []bool{false, true} {
+		f := newFixture(t)
+		f.profile("default", "me@example.com")
+		f.controllers()
+		f.d.Self = filepath.Join(f.root, "cprof")
+		f.write(f.d.Self, "#!/bin/sh\nexit 0\n", 0o755)
+		link := filepath.Join(f.home, "bin", "claude")
+		if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		mk := os.Symlink
+		if hard {
+			mk = os.Link
+		}
+		if err := mk(f.d.Self, link); err != nil {
+			t.Fatal(err)
+		}
+		f.d.Env["PATH"] = filepath.Dir(link) + ":" + f.bin
+		f.run("claude-profile", "setup", "install")
+		if code := f.run("claude-profile", "doctor"); code != exitOK {
+			t.Errorf("hard link %v: doctor exit %d:\n%s", hard, code, f.out)
+		}
+		f.wantOut([]string{"ok    claude binary " + filepath.Join(f.bin, "claude") + "\n",
+			"ok    claude command " + link + " is claude-profile\n"}, []string{"warn"})
+	}
+}
+
+// A claude found only at a home fallback is not on this PATH: the advice
+// does not say to get ahead of it "on PATH" as if it were.
+func TestDoctorClaudeCommandFallbackAdvice(t *testing.T) {
+	f := newFixture(t)
+	f.profile("default", "me@example.com")
+	f.controllers()
+	if err := os.Remove(filepath.Join(f.bin, "claude")); err != nil {
+		t.Fatal(err)
+	}
+	native := filepath.Join(f.home, ".local", "bin", "claude")
+	f.write(native, "#!/bin/sh\nexit 0\n", 0o755)
+	f.run("claude-profile", "setup", "install")
+	f.run("claude-profile", "doctor")
+	f.wantOut([]string{native + " is not claude-profile", "; it is not on this PATH, but where Claude Code installs itself; to fix, put a symlink named claude to " +
+		f.d.Self + " in a directory on PATH, ahead of " + filepath.Dir(native) + " where a login shell's PATH has it"},
+		[]string{"in a directory ahead of"})
+}
+
+// A user manager that cannot be reached is not called "not enabled".
+func TestDoctorTimerNoUserManager(t *testing.T) {
+	f := newFixture(t)
+	f.profile("default", "me@example.com")
+	f.controllers()
+	f.claudeIsProfile()
+	f.run("claude-profile", "setup", "install")
+	f.failRuns(timerActive, timerEnabled, []string{"systemctl", "--user", "show-environment"})
+	f.run("claude-profile", "doctor")
+	f.wantOut([]string{"FAIL  tmpfiles cleanup timer: cannot reach the systemd user manager (systemctl --user show-environment: exit status 3)"},
+		[]string{"not enabled"})
+}
