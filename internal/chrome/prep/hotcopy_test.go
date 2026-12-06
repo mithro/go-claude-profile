@@ -967,3 +967,59 @@ func TestFutureClockWriterLookChanges(t *testing.T) {
 		t.Errorf("copy %q after %d tries: the time A was seen counted for B", got, w.tries["Data"])
 	}
 }
+
+// futureFiles writes n files under dir, each with the same mtime an hour
+// ahead in whole seconds, and returns the fresh window they need.
+func futureFiles(t *testing.T, dir string, n int) time.Duration {
+	t.Helper()
+	stamp := time.Now().Add(time.Hour).Truncate(time.Second)
+	for i := range n {
+		p := filepath.Join(dir, fmt.Sprintf("f/%03d", i))
+		os.MkdirAll(filepath.Dir(p), 0o700)
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return coarseWindow
+}
+
+// The one wait in all for future mtimes holds for a profile reached
+// through a symbolic link too.
+func TestFutureMtimesOneWait(t *testing.T) {
+	t.Run("a profile that is a symbolic link", func(t *testing.T) {
+		w := newHotWorld(t)
+		freshWindow, coarseWindow = 25*time.Millisecond, 300*time.Millisecond
+		window := futureFiles(t, w.src, 50)
+		link := filepath.Join(filepath.Dir(w.src), "Link")
+		if err := os.Symlink("Profile", link); err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		if _, err := CopyProfile(link, w.build, noSQL); err != nil {
+			t.Fatal(err)
+		}
+		if took, limit := time.Since(start), 3*window+time.Second; took > limit {
+			t.Errorf("50 files took %v, over %v: the survey did not follow the link", took, limit)
+		}
+	})
+}
+
+// The survey leaves the excluded top-level entries alone however the
+// profile's path is written.
+func TestSurveyUncleanPath(t *testing.T) {
+	w := newHotWorld(t)
+	w.write("Cache/data_0", "x")
+	w.write("Kept", "x")
+	c := newCopier(w.src+"/", "", nil)
+	if _, ok := c.seen[filepath.Join(w.src, "Kept")]; !ok {
+		t.Errorf("Kept not looked at: %v", c.seen)
+	}
+	for p := range c.seen {
+		if strings.Contains(p, "/Cache/") {
+			t.Errorf("excluded %s looked at", p)
+		}
+	}
+}

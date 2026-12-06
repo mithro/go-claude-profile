@@ -72,9 +72,8 @@ func CopyProfile(src, build string, sql SQL) (CopyReport, error) {
 	if _, err := os.Lstat(dest); err == nil {
 		return CopyReport{}, fmt.Errorf("%s exists already", dest)
 	}
-	c := &copier{root: src, build: build, sql: sql, seen: sightings{}}
-	c.survey(src)
-	if err := c.tree(src, dest, true); err != nil {
+	c := newCopier(src, build, sql)
+	if err := c.tree(c.root, dest, true); err != nil {
 		return c.report, err
 	}
 	err := c.checkCopy()
@@ -95,15 +94,30 @@ type copier struct {
 	seen        sightings
 }
 
-// survey looks at every file of the profile once, before any is copied,
-// and records each look (sightings). It reads no content and takes no
-// lock; a file it cannot look at is left for the copy to find.
-func (c *copier) survey(src string) {
-	filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
+// newCopier starts a copy of the profile at src: its path made clean,
+// and every file in it looked at once (survey).
+func newCopier(src, build string, sql SQL) *copier {
+	c := &copier{root: filepath.Clean(src), build: build, sql: sql, seen: sightings{}}
+	c.survey(true)
+	return c
+}
+
+// survey looks at every file of the tree being copied once, before any is
+// copied, and records each look (sightings), by the path the copy uses.
+// It follows the root when that is a symbolic link, as the copy does; top
+// leaves out the excluded top-level entries, as for a profile. It reads
+// no content and takes no lock; a file it cannot look at is left for the
+// copy to find.
+func (c *copier) survey(top bool) {
+	walk := c.root
+	if r, err := filepath.EvalSymlinks(walk); err == nil {
+		walk = r
+	}
+	filepath.WalkDir(walk, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || path == walk {
 			return nil
 		}
-		if path != src && excluded(d.Name(), filepath.Dir(path) == src) {
+		if excluded(d.Name(), top && filepath.Dir(path) == walk) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -111,7 +125,8 @@ func (c *copier) survey(src string) {
 		}
 		if d.Type().IsRegular() {
 			if st, err := look(path); err == nil && st.exists {
-				c.seen.note(path, st, time.Now())
+				rel, _ := filepath.Rel(walk, path)
+				c.seen.note(filepath.Join(c.root, rel), st, time.Now())
 			}
 		}
 		return nil
