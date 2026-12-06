@@ -324,13 +324,16 @@ No Python counterpart: the Python refused to copy while Chrome ran.
 
 | Case | Go |
 |---|---|
-| A running Chrome is copied from, not refused, and said so | launcher `TestStartRefusals/a copy is taken while the user's Chrome runs` |
-| A file changed (or replaced by a rename) during its copy is copied again | prep `TestHotCopyFiles/a file changed while it is copied is copied again`, `.../a file replaced by a rename is copied again` |
+| A running Chrome is copied from, not refused, and said so | launcher `TestStartRefusals/a copy is taken while the user's Chrome runs` (its fake Chrome writes nothing: the copy under writes is proven in prep) |
+| A file changed (or replaced by a rename) after its first look is copied again | prep `TestHotCopyFiles/a file changed while it is copied is copied again`, `.../a file replaced by a rename is copied again` |
 | A file changing on every try: 5 copies, then the last kept and reported | prep `TestHotCopyFiles/a file that changes on every try is given up on and reported` |
-| A file written in the last moments waits until its mtime can tell a change | prep `TestHotCopyFiles/a file written just now waits until it is quiet` |
-| A file deleted mid-copy is left out; `-shm` never copied | prep `TestHotCopyFiles/a file deleted before it is copied is left out`, `.../the shared-memory index is never copied` |
-| A concurrent writer never leaves a torn copy reported as settled | prep `TestHotCopyFiles/a writer goroutine never leaves a torn copy` |
-| A database, `-journal` and `-wal` copied and retried as one group | prep `TestHotCopySQLiteGroup` |
-| A LevelDB directory is one group; a log-only change is accepted | prep `TestHotCopyLevelDB` |
-| JSON files reparsed; recopied, then an error | prep `TestHotCopyJSON` |
-| Databases told by header, checked with quick_check in the copy, hot journal rolled back, torn copy recopied, unimportant ones dropped, essential ones an error, missing sqlite3 named | prep `TestHotCopyChecksDatabases` (real sqlite3) |
+| A file written in the last 25 ms waits; a whole-second mtime waits 2 s | prep `TestHotCopyFiles/a file written just now waits until it is quiet`; `TestCoarseTimestamps` (synthetic stat, and a real file given a whole-second mtime) |
+| A source deleted mid-copy is left out; a destination that cannot be written is an error; a missing extension directory is an error; `-shm` never copied | prep `TestHotCopyFiles/a file deleted before it is copied is left out`, `TestHotCopyDestinationErrors`, `TestCopyTreeIntoMissingSource`, `TestHotCopyFiles/the shared-memory index is never copied` |
+| A goroutine rewriting a file in place while it is copied: the copy meets it (retries observed), and the settled copy is one whole version | prep `TestHotCopyFiles/a writer goroutine never leaves a torn copy` |
+| A database, `-journal` and `-wal` copied and retried as one group: a sidecar changing or appearing, a commit (database written, journal deleted) between the database's copy and the journal's | prep `TestHotCopySQLiteGroup` |
+| A WAL-mode database with a live writer committing during the copy: retried, the rows only in its `-wal` reach the copy, the copy checks out | prep `TestHotCopyWALDatabase` (real sqlite3; fails when `-wal` is not copied) |
+| A LevelDB directory is one group: a compaction mid-copy copies it again; a log-only change is taken after 5 copies; tables changing past the budget leave the directory out, reported in `DroppedStores` | prep `TestHotCopyLevelDB` |
+| JSON files must parse: recopied, then an error | prep `TestHotCopyJSON` |
+| Databases told by header; quick_check in the copy; a hot journal rolled back; a torn copy recopied; unimportant ones dropped and essential ones an error after 3 copies; missing sqlite3 named | prep `TestHotCopyChecksDatabases` (real sqlite3) |
+| A database that never held still fails its check even when quick_check passes: essential an error, others dropped, one that settles on a later copy kept; an essential one without a header fails | prep `TestHotCopyUnsettledDatabases` (real sqlite3) |
+| A scrub failure after a copy that checks out still leaves no copy | launcher `TestStartChecklist/a scrub failure leaves no copy and launches nothing` |

@@ -267,11 +267,16 @@ Adds checks:
      taken). Each group of files that must agree (a SQLite database with
      its `-journal` and `-wal`; a LevelDB directory) is looked at (size,
      mtime, ctime, inode) before and after its copy and copied again if it
-     changed, up to 5 copies; `-shm` is never copied. Each SQLite database
-     in the copy (by its header) is opened there, which rolls back a hot
-     journal, and must pass `quick_check`, else it is copied again, up to 3
-     copies; then `Cookies`, `Network/Cookies`, `Login Data`, `Web Data`
-     and `History` are an error and others are left out with a warning.
+     changed, up to 5 copies (a file with a whole-second mtime must be 2 s
+     old to be judged); `-shm` is never copied. A LevelDB directory whose
+     tables or MANIFEST still change is tried for up to 3 s, then left out
+     with a warning (its store starts empty); a log-only change is taken.
+     Each SQLite database in the copy (by its header) must have held still
+     through its copy, is opened there, which rolls back a hot journal, and
+     must pass `quick_check`, else it is copied again, up to 3 copies; then
+     `Cookies`, `Network/Cookies`, `Login Data`, `Web Data` and `History`
+     are an error (as is one of them that is not empty but has no header)
+     and others are left out with a warning.
      `Preferences`, `Secure Preferences` and `Bookmarks` must parse. The
      copy is then scrubbed of sync state as today; a failed scrub is fatal.
    - Purpose Chrome, or no such profile: create it fresh. The first use will

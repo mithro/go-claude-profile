@@ -691,20 +691,27 @@ reader can make Chrome's own writes fail). Instead:
   mtime, ctime, inode) before and after its copy, and copied again if
   either changed, up to 5 copies with a short wait between (at most a
   third of a second). A file written in the last 25 ms waits too: the
-  kernel's clock for file times is coarse. A SQLite database is copied
-  with its `-journal` and `-wal` as one group (its `-shm` is never
-  copied: SQLite remakes it); a LevelDB directory (Local Storage,
-  IndexedDB, …) is one group, whose log may still be changing on the
-  last copy (LevelDB drops a torn end of its log). A file still changing
-  after the last copy is copied as last read, with a warning.
+  kernel's clock for file times is coarse; one whose mtime is a whole
+  second (a filesystem that keeps only seconds) must be 2 s old. A SQLite
+  database is copied with its `-journal` and `-wal` as one group (its
+  `-shm` is never copied: SQLite remakes it). A file still changing after
+  the last copy is copied as last read, with a warning.
+- **A LevelDB directory** (Local Storage, IndexedDB, …) is one group. One
+  whose log alone still changes on the 5th copy is taken (LevelDB drops a
+  torn end of its log); one whose tables or MANIFEST still change is tried
+  on for up to 3 s, then left out with a warning: that site storage starts
+  empty in the copy (a copy whose MANIFEST names tables it lacks would be
+  deleted by Chrome as corrupt anyway).
 - **Every database is checked in the copy.** A file that starts with
-  SQLite's header, whatever its name, is opened in the copy (which rolls
-  back a transaction the copy caught mid-write) and must pass
-  `pragma quick_check`. One that does not is copied again, up to 3
-  copies. Then `Cookies`, `Network/Cookies`, `Login Data`, `Web Data` and
-  `History` (the logins, saved passwords, autofill and history the copy is
-  for) stop the start with an error and nothing launched; any other
-  database is left out with a warning, and Chrome makes it anew.
+  SQLite's header, whatever its name, must have held still through one of
+  its copies, and is opened in the copy (which rolls back a transaction
+  the copy caught mid-write) and must pass `pragma quick_check`; an
+  essential one (below) that is not empty must have the header. One that
+  fails is copied again, up to 3 copies. Then `Cookies`,
+  `Network/Cookies`, `Login Data`, `Web Data` and `History` (the logins,
+  saved passwords, autofill and history the copy is for) stop the start
+  with an error and nothing launched; any other database is left out with
+  a warning, and Chrome makes it anew.
 - `Preferences`, `Secure Preferences` and `Bookmarks` (which Chrome
   replaces whole) must parse, or are copied again, up to 3 copies.
 
