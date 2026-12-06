@@ -42,12 +42,15 @@ func TestSync(t *testing.T) {
 		t.Errorf("dry run %+v differs from real run %+v", dry, res)
 	}
 	j := func(n string) string { return filepath.Join(dir, n) }
-	wantRes := Result{Written: []string{j("a"), j("c")}, Unchanged: []string{j("b")}, Foreign: []string{j("d")}}
+	wantRes := Result{Written: []string{j("a"), j("c")}, Missing: []string{j("a")}, Unchanged: []string{j("b")}, Foreign: []string{j("d")}}
 	if !reflect.DeepEqual(res, wantRes) {
 		t.Errorf("Sync = %+v, want %+v", res, wantRes)
 	}
 	if !res.Changed() {
 		t.Error("Changed() = false")
+	}
+	if got := res.Stale(); !reflect.DeepEqual(got, []string{j("c")}) {
+		t.Errorf("Stale() = %q, want only c", got)
 	}
 	if read(t, j("a")) != owned || read(t, j("c")) != owned || read(t, j("d")) != "# the user's own\n" {
 		t.Error("file contents wrong after Sync")

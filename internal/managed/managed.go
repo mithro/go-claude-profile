@@ -19,6 +19,20 @@ const Marker = "# Managed by claude-profile, which rewrites this file. Delete th
 // Result reports what Sync did, or would do, to each path.
 type Result struct {
 	Written, Unchanged, Foreign []string
+	// Missing are the paths in Written that did not exist: set up never,
+	// rather than out of date.
+	Missing []string
+}
+
+// Stale are the paths in Written that existed with other contents.
+func (r Result) Stale() []string {
+	var out []string
+	for _, p := range r.Written {
+		if !slices.Contains(r.Missing, p) {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // Changed reports whether any file was (or would be) written.
@@ -55,6 +69,9 @@ func Sync(dir string, want map[string]string, dryRun bool) (Result, error) {
 			}
 		}
 		r.Written = append(r.Written, path)
+		if err != nil {
+			r.Missing = append(r.Missing, path)
+		}
 	}
 	return r, nil
 }
