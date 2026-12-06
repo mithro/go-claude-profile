@@ -177,8 +177,8 @@ func (g *group) copy() (settled bool, err error) {
 			if !before[n].exists {
 				continue
 			}
-			// A file gone since the look shows in the second look.
-			if err := copyFile(filepath.Join(g.src, n), d); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			// A source gone since the look shows in the second look.
+			if err := copyFile(filepath.Join(g.src, n), d); err != nil && !errors.Is(err, errSourceGone) {
 				return false, err
 			}
 		}
@@ -256,11 +256,17 @@ func (g *group) drop() error {
 	return nil
 }
 
+// errSourceGone is a file to copy that no longer exists.
+var errSourceGone = errors.New("gone from the profile")
+
 // copyFile copies one file. io.Copy between two files uses
 // copy_file_range, which shares the blocks (a reflink) where the
 // filesystem can, so a large file is copied in a moment.
 func copyFile(src, dest string) error {
 	in, err := os.Open(src)
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%w: %w", errSourceGone, err)
+	}
 	if err != nil {
 		return err
 	}

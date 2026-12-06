@@ -473,3 +473,26 @@ func TestHotCopyChecksDatabases(t *testing.T) {
 		}
 	})
 }
+
+// Only a source file gone since the look is taken in stride: a copy that
+// cannot be written is an error, never a silently missing file.
+func TestHotCopyDestinationErrors(t *testing.T) {
+	w := newHotWorld(t)
+	w.write("sub/Data", "x")
+	beforeCopy = func(rel, dest string, try int) {
+		if rel == "sub/Data" {
+			os.RemoveAll(filepath.Dir(dest))
+		}
+	}
+	if _, err := w.copy(noSQL); err == nil {
+		t.Error("no error")
+	}
+}
+
+// An extension directory that is gone is an error, as before the hot copy.
+func TestCopyTreeIntoMissingSource(t *testing.T) {
+	root := t.TempDir()
+	if err := copyTreeInto(filepath.Join(root, "gone"), filepath.Join(root, "out", "ext")); err == nil {
+		t.Error("no error")
+	}
+}

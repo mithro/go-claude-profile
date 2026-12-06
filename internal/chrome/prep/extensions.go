@@ -189,6 +189,9 @@ func copyTreeInto(src, dest string) error {
 			return err
 		}
 	}
+	if _, err := os.Stat(src); err != nil {
+		return err // tree takes a directory gone mid-copy in stride; the extension's own is an error
+	}
 	// Links out of the extension are left out, as in a profile copy.
 	c := &copier{root: src}
 	return c.tree(src, dest, false)
