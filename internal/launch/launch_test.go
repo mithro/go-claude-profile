@@ -220,17 +220,17 @@ func TestResolveClaude(t *testing.T) {
 	if err := os.WriteFile(real, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	got, err := ResolveClaude("", selfDir+":"+realDir, self)
+	got, err := ResolveClaude("", selfDir+":"+realDir, "", self)
 	if err != nil || got != real {
 		t.Errorf("ResolveClaude = %q, %v; want %q", got, err, real)
 	}
-	if _, err := ResolveClaude("", selfDir, self); err == nil {
+	if _, err := ResolveClaude("", selfDir, "", self); err == nil {
 		t.Error("ResolveClaude found only itself but returned no error")
 	}
-	if got, err := ResolveClaude(real, "", self); err != nil || got != real {
+	if got, err := ResolveClaude(real, "", "", self); err != nil || got != real {
 		t.Errorf("ResolveClaude(configured) = %q, %v", got, err)
 	}
-	if _, err := ResolveClaude(filepath.Join(root, "missing"), "", self); !usage.Is(err) {
+	if _, err := ResolveClaude(filepath.Join(root, "missing"), "", "", self); !usage.Is(err) {
 		t.Errorf("ResolveClaude(missing) err = %v, want a usage error", err)
 	}
 }
@@ -246,7 +246,7 @@ func TestResolveClaudeRejectsConfiguredSelf(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, configured := range []string{self, link} {
-		_, err := ResolveClaude(configured, "", self)
+		_, err := ResolveClaude(configured, "", "", self)
 		if !usage.Is(err) || !strings.Contains(err.Error(), "is claude-profile itself") {
 			t.Errorf("ResolveClaude(%s) err = %v, want a usage error naming claude-profile itself", configured, err)
 		}
@@ -308,5 +308,90 @@ func TestBuildConfigEnvOverridesChromes(t *testing.T) {
 				t.Errorf("CLAUDE_CHROMES = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// Without claude_path, the real claude is looked for as FindClaude does:
+// PATH, then ~/.local/bin/claude, then ~/.claude/local/claude (a
+// non-interactive ssh's PATH often lacks ~/.local/bin), passing over
+// claude-profile itself under any name.
+func TestResolveClaudeHomeFallbacks(t *testing.T) {
+	root := t.TempDir()
+	self := filepath.Join(root, "usr", "bin", "claude-profile")
+	home := filepath.Join(root, "home")
+	pathDir := filepath.Join(root, "linkdir")
+	native := filepath.Join(home, ".local", "bin", "claude")
+	npm := filepath.Join(home, ".claude", "local", "claude")
+	for _, d := range []string{filepath.Dir(self), pathDir, filepath.Dir(native), filepath.Dir(npm)} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{self, npm} {
+		if err := os.WriteFile(f, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(self, filepath.Join(pathDir, "claude")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ResolveClaude("", pathDir, home, self); err != nil || got != npm {
+		t.Errorf("ResolveClaude = %q, %v; want the npm install %q", got, err, npm)
+	}
+	if err := os.WriteFile(native, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ResolveClaude("", pathDir, home, self); err != nil || got != native {
+		t.Errorf("ResolveClaude = %q, %v; want the native install %q", got, err, native)
+	}
+	// ~/.local/bin/claude made a link to claude-profile is passed over.
+	if err := os.Remove(native); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(self, native); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ResolveClaude("", pathDir, home, self); err != nil || got != npm {
+		t.Errorf("ResolveClaude = %q, %v; want %q past the link to claude-profile", got, err, npm)
+	}
+	if err := os.Remove(npm); err != nil {
+		t.Fatal(err)
+	}
+	_, err := ResolveClaude("", pathDir, home, self)
+	if err == nil || !strings.Contains(err.Error(), "~/.local/bin/claude") || !strings.Contains(err.Error(), "claude-profile itself") {
+		t.Errorf("ResolveClaude with only claude-profile err = %v; want one saying where it looked", err)
+	}
+}
+
+// A hard link to claude-profile, whatever its name, is claude-profile:
+// ResolveClaude passes over it. (A copy is not recognised.)
+func TestResolveClaudeSkipsHardLink(t *testing.T) {
+	root := t.TempDir()
+	self := filepath.Join(root, "usr", "bin", "cprof")
+	bin := filepath.Join(root, "home", "bin")
+	realDir := filepath.Join(root, "real")
+	for _, d := range []string{filepath.Dir(self), bin, realDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	real := filepath.Join(realDir, "claude")
+	for _, f := range []string{self, real} {
+		if err := os.WriteFile(f, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Link(self, filepath.Join(bin, "claude")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ResolveClaude("", bin+":"+realDir, "", self); err != nil || got != real {
+		t.Errorf("ResolveClaude = %q, %v; want %q past the hard link", got, err, real)
+	}
+	if _, err := ResolveClaude(filepath.Join(bin, "claude"), "", "", self); err == nil || !strings.Contains(err.Error(), "is claude-profile itself") {
+		t.Errorf("ResolveClaude(configured hard link) err = %v, want one naming claude-profile itself", err)
+	}
+	_, err := ResolveClaude("", bin, "", self)
+	if err == nil || err.Error() != "no claude other than claude-profile itself on PATH (set claude_path in config.json)" {
+		t.Errorf("ResolveClaude with only claude-profile on PATH err = %v", err)
 	}
 }

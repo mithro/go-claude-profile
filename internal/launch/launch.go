@@ -143,22 +143,47 @@ func Build(r Request) (Plan, error) {
 }
 
 // ResolveClaude finds the real claude binary: configured if set, otherwise
-// the first claude on pathEnv that is not this program (self, resolved).
-func ResolveClaude(configured, pathEnv, self string) (string, error) {
+// as FindClaude does (pathEnv, then where Claude Code installs itself under
+// home), passing over this program (self, resolved) and anything else that
+// is claude-profile.
+func ResolveClaude(configured, pathEnv, home, self string) (string, error) {
 	if configured != "" {
 		if !IsExecutable(configured) {
 			return "", usage.Errorf("claude_path %s is not an executable file", configured)
 		}
-		if r, err := filepath.EvalSymlinks(configured); err == nil && r == self {
+		if r, err := filepath.EvalSymlinks(configured); err == nil && IsSelf(self)(r) {
 			return "", usage.Errorf("claude_path %s is claude-profile itself", configured)
 		}
 		return configured, nil
 	}
-	isSelf := func(r string) bool { return r == self }
-	if p, err := FindClaude(pathEnv, "", IsExecutable, isSelf); err == nil {
+	p, err := FindClaude(pathEnv, home, IsExecutable, IsSelf(self))
+	if err == nil {
 		return p, nil
 	}
-	return "", errors.New("no claude on PATH other than claude-profile itself (set claude_path in config.json)")
+	where := "on PATH"
+	if filepath.IsAbs(home) {
+		var tried []string
+		for _, rel := range ClaudeHomeInstalls {
+			tried = append(tried, "~/"+rel)
+		}
+		where += " or at " + strings.Join(tried, " or ")
+	}
+	return "", fmt.Errorf("no claude other than claude-profile itself %s (set claude_path in config.json)", where)
+}
+
+// IsSelf says whether a path, symlinks resolved, is claude-profile: self
+// (this program, resolved), a hard link to it under any name, or any file
+// named claude-profile. A copy under another name is not recognised: it
+// would take comparing contents, and nothing installs one.
+func IsSelf(self string) func(r string) bool {
+	selfInfo, selfErr := os.Stat(self)
+	return func(r string) bool {
+		if r == self || IsClaudeProfile(r) {
+			return true
+		}
+		fi, err := os.Stat(r)
+		return selfErr == nil && err == nil && os.SameFile(fi, selfInfo)
+	}
 }
 
 // ClaudeHomeInstalls are where Claude Code installs itself under the

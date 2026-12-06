@@ -78,6 +78,7 @@ func cmdList(args []string, d Deps) int {
 	if err != nil {
 		return fail(d, err)
 	}
+	warnLimitsWithoutEffect(d, w)
 	if *asJSON {
 		var procs []chromeproc.Process
 		if len(w.cfg.Chromes) > 0 {

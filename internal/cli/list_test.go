@@ -119,3 +119,55 @@ func TestListJSONNoteKey(t *testing.T) {
 	}
 	t.Errorf("no broken profile in %s", f.out)
 }
+
+// Limits config.json sets that cannot take effect are a warning on stderr
+// from list, text or --json; the output itself and the exit status are
+// unchanged, as other tools read them.
+func TestListWarnsLimitsWithoutEffect(t *testing.T) {
+	const limits = `{"profiles": {"default": {"slice_limits": {"MemoryMax": "20G"}, "session_limits": {"TasksMax": "100"}}}}`
+	cases := map[string]struct {
+		config           string
+		setUp, isProfile bool
+		want, dontWant   []string
+	}{
+		"neither set up nor through claude-profile": {limits, false, false,
+			[]string{
+				"claude-profile: warning: profiles.default.slice_limits do not take effect: the slice units are not set up; run claude-profile setup install\n",
+				"claude-profile: warning: profiles.default.session_limits, profiles.default.slice_limits do not take effect for sessions started as claude: ",
+				"/bin/claude is not claude-profile (see claude-profile doctor)\n",
+			}, nil},
+		"set up, through claude-profile": {limits, true, true, nil, []string{"warning"}},
+		"no limits configured":           {`{}`, false, false, nil, []string{"warning"}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			for _, args := range [][]string{{"list"}, {"list", "--json"}} {
+				f := newFixture(t)
+				f.profile("default", "me@example.com")
+				f.config(tc.config)
+				if tc.isProfile {
+					f.claudeIsProfile()
+				}
+				if tc.setUp {
+					f.run("claude-profile", "setup", "install")
+				}
+				if got := f.run("claude-profile", args...); got != exitOK {
+					t.Fatalf("%q: exit %d: %s", args, got, f.errb)
+				}
+				if args[len(args)-1] == "--json" && !json.Valid(f.out.Bytes()) {
+					t.Errorf("list --json output is not JSON: %s", f.out)
+				}
+				for _, w := range tc.want {
+					if !strings.Contains(f.errb.String(), w) {
+						t.Errorf("%q: stderr lacks %q:\n%s", args, w, f.errb)
+					}
+				}
+				for _, w := range tc.dontWant {
+					if strings.Contains(f.errb.String(), w) {
+						t.Errorf("%q: stderr has %q:\n%s", args, w, f.errb)
+					}
+				}
+			}
+		})
+	}
+}

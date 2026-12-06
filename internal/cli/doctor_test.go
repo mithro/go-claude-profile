@@ -1,0 +1,264 @@
+package cli
+
+import (
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+var timerEnabled = []string{"systemctl", "--user", "is-enabled", "--quiet", "systemd-tmpfiles-clean.timer"}
+
+// controllers delegates cpu, memory and pids to the fake user manager.
+func (f *fixture) controllers() {
+	f.t.Helper()
+	f.write(filepath.Join(f.root, "cgroup", "user.slice", "user-1000.slice", "user@1000.service", "cgroup.controllers"), "cpu memory pids\n", 0o644)
+}
+
+// claudeIsProfile puts a claude symlink to claude-profile ahead of the real
+// claude on PATH, as the README says to, and returns it.
+func (f *fixture) claudeIsProfile() string {
+	f.t.Helper()
+	dir := filepath.Join(f.root, "links")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		f.t.Fatal(err)
+	}
+	link := filepath.Join(dir, "claude")
+	if err := os.Symlink(f.d.Self, link); err != nil {
+		f.t.Fatal(err)
+	}
+	f.d.Env["PATH"] = dir + ":" + f.bin
+	return link
+}
+
+// failRuns makes the fake Run fail for each argv given, recording every run.
+func (f *fixture) failRuns(argvs ...[]string) {
+	f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
+		f.runs = append(f.runs, argv)
+		for _, a := range argvs {
+			if slices.Equal(a, argv) {
+				return errors.New("exit status 3")
+			}
+		}
+		return nil
+	}
+}
+
+func (f *fixture) wantOut(want, dontWant []string) {
+	f.t.Helper()
+	for _, w := range want {
+		if !strings.Contains(f.out.String(), w) {
+			f.t.Errorf("output lacks %q:\n%s", w, f.out)
+		}
+	}
+	for _, w := range dontWant {
+		if strings.Contains(f.out.String(), w) {
+			f.t.Errorf("output has %q:\n%s", w, f.out)
+		}
+	}
+}
+
+// On a host where setup install never ran, doctor says so, rather than
+// calling the files out of date.
+func TestDoctorNotSetUp(t *testing.T) {
+	f := newFixture(t)
+	f.profile("default", "me@example.com")
+	f.controllers()
+	f.claudeIsProfile()
+	f.failRuns(timerActive, timerEnabled)
+	if code := f.run("claude-profile", "doctor"); code != exitFail {
+		t.Fatalf("doctor: exit %d, want %d:\n%s", code, exitFail, f.out)
+	}
+	f.wantOut([]string{
+		"FAIL  slice units: not set up; run claude-profile setup install\n",
+		"FAIL  tmpfiles rule: not set up; run claude-profile setup install\n",
+		"FAIL  tmpfiles cleanup timer: not enabled; run claude-profile setup install (or run: systemctl --user enable --now systemd-tmpfiles-clean.timer)\n",
+	}, []string{"out of date"})
+}
+
+// Files setup install wrote that no longer match the config are out of
+// date, and doctor names what differs.
+func TestDoctorOutOfDate(t *testing.T) {
+	f := newFixture(t)
+	f.profile("default", "me@example.com")
+	f.controllers()
+	f.claudeIsProfile()
+	f.run("claude-profile", "setup", "install")
+	if code := f.run("claude-profile", "doctor"); code != exitOK {
+		t.Fatalf("doctor after install: exit %d:\n%s", code, f.out)
+	}
+	f.wantOut([]string{"ok    slice units\n", "ok    tmpfiles rule\n", "ok    tmpfiles cleanup timer\n"}, nil)
+
+	f.profile("work", "c@example.com")
+	f.config(`{"tmp_dir": "~/other-tmp", "profiles": {"default": {"slice_limits": {"MemoryMax": "20G"}}}}`)
+	if code := f.run("claude-profile", "doctor"); code != exitFail {
+		t.Fatalf("doctor: exit %d, want %d:\n%s", code, exitFail, f.out)
+	}
+	f.wantOut([]string{
+		"FAIL  slice units: out of date (claude-default.slice differs, claude-work.slice is missing); run claude-profile setup install; " +
+			"until then profiles.default.slice_limits do not take effect\n",
+		"FAIL  tmpfiles rule: out of date (claude-profile.conf differs); run claude-profile setup install\n",
+	}, []string{"not set up"})
+}
+
+// A timer that is enabled but not running is not called "not set up".
+func TestDoctorTimerEnabledNotActive(t *testing.T) {
+	f := newFixture(t)
+	f.profile("default", "me@example.com")
+	f.controllers()
+	f.claudeIsProfile()
+	f.run("claude-profile", "setup", "install")
+	f.failRuns(timerActive)
+	if code := f.run("claude-profile", "doctor"); code != exitFail {
+		t.Fatalf("doctor: exit %d, want %d:\n%s", code, exitFail, f.out)
+	}
+	f.wantOut([]string{"FAIL  tmpfiles cleanup timer: enabled but not active: exit status 3 (run: systemctl --user enable --now systemd-tmpfiles-clean.timer)\n"},
+		[]string{"not set up"})
+}
+
+// Doctor says whether the claude a user types is claude-profile. When it
+// is not, sessions get no scope, limits or temp dir: a warning, or a
+// failure when config.json sets limits that then do not take effect.
+func TestDoctorClaudeCommand(t *testing.T) {
+	const bypass = "is not claude-profile, so sessions started as claude get no scope, limits or temp dir"
+	cases := map[string]struct {
+		config    string
+		isProfile bool
+		native    bool // the real claude only at ~/.local/bin/claude, PATH without it
+		code      int
+		want      []string
+		dontWant  []string
+	}{
+		"is claude-profile": {`{}`, true, false, exitOK,
+			[]string{"ok    claude command ", "/links/claude is claude-profile\n"}, []string{"warn", "FAIL"}},
+		"is claude-profile, with limits": {`{"profiles": {"default": {"slice_limits": {"MemoryMax": "20G"}}}}`, true, false, exitOK,
+			[]string{"ok    claude command "}, []string{"warn", "FAIL"}},
+		"bypassed, default limits only": {`{}`, false, false, exitOK,
+			[]string{"warn  claude command: ", "/bin/claude " + bypass + "; to fix, put a symlink named claude to "}, []string{"FAIL"}},
+		"bypassed by ~/.local/bin/claude": {`{}`, false, true, exitOK,
+			[]string{"ok    claude binary ", "/home/.local/bin/claude\n", "warn  claude command: ", "/home/.local/bin/claude " + bypass}, []string{"FAIL"}},
+		"bypassed, slice_limits": {`{"profiles": {"default": {"slice_limits": {"MemoryMax": "20G"}}}}`, false, false, exitFail,
+			[]string{"FAIL  claude command: ", bypass + ", and profiles.default.slice_limits do not take effect for them; to fix"}, nil},
+		"bypassed, session_limits": {`{"session_limits": {"MemoryMax": "4G"}, "configs": {"claude-w": {"profile": "default", "session_limits": {"TasksMax": "10"}}}}`, false, false, exitFail,
+			[]string{"FAIL  claude command: ", ", and configs.claude-w.session_limits, session_limits do not take effect for them"}, nil},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.profile("default", "me@example.com")
+			f.controllers()
+			f.config(tc.config)
+			if tc.isProfile {
+				f.claudeIsProfile()
+			}
+			if tc.native {
+				if err := os.Rename(filepath.Join(f.bin, "claude"), filepath.Join(f.home, "claude")); err != nil {
+					t.Fatal(err)
+				}
+				f.write(filepath.Join(f.home, ".local", "bin", "claude"), "#!/bin/sh\nexit 0\n", 0o755)
+			}
+			f.run("claude-profile", "setup", "install")
+			if code := f.run("claude-profile", "doctor"); code != tc.code {
+				t.Errorf("doctor: exit %d, want %d:\n%s%s", code, tc.code, f.out, f.errb)
+			}
+			f.wantOut(tc.want, tc.dontWant)
+		})
+	}
+}
+
+// Only the profiles whose own slice unit is missing or stale are named;
+// all are when claude.slice itself is.
+func TestDoctorNamesOnlyAffectedSliceLimits(t *testing.T) {
+	f := newFixture(t)
+	f.profile("default", "me@example.com")
+	f.profile("work", "c@example.com")
+	f.controllers()
+	f.claudeIsProfile()
+	f.config(`{"profiles": {"default": {"slice_limits": {"MemoryMax": "20G"}}, "work": {"slice_limits": {"MemoryMax": "10G"}}}}`)
+	f.run("claude-profile", "setup", "install")
+	units := filepath.Join(f.home, ".config", "systemd", "user")
+	if err := os.Remove(filepath.Join(units, "claude-work.slice")); err != nil {
+		t.Fatal(err)
+	}
+	if code := f.run("claude-profile", "doctor"); code != exitFail {
+		t.Fatalf("doctor: exit %d, want %d:\n%s", code, exitFail, f.out)
+	}
+	f.wantOut([]string{"FAIL  slice units: out of date (claude-work.slice is missing); run claude-profile setup install; " +
+		"until then profiles.work.slice_limits do not take effect\n"}, []string{"profiles.default.slice_limits"})
+	f.run("claude-profile", "list")
+	want := "claude-profile: warning: profiles.work.slice_limits do not take effect: the slice units are out of date"
+	if !strings.Contains(f.errb.String(), want) || strings.Contains(f.errb.String(), "profiles.default") {
+		t.Errorf("list stderr = %q, want only %q", f.errb, want)
+	}
+
+	f.run("claude-profile", "setup", "install")
+	if err := os.Remove(filepath.Join(units, "claude.slice")); err != nil {
+		t.Fatal(err)
+	}
+	f.run("claude-profile", "doctor")
+	f.wantOut([]string{"until then profiles.default.slice_limits, profiles.work.slice_limits do not take effect\n"}, nil)
+}
+
+// claude-profile is recognised by its path (Self, whatever its name) and
+// through a hard link, not only by the name claude-profile.
+func TestDoctorClaudeCommandIsSelf(t *testing.T) {
+	for _, hard := range []bool{false, true} {
+		f := newFixture(t)
+		f.profile("default", "me@example.com")
+		f.controllers()
+		f.d.Self = filepath.Join(f.root, "cprof")
+		f.write(f.d.Self, "#!/bin/sh\nexit 0\n", 0o755)
+		link := filepath.Join(f.home, "bin", "claude")
+		if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		mk := os.Symlink
+		if hard {
+			mk = os.Link
+		}
+		if err := mk(f.d.Self, link); err != nil {
+			t.Fatal(err)
+		}
+		f.d.Env["PATH"] = filepath.Dir(link) + ":" + f.bin
+		f.run("claude-profile", "setup", "install")
+		if code := f.run("claude-profile", "doctor"); code != exitOK {
+			t.Errorf("hard link %v: doctor exit %d:\n%s", hard, code, f.out)
+		}
+		f.wantOut([]string{"ok    claude binary " + filepath.Join(f.bin, "claude") + "\n",
+			"ok    claude command " + link + " is claude-profile\n"}, []string{"warn"})
+	}
+}
+
+// A claude found only at a home fallback is not on this PATH: the advice
+// does not say to get ahead of it "on PATH" as if it were.
+func TestDoctorClaudeCommandFallbackAdvice(t *testing.T) {
+	f := newFixture(t)
+	f.profile("default", "me@example.com")
+	f.controllers()
+	if err := os.Remove(filepath.Join(f.bin, "claude")); err != nil {
+		t.Fatal(err)
+	}
+	native := filepath.Join(f.home, ".local", "bin", "claude")
+	f.write(native, "#!/bin/sh\nexit 0\n", 0o755)
+	f.run("claude-profile", "setup", "install")
+	f.run("claude-profile", "doctor")
+	f.wantOut([]string{native + " is not claude-profile", "; it is not on this PATH, but where Claude Code installs itself; to fix, put a symlink named claude to " +
+		f.d.Self + " in a directory on PATH, ahead of " + filepath.Dir(native) + " where a login shell's PATH has it"},
+		[]string{"in a directory ahead of"})
+}
+
+// A user manager that cannot be reached is not called "not enabled".
+func TestDoctorTimerNoUserManager(t *testing.T) {
+	f := newFixture(t)
+	f.profile("default", "me@example.com")
+	f.controllers()
+	f.claudeIsProfile()
+	f.run("claude-profile", "setup", "install")
+	f.failRuns(timerActive, timerEnabled, []string{"systemctl", "--user", "show-environment"})
+	f.run("claude-profile", "doctor")
+	f.wantOut([]string{"FAIL  tmpfiles cleanup timer: cannot reach the systemd user manager (systemctl --user show-environment: exit status 3)"},
+		[]string{"not enabled"})
+}

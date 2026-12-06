@@ -73,6 +73,35 @@ type File struct {
 	Configs        map[string]Config  `json:"configs"`
 	Chromes        map[string]Chrome  `json:"chromes"`
 	Display        Display            `json:"display"`
+
+	// sessionLimitsSet records that config.json set session_limits itself,
+	// before the defaults were merged in.
+	sessionLimitsSet bool
+}
+
+// ConfiguredLimits names, as config keys and sorted, the non-empty limits
+// config.json sets itself. The default session limits alone are not
+// listed.
+func (f *File) ConfiguredLimits() []string {
+	var out []string
+	if f.sessionLimitsSet {
+		out = append(out, "session_limits")
+	}
+	for name, p := range f.Profiles {
+		if len(p.SliceLimits) > 0 {
+			out = append(out, "profiles."+name+".slice_limits")
+		}
+		if len(p.SessionLimits) > 0 {
+			out = append(out, "profiles."+name+".session_limits")
+		}
+	}
+	for name, c := range f.Configs {
+		if len(c.SessionLimits) > 0 {
+			out = append(out, "configs."+name+".session_limits")
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 var (
@@ -214,6 +243,7 @@ func (f *File) finish(home string) {
 	f.TmpDir = Expand(home, f.TmpDir)
 	f.LinkDir = Expand(home, f.LinkDir)
 	f.ClaudePath = Expand(home, f.ClaudePath)
+	f.sessionLimitsSet = len(f.SessionLimits) > 0
 	merged := DefaultSessionLimits()
 	maps.Copy(merged, f.SessionLimits)
 	f.SessionLimits = merged

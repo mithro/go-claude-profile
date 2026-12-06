@@ -137,3 +137,29 @@ func TestExpand(t *testing.T) {
 		}
 	}
 }
+
+// ConfiguredLimits names the limits config.json sets itself; the default
+// session limits alone are not among them.
+func TestConfiguredLimits(t *testing.T) {
+	f, err := Load(filepath.Join(t.TempDir(), "absent.json"), "/home/u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.ConfiguredLimits(); len(got) != 0 {
+		t.Errorf("ConfiguredLimits with no config = %q, want none", got)
+	}
+	f, err = Load(writeConfig(t, `{
+		"session_limits": {"MemoryMax": "4G"},
+		"profiles": {"work": {"slice_limits": {"MemoryMax": "20G"}, "session_limits": {"TasksMax": "100"}},
+			"home": {"account": "a@example.com", "slice_limits": {}}},
+		"configs": {"claude-w": {"profile": "work", "session_limits": {"CPUQuota": "200%"}},
+			"claude-h": {"profile": "home"}}
+	}`), "/home/u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"configs.claude-w.session_limits", "profiles.work.session_limits", "profiles.work.slice_limits", "session_limits"}
+	if got := f.ConfiguredLimits(); !reflect.DeepEqual(got, want) {
+		t.Errorf("ConfiguredLimits = %q, want %q", got, want)
+	}
+}
