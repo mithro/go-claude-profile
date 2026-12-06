@@ -54,7 +54,6 @@ func HardenPrefs(dir, dest string, purpose Purpose, seed *SeedColour) error {
 		put(prefs, false, "autofill", "credit_card_enabled")
 		put(prefs, false, "search", "suggest_enabled")
 		put(prefs, false, "translate", "enabled")
-		put(prefs, purpose.Name+" (Claude)", "profile", "name")
 	}
 	if seed != nil {
 		v, err := colour.ChromeUserColor(seed.Hex)
@@ -74,4 +73,44 @@ func HardenPrefs(dir, dest string, purpose Purpose, seed *SeedColour) error {
 		return err
 	}
 	return writeJSON(path, prefs)
+}
+
+// SetProfileName names the profile in dir/Default as Chrome shows it in its
+// profile menu and picker: in its Preferences (profile.name) and in the
+// user-data-dir's Local State (profile.info_cache.Default), marked in both
+// as not Chrome's default name (profile.using_default_name,
+// is_using_default_name), so that Chrome keeps it rather than reverting to
+// "Person 1" or a copied profile's name. dir/Default is made if missing. A
+// profile, info_cache or Default entry that is not an object is replaced,
+// as Chrome ignores it; nothing else in either file changes. A file that
+// cannot be read as JSON is an error and is left as it is.
+func SetProfileName(dir, name string) error {
+	prefsPath := filepath.Join(dir, "Default", "Preferences")
+	prefs, _, err := readJSON(prefsPath)
+	if err != nil {
+		return err
+	}
+	if prefs == nil {
+		prefs = Obj{}
+	}
+	put(prefs, name, "profile", "name")
+	put(prefs, false, "profile", "using_default_name")
+	statePath := filepath.Join(dir, "Local State")
+	local, _, err := readJSON(statePath)
+	if err != nil {
+		return err
+	}
+	if local == nil {
+		local = Obj{}
+	}
+	entry := obj(obj(obj(local, "profile"), "info_cache"), "Default")
+	entry["name"] = name
+	entry["is_using_default_name"] = false
+	if err := os.MkdirAll(filepath.Dir(prefsPath), 0o700); err != nil {
+		return err
+	}
+	if err := writeJSON(prefsPath, prefs); err != nil {
+		return err
+	}
+	return writeJSON(statePath, local)
 }

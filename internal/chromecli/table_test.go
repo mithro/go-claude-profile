@@ -48,6 +48,7 @@ func TestWidthAndClean(t *testing.T) {
 		{"é", 1},   // combining accent
 		{"a‍b️", 2}, // joiner, variation selector
 		{"😀", 2},
+		{"Generic · me@example.com", 24}, // a Chrome profile name: the dot is one column
 	}
 	for _, tc := range widths {
 		if got := width(tc.s); got != tc.want {

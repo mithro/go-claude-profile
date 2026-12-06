@@ -230,3 +230,23 @@ func TestChromeCDP(t *testing.T) {
 		t.Error(`"cdp": "yes" accepted`)
 	}
 }
+
+func TestChromeProfileName(t *testing.T) {
+	for _, tc := range []struct {
+		c    Chrome
+		want string
+	}{
+		{Chrome{Account: "me@example.com"}, "Generic · me@example.com"},
+		{Chrome{Account: "me@example.com", Purpose: "discord"}, "Discord · me@example.com"},
+		{Chrome{Account: "me@example.com", Purpose: "google-docs"}, "Google Docs · me@example.com"},
+		{Chrome{Account: "claude@example.org", CDP: true}, "CDP · claude@example.org"},
+		{Chrome{Account: "me@example.com", Purpose: "discord", CDP: true}, "Discord CDP · me@example.com"},
+		{Chrome{Account: "Me@Example.com"}, "Generic · Me@Example.com"},
+		{Chrome{Purpose: "discord"}, "Discord"}, // no account (#13): the usage only
+		{Chrome{}, "Generic"},
+	} {
+		if got := tc.c.ProfileName(); got != tc.want {
+			t.Errorf("%+v: ProfileName() = %q, want %q", tc.c, got, tc.want)
+		}
+	}
+}

@@ -402,7 +402,7 @@ func TestHardenPrefs(t *testing.T) {
 	t.Run("purpose keeps session cookies and saved passwords", func(t *testing.T) {
 		p := prefs(t, "discord", nil)
 		if num(get(p, "session")["restore_on_startup"]) != "1" || p["credentials_enable_service"] != true ||
-			str(get(p, "profile"), "name") != "discord (Claude)" {
+			get(p, "profile")["name"] != nil { // SetProfileName names it
 			t.Errorf("%v", p)
 		}
 	})

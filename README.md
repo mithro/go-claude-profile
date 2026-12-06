@@ -360,7 +360,8 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
   - Each config is `{"name", "profile"}`.
   - Each Chrome has `name`, `kind` (`account` or `purpose`), `account`,
     `dir` (its user-data-dir), `color` (a purpose Chrome's own colour, else
-    its account's) and `running` always; `purpose`, `hosts`,
+    its account's), `profile_name` (the Chrome profile name
+    `claude-chrome start` gives it) and `running` always; `purpose`, `hosts`,
     `home` and `cdp` when set; and `pid` and `display` while a Chrome browser
     process on this host uses that user-data-dir.
 - `claude-profile run --profile <p> -- --resume <id>` resumes in a known
@@ -417,7 +418,7 @@ and writes the same records, so it can take over the Python's Chromes (see
 | Command | What it does |
 |---|---|
 | `claude-chrome start [NAME]` | Makes NAME (default: the first of `CLAUDE_CHROMES`, else the session's account Chrome) run and work, grants it to the calling session and prints `deviceId=...`. Exit 0 ready, 1 refused (the message names the fix), 2 NEEDS USER. |
-| `claude-chrome status [NAME]` | The nested display, and each Chrome's process, scope, `deviceId`, `theme: ok\|missing`, host limit and whether this session holds a grant for it. |
+| `claude-chrome status [NAME]` | The nested display, and each Chrome's process, scope, `deviceId`, `theme: ok\|missing`, host limit, whether this session holds a grant for it, and `profile="..."`, the Chrome profile name `start` gives it. |
 | `claude-chrome check [NAME]` | Validates a running Chrome again and refreshes the grant. |
 | `claude-chrome stop NAME` | Closes the Chrome as its X button does (pages run their unload handlers), then stops what is left. The nested display stays. |
 | `claude-chrome close-chrome [--dir DIR] NAME PID` | What the logout guard unit runs: closes NAME if it is still PID. With `--dir` (as the guard passes it) it needs no config.json entry. |
@@ -456,7 +457,8 @@ EX_USAGE; exit 2 means only NEEDS USER.
    none. `--profile DIR` picks the profile. A purpose Chrome is always
    empty. The user's Chrome must be closed while its profile is copied.
 5. **Prepare**, while Chrome is stopped: purpose prefs, the host limit, the
-   Claude extension and its native host, and the theme extension.
+   profile name (below), the Claude extension and its native host, and the
+   theme extension.
 6. **Launch** on the nested display, in a `systemd-run --user --scope` with
    `display.limits`, on a filtered session bus, with a logout guard unit,
    and never with a remote-debugging port. A CDP Chrome gets
@@ -556,6 +558,20 @@ to a grant file holds a lock on the directory's `.lock`.
   dialogs (Load unpacked, uploads, Save as) therefore open inside the
   nested display instead of on the desktop. `start` refuses without it:
   `sudo apt install xdg-dbus-proxy`.
+- **Profile name.** Every `start` names the Chrome's profile, which Chrome
+  shows in its profile menu and profile picker and `claude-chrome list`
+  shows under NAME, after what it is for and its account:
+  `Generic · me@example.com` for an account Chrome,
+  `Discord · me@example.com` for the purpose Chrome of `discord`
+  (`google-docs` becomes `Google Docs`), `CDP · me@example.com` for an
+  account Chrome with `cdp` and `Discord CDP · me@example.com` for a
+  purpose one. It is set in the profile's `Preferences` and in the
+  user-data-dir's `Local State` (marked as not Chrome's default name, so
+  Chrome keeps it), so a profile copied from your Chrome, or named
+  `Person 1` or `<purpose> (Claude)` by an older claude-chrome, is renamed
+  at its next start. It cannot be configured. A purpose is title-cased word
+  by word, with no list of special spellings, so `github-pr` becomes
+  `Github Pr`. The profile picture stays Chrome's default.
 - **Theme.** `start` writes a theme extension in the account's colour to
   `~/.local/share/claude-chrome/themes/<account>/` (a purpose Chrome with
   its own `color`: `purpose-<name>/`), and reports `theme: missing` until

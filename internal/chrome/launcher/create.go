@@ -162,6 +162,9 @@ func (l *Launcher) prepare(c Chrome) error {
 	if err := prep.HardenPrefs(c.Dest, c.Dest, c.purpose(), seed); err != nil {
 		return err
 	}
+	if err := prep.SetProfileName(c.Dest, c.C.ProfileName()); err != nil {
+		return err
+	}
 	if err := prep.InstallNativeHost(c.Dest, l.Paths.UserChromeDir()); err != nil {
 		return err
 	}

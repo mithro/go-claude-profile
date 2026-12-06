@@ -113,10 +113,12 @@ func TestListJSONChromes(t *testing.T) {
 	}
 	want := []map[string]any{
 		{"name": "claude-example-com", "kind": "account", "account": "claude@example.com",
-			"dir": filepath.Join(f.home, ".config", "chrome-nested-claude-example-com"), "running": false, "color": claudeColour},
+			"dir": filepath.Join(f.home, ".config", "chrome-nested-claude-example-com"), "running": false, "color": claudeColour,
+			"profile_name": "Generic · claude@example.com"},
 		{"name": "discord", "kind": "purpose", "account": "claude@example.com", "purpose": "discord",
 			"hosts": []any{"discord.com", "discordapp.com", "discord.gg"}, "home": "https://discord.com/channels/@me",
-			"dir": discordDir, "running": true, "pid": float64(500), "display": ":3", "color": claudeColour},
+			"dir": discordDir, "running": true, "pid": float64(500), "display": ":3", "color": claudeColour,
+			"profile_name": "Discord · claude@example.com"},
 	}
 	if !reflect.DeepEqual(chromes, want) {
 		t.Errorf("chromes =\n %v\nwant\n %v", chromes, want)

@@ -120,6 +120,7 @@ func (l *Launcher) Status(name string) error {
 		if g != nil && slices.ContainsFunc(g.All(), func(x state.Granted) bool { return x.Dest == c.Dest }) {
 			line += " granted"
 		}
+		line += fmt.Sprintf(" profile=%q", c.C.ProfileName())
 		l.say("%s", line)
 	}
 	return nil
