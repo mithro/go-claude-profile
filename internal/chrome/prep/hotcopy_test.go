@@ -25,12 +25,12 @@ import (
 func quickCopy(t *testing.T) {
 	t.Helper()
 	tries, backoff, fresh, checks, before, after := copyTries, copyBackoff, freshWindow, checkTries, beforeCopy, afterCopy
-	budget := leveldbBudget
+	budget, coarse := leveldbBudget, coarseWindow
 	copyBackoff, freshWindow, leveldbBudget = time.Millisecond, 0, 100*time.Millisecond
 	beforeCopy, afterCopy = nil, nil
 	t.Cleanup(func() {
 		copyTries, copyBackoff, freshWindow, checkTries, beforeCopy, afterCopy = tries, backoff, fresh, checks, before, after
-		leveldbBudget = budget
+		leveldbBudget, coarseWindow = budget, coarse
 	})
 }
 
@@ -588,6 +588,34 @@ func TestHotCopyUnsettledDatabases(t *testing.T) {
 		_, err := w.copy(sql)
 		if err == nil || !strings.Contains(err.Error(), "Login Data") || !strings.Contains(err.Error(), "no SQLite header") {
 			t.Errorf("%v", err)
+		}
+	})
+}
+
+// On a filesystem that keeps whole seconds, a rewrite of the same size
+// within the second leaves the file looking the same: such a file must
+// be a second or two old before its copy is taken as settled.
+func TestCoarseTimestamps(t *testing.T) {
+	quickCopy(t)
+	freshWindow = 25 * time.Millisecond
+	fine := fileState{exists: true, mtime: 1_700_000_000_123_456_789}
+	coarse := fileState{exists: true, mtime: 1_700_000_000_000_000_000}
+	if got := freshFor(fine); got != freshWindow {
+		t.Errorf("fine: %v", got)
+	}
+	if got := freshFor(coarse); got != coarseWindow {
+		t.Errorf("coarse: %v", got)
+	}
+	t.Run("a whole-second mtime waits out the coarse window", func(t *testing.T) {
+		w := newHotWorld(t)
+		freshWindow, coarseWindow = 0, 1500*time.Millisecond
+		w.write("Data", "x")
+		mt := time.Now().Truncate(time.Second)
+		os.Chtimes(filepath.Join(w.src, "Data"), mt, mt)
+		afterCopy = w.count(nil)
+		r, err := w.copy(noSQL)
+		if err != nil || len(r.Unsettled) != 0 || w.tries["Data"] < 2 || time.Now().Before(mt.Add(coarseWindow)) {
+			t.Errorf("%v %+v, tries %d", err, r, w.tries["Data"])
 		}
 	})
 }

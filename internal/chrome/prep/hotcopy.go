@@ -40,6 +40,10 @@ var (
 	// again within the same clock tick without its mtime moving (kernels
 	// stamp files with a coarse clock), so it is not yet taken as settled.
 	freshWindow = 25 * time.Millisecond
+	// coarseWindow replaces freshWindow for a file whose mtime is a whole
+	// second, as on filesystems that keep only seconds: a rewrite of the
+	// same size within that second would not show.
+	coarseWindow = 2 * time.Second
 	// checkTries bounds the copies of a database, or a JSON file, made
 	// until the copy checks out (checkCopy).
 	checkTries = 3
@@ -74,6 +78,15 @@ func look(path string) (fileState, error) {
 		st.ctime, st.dev, st.ino = s.Ctim.Nano(), uint64(s.Dev), s.Ino
 	}
 	return st, nil
+}
+
+// freshFor is how old the file st describes must be before its look can
+// be trusted to show a change.
+func freshFor(st fileState) time.Duration {
+	if st.mtime%int64(time.Second) == 0 {
+		return max(coarseWindow, freshWindow)
+	}
+	return freshWindow
 }
 
 // sidecars are the files SQLite keeps beside a database while it writes
@@ -205,7 +218,7 @@ func (g *group) copy() (settled bool, err error) {
 		same := slices.Equal(names, after)
 		logOnly = same
 		wait = 0
-		newest := time.Time{}
+		var settleAt time.Time // when the freshest file will be old enough to judge
 		for _, n := range names {
 			now, err := look(filepath.Join(g.src, n))
 			if err != nil {
@@ -219,12 +232,12 @@ func (g *group) copy() (settled bool, err error) {
 			if !now.exists {
 				continue
 			}
-			mt := time.Unix(0, now.mtime)
-			if !mt.Before(start.Add(-freshWindow)) {
+			mt, fresh := time.Unix(0, now.mtime), freshFor(now)
+			if !mt.Before(start.Add(-fresh)) {
 				same = false // too recent to tell
 				logOnly = logOnly && strings.HasSuffix(n, ".log")
-				if mt.After(newest) {
-					newest = mt
+				if at := mt.Add(fresh); at.After(settleAt) {
+					settleAt = at
 				}
 				continue
 			}
@@ -233,8 +246,8 @@ func (g *group) copy() (settled bool, err error) {
 		if same {
 			return true, nil
 		}
-		if !newest.IsZero() { // wait until the newest is old enough to judge
-			wait = min(time.Until(newest.Add(freshWindow)), freshWindow)
+		if !settleAt.IsZero() {
+			wait = min(time.Until(settleAt), max(coarseWindow, freshWindow))
 		}
 	}
 	return g.leveldb && logOnly, nil
