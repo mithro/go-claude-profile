@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"cmp"
 	"errors"
 	"flag"
 	"fmt"
@@ -32,6 +33,8 @@ type launchOpts struct {
 	profile string // run --profile
 	config  string // run --config
 	menu    bool   // bare claude-profile: always ask, ignoring CLAUDE_PROFILE
+	window  string // run --window: "", here or new
+	dir     string // the directory to start in; "" for the current one
 	args    []string
 }
 
@@ -44,13 +47,17 @@ func cmdRun(args []string, d Deps) int {
 	fs.SetOutput(d.Stderr)
 	prof := fs.String("profile", "", "profile to launch in")
 	cfgName := fs.String("config", "", "config to launch with")
+	window := fs.String("window", "", "where to start: here (the default) or new, a new tmux window")
 	if code, ok := parseFlags(fs, args); !ok {
 		return code
 	}
 	if *prof != "" && *cfgName != "" {
 		return fail(d, usage.Errorf("give --profile or --config, not both"))
 	}
-	return launchClaude(d, launchOpts{invoked: toolName, profile: *prof, config: *cfgName, args: fs.Args()})
+	if err := validWindow(*window); err != nil {
+		return fail(d, err)
+	}
+	return launchClaude(d, launchOpts{invoked: toolName, profile: *prof, config: *cfgName, window: *window, args: fs.Args()})
 }
 
 func launchClaude(d Deps, o launchOpts) int {
@@ -65,6 +72,9 @@ func launchClaude(d Deps, o launchOpts) int {
 	sel, err := selectProfile(d, w, o, stripped)
 	if err != nil {
 		return fail(d, err)
+	}
+	if sel.instead != nil {
+		return sel.instead()
 	}
 	env := d.Env
 	if !sel.inherited {
@@ -111,9 +121,29 @@ func launchClaude(d Deps, o launchOpts) int {
 	}
 	// A menu choice is remembered only once it makes a launch: a config
 	// that cannot start must not become Enter's default.
+	window, dir := cmp.Or(sel.window, o.window), cmp.Or(sel.dir, o.dir)
 	if sel.remember != "" {
-		if err := menu.SaveLast(menu.StatePath(d.Env, w.home), sel.remember); err != nil {
+		path := menu.StatePath(d.Env, w.home)
+		st := menu.LoadState(path)
+		st.Last = sel.remember
+		if sel.did != "" {
+			st.Did[sel.remember] = sel.did
+		}
+		if sel.window != "" {
+			st.Window = sel.window
+		}
+		if err := menu.SaveState(path, st); err != nil {
 			warn(d, "could not remember the choice: %v", err)
+		}
+	}
+	if window == windowNew {
+		// The launch above was built only to check it: the new window
+		// builds its own, from tmux's environment.
+		return launchInWindow(d, p.Name, cfgName, dir, sel.args)
+	}
+	if dir != "" {
+		if err := d.Chdir(dir); err != nil {
+			return fail(d, fmt.Errorf("cannot start in %s: %w", dir, err))
 		}
 	}
 	if err := tmpdir.Ensure(w.cfg.TmpDir); err != nil {
@@ -141,6 +171,12 @@ type selection struct {
 	args            []string
 	remember        string
 	inherited       bool
+	// From the picker: what was done there (a new session or a resume),
+	// where to start it, and the directory to start it in.
+	did, window, dir string
+	// instead, if set, is run in place of a launch (going to a session's
+	// tmux window, opening a profile's settings).
+	instead func() int
 }
 
 // selectProfile applies the spec's order: run --profile/--config, a config
@@ -246,9 +282,16 @@ func chooseInteractively(d Deps, w *world, o launchOpts, stripped map[string]str
 		return selection{}, usage.Errorf("%s", msg)
 	}
 	defer tty.Close()
+	if f, ok := tty.(*os.File); ok && wantPicker(d, f) {
+		return pick(d, w, o, stripped, note, f)
+	}
 	br := bufio.NewReader(tty)
 	statePath := menu.StatePath(d.Env, w.home)
-	item, err := menu.Choose(menu.Build(w.profiles, w.cfg), br, d.Stderr, note, menu.LoadLast(statePath))
+	groups := menu.Build(w.profiles, w.cfg)
+	if colourOn(d, d.Stderr) {
+		menu.Colourise(groups, w.xterm)
+	}
+	item, err := menu.Choose(groups, br, d.Stderr, note, menu.LoadLast(statePath))
 	if err != nil {
 		return selection{}, err
 	}

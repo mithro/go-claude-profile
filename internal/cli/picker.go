@@ -1,0 +1,451 @@
+package cli
+
+import (
+	"bufio"
+	"bytes"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/mithro/go-claude-profile/internal/chromeproc"
+	"github.com/mithro/go-claude-profile/internal/config"
+	"github.com/mithro/go-claude-profile/internal/inventory"
+	"github.com/mithro/go-claude-profile/internal/launch"
+	"github.com/mithro/go-claude-profile/internal/menu"
+	"github.com/mithro/go-claude-profile/internal/profile"
+	"github.com/mithro/go-claude-profile/internal/sessions"
+	"github.com/mithro/go-claude-profile/internal/term"
+	"github.com/mithro/go-claude-profile/internal/tmux"
+	"github.com/mithro/go-claude-profile/internal/tui"
+	"github.com/mithro/go-claude-profile/internal/usage"
+)
+
+// MenuEnv, set to "plain", keeps the numbered menu where the full-screen
+// picker would be shown.
+const MenuEnv = "CLAUDE_PROFILE_MENU"
+
+const (
+	windowHere = tui.Here
+	windowNew  = tui.NewWindow
+)
+
+func validWindow(w string) error {
+	if w != "" && w != windowHere && w != windowNew {
+		return usage.Errorf("--window is %q: it must be here or new", w)
+	}
+	return nil
+}
+
+// wantPicker reports whether the full-screen picker can be shown on tty.
+func wantPicker(d Deps, tty *os.File) bool {
+	if d.Env[MenuEnv] == "plain" || d.Env["TERM"] == "" || d.Env["TERM"] == "dumb" {
+		return false
+	}
+	return term.IsTerminal(int(tty.Fd()))
+}
+
+// colourOn reports whether to colour what is written to w: only a
+// terminal, and not when NO_COLOR is set.
+func colourOn(d Deps, w io.Writer) bool {
+	if d.Env["NO_COLOR"] != "" || d.Env["TERM"] == "dumb" {
+		return false
+	}
+	f, ok := w.(*os.File)
+	return ok && term.IsTerminal(int(f.Fd()))
+}
+
+// xterm is an account's xterm-256 colour: the one `list --json` reports,
+// so the picker, the status line and the Chrome themes agree. 0 for no
+// account.
+func (w *world) xterm(account string) int {
+	if account == "" {
+		return 0
+	}
+	c, _ := w.cfg.ColourFor(account)
+	return c.Xterm
+}
+
+// output runs a program and returns what it prints.
+func (d Deps) output(env map[string]string, argv ...string) ([]byte, error) {
+	var b bytes.Buffer
+	err := d.Run(argv, launch.EnvList(env), nil, &b, io.Discard)
+	return b.Bytes(), err
+}
+
+func (d Deps) tmuxRunner() tmux.Runner {
+	return func(argv []string) ([]byte, error) { return d.output(d.Env, argv...) }
+}
+
+// panes lists the panes of every tmux server of this user.
+func (d Deps) panes() []tmux.Pane {
+	return tmux.AllPanes(d.tmuxRunner(), tmux.Sockets(d.Env, d.UID))
+}
+
+// installedVersion asks the real claude for its version: the first word
+// of `claude --version`. "" when it cannot be had.
+func installedVersion(d Deps, w *world, env map[string]string) string {
+	claude, err := launch.ResolveClaude(w.cfg.ClaudePath, env["PATH"], w.home, d.Self)
+	if err != nil {
+		return ""
+	}
+	out, err := d.output(env, claude, "--version")
+	if err != nil {
+		return ""
+	}
+	fields := strings.Fields(string(out))
+	if len(fields) == 0 {
+		return ""
+	}
+	return fields[0]
+}
+
+// runningChromes says which of config.json's Chromes have a browser
+// running.
+func runningChromes(d Deps, w *world) map[string]bool {
+	out := map[string]bool{}
+	if len(w.cfg.Chromes) == 0 {
+		return out
+	}
+	procs, err := chromeproc.Scan(chromeproc.Roots{ProcRoot: d.ProcRoot, UID: d.UID, Home: w.home, ConfigHome: filepath.Join(w.home, ".config")})
+	if err != nil {
+		return out
+	}
+	for _, n := range w.cfg.ChromeNames() {
+		if _, ok := chromeproc.ByUserDataDir(procs, w.cfg.Chromes[n].UserDataDir(w.home, n)); ok {
+			out[n] = true
+		}
+	}
+	return out
+}
+
+// pickerRows turns the menu's groups into the picker's left pane.
+func pickerRows(w *world) []tui.Row {
+	warnings := map[string]string{}
+	for _, p := range w.profiles {
+		switch {
+		case p.Mismatch():
+			warnings[p.Name] = "expected " + p.Expected
+		case p.Note != "":
+			warnings[p.Name] = p.Note
+		}
+	}
+	var rows []tui.Row
+	for _, g := range menu.Build(w.profiles, w.cfg) {
+		x := w.xterm(g.Account)
+		rows = append(rows, tui.Row{Kind: tui.RowHeading, Text: g.Heading, Account: g.Account, Xterm: x})
+		for _, e := range g.Entries {
+			switch e.Item.Kind {
+			case menu.KindProfile:
+				rows = append(rows, tui.Row{Kind: tui.RowProfile, Profile: e.Item.Profile, Account: g.Account, Xterm: x, Warn: warnings[e.Item.Profile]})
+			case menu.KindConfig:
+				rows = append(rows, tui.Row{Kind: tui.RowConfig, Profile: e.Item.Profile, Config: e.Item.Config, Account: g.Account, Xterm: x})
+			case menu.KindNew:
+				rows = append(rows, tui.Row{Kind: tui.RowNew, Account: e.Item.Account, Xterm: x})
+			}
+		}
+	}
+	return rows
+}
+
+func pickerProfiles(w *world) map[string]tui.Profile {
+	out := map[string]tui.Profile{}
+	for _, p := range w.profiles {
+		out[p.Name] = tui.Profile{Name: p.Name, Dir: p.Dir, Account: p.Account, Xterm: w.xterm(p.Account), Chromes: w.cfg.ProfileChromes(p.Name)}
+	}
+	return out
+}
+
+func pickerChromes(w *world) []tui.Chrome {
+	var out []tui.Chrome
+	for _, n := range w.cfg.ChromeNames() {
+		c := w.cfg.Chromes[n]
+		out = append(out, tui.Chrome{Name: n, Kind: c.Kind(), Account: c.Account, Xterm: w.cfg.ChromeColour(n).Xterm})
+	}
+	return out
+}
+
+// describeLimit is how many of a profile's sessions have their transcript
+// read for a label, newest first; the rest show their place and time only.
+const describeLimit = 400
+
+// loadPicker reads everything the picker shows and sends it on msgs as it
+// becomes known, the profile named first before the others. It stops when
+// done is closed. Nothing here is needed for the first screen.
+func loadPicker(d Deps, w *world, env map[string]string, first string, msgs chan<- any, done <-chan struct{}) {
+	send := func(m any) bool {
+		select {
+		case msgs <- m:
+			return true
+		case <-done:
+			return false
+		}
+	}
+	order := slices.Clone(w.profiles)
+	slices.SortStableFunc(order, func(a, b profile.Profile) int {
+		switch {
+		case a.Name == first && b.Name != first:
+			return -1
+		case b.Name == first && a.Name != first:
+			return 1
+		}
+		return 0
+	})
+	go func() { send(tui.MsgInstalled{Version: installedVersion(d, w, env)}) }()
+	go func() { send(tui.MsgChromes{Running: runningChromes(d, w)}) }()
+	go func() {
+		for _, p := range order {
+			if !send(tui.MsgInventory{Profile: p.Name, Inv: inventory.Read(p, w.home)}) {
+				return
+			}
+		}
+	}()
+	go func() {
+		if socket, pane, ok := tmux.Current(d.Env); ok {
+			if !send(tui.MsgTmux{Session: tmux.SessionOf(d.tmuxRunner(), socket, pane)}) {
+				return
+			}
+		}
+		snap := sessions.Scan(w.profiles, d.ProcRoot, d.panes())
+		if !send(tui.MsgSnapshot{Snap: snap}) {
+			return
+		}
+		lists := map[string][]sessions.Session{}
+		for _, p := range order {
+			list, err := sessions.List(w.profiles, p.Name, snap)
+			if err != nil {
+				send(tui.MsgNote{Text: fmt.Sprintf("Cannot list the sessions of %s: %v", p.Name, err)})
+			}
+			lists[p.Name] = list
+			if !send(tui.MsgSessions{Profile: p.Name, List: list}) {
+				return
+			}
+		}
+		for _, p := range order {
+			for i, s := range lists[p.Name] {
+				if i >= describeLimit {
+					break
+				}
+				if s.Transcript == "" {
+					continue
+				}
+				sessions.Describe(&s)
+				if !send(tui.MsgDescribed{Profile: p.Name, ID: s.ID, Label: s.Label, Cwd: s.Cwd}) {
+					return
+				}
+			}
+		}
+	}()
+}
+
+// pick shows the full-screen picker on tty and turns what the user asked
+// for into a selection.
+func pick(d Deps, w *world, o launchOpts, stripped map[string]string, note string, tty *os.File) (selection, error) {
+	statePath := menu.StatePath(d.Env, w.home)
+	st := menu.LoadState(statePath)
+	m := tui.New(pickerRows(w), pickerProfiles(w), st.Last)
+	m.Chromes, m.Home, m.Title = pickerChromes(w), w.home, note
+	m.Colour = d.Env["NO_COLOR"] == ""
+	m.LastDid = st.Did
+	_, _, m.InTmux = tmux.Current(d.Env)
+	if m.InTmux && st.Window == windowNew {
+		m.Window = windowNew
+	}
+
+	msgs := make(chan any, 64)
+	done := make(chan struct{})
+	defer close(done)
+	// The loaders read a copy: choosing a Chrome replaces w.cfg below.
+	loaded := *w
+	loadPicker(d, &loaded, stripped, m.Selected(), msgs, done)
+	var newCfg *config.File
+	send := func(msg any) {
+		go func() {
+			select {
+			case msgs <- msg:
+			case <-done:
+			}
+		}()
+	}
+	stay := func(a tui.Action) {
+		switch a.Kind {
+		case tui.ActRefresh:
+			again := *w
+			if newCfg != nil {
+				again.cfg = newCfg
+			}
+			loadPicker(d, &again, stripped, m.Selected(), msgs, done)
+			send(tui.MsgNote{Text: "Reloaded."})
+		case tui.ActSetChrome:
+			if err := config.SetDefaultChrome(config.Path(d.Env, w.home), w.home, a.Profile, a.Chrome); err != nil {
+				send(tui.MsgNote{Text: "Not changed: " + err.Error()})
+				return
+			}
+			cfg, err := config.Load(config.Path(d.Env, w.home), w.home)
+			if err != nil {
+				send(tui.MsgNote{Text: err.Error()})
+				return
+			}
+			newCfg = cfg
+			send(tui.MsgProfileChromes{Profile: a.Profile, Chromes: cfg.ProfileChromes(a.Profile)})
+			send(tui.MsgNote{Text: fmt.Sprintf("%s is now the default Chrome of %s (new sessions; running ones keep theirs).", a.Chrome, a.Profile)})
+		}
+	}
+	act, err := tui.Run(tty, m, msgs, stay)
+	if newCfg != nil {
+		w.cfg = newCfg // the launch below passes the profile's new Chromes on
+	}
+	if err != nil {
+		return selection{}, fmt.Errorf("the profile picker: %w (set %s=plain for the numbered menu)", err, MenuEnv)
+	}
+	switch act.Kind {
+	case tui.ActLaunch, tui.ActResume:
+		sel := selection{profile: act.Profile, config: act.Config, args: o.args, remember: act.Remember, did: act.Did, window: act.Window}
+		if act.Kind == tui.ActResume {
+			sel.args = append([]string{"--resume", act.Session.ID}, o.args...)
+			if sel.dir = sessions.LaunchDir(act.Session); sel.dir == "" {
+				warn(d, "the directory session %s was started in is gone; Claude may not find it from here", act.Session.ID)
+			}
+		}
+		if act.Config != "" {
+			c := w.cfg.Configs[act.Config]
+			if launch.NeedsName(stripped, &c, sel.args) {
+				name, err := menu.Prompt(bufio.NewReader(tty), d.Stderr, fmt.Sprintf("NAME for %s (%s=%sNAME): ", act.Config, c.NameArg.Env, c.NameArg.Prefix))
+				if err != nil {
+					return selection{}, err
+				}
+				sel.args = append([]string{name}, sel.args...)
+			}
+		}
+		return sel, nil
+	case tui.ActNewProfile:
+		if err := createProfile(d, w, stripped, act.Name, act.Account); err != nil {
+			return selection{}, err
+		}
+		return selection{profile: act.Name, args: o.args, remember: menu.Item{Kind: menu.KindProfile, Profile: act.Name}.Key(),
+			did: tui.DoNew, window: act.Window}, nil
+	case tui.ActGoto:
+		s := act.Session
+		return selection{instead: func() int { return gotoSession(d, s) }}, nil
+	case tui.ActSettings:
+		name := act.Profile
+		return selection{instead: func() int { return openSettings(d, w, name) }}, nil
+	}
+	return selection{}, menu.ErrCancelled
+}
+
+// launchInWindow opens a new tmux window that runs this program again for
+// the same profile, config and arguments. The window starts from tmux's
+// own environment, so the new session inherits nothing from the session
+// the request came from.
+func launchInWindow(d Deps, profileName, cfgName, dir string, args []string) int {
+	socket, _, ok := tmux.Current(d.Env)
+	if !ok {
+		return fail(d, usage.Errorf("--window new needs tmux: this is not inside a tmux session"))
+	}
+	tmuxPath, err := d.LookPath("tmux")
+	if err != nil {
+		return fail(d, fmt.Errorf("tmux: %w", err))
+	}
+	cmd := []string{d.Self, "run"}
+	name := profileName
+	if cfgName != "" {
+		cmd = append(cmd, "--config", cfgName)
+		name = cfgName
+	} else {
+		cmd = append(cmd, "--profile", profileName)
+	}
+	cmd = append(append(cmd, "--"), args...)
+	if dir == "" {
+		dir = d.Env["PWD"]
+	}
+	argv := tmux.NewWindow(socket, name, dir, cmd)
+	err = d.Exec(tmuxPath, argv, launch.EnvList(d.Env))
+	return fail(d, fmt.Errorf("exec %s: %w", tmuxPath, err))
+}
+
+// gotoSession brings the user to the tmux window a session runs or waits
+// in.
+func gotoSession(d Deps, s sessions.Session) int {
+	if s.Tmux == nil {
+		return fail(d, fmt.Errorf("session %s is not in a tmux window", s.ID))
+	}
+	run := d.tmuxRunner()
+	mine, same := "", false
+	if socket, pane, ok := tmux.Current(d.Env); ok && socket == s.Tmux.Socket {
+		mine = tmux.SessionOf(run, socket, pane)
+		for _, p := range d.panes() {
+			if p.Socket == socket && p.Session == mine && p.WindowID == s.Tmux.WindowID {
+				same = true
+			}
+		}
+	}
+	cmds, exec := tmux.Goto(*s.Tmux, d.Env, mine, same)
+	last := len(cmds)
+	if exec {
+		last--
+	}
+	for _, c := range cmds[:last] {
+		if err := d.Run(c, launch.EnvList(d.Env), nil, io.Discard, d.Stderr); err != nil {
+			return fail(d, fmt.Errorf("%s: %w", strings.Join(c, " "), err))
+		}
+	}
+	if !exec {
+		return exitOK
+	}
+	tmuxPath, err := d.LookPath("tmux")
+	if err != nil {
+		return fail(d, fmt.Errorf("tmux: %w", err))
+	}
+	// Attaching from inside another server's session is refused while
+	// TMUX names that server.
+	env := map[string]string{}
+	for k, v := range d.Env {
+		if k != "TMUX" && k != "TMUX_PANE" {
+			env[k] = v
+		}
+	}
+	err = d.Exec(tmuxPath, cmds[last], launch.EnvList(env))
+	return fail(d, fmt.Errorf("exec %s: %w", tmuxPath, err))
+}
+
+// settingsPath is the settings.json Claude Code reads for every session of
+// the profile.
+func settingsPath(p profile.Profile) string { return filepath.Join(p.Dir, "settings.json") }
+
+// openSettings opens the profile's settings.json in the user's editor
+// (VISUAL, else EDITOR, else sensible-editor, editor, vi).
+func openSettings(d Deps, w *world, name string) int {
+	p, ok := profile.Find(w.profiles, name)
+	if !ok {
+		return fail(d, usage.Errorf("no profile named %q (see %s list)", name, toolName))
+	}
+	path := settingsPath(p)
+	var editor []string
+	for _, v := range []string{"VISUAL", "EDITOR"} {
+		if f := strings.Fields(d.Env[v]); len(f) > 0 {
+			editor = f
+			break
+		}
+	}
+	if editor == nil {
+		for _, c := range []string{"sensible-editor", "editor", "vi"} {
+			if _, err := d.LookPath(c); err == nil {
+				editor = []string{c}
+				break
+			}
+		}
+	}
+	if editor == nil {
+		return fail(d, fmt.Errorf("no editor: set EDITOR (the file is %s)", path))
+	}
+	bin, err := d.LookPath(editor[0])
+	if err != nil {
+		return fail(d, fmt.Errorf("%s: %w (the file is %s)", editor[0], err, path))
+	}
+	argv := append(slices.Clone(editor), path)
+	err = d.Exec(bin, argv, launch.EnvList(d.Env))
+	return fail(d, fmt.Errorf("exec %s: %w", bin, err))
+}

@@ -142,6 +142,8 @@ type (
 	}
 	// MsgNote is a line for the bottom of the screen.
 	MsgNote struct{ Text string }
+	// MsgTmux is the tmux session the picker itself runs in.
+	MsgTmux struct{ Session string }
 	// MsgResize is the terminal's new size.
 	MsgResize struct{ W, H int }
 )
@@ -438,6 +440,8 @@ func (m *Model) Update(msg any) Action {
 			p.Chromes = t.Chromes
 			m.Profiles[t.Profile] = p
 		}
+	case MsgTmux:
+		m.TmuxSession = t.Session
 	case MsgNote:
 		m.note = t.Text
 	}

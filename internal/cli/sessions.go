@@ -1,0 +1,437 @@
+package cli
+
+import (
+	"cmp"
+	"flag"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/mithro/go-claude-profile/internal/colour"
+	"github.com/mithro/go-claude-profile/internal/config"
+	"github.com/mithro/go-claude-profile/internal/inventory"
+	"github.com/mithro/go-claude-profile/internal/profile"
+	"github.com/mithro/go-claude-profile/internal/resume"
+	"github.com/mithro/go-claude-profile/internal/sessions"
+	"github.com/mithro/go-claude-profile/internal/tmux"
+	"github.com/mithro/go-claude-profile/internal/usage"
+)
+
+// These commands are the picker's views and actions, for scripts and for
+// use without it.
+func init() {
+	register(command{"sessions", "running, suspended and past sessions: sessions [--profile P] [--state S] [--limit N] [--json]", cmdSessions})
+	register(command{"show", "one profile's Chrome, remote control, plugins, skills and MCP servers: show [--json] PROFILE", cmdShow})
+	register(command{"chrome", "show or set a profile's default Chrome: chrome PROFILE [CHROME]", cmdChrome})
+	register(command{"settings", "open a profile's settings.json in $EDITOR: settings [--path] PROFILE", cmdSettings})
+	register(command{"resume", "resume a session in its profile, from its directory: resume [--window here|new] SESSION", cmdResume})
+	register(command{"goto", "go to the tmux window of a running or suspended session: goto SESSION|PID", cmdGoto})
+}
+
+type sessionOut struct {
+	sessions.Session
+	// Fresh: running, and busy or changed status in the last 15 minutes.
+	Fresh bool `json:"fresh"`
+	// Outdated: running on another Claude Code version than the installed.
+	Outdated   bool      `json:"outdated"`
+	LastActive time.Time `json:"last_active,omitzero"`
+}
+
+type sessionsOutput struct {
+	// InstalledVersion is the installed Claude Code's; "" if it could not
+	// be asked.
+	InstalledVersion string       `json:"installed_version"`
+	Sessions         []sessionOut `json:"sessions"`
+}
+
+func cmdSessions(args []string, d Deps) int {
+	fs := flag.NewFlagSet("sessions", flag.ContinueOnError)
+	fs.SetOutput(d.Stderr)
+	prof := fs.String("profile", "", "only this profile's sessions")
+	state := fs.String("state", "active", "which sessions: active (running and suspended), running, suspended, past or all")
+	limit := fs.Int("limit", 10, "how many past sessions per profile, newest first (0 for all)")
+	asJSON := fs.Bool("json", false, "print JSON")
+	if code, ok := parseFlags(fs, args); !ok {
+		return code
+	}
+	if fs.NArg() != 0 {
+		return fail(d, usage.Errorf("sessions takes no arguments"))
+	}
+	want := map[string][]string{
+		"active": {sessions.Running, sessions.Suspended}, "running": {sessions.Running}, "suspended": {sessions.Suspended},
+		"past": {sessions.Past}, "all": {sessions.Running, sessions.Suspended, sessions.Past},
+	}[*state]
+	if want == nil {
+		return fail(d, usage.Errorf("--state is %q: it must be active, running, suspended, past or all", *state))
+	}
+	if *limit < 0 {
+		return fail(d, usage.Errorf("--limit must not be negative"))
+	}
+	w, err := load(d)
+	if err != nil {
+		return fail(d, err)
+	}
+	if *prof != "" {
+		if _, ok := profile.Find(w.profiles, *prof); !ok {
+			return fail(d, usage.Errorf("no profile named %q (see %s list)", *prof, toolName))
+		}
+	}
+	installed := installedVersion(d, w, d.Env)
+	snap := sessions.Scan(w.profiles, d.ProcRoot, d.panes())
+	now := time.Now()
+	out := sessionsOutput{InstalledVersion: installed, Sessions: []sessionOut{}}
+	add := func(s sessions.Session) {
+		if !slices.Contains(want, s.State) {
+			return
+		}
+		sessions.Describe(&s)
+		out.Sessions = append(out.Sessions, sessionOut{Session: s, Fresh: s.Fresh(now), LastActive: s.LastActive(),
+			Outdated: s.State == sessions.Running && installed != "" && s.Version != "" && s.Version != installed})
+	}
+	for _, p := range w.profiles {
+		if *prof != "" && p.Name != *prof {
+			continue
+		}
+		list, err := sessions.List(w.profiles, p.Name, snap)
+		if err != nil {
+			return fail(d, err)
+		}
+		past := 0
+		for _, s := range list {
+			if s.State == sessions.Past {
+				if past++; *limit > 0 && past > *limit {
+					continue
+				}
+			}
+			add(s)
+		}
+	}
+	// A placeholder for a session no profile holds a transcript of.
+	if *prof == "" {
+		for _, s := range snap.Suspended {
+			if s.Profile == "" {
+				add(s)
+			}
+		}
+	}
+	if *asJSON {
+		return writeJSON(d, out)
+	}
+	if len(out.Sessions) == 0 {
+		fmt.Fprintln(d.Stdout, "no sessions")
+		return exitOK
+	}
+	mine := ""
+	if socket, pane, ok := tmux.Current(d.Env); ok {
+		mine = tmux.SessionOf(d.tmuxRunner(), socket, pane)
+	}
+	tw := tabwriter.NewWriter(d.Stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "PROFILE\tSTATE\tACTIVE\tWINDOW\tVERSION\tREMOTE\tSESSION\tDIRECTORY\tLABEL")
+	for _, s := range out.Sessions {
+		state := s.State
+		if s.State == sessions.Running {
+			state = cmp.Or(s.Status, "running")
+		}
+		win := "-"
+		switch {
+		case s.Tmux != nil:
+			win = s.Tmux.Label(mine)
+		case s.State == sessions.Running:
+			win = "pid " + strconv.Itoa(s.PID)
+		}
+		version := cmp.Or(s.Version, "-")
+		if s.Outdated {
+			version += " (installed " + installed + ")"
+		}
+		remote := "-"
+		if s.Remote != "" {
+			remote = "attached"
+		}
+		active := "-"
+		if !s.LastActive.IsZero() {
+			active = s.LastActive.Local().Format("2006-01-02 15:04")
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", dash(s.Profile), state, active, win, version, remote,
+			s.ID, dash(s.Cwd), dash(strings.Join(strings.Fields(s.Label), " ")))
+	}
+	tw.Flush()
+	return exitOK
+}
+
+type chromeState struct {
+	Name    string `json:"name"`
+	Default bool   `json:"default"`
+	Running bool   `json:"running"`
+}
+
+type showOutput struct {
+	Profile          string         `json:"profile"`
+	ConfigDir        string         `json:"config_dir"`
+	Account          string         `json:"account"`
+	Color            *colour.Colour `json:"color,omitempty"`
+	Chromes          []chromeState  `json:"chromes"`
+	Running          int            `json:"running"`
+	Busy             int            `json:"busy"`
+	Suspended        int            `json:"suspended"`
+	RemoteAttached   int            `json:"remote_attached"`
+	Outdated         int            `json:"outdated"`
+	InstalledVersion string         `json:"installed_version"`
+	inventory.Inventory
+}
+
+func cmdShow(args []string, d Deps) int {
+	fs := flag.NewFlagSet("show", flag.ContinueOnError)
+	fs.SetOutput(d.Stderr)
+	asJSON := fs.Bool("json", false, "print JSON")
+	if code, ok := parseFlags(fs, args); !ok {
+		return code
+	}
+	if fs.NArg() != 1 {
+		return fail(d, usage.Errorf("usage: %s show [--json] PROFILE", toolName))
+	}
+	w, err := load(d)
+	if err != nil {
+		return fail(d, err)
+	}
+	p, ok := profile.Find(w.profiles, fs.Arg(0))
+	if !ok {
+		return fail(d, usage.Errorf("no profile named %q (see %s list)", fs.Arg(0), toolName))
+	}
+	installed := installedVersion(d, w, d.Env)
+	counts := sessions.Scan(w.profiles, d.ProcRoot, d.panes()).Count(p.Name, installed)
+	row := w.whichRow(p)
+	out := showOutput{Profile: p.Name, ConfigDir: p.Dir, Account: p.Account, Color: row.Color, Chromes: []chromeState{},
+		Running: counts.Running, Busy: counts.Busy, Suspended: counts.Suspended, RemoteAttached: counts.Remote,
+		Outdated: counts.Outdated, InstalledVersion: installed, Inventory: inventory.Read(p, w.home)}
+	running := runningChromes(d, w)
+	for i, n := range w.cfg.ProfileChromes(p.Name) {
+		out.Chromes = append(out.Chromes, chromeState{Name: n, Default: i == 0, Running: running[n]})
+	}
+	if *asJSON {
+		return writeJSON(d, out)
+	}
+	o := d.Stdout
+	fmt.Fprintf(o, "profile          %s\nconfig directory %s\naccount          %s\n", p.Name, p.Dir, cmp.Or(p.Account, "(not logged in)"))
+	fmt.Fprintf(o, "sessions         %d running (%d busy), %d suspended", counts.Running, counts.Busy, counts.Suspended)
+	if counts.Outdated > 0 {
+		fmt.Fprintf(o, ", %d not on the installed Claude Code %s", counts.Outdated, installed)
+	}
+	fmt.Fprintln(o)
+	fmt.Fprintf(o, "remote control   %s at startup; %d of %d running sessions attached\n", out.RemoteControl, counts.Remote, counts.Running)
+	if len(out.Chromes) == 0 {
+		fmt.Fprintln(o, "chrome           none set")
+	}
+	for _, c := range out.Chromes {
+		state := "stopped"
+		if c.Running {
+			state = "running"
+		}
+		label := "chrome"
+		if !c.Default {
+			label = "may also use"
+		}
+		fmt.Fprintf(o, "%-16s %s (%s)\n", label, c.Name, state)
+	}
+	settings := out.Settings
+	switch {
+	case out.SettingsTarget != "":
+		settings += " -> " + out.SettingsTarget + " (shared)"
+	case !out.SettingsExists:
+		settings += " (not created yet)"
+	}
+	fmt.Fprintf(o, "settings         %s\n", settings)
+	if out.Model != "" {
+		fmt.Fprintf(o, "model            %s\n", out.Model)
+	}
+	on, off := out.Counts()
+	fmt.Fprintf(o, "\nplugins (%d on, %d off):\n", on, off)
+	for _, pl := range out.Plugins {
+		note := pl.Version
+		switch {
+		case pl.State == inventory.Installed:
+			note = "installed, not switched on in settings.json"
+		case !pl.Installed && pl.State == inventory.Enabled:
+			note = "not installed yet"
+		}
+		fmt.Fprintf(o, "  %-9s %s  %s\n", pl.State, pl.ID, note)
+	}
+	fmt.Fprintf(o, "\nskills in the profile's skills directory (%d):\n", len(out.Skills))
+	for _, s := range out.Skills {
+		fmt.Fprintf(o, "  %s\n", s)
+	}
+	fmt.Fprintf(o, "\nMCP servers for every project (%d):\n", len(out.MCP))
+	for _, s := range out.MCP {
+		fmt.Fprintf(o, "  %s  %s\n", s.Name, s.Type)
+	}
+	fmt.Fprintf(o, "\nplugin marketplaces: %s\n", cmp.Or(strings.Join(out.Marketplaces, ", "), "none"))
+	for _, n := range out.Notes {
+		warn(d, "%s", n)
+	}
+	return exitOK
+}
+
+func cmdChrome(args []string, d Deps) int {
+	if len(args) < 1 || len(args) > 2 || strings.HasPrefix(args[0], "-") {
+		if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
+			fmt.Fprintf(d.Stdout, "usage: %s chrome PROFILE [CHROME]\n", toolName)
+			return exitOK
+		}
+		return fail(d, usage.Errorf("usage: %s chrome PROFILE [CHROME]", toolName))
+	}
+	w, err := load(d)
+	if err != nil {
+		return fail(d, err)
+	}
+	p, ok := profile.Find(w.profiles, args[0])
+	if !ok {
+		return fail(d, usage.Errorf("no profile named %q (see %s list)", args[0], toolName))
+	}
+	if len(args) == 2 {
+		if _, ok := w.cfg.Chromes[args[1]]; !ok {
+			return fail(d, usage.Errorf("no Chrome named %q in config.json (chromes: %s)", args[1], cmp.Or(strings.Join(w.cfg.ChromeNames(), ", "), "none")))
+		}
+		path := config.Path(d.Env, w.home)
+		if err := config.SetDefaultChrome(path, w.home, p.Name, args[1]); err != nil {
+			return fail(d, err)
+		}
+		fmt.Fprintf(d.Stderr, "%s is now the default Chrome of %s, for sessions started from now on (%s).\n", args[1], p.Name, path)
+		return exitOK
+	}
+	running := runningChromes(d, w)
+	chromes := w.cfg.ProfileChromes(p.Name)
+	if len(chromes) == 0 {
+		fmt.Fprintf(d.Stdout, "%s has no Chrome set (chromes in config.json: %s)\n", p.Name, cmp.Or(strings.Join(w.cfg.ChromeNames(), ", "), "none"))
+		return exitOK
+	}
+	for i, n := range chromes {
+		state, role := "stopped", "may use"
+		if running[n] {
+			state = "running"
+		}
+		if i == 0 {
+			role = "default"
+		}
+		fmt.Fprintf(d.Stdout, "%s\t%s\t%s\t%s\n", n, role, state, w.cfg.Chromes[n].Account)
+	}
+	return exitOK
+}
+
+func cmdSettings(args []string, d Deps) int {
+	fs := flag.NewFlagSet("settings", flag.ContinueOnError)
+	fs.SetOutput(d.Stderr)
+	pathOnly := fs.Bool("path", false, "print the file's path instead of opening it")
+	if code, ok := parseFlags(fs, args); !ok {
+		return code
+	}
+	if fs.NArg() != 1 {
+		return fail(d, usage.Errorf("usage: %s settings [--path] PROFILE", toolName))
+	}
+	w, err := load(d)
+	if err != nil {
+		return fail(d, err)
+	}
+	p, ok := profile.Find(w.profiles, fs.Arg(0))
+	if !ok {
+		return fail(d, usage.Errorf("no profile named %q (see %s list)", fs.Arg(0), toolName))
+	}
+	if *pathOnly {
+		fmt.Fprintln(d.Stdout, settingsPath(p))
+		return exitOK
+	}
+	return openSettings(d, w, p.Name)
+}
+
+// findActive finds a running or suspended session by ID, by name, or (a
+// running one) by PID.
+func findActive(snap sessions.Snapshot, arg string) []sessions.Session {
+	var out []sessions.Session
+	pid, _ := strconv.Atoi(arg)
+	for _, s := range slices.Concat(snap.Live, snap.Suspended) {
+		if s.ID == arg || (s.Label != "" && s.Label == arg) || (pid > 0 && s.PID == pid) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func cmdGoto(args []string, d Deps) int {
+	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
+		if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
+			fmt.Fprintf(d.Stdout, "usage: %s goto SESSION-UUID|SESSION-NAME|PID\n", toolName)
+			return exitOK
+		}
+		return fail(d, usage.Errorf("usage: %s goto SESSION-UUID|SESSION-NAME|PID", toolName))
+	}
+	w, err := load(d)
+	if err != nil {
+		return fail(d, err)
+	}
+	snap := sessions.Scan(w.profiles, d.ProcRoot, d.panes())
+	found := findActive(snap, args[0])
+	switch len(found) {
+	case 0:
+		return fail(d, fmt.Errorf("no running or suspended session %q (see %s sessions)", args[0], toolName))
+	case 1:
+		return gotoSession(d, found[0])
+	}
+	var ids []string
+	for _, s := range found {
+		ids = append(ids, s.ID)
+	}
+	return fail(d, fmt.Errorf("%q names several sessions: %s", args[0], strings.Join(ids, ", ")))
+}
+
+func cmdResume(args []string, d Deps) int {
+	fs := flag.NewFlagSet("resume", flag.ContinueOnError)
+	fs.SetOutput(d.Stderr)
+	window := fs.String("window", "", "where to start: here (the default) or new, a new tmux window")
+	if code, ok := parseFlags(fs, args); !ok {
+		return code
+	}
+	if fs.NArg() != 1 {
+		return fail(d, usage.Errorf("usage: %s resume [--window here|new] SESSION-UUID|SESSION-NAME", toolName))
+	}
+	if err := validWindow(*window); err != nil {
+		return fail(d, err)
+	}
+	w, err := load(d)
+	if err != nil {
+		return fail(d, err)
+	}
+	arg := fs.Arg(0)
+	hits, err := resume.Lookup(w.profiles, arg)
+	if err != nil {
+		return fail(d, err)
+	}
+	switch owners := hitOwners(hits); {
+	case len(hits) == 0:
+		return fail(d, fmt.Errorf("no session %q in any profile (see %s sessions --state all)", arg, toolName))
+	case len(owners) > 1 || len(hits) > 1:
+		var where []string
+		for _, h := range hits {
+			where = append(where, h.SessionID+" in "+h.Profile)
+		}
+		return fail(d, fmt.Errorf("%q names several sessions (%s): give the session ID, or use %s run --profile P -- --resume ID",
+			arg, strings.Join(where, ", "), toolName))
+	}
+	hit := hits[0]
+	snap := sessions.Scan(w.profiles, d.ProcRoot, d.panes())
+	for _, s := range snap.Live {
+		if s.ID == hit.SessionID {
+			where := "PID " + strconv.Itoa(s.PID)
+			if s.Tmux != nil {
+				where = "tmux window " + s.Tmux.Session + ":" + s.Tmux.WindowIndex
+			}
+			return fail(d, fmt.Errorf("session %s is already running (%s): %s goto %s", hit.SessionID, where, toolName, hit.SessionID))
+		}
+	}
+	dir := sessions.LaunchDir(sessions.Session{ID: hit.SessionID, Transcript: hit.Transcript})
+	if dir == "" {
+		warn(d, "the directory session %s was started in is gone; Claude may not find it from here", hit.SessionID)
+	}
+	return launchClaude(d, launchOpts{invoked: toolName, profile: hit.Profile, window: *window, dir: dir,
+		args: []string{"--resume", hit.SessionID}})
+}
