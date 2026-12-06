@@ -25,10 +25,12 @@ import (
 func quickCopy(t *testing.T) {
 	t.Helper()
 	tries, backoff, fresh, checks, before, after := copyTries, copyBackoff, freshWindow, checkTries, beforeCopy, afterCopy
-	copyBackoff, freshWindow = time.Millisecond, 0
+	budget := leveldbBudget
+	copyBackoff, freshWindow, leveldbBudget = time.Millisecond, 0, 100*time.Millisecond
 	beforeCopy, afterCopy = nil, nil
 	t.Cleanup(func() {
 		copyTries, copyBackoff, freshWindow, checkTries, beforeCopy, afterCopy = tries, backoff, fresh, checks, before, after
+		leveldbBudget = budget
 	})
 }
 
@@ -279,6 +281,30 @@ func TestHotCopyLevelDB(t *testing.T) {
 		if w.has("Local Storage/leveldb/000005.ldb") || w.read("Local Storage/leveldb/000007.ldb") != "new table" ||
 			w.read("Local Storage/leveldb/MANIFEST-000001") != "m1 m2" || !w.has("Local Storage/leveldb/LOCK") {
 			t.Error("copy is not the compacted directory")
+		}
+	})
+	t.Run("one compacted on every try is left out, and said so", func(t *testing.T) {
+		w := newHotWorld(t)
+		w.write("Local Storage/leveldb/CURRENT", "MANIFEST-000001\n")
+		w.write("Local Storage/leveldb/MANIFEST-000001", "m")
+		w.write("Local Storage/leveldb/000005.ldb", "table")
+		n := 0
+		start := time.Now()
+		afterCopy = w.count(func(rel, dest string, try int) {
+			if rel == "Local Storage/leveldb" {
+				n++ // a MANIFEST naming tables the copy may not hold
+				w.write("Local Storage/leveldb/MANIFEST-000001", strings.Repeat("m", n+1))
+			}
+		})
+		r, err := w.copy(noSQL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(r.DroppedStores, []string{"Local Storage/leveldb"}) || len(r.Unsettled) != 0 || w.has("Local Storage/leveldb") {
+			t.Errorf("%+v", r)
+		}
+		if w.tries["Local Storage/leveldb"] <= copyTries || time.Since(start) < leveldbBudget {
+			t.Errorf("gave up after %d tries, %v: a LevelDB directory gets the longer budget", w.tries["Local Storage/leveldb"], time.Since(start))
 		}
 	})
 	t.Run("a log written on every try is taken as it is", func(t *testing.T) {

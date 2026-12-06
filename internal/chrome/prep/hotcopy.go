@@ -28,6 +28,14 @@ var (
 	// before the second, doubled before each later one (20+40+80+160 ms).
 	copyTries   = 5
 	copyBackoff = 20 * time.Millisecond
+	// leveldbBudget: a LevelDB directory whose tables or MANIFEST still
+	// change after copyTries copies is tried on until this long has
+	// passed since its first, with waits of at most maxBackoff. One that
+	// never settles is left out (copier.checkCopy): its MANIFEST could name
+	// tables the copy does not hold, and Chrome deletes a store it finds
+	// corrupt.
+	leveldbBudget = 3 * time.Second
+	maxBackoff    = 500 * time.Millisecond
 	// freshWindow: a file whose mtime is this recent may have been written
 	// again within the same clock tick without its mtime moving (kernels
 	// stamp files with a coarse clock), so it is not yet taken as settled.
@@ -137,8 +145,9 @@ func (g *group) look(names []string) (map[string]fileState, error) {
 }
 
 // copy copies the group until two looks around one copy agree, at most
-// copyTries times, and reports whether they did. A group that never
-// settles is left as its last copy. A LevelDB directory whose only
+// copyTries times (a LevelDB directory: for up to leveldbBudget), and
+// reports whether they did. A group that never settles is left as its
+// last copy, for checkCopy to judge. A LevelDB directory whose only
 // changes were to its logs counts as settled: LevelDB drops a torn record
 // at the end of its log when it opens.
 func (g *group) copy() (settled bool, err error) {
@@ -149,9 +158,10 @@ func (g *group) copy() (settled bool, err error) {
 	copied := map[string]fileState{} // files whose copy in dest is still good while they look like this
 	logOnly := false
 	var wait time.Duration
-	for try := 0; try < copyTries; try++ {
+	begin := time.Now()
+	for try := 0; try < copyTries || (g.leveldb && !logOnly && time.Since(begin) < leveldbBudget); try++ {
 		if try > 0 {
-			time.Sleep(max(copyBackoff<<(try-1), wait))
+			time.Sleep(max(min(copyBackoff<<min(try-1, 16), maxBackoff), wait))
 		}
 		start := time.Now()
 		names, err := g.names()
@@ -333,6 +343,13 @@ func (c *copier) checkCopy() error {
 	probed := false
 	for _, g := range c.groups {
 		if g.leveldb {
+			if !g.settled {
+				if err := os.RemoveAll(g.dest); err != nil {
+					return err
+				}
+				g.dropped = true
+				c.report.DroppedStores = append(c.report.DroppedStores, g.rel)
+			}
 			continue
 		}
 		for i := 1; ; i++ {

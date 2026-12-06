@@ -106,6 +106,10 @@ func (l *Launcher) create(c Chrome, o CreateOptions) (err error) {
 		for _, s := range r.Dropped {
 			l.warn("not copied: %s failed SQLite's check in every copy; Chrome makes it anew", s)
 		}
+		for _, s := range r.DroppedStores {
+			l.warn("not copied: %s kept changing while it was copied; that site storage starts empty in the copy "+
+				"(sites that keep a login there need it again)", s)
+		}
 		if err := prep.ScrubIdentity(tmp, l.SQL); err != nil {
 			return refuse("%v", err)
 		}

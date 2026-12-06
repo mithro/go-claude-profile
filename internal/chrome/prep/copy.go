@@ -55,6 +55,10 @@ type CopyReport struct {
 	// Dropped are databases that failed SQLite's check in every copy and
 	// were left out, for Chrome to make anew.
 	Dropped []string
+	// DroppedStores are LevelDB directories (site storage) that kept
+	// changing for longer than leveldbBudget and were left out: those
+	// stores start empty.
+	DroppedStores []string
 }
 
 // CopyProfile copies the user's profile directory src to build/Default,
