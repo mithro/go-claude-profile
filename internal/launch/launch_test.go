@@ -1,6 +1,7 @@
 package launch
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -393,5 +394,140 @@ func TestResolveClaudeSkipsHardLink(t *testing.T) {
 	_, err := ResolveClaude("", bin, "", self)
 	if err == nil || err.Error() != "no claude other than claude-profile itself on PATH (set claude_path in config.json)" {
 		t.Errorf("ResolveClaude with only claude-profile on PATH err = %v", err)
+	}
+}
+
+// A launch from inside a config's session that chooses its own profile or
+// config does not inherit what that config set: StripInherited gives back
+// the environment the parent started from.
+func TestStripInherited(t *testing.T) {
+	cfg := &config.Config{
+		Profile:     "west-corp",
+		Env:         map[string]string{"FOO": "bar", "EDITOR": "vim"},
+		EnvDefault:  map[string]string{"MODEL": "sonnet", "KEPT": "default"},
+		PathPrepend: []string{"/w1", "/w2"},
+		NameArg:     &config.NameArg{Env: "AC_SESSION", Prefix: "ac-"},
+	}
+	parentReq := base()
+	parentReq.Env["KEPT"] = "users"
+	parentReq.Env["EDITOR"] = "vim" // already the config's value: not the config's doing
+	parentReq.Config, parentReq.ConfigName, parentReq.Args = cfg, "claude-ac", []string{"issues"}
+	parent, err := Build(parentReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	penv := envOf(parent)
+	if penv[ConfigEnv] != "claude-ac" || penv[SetEnv] == "" {
+		t.Fatalf("parent %s = %q, %s = %q", ConfigEnv, penv[ConfigEnv], SetEnv, penv[SetEnv])
+	}
+	if strings.Contains(penv[SetEnv], "EDITOR") {
+		t.Errorf("%s records EDITOR, which already had the config's value: %s", SetEnv, penv[SetEnv])
+	}
+	strip := func(env map[string]string) map[string]string {
+		t.Helper()
+		got, warning := StripInherited(env)
+		if warning != "" {
+			t.Errorf("warning %q", warning)
+		}
+		return got
+	}
+	child := func(env map[string]string, c *config.Config, name string, args ...string) (map[string]string, error) {
+		t.Helper()
+		r := base()
+		r.Env, r.Config, r.ConfigName, r.Args = env, c, name, args
+		p, err := Build(r)
+		return envOf(p), err
+	}
+
+	t.Run("plain profile", func(t *testing.T) {
+		in := maps.Clone(penv)
+		env, err := child(strip(in), nil, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, k := range []string{"FOO", "MODEL", "AC_SESSION", ConfigEnv, SetEnv} {
+			if v, ok := env[k]; ok {
+				t.Errorf("%s = %q inherited", k, v)
+			}
+		}
+		if env["PATH"] != "/usr/bin" || env["KEPT"] != "users" || env["EDITOR"] != "vim" {
+			t.Errorf("PATH = %q, KEPT = %q, EDITOR = %q", env["PATH"], env["KEPT"], env["EDITOR"])
+		}
+		if !maps.Equal(in, penv) {
+			t.Errorf("StripInherited changed its argument")
+		}
+	})
+	t.Run("same config needs its own NAME", func(t *testing.T) {
+		env := strip(maps.Clone(penv))
+		if !NeedsName(env, cfg, nil) || NeedsName(env, cfg, []string{"x"}) || NeedsName(env, nil, nil) {
+			t.Errorf("NeedsName wrong")
+		}
+		if _, err := child(env, cfg, "claude-ac"); !usage.Is(err) || !strings.Contains(err.Error(), "needs a NAME") {
+			t.Errorf("err = %v, want the NAME usage error", err)
+		}
+		got, err := child(strip(maps.Clone(penv)), cfg, "claude-ac", "other")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got["AC_SESSION"] != "ac-other" || got["PATH"] != "/w1:/w2:/usr/bin" || got[ConfigEnv] != "claude-ac" {
+			t.Errorf("AC_SESSION = %q, PATH = %q, %s = %q", got["AC_SESSION"], got["PATH"], ConfigEnv, got[ConfigEnv])
+		}
+	})
+	t.Run("not stripped: inherited unchanged, markers kept", func(t *testing.T) {
+		got, err := child(maps.Clone(penv), nil, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, k := range []string{"FOO", "MODEL", "AC_SESSION", "PATH", ConfigEnv, SetEnv} {
+			if got[k] != penv[k] {
+				t.Errorf("%s = %q, want the parent's %q", k, got[k], penv[k])
+			}
+		}
+		if NeedsName(penv, cfg, nil) {
+			t.Errorf("NeedsName with the parent's AC_SESSION")
+		}
+	})
+	t.Run("values changed since are kept", func(t *testing.T) {
+		env := maps.Clone(penv)
+		env["FOO"], env["AC_SESSION"], env["PATH"] = "mine", "ac-explicit", "/x:"+penv["PATH"]
+		got := strip(env)
+		if got["FOO"] != "mine" || got["AC_SESSION"] != "ac-explicit" || got["PATH"] != "/x:/w1:/w2:/usr/bin" {
+			t.Errorf("FOO = %q, AC_SESSION = %q, PATH = %q", got["FOO"], got["AC_SESSION"], got["PATH"])
+		}
+	})
+	t.Run("PATH prefix is whole entries", func(t *testing.T) {
+		env := maps.Clone(penv)
+		env["PATH"] = "/w1:/w2x:/usr/bin"
+		if got := strip(env)["PATH"]; got != "/w1:/w2x:/usr/bin" {
+			t.Errorf("PATH = %q", got)
+		}
+		env["PATH"] = "/w1:/w2"
+		if got, ok := strip(env)["PATH"]; ok {
+			t.Errorf("PATH = %q, want it unset (it was only the prepended entries)", got)
+		}
+	})
+	t.Run("malformed record", func(t *testing.T) {
+		got, warning := StripInherited(map[string]string{SetEnv: "{nonsense", ConfigEnv: "x", "A": "b"})
+		if !strings.Contains(warning, SetEnv) {
+			t.Errorf("warning = %q", warning)
+		}
+		if !maps.Equal(got, map[string]string{"A": "b"}) {
+			t.Errorf("env = %v", got)
+		}
+	})
+}
+
+// A config that sets nothing to record does not pass on a record describing
+// another config's launch.
+func TestBuildConfigDropsStaleRecord(t *testing.T) {
+	r := base()
+	r.Env[SetEnv] = `{"env":{"AC_SESSION":"ac-parent"}}`
+	r.Config, r.ConfigName = &config.Config{Profile: "west-corp", Args: []string{"--model", "opus"}}, "claude-w"
+	p, err := Build(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env := envOf(p); env[ConfigEnv] != "claude-w" || env[SetEnv] != "" {
+		t.Errorf("%s = %q, %s = %q", ConfigEnv, env[ConfigEnv], SetEnv, env[SetEnv])
 	}
 }

@@ -184,6 +184,14 @@ The binary dispatches on the name it was invoked as.
 
 ### Invoked as `claude-profile`: management
 
+With no arguments, it shows the interactive menu (always, even with
+`CLAUDE_PROFILE` inherited) and launches a new session in the choice
+exactly as `run --profile`/`--config` would, with no Claude arguments.
+Without a terminal it stops with the usage error listing the profiles. Any
+other first argument must be a command: an unknown one is a usage error and
+is never passed to Claude, so a typo starts nothing. Bare `claude-profile`
+or `claude-profile run` launches Claude.
+
 - `list [--json]`: accounts, profiles, config directories, detected and
   expected accounts, configs.
 - `new <name> [--account <email>]`: see above.
@@ -216,6 +224,9 @@ First match wins:
 4. `CLAUDE_PROFILE` inherited from the environment (a launch from inside a
    wrapped session).
 5. The interactive menu.
+
+Bare `claude-profile` gives no flags, name or arguments for 1 to 3, and
+ignores 4 (an inherited `CLAUDE_PROFILE`): it always shows the menu.
 
 If 1 or 2 selected a profile and the resume lookup finds the session only in
 a different profile, the launch stops with a usage error naming both
@@ -253,19 +264,48 @@ stops with a usage error listing the profiles.
   profile, then "not logged in". Within a group: each profile, each config
   under its profile, and "new profile under this account".
 - The entry used last time is the default (stored in
-  `$XDG_STATE_HOME/claude-profile/last.json`).
+  `$XDG_STATE_HOME/claude-profile/last.json`). A choice is stored only once
+  its launch is built, so one that cannot launch (a `require_env` variable
+  unset, a NAME not given) does not become the default.
+- Choosing a config with `name_arg`, when the arguments give no NAME and
+  its variable is not set (after taking out a parent session's record, see
+  "Launch"), asks for the NAME; an empty answer cancels.
 - Choosing "new profile" asks for a name and runs the `new` flow, then
   launches in it.
 
 ## Launch
 
+0. Choose the starting environment. A launch that selects its own profile
+   or config (1 to 3 of "Selecting the profile", or the menu) first takes
+   out what the parent session's config put there, as recorded in
+   `CLAUDE_PROFILE_SET` (below), so it does not inherit that config's
+   variables, `name_arg` session name or `PATH` entries. A launch that
+   takes the inherited `CLAUDE_PROFILE` (4: a plain `claude -p` from a hook
+   inside a config's session, or `run` with nothing chosen) keeps the
+   environment unchanged, the records included, so a later chosen launch
+   can still take them out. Everything below (the `PATH` searched for
+   Claude, the scope decision, the environment built) uses this
+   environment, and the menu uses the stripped one to decide whether a
+   `name_arg` config still needs its NAME. A new profile's login (`new`, or
+   the menu's "new profile") also runs in the stripped environment: it is
+   not a continuation of the session it is started from.
 1. Resolve the real Claude binary: `claude_path` if set, otherwise the first
    `claude` on `PATH`, then `~/.local/bin/claude`, then `~/.claude/local/claude`
    (`launch.FindClaude`, shared with claude-chrome), passing over any that
    resolves to claude-profile.
-2. Build the environment: `CLAUDE_CONFIG_DIR` per the rule above,
-   `CLAUDE_PROFILE=<name>`, `CLAUDE_CODE_TMPDIR` and `TMPDIR`, then the
-   config's `env`, `env_default` and `path_prepend`.
+2. Build the environment: `CLAUDE_CONFIG_DIR` per the rule above, `CLAUDE_PROFILE=<name>`,
+   `CLAUDE_CODE_TMPDIR` and `TMPDIR`, then the config's `env`, `env_default`
+   and `path_prepend`, `CLAUDE_PROFILE_CONFIG=<config>` with a config, and
+   `CLAUDE_PROFILE_SET` when the config set anything: JSON
+   `{"env": {VAR: value, …}, "path": "<dirs put in front of PATH>"}`
+   naming the variables it set (the `env` ones it changed or added, not one
+   that already had the config's value; the `env_default` ones that were
+   unset; the `name_arg` variable when the NAME came from the arguments).
+   When taking them out (step 0), a variable is removed only if it still has the
+   recorded value, and the `PATH` entries only if `PATH` still starts with
+   them as whole entries; anything changed since was set by someone else and is kept. A
+   variable the parent's config overwrote is removed, not restored: its
+   earlier value is not recorded.
 3. Print the expected-account warning if it applies.
 4. Make sure the slice unit files are current (see below).
 5. Replace the process with:

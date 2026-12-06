@@ -120,8 +120,9 @@ func register(c command) { commands = append(commands, c) }
 
 func runManagement(args []string, d Deps) int {
 	if len(args) == 0 {
-		printHelp(d.Stderr)
-		return exitUsage
+		// Only no arguments at all: an unknown word or flag stays an
+		// error, so a typo starts nothing.
+		return launchClaude(d, launchOpts{invoked: toolName, menu: true})
 	}
 	switch args[0] {
 	case "version", "--version", "-v":
@@ -140,10 +141,12 @@ func runManagement(args []string, d Deps) int {
 }
 
 func printHelp(w io.Writer) {
-	fmt.Fprintf(w, "usage: %s <command> [args]\n\n", toolName)
+	fmt.Fprintf(w, "usage: %s [<command> [args]]\n\n", toolName)
 	fmt.Fprint(w, "Launches Claude Code in a chosen profile (config directory), inside a\n"+
-		"resource-limited cgroup. Invoked under another name (a symlink), it is a\n"+
-		"launcher: that name selects a config, and every argument goes to Claude.\n\n"+
+		"resource-limited cgroup. With no command, it shows the profile menu\n"+
+		"(even inside a session) and starts a new session in the choice.\n"+
+		"Invoked under another name (a symlink), it is a launcher: that name\n"+
+		"selects a config, and every argument goes to Claude.\n\n"+
 		"commands:\n")
 	cs := append([]command(nil), commands...)
 	sort.Slice(cs, func(i, j int) bool { return cs[i].name < cs[j].name })

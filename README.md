@@ -10,7 +10,8 @@ files on disk instead of a RAM-backed `/tmp`.
 - `claude-profile migrate` moves or forks a session into another profile,
   with its history.
 - With nothing to go on, it shows a menu of profiles grouped by the account
-  each is logged into.
+  each is logged into. Bare `claude-profile` always shows it, and starts a
+  new session in the choice.
 - **Configs** are named sets of launch arguments (model, environment, `PATH`
   prefix, limits). A symlink named after a config is a ready-made launcher:
   `claude-ac-coordinator` → `claude-profile`.
@@ -87,8 +88,8 @@ Appending, as above, does that, unless such a line is added later.
   `claude_path`).
 - A hard link to claude-profile works too; a copy is not recognised as
   claude-profile.
-- Without the symlink, start sessions with `claude-profile` or a config's
-  command instead.
+- Without the symlink, start sessions with bare `claude-profile` (the
+  profile menu), `claude-profile run`, or a config's command instead.
 
 `doctor`'s "claude command" line says what `claude` runs. When it is not
 claude-profile that is a warning, and a failure if `config.json` sets
@@ -104,6 +105,7 @@ make build      # ./claude-profile and ./claude-chrome
 
 | Command | What it does |
 |---|---|
+| `claude-profile` | Show the profile menu, even inside a session (where `CLAUDE_PROFILE` is set), and start a new session in the choice, as `run --profile`/`--config` would. Without a terminal, a usage error (exit 2) listing the profiles. Any other first word that is not a command is a usage error: it is not passed to Claude. |
 | `claude-profile run [--profile P \| --config C] [--] [claude args]` | Launch Claude. |
 | `claude-profile list [--json]` | Accounts, profiles, config directories, configs. Warns on stderr when limits set in `config.json` cannot take effect (the slice units are not set up, or `claude` is not claude-profile); the output and exit status are unchanged. |
 | `claude-profile which [--json] <session-uuid \| session-name \| pid>` | The profile, config directory and account that own a session or a running Claude. |
@@ -129,6 +131,12 @@ argument to Claude. If the name is a config's name, that config is used.
 
 If 1 or 2 picked a profile but the resumed session belongs to another one,
 the launch stops with an error naming both.
+
+Bare `claude-profile` gives no flags, name or arguments for 1 to 3, and
+ignores 4 (an inherited `CLAUDE_PROFILE`): it always shows the menu. In the
+menu, a config with `name_arg` asks for its NAME when the arguments give
+none and its variable is not set, and a choice becomes the next default
+(Enter) only once its launch could be built.
 
 ### Migrating a session
 
@@ -399,6 +407,22 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
   `CLAUDE_CHROMES=<name>,<name>…` (the profile's Chromes, default first)
   when the profile lists any. `run` only passes the names; it starts no
   Chrome.
+- Launched with a config, it also has `CLAUDE_PROFILE_CONFIG=<config>`, and
+  `CLAUDE_PROFILE_SET`: JSON recording what the config put in the
+  environment (`{"env": {VAR: value}, "path": "<dirs put in front of
+  PATH>"}`; an `env` variable that already had the config's value is not
+  recorded). A launch from inside that session that chooses its own profile
+  or config (the menu, `run --profile`/`--config`, a launcher named after a
+  config, or a resume lookup) takes those out first, so the new session
+  does not inherit the config's variables, its `name_arg` session name (a
+  `name_arg` config asks for a NAME again) or its `PATH` entries, and finds
+  `claude` on the `PATH` the parent started from. A variable whose value
+  changed since, or a `PATH` no longer starting with the recorded entries,
+  is left alone. The login of a new profile (`new`, or the menu's "+ new
+  profile") also runs without them. A launch that takes the inherited
+  `CLAUDE_PROFILE` (a plain
+  `claude -p` from a hook, `run` with nothing chosen) inherits everything
+  unchanged, these two variables included.
 - `claude-profile which --json <uuid|name|pid>` prints a list of
   objects. `profile`, `config_dir` and `account` are always present (an empty
   string when unknown), and so is `chromes` (the profile's Chromes, possibly

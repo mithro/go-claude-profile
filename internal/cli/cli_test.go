@@ -1,8 +1,16 @@
 package cli
 
 import (
+	"encoding/json"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mithro/go-claude-profile/internal/menu"
 )
 
 func TestVersion(t *testing.T) {
@@ -17,13 +25,75 @@ func TestVersion(t *testing.T) {
 	}
 }
 
-func TestNoArgumentsIsUsage(t *testing.T) {
+// Bare claude-profile opens the menu, even with CLAUDE_PROFILE inherited (as
+// inside a session), and launches the choice as run --profile would.
+func TestNoArgumentsOpensMenu(t *testing.T) {
 	f := newFixture(t)
-	if got := f.run("claude-profile"); got != exitUsage {
-		t.Fatalf("exit %d, want %d", got, exitUsage)
+	f.profile("default", "me@example.com")
+	work := f.profile("work", "w@example.com")
+	f.d.Env["CLAUDE_PROFILE"] = "default"
+	// 1 default, 2 new for me@, 3 work, 4 new for w@, 5 new.
+	f.tty = "3\n"
+	if got := f.run("claude-profile"); got != exitFail {
+		t.Fatalf("exit %d, want the recorded exec's %d; stderr %s", got, exitFail, f.errb)
 	}
-	if !strings.Contains(f.errb.String(), "usage: claude-profile") {
+	if !strings.Contains(f.errb.String(), "Choose 1-") {
+		t.Errorf("no menu on stderr: %q", f.errb.String())
+	}
+	if len(f.execs) != 1 || envOf(f.execs[0].env)["CLAUDE_CONFIG_DIR"] != work {
+		t.Fatalf("execs = %+v; stderr %s", f.execs, f.errb)
+	}
+	bare := f.execs[0]
+	f.run("claude-profile", "run", "--profile", "work")
+	if len(f.execs) != 2 {
+		t.Fatalf("run --profile work: %d execs; stderr %s", len(f.execs), f.errb)
+	}
+	run := f.execs[1]
+	if bare.path != run.path || !slices.Equal(bare.argv, run.argv) || !slices.Equal(bare.env, run.env) {
+		t.Errorf("bare: %s %q %q\nrun --profile work: %s %q %q", bare.path, bare.argv, bare.env, run.path, run.argv, run.env)
+	}
+}
+
+func TestNoArgumentsWithoutTerminal(t *testing.T) {
+	f := newFixture(t)
+	f.profile("default", "me@example.com")
+	f.profile("work", "w@example.com")
+	f.d.Env["CLAUDE_PROFILE"] = "work"
+	if got := f.run("claude-profile"); got != exitUsage {
+		t.Fatalf("exit %d, want %d; stderr %s", got, exitUsage, f.errb)
+	}
+	if !strings.Contains(f.errb.String(), "profiles: default, work") || !strings.Contains(f.errb.String(), "claude-profile help") ||
+		strings.Contains(f.errb.String(), "no profile selected") {
 		t.Errorf("stderr = %q", f.errb.String())
+	}
+	if len(f.execs) != 0 || len(f.runs) != 0 {
+		t.Errorf("launched without a choice: execs %v, runs %v", f.execs, f.runs)
+	}
+}
+
+// run keeps taking the inherited profile without asking.
+func TestRunTakesInheritedProfile(t *testing.T) {
+	f := newFixture(t)
+	f.profile("default", "me@example.com")
+	work := f.profile("work", "w@example.com")
+	f.d.Env["CLAUDE_PROFILE"] = "work"
+	f.tty = "1\n"
+	f.run("claude-profile", "run")
+	if len(f.execs) != 1 || envOf(f.execs[0].env)["CLAUDE_CONFIG_DIR"] != work {
+		t.Fatalf("execs = %+v; stderr %s", f.execs, f.errb)
+	}
+	if strings.Contains(f.errb.String(), "Choose 1-") {
+		t.Errorf("run showed the menu: %q", f.errb.String())
+	}
+}
+
+func TestHelpSaysNoCommandOpensMenu(t *testing.T) {
+	f := newFixture(t)
+	if got := f.run("claude-profile", "help"); got != exitOK {
+		t.Fatalf("exit %d", got)
+	}
+	if want := "With no command, it shows the profile menu"; !strings.Contains(f.out.String(), want) {
+		t.Errorf("help = %q, want it to contain %q", f.out.String(), want)
 	}
 }
 
@@ -34,6 +104,16 @@ func TestUnknownCommand(t *testing.T) {
 	}
 	if want := `claude-profile: unknown command "frob"`; !strings.Contains(f.errb.String(), want) {
 		t.Errorf("stderr = %q, want it to contain %q", f.errb.String(), want)
+	}
+	// A typo or a Claude flag is not passed to Claude.
+	f.profile("default", "claude@example.com")
+	for _, arg := range []string{"frob", "--resume", "-p"} {
+		if got := f.run("claude-profile", arg); got != exitUsage {
+			t.Errorf("%s: exit %d, want %d", arg, got, exitUsage)
+		}
+	}
+	if len(f.execs) != 0 || len(f.runs) != 0 {
+		t.Errorf("unknown commands launched: execs %v, runs %v", f.execs, f.runs)
 	}
 }
 
@@ -48,5 +128,305 @@ func TestBrokenConfigStopsCommands(t *testing.T) {
 	}
 	if got := f.run("claude-profile", "version"); got != exitOK {
 		t.Errorf("version with a broken config: exit %d", got)
+	}
+}
+
+// bareMenuFixture: me@ has default; w@ has work and its configs.
+// Menu: 1 default, 2 new for me@, 3 work, 4 claude-ac (name_arg),
+// 5 claude-bl (require_env), 6 claude-w, 7 new for w@, 8 new.
+func bareMenuFixture(t *testing.T) *fixture {
+	t.Helper()
+	f := newFixture(t)
+	f.profile("default", "me@example.com")
+	f.profile("work", "w@example.com")
+	// claude-ac's wrapper directory holds another claude, which a launch
+	// that chooses its own profile or config must not pick up from PATH.
+	f.write(filepath.Join(f.root, "wrap", "claude"), "#!/bin/sh\nexit 0\n", 0o755)
+	f.config(`{"configs": {
+		"claude-ac": {"profile": "work", "name_arg": {"env": "AC_SESSION", "prefix": "ac-"},
+			"env": {"AC_FLAG": "1"}, "path_prepend": ["` + filepath.Join(f.root, "wrap") + `"]},
+		"claude-bl": {"profile": "work", "require_env": ["BL_SESSION"]},
+		"claude-w": {"profile": "work", "args": ["--model", "opus"]}}}`)
+	f.d.Env["CLAUDE_PROFILE"] = "default"
+	return f
+}
+
+func (f *fixture) lastChoice() string {
+	return menu.LoadLast(menu.StatePath(f.d.Env, f.home))
+}
+
+// bareMatches runs bare claude-profile with tty and checks it execs what
+// run with runArgs execs.
+func (f *fixture) bareMatches(tty string, runArgs ...string) {
+	f.t.Helper()
+	f.tty = tty
+	f.execs = nil
+	f.run("claude-profile")
+	if len(f.execs) != 1 {
+		f.t.Fatalf("bare with %q: %d execs; stderr %s", tty, len(f.execs), f.errb)
+	}
+	f.tty = ""
+	f.run("claude-profile", append([]string{"run"}, runArgs...)...)
+	if len(f.execs) != 2 {
+		f.t.Fatalf("run %q: %d execs; stderr %s", runArgs, len(f.execs), f.errb)
+	}
+	bare, run := f.execs[0], f.execs[1]
+	if bare.path != run.path || !slices.Equal(bare.argv, run.argv) || !slices.Equal(bare.env, run.env) {
+		f.t.Errorf("bare: %s %q %q\nrun %q: %s %q %q", bare.path, bare.argv, bare.env, runArgs, run.path, run.argv, run.env)
+	}
+}
+
+func TestNoArgumentsConfigEntry(t *testing.T) {
+	f := bareMenuFixture(t)
+	f.bareMatches("6\n", "--config", "claude-w")
+	if got := f.lastChoice(); got != "config:claude-w" {
+		t.Errorf("last choice = %q", got)
+	}
+}
+
+// A name_arg config chosen from the menu asks for its NAME.
+func TestNoArgumentsNameArgConfigAsksName(t *testing.T) {
+	f := bareMenuFixture(t)
+	f.bareMatches("4\nissues\n", "--config", "claude-ac", "issues")
+	if env := envOf(f.execs[0].env); env["AC_SESSION"] != "ac-issues" {
+		t.Errorf("AC_SESSION = %q", env["AC_SESSION"])
+	}
+	f.tty = "4\nissues\n"
+	f.run("claude-profile")
+	if want := "NAME for claude-ac (AC_SESSION=ac-NAME): "; !strings.Contains(f.errb.String(), want) {
+		t.Errorf("stderr = %q, want the prompt %q", f.errb.String(), want)
+	}
+}
+
+// Inside a claude-ac session, choosing claude-ac again asks for a new NAME
+// instead of reusing the parent's.
+func TestNoArgumentsInsideNameArgSession(t *testing.T) {
+	f := bareMenuFixture(t)
+	f.tty = "4\nparent\n"
+	f.run("claude-profile")
+	if len(f.execs) != 1 {
+		t.Fatalf("parent: stderr %s", f.errb)
+	}
+	f.d.Env = envOf(f.execs[0].env)
+	f.execs = nil
+	f.tty = "4\nchild\n"
+	f.run("claude-profile")
+	if len(f.execs) != 1 {
+		t.Fatalf("child: stderr %s", f.errb)
+	}
+	if env := envOf(f.execs[0].env); env["AC_SESSION"] != "ac-child" || !slices.Contains(f.execs[0].argv, "ac-child") {
+		t.Errorf("child AC_SESSION = %q, argv %q", env["AC_SESSION"], f.execs[0].argv)
+	}
+}
+
+// A choice that cannot launch is not remembered, from the menu of bare
+// claude-profile or of run.
+func TestFailedChoiceNotRemembered(t *testing.T) {
+	for name, tc := range map[string]struct {
+		args []string
+		tty  string
+	}{
+		"bare, require_env unset": {nil, "5\n"},
+		"run, require_env unset":  {[]string{"run"}, "5\n"},
+		"bare, empty NAME":        {nil, "4\n\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := bareMenuFixture(t)
+			delete(f.d.Env, "CLAUDE_PROFILE")
+			f.tty = "6\n"
+			f.run("claude-profile")
+			if got := f.lastChoice(); got != "config:claude-w" {
+				t.Fatalf("setup: last choice = %q; stderr %s", got, f.errb)
+			}
+			f.execs = nil
+			f.tty = tc.tty
+			if got := f.run("claude-profile", tc.args...); got == exitOK || len(f.execs) != 0 {
+				t.Errorf("exit %d, execs %v", got, f.execs)
+			}
+			if got := f.lastChoice(); got != "config:claude-w" {
+				t.Errorf("last choice = %q after a failed launch; stderr %s", got, f.errb)
+			}
+		})
+	}
+}
+
+func TestNoArgumentsMenuQuit(t *testing.T) {
+	for name, tty := range map[string]string{"q": "q\n", "EOF": "", "EOF after junk": "junk"} {
+		t.Run(name, func(t *testing.T) {
+			f := bareMenuFixture(t)
+			f.d.OpenTTY = func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(tty)), nil }
+			if got := f.run("claude-profile"); got == exitOK {
+				t.Errorf("exit %d", got)
+			}
+			if len(f.execs) != 0 || len(f.runs) != 0 {
+				t.Errorf("launched: execs %v, runs %v", f.execs, f.runs)
+			}
+		})
+	}
+}
+
+// fakeLogin makes d.Run log a new profile in as w@example.com, recording
+// the login's argv and environment.
+func (f *fixture) fakeLogin() (loginArgv, loginEnv *[]string) {
+	var la, le []string
+	f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
+		f.runs = append(f.runs, argv)
+		if len(argv) < 3 || argv[1] != "auth" || argv[2] != "login" {
+			return nil // systemctl daemon-reload after the new profile's slice
+		}
+		la, le = argv, env
+		dir := envOf(env)["CLAUDE_CONFIG_DIR"]
+		return os.WriteFile(filepath.Join(dir, ".claude.json"), []byte(`{"oauthAccount": {"emailAddress": "w@example.com"}}`), 0o600)
+	}
+	return &la, &le
+}
+
+// checkLogin checks the login ran the claude from the original PATH, with
+// none of a parent claude-ac session's variables.
+func (f *fixture) checkLogin(argv, env []string) {
+	f.t.Helper()
+	if want := []string{filepath.Join(f.bin, "claude"), "auth", "login", "--claudeai", "--email", "w@example.com"}; !slices.Equal(argv, want) {
+		f.t.Fatalf("login argv = %q, want %q; stderr %s", argv, want, f.errb)
+	}
+	e := envOf(env)
+	for _, k := range []string{"AC_SESSION", "AC_FLAG", "CLAUDE_PROFILE_CONFIG", "CLAUDE_PROFILE_SET"} {
+		if v, ok := e[k]; ok {
+			f.t.Errorf("login env %s = %q", k, v)
+		}
+	}
+	if e["PATH"] != f.bin || e["CLAUDE_CONFIG_DIR"] != filepath.Join(f.home, ".claude-fresh") {
+		f.t.Errorf("login env PATH = %q, CLAUDE_CONFIG_DIR = %q", e["PATH"], e["CLAUDE_CONFIG_DIR"])
+	}
+}
+
+func TestNoArgumentsNewProfile(t *testing.T) {
+	for name, inSession := range map[string]bool{"fresh": false, "inside a claude-ac session": true} {
+		t.Run(name, func(t *testing.T) {
+			f := bareMenuFixture(t)
+			if inSession {
+				f.parentSession()
+			}
+			loginArgv, loginEnv := f.fakeLogin()
+			f.tty = "7\nfresh\n"
+			f.run("claude-profile")
+			f.checkLogin(*loginArgv, *loginEnv)
+			if len(f.execs) != 1 || envOf(f.execs[0].env)["CLAUDE_CONFIG_DIR"] != filepath.Join(f.home, ".claude-fresh") {
+				t.Fatalf("execs = %+v; stderr %s", f.execs, f.errb)
+			}
+			if got := f.lastChoice(); got != "profile:fresh" {
+				t.Errorf("last choice = %q", got)
+			}
+		})
+	}
+}
+
+// claude-profile new from inside a config's session is a fresh login, not a
+// continuation of the session.
+func TestNewInsideConfigSession(t *testing.T) {
+	f := bareMenuFixture(t)
+	f.parentSession()
+	loginArgv, loginEnv := f.fakeLogin()
+	if code := f.run("claude-profile", "new", "--account", "w@example.com", "fresh"); code != exitOK {
+		t.Fatalf("exit %d; stderr %s", code, f.errb)
+	}
+	f.checkLogin(*loginArgv, *loginEnv)
+}
+
+// parentSession launches claude-ac "parent" from the bare menu and makes its
+// environment the fixture's, as inside that session.
+func (f *fixture) parentSession() map[string]string {
+	f.t.Helper()
+	f.tty, f.execs = "4\nparent\n", nil
+	f.run("claude-profile")
+	if len(f.execs) != 1 {
+		f.t.Fatalf("parent: stderr %s", f.errb)
+	}
+	penv := envOf(f.execs[0].env)
+	if penv["AC_SESSION"] != "ac-parent" || penv["PATH"] != filepath.Join(f.root, "wrap")+":"+f.bin {
+		f.t.Fatalf("parent env: AC_SESSION %q, PATH %q", penv["AC_SESSION"], penv["PATH"])
+	}
+	f.d.Env = maps.Clone(penv)
+	f.tty, f.execs = "", nil
+	return penv
+}
+
+// A launch that takes the inherited CLAUDE_PROFILE (a plain claude from a
+// hook, or run with nothing chosen) inherits the session's environment
+// unchanged, the records included.
+func TestInheritedProfileKeepsParentConfig(t *testing.T) {
+	for name, argv := range map[string][]string{
+		"claude -p": {"claude", "-p", "hi"},
+		"run":       {"claude-profile", "run"},
+		"run -- -p": {"claude-profile", "run", "--", "-p", "hi"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := bareMenuFixture(t)
+			penv := f.parentSession()
+			f.run(argv[0], argv[1:]...)
+			if len(f.execs) != 1 {
+				t.Fatalf("%d execs; stderr %s", len(f.execs), f.errb)
+			}
+			env := envOf(f.execs[0].env)
+			for _, k := range []string{"AC_SESSION", "AC_FLAG", "PATH", "CLAUDE_PROFILE_CONFIG", "CLAUDE_PROFILE_SET"} {
+				if env[k] != penv[k] {
+					t.Errorf("%s = %q, want the parent's %q", k, env[k], penv[k])
+				}
+			}
+			if slices.Contains(f.execs[0].argv, "--name") {
+				t.Errorf("argv %q names a session", f.execs[0].argv)
+			}
+		})
+	}
+}
+
+// A launch that chooses its own profile or config does not inherit what the
+// parent's config set, and finds claude on the PATH the parent started from.
+func TestChosenLaunchStripsParentConfig(t *testing.T) {
+	cases := map[string]struct {
+		tty     string
+		argv    []string
+		session string // AC_SESSION wanted (claude-ac's launches), "" for unset
+		config  string // CLAUDE_PROFILE_CONFIG wanted, "" for unset
+	}{
+		"bare menu, profile":       {"3\n", []string{"claude-profile"}, "", ""},
+		"bare menu, same config":   {"4\nchild\n", []string{"claude-profile"}, "ac-child", "claude-ac"},
+		"run --profile":            {"", []string{"claude-profile", "run", "--profile", "work"}, "", ""},
+		"run --config":             {"", []string{"claude-profile", "run", "--config", "claude-w"}, "", "claude-w"},
+		"launcher named claude-ac": {"", []string{"claude-ac", "child"}, "ac-child", "claude-ac"},
+		"resume lookup":            {"", []string{"claude", "--resume", sid}, "", ""},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := bareMenuFixture(t)
+			f.write(filepath.Join(f.home, ".claude-work", "projects", "-src", sid+".jsonl"), "{}\n", 0o644)
+			f.parentSession()
+			f.tty = tc.tty
+			f.run(tc.argv[0], tc.argv[1:]...)
+			if len(f.execs) != 1 {
+				t.Fatalf("%d execs; stderr %s", len(f.execs), f.errb)
+			}
+			env := envOf(f.execs[0].env)
+			if got, ok := env["AC_SESSION"]; got != tc.session || (tc.session == "" && ok) {
+				t.Errorf("AC_SESSION = %q (set %v), want %q", got, ok, tc.session)
+			}
+			// Only claude-ac's own launches set AC_FLAG, PATH's wrapper
+			// directory and a record; claude-w sets nothing to record.
+			wrap := filepath.Join(f.root, "wrap")
+			wantPath, wantFlag, wantSet := f.bin, "", ""
+			if tc.session != "" {
+				wantPath, wantFlag = wrap+":"+f.bin, "1"
+				b, _ := json.Marshal(map[string]any{"env": map[string]string{"AC_FLAG": "1", "AC_SESSION": tc.session}, "path": wrap})
+				wantSet = string(b)
+			}
+			for k, want := range map[string]string{"AC_FLAG": wantFlag, "PATH": wantPath,
+				"CLAUDE_PROFILE_CONFIG": tc.config, "CLAUDE_PROFILE_SET": wantSet} {
+				if got, ok := env[k]; got != want || (want == "" && ok) {
+					t.Errorf("%s = %q (set %v), want %q", k, got, ok, want)
+				}
+			}
+			if !slices.Contains(f.execs[0].argv, filepath.Join(f.bin, "claude")) {
+				t.Errorf("argv %q does not run %s", f.execs[0].argv, filepath.Join(f.bin, "claude"))
+			}
+		})
 	}
 }

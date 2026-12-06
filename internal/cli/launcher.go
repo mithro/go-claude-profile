@@ -31,6 +31,7 @@ type launchOpts struct {
 	invoked string // the name the program was invoked as
 	profile string // run --profile
 	config  string // run --config
+	menu    bool   // bare claude-profile: always ask, ignoring CLAUDE_PROFILE
 	args    []string
 }
 
@@ -57,10 +58,22 @@ func launchClaude(d Deps, o launchOpts) int {
 	if err != nil {
 		return fail(d, err)
 	}
-	profName, cfgName, err := selectProfile(d, w, o)
+	// From inside a config's session, a launch that chooses its own
+	// profile or config starts from the environment the parent started
+	// from; one that takes the inherited CLAUDE_PROFILE keeps it all.
+	stripped, stripWarning := launch.StripInherited(d.Env)
+	sel, err := selectProfile(d, w, o, stripped)
 	if err != nil {
 		return fail(d, err)
 	}
+	env := d.Env
+	if !sel.inherited {
+		env = stripped
+		if stripWarning != "" {
+			warn(d, "%s", stripWarning)
+		}
+	}
+	profName, cfgName := sel.profile, sel.config
 	p, ok := profile.Find(w.profiles, profName)
 	if !ok {
 		return fail(d, usage.Errorf("no profile named %q (see %s list)", profName, toolName))
@@ -70,7 +83,7 @@ func launchClaude(d Deps, o launchOpts) int {
 		cc := w.cfg.Configs[cfgName]
 		c = &cc
 	}
-	claude, err := launch.ResolveClaude(w.cfg.ClaudePath, d.Env["PATH"], w.home, d.Self)
+	claude, err := launch.ResolveClaude(w.cfg.ClaudePath, env["PATH"], w.home, d.Self)
 	if err != nil {
 		return fail(d, err)
 	}
@@ -78,7 +91,7 @@ func launchClaude(d Deps, o launchOpts) int {
 		return fail(d, usage.Errorf("%v", err))
 	}
 	cgroup, _ := os.ReadFile(filepath.Join(d.ProcRoot, "self", "cgroup"))
-	wantScope := launch.WantScope(d.Env, string(cgroup), p.Name)
+	wantScope := launch.WantScope(env, string(cgroup), p.Name)
 	systemdRun := ""
 	if wantScope {
 		if systemdRun, err = d.LookPath("systemd-run"); err != nil {
@@ -88,13 +101,20 @@ func launchClaude(d Deps, o launchOpts) int {
 	// Build first: usage errors (a missing NAME, an unset required variable)
 	// are reported before any side effect.
 	plan, err := launch.Build(launch.Request{
-		Env: d.Env, Profile: p, ConfigName: cfgName, Config: c, Args: o.args,
+		Env: env, Profile: p, ConfigName: cfgName, Config: c, Args: sel.args,
 		Claude: claude, SystemdRun: systemdRun, TmpDir: w.cfg.TmpDir,
 		Limits:  w.cfg.SessionLimitsFor(p.Name, cfgName),
 		Chromes: w.cfg.ProfileChromes(p.Name),
 	})
 	if err != nil {
 		return fail(d, err)
+	}
+	// A menu choice is remembered only once it makes a launch: a config
+	// that cannot start must not become Enter's default.
+	if sel.remember != "" {
+		if err := menu.SaveLast(menu.StatePath(d.Env, w.home), sel.remember); err != nil {
+			warn(d, "could not remember the choice: %v", err)
+		}
 	}
 	if err := tmpdir.Ensure(w.cfg.TmpDir); err != nil {
 		return fail(d, err)
@@ -111,11 +131,42 @@ func launchClaude(d Deps, o launchOpts) int {
 	return fail(d, fmt.Errorf("exec %s: %w", plan.Argv[0], err))
 }
 
+// selection is what a launch runs: the profile, the config ("" for none),
+// the arguments for Claude, the menu item's key to remember once the
+// launch is built ("" when the menu was not used), and whether the profile
+// is the inherited CLAUDE_PROFILE (the environment is then passed on as it
+// is).
+type selection struct {
+	profile, config string
+	args            []string
+	remember        string
+	inherited       bool
+}
+
 // selectProfile applies the spec's order: run --profile/--config, a config
 // named like the invoked name, the profile owning a --resume session, an
-// inherited CLAUDE_PROFILE, then the menu.
-func selectProfile(d Deps, w *world, o launchOpts) (profName, cfgName string, err error) {
-	profName, cfgName = o.profile, o.config
+// inherited CLAUDE_PROFILE, then the menu. Bare claude-profile goes straight
+// to the menu. stripped is the environment without the parent session's
+// config (launch.StripInherited), for the menu's NAME question.
+func selectProfile(d Deps, w *world, o launchOpts, stripped map[string]string) (selection, error) {
+	if o.menu {
+		return chooseInteractively(d, w, o, stripped, "")
+	}
+	sel, note, err := selectNonInteractive(d, w, o)
+	if err != nil || sel.profile != "" {
+		return sel, err
+	}
+	return chooseInteractively(d, w, o, stripped, note)
+}
+
+// selectNonInteractive is selectProfile without the menu: a selection, or
+// one with no profile and a note to show above the menu when the menu must
+// choose.
+func selectNonInteractive(d Deps, w *world, o launchOpts) (_ selection, note string, err error) {
+	profName, cfgName := o.profile, o.config
+	chosen := func(p, c string) (selection, string, error) {
+		return selection{profile: p, config: c, args: o.args}, "", nil
+	}
 	if cfgName == "" && o.invoked != toolName {
 		if _, ok := w.cfg.Configs[o.invoked]; ok {
 			cfgName = o.invoked
@@ -124,44 +175,44 @@ func selectProfile(d Deps, w *world, o launchOpts) (profName, cfgName string, er
 	if cfgName != "" {
 		c, ok := w.cfg.Configs[cfgName]
 		if !ok {
-			return "", "", usage.Errorf("no config named %q", cfgName)
+			return selection{}, "", usage.Errorf("no config named %q", cfgName)
 		}
 		profName = c.Profile
 	}
 	if profName != "" {
 		if _, ok := profile.Find(w.profiles, profName); !ok {
-			return "", "", usage.Errorf("no profile named %q (see %s list)", profName, toolName)
+			return selection{}, "", usage.Errorf("no profile named %q (see %s list)", profName, toolName)
 		}
 	}
 	v, resuming := resume.Value(o.args)
 	if !resuming {
 		if profName != "" {
-			return profName, cfgName, nil
+			return chosen(profName, cfgName)
 		}
 		if inherited := d.Env["CLAUDE_PROFILE"]; inherited != "" {
 			if _, ok := profile.Find(w.profiles, inherited); ok {
-				return inherited, "", nil
+				return selection{profile: inherited, args: o.args, inherited: true}, "", nil
 			}
 		}
-		return chooseInteractively(d, w, "")
+		return selection{}, "", nil
 	}
 	hits, err := resume.Lookup(w.profiles, v)
 	if err != nil {
-		return "", "", err
+		return selection{}, "", err
 	}
 	owners := hitOwners(hits)
 	switch {
 	case profName != "":
 		if len(owners) > 0 && !slices.Contains(owners, profName) {
-			return "", "", usage.Errorf("session %s belongs to profile %s, not %s", v, strings.Join(owners, ", "), profName)
+			return selection{}, "", usage.Errorf("session %s belongs to profile %s, not %s", v, strings.Join(owners, ", "), profName)
 		}
-		return profName, cfgName, nil
+		return chosen(profName, cfgName)
 	case len(owners) == 1:
-		return owners[0], "", nil
+		return chosen(owners[0], "")
 	case len(owners) == 0:
-		return chooseInteractively(d, w, fmt.Sprintf("No profile has a session %q.", v))
+		return selection{}, fmt.Sprintf("No profile has a session %q.", v), nil
 	default:
-		return chooseInteractively(d, w, fmt.Sprintf("Session %q exists in several profiles: %s.", v, strings.Join(owners, ", ")))
+		return selection{}, fmt.Sprintf("Session %q exists in several profiles: %s.", v, strings.Join(owners, ", ")), nil
 	}
 }
 
@@ -176,37 +227,53 @@ func hitOwners(hits []resume.Hit) []string {
 	return owners
 }
 
-func chooseInteractively(d Deps, w *world, note string) (string, string, error) {
+// chooseInteractively shows the menu. A name_arg config that would still
+// need its NAME (none in o.args, its variable not set) asks for it, and the
+// NAME goes in front of the arguments.
+func chooseInteractively(d Deps, w *world, o launchOpts, stripped map[string]string, note string) (selection, error) {
 	tty, err := d.OpenTTY()
 	if err != nil {
+		names := strings.Join(profileNames(w.profiles), ", ")
 		msg := fmt.Sprintf("no profile selected and no terminal for the menu; use %s run --profile NAME (profiles: %s)",
-			toolName, strings.Join(profileNames(w.profiles), ", "))
+			toolName, names)
+		if o.menu {
+			msg = fmt.Sprintf("no terminal for the profile menu; use %s run --profile NAME or --config NAME, see %s help (profiles: %s)",
+				toolName, toolName, names)
+		}
 		if note != "" {
 			msg = note + " " + msg
 		}
-		return "", "", usage.Errorf("%s", msg)
+		return selection{}, usage.Errorf("%s", msg)
 	}
 	defer tty.Close()
 	br := bufio.NewReader(tty)
 	statePath := menu.StatePath(d.Env, w.home)
 	item, err := menu.Choose(menu.Build(w.profiles, w.cfg), br, d.Stderr, note, menu.LoadLast(statePath))
 	if err != nil {
-		return "", "", err
+		return selection{}, err
 	}
 	if item.Kind == menu.KindNew {
 		name, err := menu.Prompt(br, d.Stderr, "Name for the new profile: ")
 		if err != nil {
-			return "", "", err
+			return selection{}, err
 		}
-		if err := createProfile(d, w, name, item.Account); err != nil {
-			return "", "", err
+		if err := createProfile(d, w, stripped, name, item.Account); err != nil {
+			return selection{}, err
 		}
 		item = menu.Item{Kind: menu.KindProfile, Profile: name}
 	}
-	if err := menu.SaveLast(statePath, item.Key()); err != nil {
-		warn(d, "could not remember the choice: %v", err)
+	args := o.args
+	if item.Kind == menu.KindConfig {
+		c := w.cfg.Configs[item.Config]
+		if launch.NeedsName(stripped, &c, args) {
+			name, err := menu.Prompt(br, d.Stderr, fmt.Sprintf("NAME for %s (%s=%sNAME): ", item.Config, c.NameArg.Env, c.NameArg.Prefix))
+			if err != nil {
+				return selection{}, err
+			}
+			args = append([]string{name}, args...)
+		}
 	}
-	return item.Profile, item.Config, nil
+	return selection{profile: item.Profile, config: item.Config, args: args, remember: item.Key()}, nil
 }
 
 // syncSlices brings the slice units up to date and reloads systemd if any
@@ -268,22 +335,28 @@ func cmdNew(args []string, d Deps) int {
 	if err != nil {
 		return fail(d, err)
 	}
-	if err := createProfile(d, w, name, *account); err != nil {
+	// A fresh login is not a continuation of the session it is run from.
+	env, warning := launch.StripInherited(d.Env)
+	if warning != "" {
+		warn(d, "%s", warning)
+	}
+	if err := createProfile(d, w, env, name, *account); err != nil {
 		return fail(d, err)
 	}
 	return exitOK
 }
 
-// createProfile makes ~/.claude-<name> and runs Claude's own login in it. No
+// createProfile makes ~/.claude-<name> and runs Claude's own login in it,
+// with env (without a parent session's config: launch.StripInherited). No
 // credentials are copied from anywhere.
-func createProfile(d Deps, w *world, name, account string) error {
+func createProfile(d Deps, w *world, env map[string]string, name, account string) error {
 	if _, ok := profile.Find(w.profiles, name); ok {
 		return usage.Errorf("profile %q already exists", name)
 	}
 	if slices.Contains(w.cfg.IgnoreProfiles, name) {
 		return usage.Errorf("profile %q is in ignore_profiles in config.json", name)
 	}
-	claude, err := launch.ResolveClaude(w.cfg.ClaudePath, d.Env["PATH"], w.home, d.Self)
+	claude, err := launch.ResolveClaude(w.cfg.ClaudePath, env["PATH"], w.home, d.Self)
 	if err != nil {
 		return err
 	}
@@ -295,7 +368,7 @@ func createProfile(d Deps, w *world, name, account string) error {
 	if account != "" {
 		argv = append(argv, "--email", account)
 	}
-	env := maps.Clone(d.Env)
+	env = maps.Clone(env)
 	env["CLAUDE_CONFIG_DIR"] = dir
 	fmt.Fprintf(d.Stderr, "Logging in profile %s (%s)...\n", name, dir)
 	if err := d.Run(argv, launch.EnvList(env), d.Stdin, d.Stdout, d.Stderr); err != nil {
