@@ -157,7 +157,10 @@ func TestHotCopyFiles(t *testing.T) {
 		w := newHotWorld(t)
 		freshWindow = 200 * time.Millisecond // mtimes this recent may hide a change
 		w.write("Data", "x")
-		st, _ := os.Stat(filepath.Join(w.src, "Data")) // measured from the mtime: a coarse clock may stamp it a little early
+		st, err := os.Stat(filepath.Join(w.src, "Data")) // measured from the mtime: a coarse clock may stamp it a little early
+		if err != nil {
+			t.Fatal(err)
+		}
 		afterCopy = w.count(nil)
 		r, err := w.copy(noSQL)
 		if err != nil {
@@ -193,17 +196,16 @@ func TestHotCopyFiles(t *testing.T) {
 		const size = 1 << 20
 		path := filepath.Join(w.src, "Data")
 		w.write("Data", strings.Repeat("a", size))
-		started, done := make(chan struct{}), make(chan struct{})
+		f, err := os.OpenFile(path, os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		started, stop, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
 		go func() {
 			defer close(done)
-			f, err := os.OpenFile(path, os.O_WRONLY, 0)
-			if err != nil {
-				close(started)
-				return
-			}
-			defer f.Close()
-			end := time.Now().Add(150 * time.Millisecond)
-			for i := 1; time.Now().Before(end); i++ { // rewritten in place, in pieces: a reader can see two versions
+			stopping := false
+			for i := 1; ; i++ { // rewritten in place, in pieces: a reader can see two versions
 				b := bytes.Repeat([]byte{byte('a' + i%26)}, size/4)
 				for off := 0; off < size; off += len(b) {
 					f.WriteAt(b, int64(off))
@@ -211,13 +213,26 @@ func TestHotCopyFiles(t *testing.T) {
 				if i == 1 {
 					close(started)
 				}
+				if stopping {
+					return // a whole version written after the copy's first try, then quiet
+				}
+				select {
+				case <-stop:
+					stopping = true
+				default:
+				}
 				time.Sleep(time.Millisecond)
 			}
 		}()
 		<-started // the copy starts while the writer writes
-		afterCopy = w.count(nil)
+		var once sync.Once
+		afterCopy = w.count(func(rel, dest string, try int) {
+			if rel == "Data" { // the writer runs on at least until the first try has copied the file
+				once.Do(func() { close(stop); <-done })
+			}
+		})
 		r, err := w.copy(noSQL)
-		<-done
+		once.Do(func() { close(stop); <-done })
 		if err != nil {
 			t.Fatal(err)
 		}
