@@ -184,6 +184,14 @@ The binary dispatches on the name it was invoked as.
 
 ### Invoked as `claude-profile`: management
 
+With no arguments, it shows the interactive menu (always, even with
+`CLAUDE_PROFILE` inherited) and launches a new session in the choice
+exactly as `run --profile`/`--config` would, with no Claude arguments.
+Without a terminal it stops with the usage error listing the profiles. Any
+other first argument must be a command: an unknown one is a usage error and
+is never passed to Claude, so a typo starts nothing. Bare `claude-profile`
+or `claude-profile run` launches Claude.
+
 - `list [--json]`: accounts, profiles, config directories, detected and
   expected accounts, configs.
 - `new <name> [--account <email>]`: see above.
@@ -216,6 +224,8 @@ First match wins:
 4. `CLAUDE_PROFILE` inherited from the environment (a launch from inside a
    wrapped session).
 5. The interactive menu.
+
+Bare `claude-profile` skips 1 to 4: it always shows the menu.
 
 If 1 or 2 selected a profile and the resume lookup finds the session only in
 a different profile, the launch stops with a usage error naming both
