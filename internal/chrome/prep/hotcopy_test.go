@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -156,14 +157,14 @@ func TestHotCopyFiles(t *testing.T) {
 		w := newHotWorld(t)
 		freshWindow = 200 * time.Millisecond // mtimes this recent may hide a change
 		w.write("Data", "x")
-		start := time.Now()
+		st, _ := os.Stat(filepath.Join(w.src, "Data")) // measured from the mtime: a coarse clock may stamp it a little early
 		afterCopy = w.count(nil)
 		r, err := w.copy(noSQL)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if w.tries["Data"] < 2 || time.Since(start) < freshWindow || len(r.Unsettled) != 0 {
-			t.Errorf("tries %d after %v, %+v", w.tries["Data"], time.Since(start), r)
+		if w.tries["Data"] < 2 || time.Since(st.ModTime()) < freshWindow || len(r.Unsettled) != 0 {
+			t.Errorf("tries %d, %v after its mtime, %+v", w.tries["Data"], time.Since(st.ModTime()), r)
 		}
 	})
 	t.Run("a file deleted before it is copied is left out", func(t *testing.T) {
@@ -720,5 +721,44 @@ func TestHotCopyWALDatabase(t *testing.T) {
 	}
 	if ok := checkDB(sql, filepath.Join(w.build, "Default", "History")); ok != "" {
 		t.Errorf("copy: %s", ok)
+	}
+}
+
+// A clock that was, or is, ahead (a localtime RTC under dual boot, a
+// profile restored from a machine ahead) leaves mtimes in the future.
+// Those say nothing about how recent a write was: the look before and
+// after decides, and the copy neither waits nor gives up.
+func TestFutureMtimes(t *testing.T) {
+	sql := sqlite3(t)
+	future := func(path string, whole bool) {
+		mt := time.Now().Add(time.Hour + 123)
+		if whole {
+			mt = mt.Truncate(time.Second)
+		}
+		os.Chtimes(path, mt, mt)
+	}
+	for _, whole := range []bool{false, true} {
+		t.Run(fmt.Sprintf("whole seconds %v", whole), func(t *testing.T) {
+			w := newHotWorld(t)
+			freshWindow, coarseWindow = 25*time.Millisecond, 2*time.Second
+			sqliteDB(t, sql, filepath.Join(w.src, "History"), 10)
+			future(filepath.Join(w.src, "History"), whole)
+			w.write("Local Storage/leveldb/CURRENT", "MANIFEST-000001\n")
+			w.write("Local Storage/leveldb/MANIFEST-000001", "m")
+			future(filepath.Join(w.src, "Local Storage/leveldb/MANIFEST-000001"), whole)
+			old := time.Now().Add(-time.Hour)
+			for _, f := range []string{"Preferences", "Local Storage/leveldb/CURRENT"} {
+				os.Chtimes(filepath.Join(w.src, f), old, old)
+			}
+			afterCopy = w.count(nil)
+			start := time.Now()
+			r, err := w.copy(sql)
+			if err != nil || len(r.Unsettled)+len(r.Dropped)+len(r.DroppedStores) != 0 {
+				t.Fatalf("%v %+v", err, r)
+			}
+			if w.tries["History"] != 1 || w.tries["Local Storage/leveldb"] != 1 || time.Since(start) > time.Second {
+				t.Errorf("tries %v in %v", w.tries, time.Since(start))
+			}
+		})
 	}
 }

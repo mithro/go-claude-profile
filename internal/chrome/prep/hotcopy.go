@@ -44,6 +44,12 @@ var (
 	// second, as on filesystems that keep only seconds: a rewrite of the
 	// same size within that second would not show.
 	coarseWindow = 2 * time.Second
+	// futureSkew: an mtime later than a try's start by more than this is
+	// not a recent write but a clock that was or is ahead (a localtime RTC
+	// under dual boot, a profile restored from a machine ahead). It says
+	// nothing about recency, so only the looks before and after the copy
+	// judge the file. One a little ahead resolves itself by waiting.
+	futureSkew = time.Second
 	// checkTries bounds the copies of a database, or a JSON file, made
 	// until the copy checks out (checkCopy).
 	checkTries = 3
@@ -239,7 +245,7 @@ func (g *group) copy() (settled bool, err error) {
 				continue
 			}
 			mt, fresh := time.Unix(0, now.mtime), freshFor(now)
-			if !mt.Before(start.Add(-fresh)) {
+			if !mt.Before(start.Add(-fresh)) && !mt.After(start.Add(futureSkew)) {
 				same = false // too recent to tell
 				logOnly = logOnly && strings.HasSuffix(n, ".log")
 				if at := mt.Add(fresh); at.After(settleAt) {
