@@ -26,12 +26,12 @@ import (
 func quickCopy(t *testing.T) {
 	t.Helper()
 	tries, backoff, fresh, checks, before, after := copyTries, copyBackoff, freshWindow, checkTries, beforeCopy, afterCopy
-	budget, coarse, file := leveldbBudget, coarseWindow, afterFile
+	budget, coarse, file, lh := leveldbBudget, coarseWindow, afterFile, lookHook
 	copyBackoff, freshWindow, leveldbBudget = time.Millisecond, 0, 100*time.Millisecond
-	beforeCopy, afterCopy, afterFile = nil, nil, nil
+	beforeCopy, afterCopy, afterFile, lookHook = nil, nil, nil, nil
 	t.Cleanup(func() {
 		copyTries, copyBackoff, freshWindow, checkTries, beforeCopy, afterCopy = tries, backoff, fresh, checks, before, after
-		leveldbBudget, coarseWindow, afterFile = budget, coarse, file
+		leveldbBudget, coarseWindow, afterFile, lookHook = budget, coarse, file, lh
 	})
 }
 
@@ -726,16 +726,20 @@ func TestHotCopyWALDatabase(t *testing.T) {
 
 // A clock that was, or is, ahead (a localtime RTC under dual boot, a
 // profile restored from a machine ahead) leaves mtimes in the future.
-// Those say nothing about how recent a write was: the look before and
-// after decides, and the copy neither waits nor gives up.
+// Those say nothing about how recent a write was: the copy is taken once
+// the same look has held for the file's fresh window (one more try), and
+// never given up on.
 func TestFutureMtimes(t *testing.T) {
 	sql := sqlite3(t)
 	future := func(path string, whole bool) {
+		t.Helper()
 		mt := time.Now().Add(time.Hour + 123)
 		if whole {
 			mt = mt.Truncate(time.Second)
 		}
-		os.Chtimes(path, mt, mt)
+		if err := os.Chtimes(path, mt, mt); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, whole := range []bool{false, true} {
 		t.Run(fmt.Sprintf("whole seconds %v", whole), func(t *testing.T) {
@@ -748,7 +752,9 @@ func TestFutureMtimes(t *testing.T) {
 			future(filepath.Join(w.src, "Local Storage/leveldb/MANIFEST-000001"), whole)
 			old := time.Now().Add(-time.Hour)
 			for _, f := range []string{"Preferences", "Local Storage/leveldb/CURRENT"} {
-				os.Chtimes(filepath.Join(w.src, f), old, old)
+				if err := os.Chtimes(filepath.Join(w.src, f), old, old); err != nil {
+					t.Fatal(err)
+				}
 			}
 			afterCopy = w.count(nil)
 			start := time.Now()
@@ -756,7 +762,11 @@ func TestFutureMtimes(t *testing.T) {
 			if err != nil || len(r.Unsettled)+len(r.Dropped)+len(r.DroppedStores) != 0 {
 				t.Fatalf("%v %+v", err, r)
 			}
-			if w.tries["History"] != 1 || w.tries["Local Storage/leveldb"] != 1 || time.Since(start) > time.Second {
+			limit := time.Second // two groups, each one fresh window more
+			if whole {
+				limit = 2*coarseWindow + time.Second
+			}
+			if w.tries["History"] != 2 || w.tries["Local Storage/leveldb"] != 2 || time.Since(start) > limit {
 				t.Errorf("tries %v in %v", w.tries, time.Since(start))
 			}
 		})
@@ -799,5 +809,47 @@ func TestEmptyDatabaseWithWAL(t *testing.T) {
 	_, err := w.copy(noSQL)
 	if err == nil || !strings.Contains(err.Error(), "History") || !strings.Contains(err.Error(), "kept changing") {
 		t.Errorf("%v", err)
+	}
+}
+
+// A writer whose clock is ahead (an NFS or SMB server's) stamps every
+// write in the future, so an mtime says nothing about how recent a write
+// was: a rewrite of the same size within the writer's own timestamp tick
+// would leave the file looking the same. Such a file is taken only once
+// the same look has held for its fresh window.
+func TestFutureClockWriter(t *testing.T) {
+	for _, whole := range []bool{false, true} {
+		t.Run(fmt.Sprintf("whole seconds %v", whole), func(t *testing.T) {
+			w := newHotWorld(t)
+			freshWindow, coarseWindow = 25*time.Millisecond, 200*time.Millisecond
+			stamp := time.Now().Add(time.Hour + 123) // the writer's clock
+			if whole {
+				stamp = stamp.Truncate(time.Second)
+			}
+			path := filepath.Join(w.src, "Data")
+			set := func(body string) {
+				w.write("Data", body)
+				if err := os.Chtimes(path, stamp, stamp); err != nil {
+					t.Fatal(err)
+				}
+			}
+			set("version 1")
+			// The server stamps the change time from the same clock and tick.
+			lookHook = func(p string, st fileState) fileState {
+				st.ctime = st.mtime
+				return st
+			}
+			afterCopy = w.count(func(rel, dest string, try int) {
+				if rel == "Data" && w.tries[rel] == 1 {
+					set("version 2") // same size, same tick
+				}
+			})
+			if _, err := w.copy(noSQL); err != nil {
+				t.Fatal(err)
+			}
+			if got := w.read("Data"); got != "version 2" || w.tries["Data"] < 2 {
+				t.Errorf("copy %q after %d tries: a rewrite in the writer's tick was taken as settled", got, w.tries["Data"])
+			}
+		})
 	}
 }

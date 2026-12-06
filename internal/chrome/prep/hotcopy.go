@@ -44,11 +44,14 @@ var (
 	// second, as on filesystems that keep only seconds: a rewrite of the
 	// same size within that second would not show.
 	coarseWindow = 2 * time.Second
-	// futureSkew: an mtime later than a try's start by more than this is
-	// not a recent write but a clock that was or is ahead (a localtime RTC
-	// under dual boot, a profile restored from a machine ahead). It says
-	// nothing about recency, so only the looks before and after the copy
-	// judge the file. One a little ahead resolves itself by waiting.
+	// futureSkew: an mtime later than a try's start by more than this was
+	// stamped by a clock that was or is ahead (a localtime RTC under dual
+	// boot, a profile restored from a machine ahead, an NFS or SMB server
+	// ahead of this one). It says nothing about how recent a write was, so
+	// such a file is taken only when the same look has held for its fresh
+	// window, timed on this machine's clock: a writer ahead in time could
+	// otherwise rewrite it within its own timestamp tick unseen. One a
+	// little ahead resolves itself by waiting.
 	futureSkew = time.Second
 	// checkTries bounds the copies of a database, or a JSON file, made
 	// until the copy checks out (checkCopy).
@@ -60,6 +63,8 @@ var (
 	// afterFile is called after each file of a group is copied, with the
 	// group's name and the file's.
 	afterFile func(rel, name string)
+	// lookHook, a test hook, may change what a look at path saw.
+	lookHook func(path string, st fileState) fileState
 )
 
 // fileState is what a look at a file says about its content: a change of
@@ -85,6 +90,9 @@ func look(path string) (fileState, error) {
 	st := fileState{exists: true, size: fi.Size(), mtime: fi.ModTime().UnixNano()}
 	if s, ok := fi.Sys().(*syscall.Stat_t); ok {
 		st.ctime, st.dev, st.ino = s.Ctim.Nano(), uint64(s.Dev), s.Ino
+	}
+	if lookHook != nil {
+		st = lookHook(path, st)
 	}
 	return st, nil
 }
@@ -181,6 +189,11 @@ func (g *group) copy() (settled bool, err error) {
 	logOnly := false
 	var wait time.Duration
 	begin := time.Now()
+	type sighting struct {
+		st fileState
+		at time.Time
+	}
+	seen := map[string]sighting{} // each file's look, and the start of the try that first saw it
 	for try := 0; try < copyTries || (g.leveldb && !logOnly && time.Since(begin) < leveldbBudget); try++ {
 		if try > 0 {
 			time.Sleep(max(min(copyBackoff<<min(try-1, 16), maxBackoff), wait))
@@ -193,6 +206,11 @@ func (g *group) copy() (settled bool, err error) {
 		before, err := g.look(names)
 		if err != nil {
 			return false, err
+		}
+		for _, n := range names {
+			if s, ok := seen[n]; !ok || s.st != before[n] {
+				seen[n] = sighting{before[n], start}
+			}
 		}
 		if beforeCopy != nil {
 			beforeCopy(g.rel, g.main, try)
@@ -245,10 +263,19 @@ func (g *group) copy() (settled bool, err error) {
 				continue
 			}
 			mt, fresh := time.Unix(0, now.mtime), freshFor(now)
-			if !mt.Before(start.Add(-fresh)) && !mt.After(start.Add(futureSkew)) {
+			var at time.Time // when the file will be old enough to judge; zero if it is
+			switch {
+			case mt.After(start.Add(futureSkew)): // the mtime cannot tell; how long this look has held can
+				if s := seen[n]; start.Sub(s.at) < fresh {
+					at = s.at.Add(fresh)
+				}
+			case !mt.Before(start.Add(-fresh)):
+				at = mt.Add(fresh)
+			}
+			if !at.IsZero() {
 				same = false // too recent to tell
 				logOnly = logOnly && isLevelDBLog(n)
-				if at := mt.Add(fresh); at.After(settleAt) {
+				if at.After(settleAt) {
 					settleAt = at
 				}
 				continue
