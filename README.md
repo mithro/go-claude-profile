@@ -168,20 +168,23 @@ a full-screen picker:
                                   │   ‖ susp     20h 5                       ~/src/project-5    A suspended refactor
                                   │   ○           3h                         ~/src/untitled     "A session with no title…
 ──────────────────────────────────┴──────────────────────────────────────────────────────────────────────────
- ↑↓ move  ⏎ select  1-9 profile  n new  r resume  s settings  c chrome  p plugins  / filter  Tab window  q quit
+ ↑↓ move  Enter open  1-9 profile  n new session  + new profile  Tab window  ? keys and symbols  q quit
 ```
 
 - **Left:** the accounts, each in its colour (the one the status line and
   the Chrome themes use), with their profiles, configs and "+ new
-  profile". Beside a profile: `●` sessions running (yellow when one is
-  busy), `‖` suspended, `▲` running on another Claude Code version than
+  profile". Beside a profile: sessions running (a yellow `●` when one is
+  busy, a green `◐` when all are idle), `‖` suspended, `▲` running on another Claude Code version than
   the installed one.
 - **Right:** the highlighted profile's actions and its sessions: running
   ones (`●` busy, `◐` idle, dim when idle for more than 15 minutes), then
   suspended ones (`‖`: a tmux pane waiting at go-tmux-saver's
   `claude-resume` placeholder, or claude-teleport's), then past ones (`○`),
   newest first. `window` is the tmux window (`session:window` when it is
-  in another tmux session), `⇄` a remote-control session attached.
+  in another tmux session), `⇄` a remote-control session attached. A
+  narrow terminal drops columns (the version, the state's word, then the
+  directory) rather than the session's name; the borders say how many
+  rows are out of sight.
 - **Enter, Enter repeats the last use.** The cursor starts on the profile
   used last; Enter goes into it, onto what was done there last (New
   session, or the newest session that can be resumed); Enter again does
@@ -198,16 +201,18 @@ a full-screen picker:
 | `n` / `N` | A new session: where the Tab switch says / in a new tmux window. |
 | `r` | Onto the newest session that can be resumed. |
 | Enter on a session | Running or suspended: go to its tmux window. Past: resume it, from the directory it was started in. |
-| `s` | Open the profile's `settings.json` in `$VISUAL` or `$EDITOR`. |
-| `c` | Choose the profile's default Chrome. |
+| `s` | Open the profile's `settings.json` in `$VISUAL` or `$EDITOR`; the picker comes back when the editor closes. |
+| `c` | Choose the profile's default Chrome. One logged in as another account than the profile is shown in yellow, and choosing it says so. |
 | `p` | The profile's plugins (on, off, installed), skills, MCP servers and marketplaces. |
-| `+` | A new profile under the account the cursor is in: type its name, and Claude's login runs. |
+| `+` | A new profile under the account the cursor is in: type its name, and Claude's login runs. A name that cannot be used is refused there, with the reason. |
+| `?` | Every key, and what each symbol means. |
 | `/` | Filter the sessions. |
 | Tab | Start sessions in this window, or in a new tmux window (remembered). |
 | Ctrl-R | Load everything again. |
 | `q`, Ctrl-C | Quit. |
 
-The picker needs a terminal of at least 72×14. Where there is no real
+The picker needs a terminal of at least 72×14; in a smaller one it says
+so and takes no key but `q`. Where there is no real
 terminal, with `TERM=dumb`, or with `CLAUDE_PROFILE_MENU=plain`, a
 numbered menu is shown instead (it starts new sessions and creates
 profiles only). `NO_COLOR` turns the colours off.
@@ -228,11 +233,14 @@ claude-profile settings work                  # edit ~/.claude-work/settings.jso
 ```
 
 - `resume` refuses a session that is running (it says where) or that the
-  name finds more than once.
+  name finds more than once. A name is one given with `/rename` or
+  `--name`, as for `claude --resume`.
 - `chrome PROFILE CHROME` edits `config.json`: it puts the Chrome first in
   `profiles.<profile>.chromes`, keeps every other key in the file's own
   order, and checks the result loads before replacing the file. The
-  layout is normalised (two-space indentation). Sessions already running
+  layout is normalised (two-space indentation). Choosing the Chrome that
+  is already the default changes nothing, and one logged in as another
+  account than the profile gets a warning. Sessions already running
   keep the Chromes they were started with.
 - `--window new` needs to be inside tmux. The new window runs
   `claude-profile run …` again from tmux's own environment, so the new

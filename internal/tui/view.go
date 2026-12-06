@@ -21,14 +21,13 @@ const (
 	symRemote    = "⇄"
 	symCursor    = "▸"
 	symLoading   = "·"
-	symOn        = "✔"
-	symOff       = "✘"
+	symOn        = "on"
+	symOff       = "off"
 )
 
 const (
-	leftW = 34
-	minW  = 72
-	minH  = 14
+	minW = 72
+	minH = 14
 	// rightTop is the right pane's lines above the first session.
 	rightTop = 9
 )
@@ -120,7 +119,29 @@ func render(l line, w int, selected bool) string {
 
 func (m *Model) bodyRows() int    { return max(1, m.H-4) }
 func (m *Model) sessionRows() int { return max(1, m.bodyRows()-rightTop) }
-func (m *Model) rightW() int      { return max(1, m.W-leftW-1) }
+func (m *Model) rightW() int      { return max(1, m.W-m.leftW()-1) }
+
+// leftW is the left pane's width: narrower in a narrow terminal, where
+// the sessions need the columns more.
+func (m *Model) leftW() int {
+	if m.W < 110 {
+		return 28
+	}
+	return 34
+}
+
+// border is a horizontal rule of w columns that says how many lines are
+// out of sight past it.
+func border(w, hidden int, arrow string) string {
+	text := ""
+	if hidden > 0 {
+		text = fmt.Sprintf(" %s %d more ", arrow, hidden)
+	}
+	if term.Width(text)+4 > w {
+		return strings.Repeat("─", w)
+	}
+	return "──" + text + strings.Repeat("─", w-2-term.Width(text))
+}
 
 func (m *Model) short(path string) string {
 	if m.Home != "" && (path == m.Home || strings.HasPrefix(path, m.Home+"/")) {
@@ -162,12 +183,15 @@ func (m *Model) View() []string {
 		return out[:max(0, m.H)]
 	}
 	m.clamp()
-	rw, rows := m.rightW(), m.bodyRows()
+	leftW, rw, rows := m.leftW(), m.rightW(), m.bodyRows()
+	m.rightUp, m.rightDown = 0, 0
 	left := m.leftPane(rows)
 	var right []string
 	switch m.mode {
 	case modeInventory:
-		right = m.inventoryPane(rw, rows)
+		right = m.scrollPane(rw, rows, ": plugins, skills, MCP servers", m.inventoryLines(rw, m.inv[m.Selected()]))
+	case modeHelp:
+		right = m.scrollPane(rw, rows, "", m.helpLines(rw))
 	case modeChrome:
 		right = m.chromePane(rw, rows)
 	default:
@@ -175,11 +199,11 @@ func (m *Model) View() []string {
 	}
 	out := make([]string, 0, m.H)
 	out = append(out, m.header())
-	out = append(out, dim(strings.Repeat("─", leftW)+"┬"+strings.Repeat("─", rw)))
+	out = append(out, dim(border(leftW, m.leftUp, "↑")+"┬"+border(rw, m.rightUp, "↑")))
 	for i := range rows {
 		out = append(out, left[i]+dim("│")+right[i])
 	}
-	out = append(out, dim(strings.Repeat("─", leftW)+"┴"+strings.Repeat("─", rw)))
+	out = append(out, dim(border(leftW, m.leftDown, "↓")+"┴"+border(rw, m.rightDown, "↓")))
 	out = append(out, m.footer())
 	return out
 }
@@ -222,19 +246,6 @@ func (m *Model) header() string {
 	if m.Title != "" {
 		l.add("  "+m.Title, m.fg(yellow))
 	}
-	var r line
-	switch {
-	case !m.InTmux:
-		r.add("not in tmux: sessions start in this terminal", dim)
-	case m.Window == NewWindow:
-		r.add("launch in: ", dim)
-		r.add("a new tmux window", bold)
-		r.add(" (Tab: this window)", dim)
-	default:
-		r.add("launch in: ", dim)
-		r.add("this window", bold)
-		r.add(" (Tab: new tmux window)", dim)
-	}
 	version := symLoading
 	if m.installedKnown {
 		version = m.installed
@@ -242,15 +253,41 @@ func (m *Model) header() string {
 			version = "?"
 		}
 	}
-	r.add("   claude "+term.Fit(version, 10), dim)
-	rwidth := 0
-	for _, s := range r {
-		rwidth += term.Width(s.text)
+	// The same number of columns whichever way the switch stands, so Tab
+	// moves nothing.
+	here, other := "this window", "new tmux window"
+	if m.Window == NewWindow {
+		here, other = "a new tmux window", "this window"
 	}
-	if rwidth >= m.W-16 {
-		return render(l, m.W, false)
+	var full, short, least line
+	if m.InTmux {
+		full.add("launch in: ", dim)
+		full.add(here, bold)
+		full.add(term.Fit(" (Tab: "+other+")", 36-term.Width(here)), dim)
+		short.add("launch in: ", dim)
+		short.add(here, bold)
+		short.add(term.Fit(" (Tab)", 23-term.Width(here)), dim)
+		least.add(term.Fit(here, 17), bold)
+	} else {
+		full.add("not in tmux: sessions start in this terminal", dim)
+		short.add("not in tmux", dim)
 	}
-	return render(l, m.W-rwidth, false) + render(r, rwidth, false)
+	full.add("   claude "+term.Fit(version, 10), dim)
+	short.add("   claude "+term.Fit(version, 10), dim)
+	lwidth := 0
+	for _, s := range l {
+		lwidth += term.Width(s.text)
+	}
+	for _, r := range []line{full, short, least} {
+		rwidth := 0
+		for _, s := range r {
+			rwidth += term.Width(s.text)
+		}
+		if rwidth > 0 && lwidth+2+rwidth+1 <= m.W {
+			return render(l, m.W-rwidth-1, false) + render(r, rwidth, false) + " "
+		}
+	}
+	return render(l, m.W, false)
 }
 
 func (m *Model) footer() string {
@@ -263,7 +300,11 @@ func (m *Model) footer() string {
 		var l line
 		l.add(" Name for the new profile ("+who+"): ", bold)
 		l.add(m.input+"█", plain)
-		l.add("   Enter create and log in · Esc cancel", dim)
+		if m.note != "" {
+			l.add("   not a name that can be used", m.fg(red))
+		} else {
+			l.add("   Enter create and log in · Esc cancel", dim)
+		}
 		return render(l, m.W, false)
 	case modeFilter:
 		var l line
@@ -277,21 +318,95 @@ func (m *Model) footer() string {
 		l.add(" "+m.note, bold)
 		return render(l, m.W, false)
 	}
-	help := " ↑↓ move  ⏎ select  1-9 profile  n new  r resume  s settings  c chrome  p plugins  / filter  Tab window  q quit"
-	switch m.mode {
-	case modeInventory:
-		help = " ↑↓ scroll  s open settings  Esc back"
-	case modeChrome:
-		help = " ↑↓ move  ⏎ make it this profile's default Chrome  Esc back"
+	// The keys that do something where the cursor is, in the longest form
+	// that fits.
+	var help []string
+	switch {
+	case m.mode == modeInventory:
+		help = []string{" ↑↓ PgUp PgDn scroll  s open settings  Esc back"}
+	case m.mode == modeHelp:
+		help = []string{" ↑↓ PgUp PgDn scroll  Esc back"}
+	case m.mode == modeChrome:
+		help = []string{" ↑↓ move  Enter make it this profile's default Chrome  Esc back", " ↑↓ move  Enter make default  Esc back"}
+	case m.row().Kind == RowNew:
+		help = []string{" ↑↓ move  Enter name the new profile and log it in  ? keys and symbols  q quit", " ↑↓ move  Enter name it  ? help  q quit"}
+	case m.focus == focusLeft:
+		help = []string{
+			" ↑↓ move  Enter open  1-9 profile  n new session  + new profile  Tab window  ? keys and symbols  q quit",
+			" ↑↓ move  Enter open  1-9 profile  n new  + profile  Tab window  ? help  q quit",
+			" ↑↓ move  Enter open  n new  + profile  Tab window  ? help  q quit",
+		}
+	default:
+		help = []string{
+			" ↑↓ move  Enter select  n new  r resume  s settings  c chrome  p plugins  / filter  Tab window  ← back  ? help",
+			" ↑↓ Enter select  n new  r resume  s c p  / filter  Tab window  ← back  ? help",
+			" Enter select  n new  r resume  / filter  Tab window  ← back  ? help",
+		}
 	}
-	return dim(term.Fit(help, m.W))
+	for _, h := range help {
+		if term.Width(h) <= m.W {
+			return dim(term.Fit(h, m.W))
+		}
+	}
+	return dim(term.Fit(help[len(help)-1], m.W))
+}
+
+// helpLines is every key and what every symbol means.
+func (m *Model) helpLines(w int) []string {
+	var out []string
+	head := func(text string) {
+		if len(out) > 0 {
+			out = append(out, strings.Repeat(" ", w))
+		}
+		out = append(out, bold(term.Fit(" "+text, w)))
+	}
+	row := func(key string, style styler, text string) {
+		var l line
+		l.add("  "+term.Fit(key, 11), style)
+		l.add(text, plain)
+		out = append(out, render(l, w, false))
+	}
+	key := m.fg(cyan)
+	head("Keys")
+	row("↑ ↓  j k", key, "move; also PgUp PgDn Home End")
+	row("Enter  →", key, "open the profile; do the row")
+	row("←  Esc", key, "back; Esc on the left quits")
+	row("1-9", key, "that profile")
+	row("n", key, "new session (where Tab says)")
+	row("N", key, "the same, in a new tmux window")
+	row("r", key, "jump to the session to resume")
+	row("s", key, "edit the profile's settings")
+	row("c", key, "choose its default Chrome")
+	row("p", key, "plugins, skills, MCP servers")
+	row("+", key, "new profile under this account")
+	row("/", key, "filter the sessions")
+	row("Tab", key, "here / in a new tmux window")
+	row("Ctrl-R", key, "load everything again")
+	row("q  Ctrl-C", key, "quit")
+	head("Enter on a session")
+	row(symBusy+" "+symIdle+" "+symSuspended, plain, "goes to its tmux window")
+	row(symNone, plain, "resumes it, in its directory")
+	head("Symbols")
+	row(symBusy+" busy", m.fg(yellow), "running, and working now")
+	row(symIdle+" idle", m.fg(green), "running, waiting for you")
+	row(symIdle+" idle", dim, "idle for over 15 minutes")
+	row(symSuspended+" susp", m.fg(cyan), "suspended in a tmux pane")
+	row(symNone, dim, "past: can be resumed")
+	row(symOutdated, m.fg(yellow), "not the installed version")
+	row(symRemote, m.fg(magenta), "remote control attached")
+	row(symLoading, dim, "not known yet")
+	head("Beside a profile")
+	row(symBusy+"3 "+symIdle+"3", plain, "3 running: one busy / all idle")
+	row(symNone, dim, "nothing running")
+	row(symSuspended+"1  "+symOutdated+"1", plain, "1 suspended; 1 other version")
+	return out
 }
 
 // count is one 4-column cell of a profile's row: a symbol and a number.
 func count(l *line, known bool, n int, sym string, style styler, zero string) {
 	switch {
 	case !known:
-		l.add(" "+symLoading+"  ", dim)
+		l.add(symLoading+"   ", dim)
 	case n == 0:
 		l.add(term.Fit(zero, 4), dim)
 	default:
@@ -300,6 +415,8 @@ func count(l *line, known bool, n int, sym string, style styler, zero string) {
 }
 
 func (m *Model) leftPane(rows int) []string {
+	leftW := m.leftW()
+	m.leftUp, m.leftDown = m.loff, max(0, len(m.Rows)-m.loff-rows)
 	out := make([]string, 0, rows)
 	number := 0
 	for i, r := range m.Rows {
@@ -335,11 +452,11 @@ func (m *Model) leftPane(rows int) []string {
 			if m.snap != nil {
 				c = m.snap.Count(r.Profile, m.installed)
 			}
-			running := m.fg(green)
+			running, sym := m.fg(green), symIdle
 			if c.Busy > 0 {
-				running = m.fg(yellow)
+				running, sym = m.fg(yellow), symBusy
 			}
-			count(&l, m.snap != nil, c.Running, symBusy, running, symNone)
+			count(&l, m.snap != nil, c.Running, sym, running, symNone)
 			count(&l, m.snap != nil, c.Suspended, symSuspended, m.fg(cyan), "")
 			count(&l, m.snap != nil && m.installedKnown, c.Outdated, symOutdated, m.fg(yellow), "")
 		case RowConfig:
@@ -353,6 +470,26 @@ func (m *Model) leftPane(rows int) []string {
 	}
 	for len(out) < rows {
 		out = append(out, strings.Repeat(" ", leftW))
+	}
+	return out
+}
+
+// wrap breaks text at spaces into lines of at most w columns.
+func wrap(text string, w int) []string {
+	var out []string
+	line := ""
+	for _, word := range strings.Fields(text) {
+		if line != "" && term.Width(line)+1+term.Width(word) > w {
+			out = append(out, line)
+			line = ""
+		}
+		if line != "" {
+			line += " "
+		}
+		line += word
+	}
+	if line != "" {
+		out = append(out, line)
 	}
 	return out
 }
@@ -392,8 +529,24 @@ func (m *Model) titleLine(w int, suffix string) string {
 	return render(l, w-aw, false) + render(a, aw, false)
 }
 
+// labelW is the width of the right pane's label column, and label the
+// form of a label that fits it.
+func labelW(w int) int {
+	if w < 70 {
+		return 12
+	}
+	return 24
+}
+
+func label(w int, long, short string) string {
+	if term.Width(long) < labelW(w) {
+		return term.Fit(long, labelW(w))
+	}
+	return term.Fit(short, labelW(w))
+}
+
 func (m *Model) actionLine(w, index int, key, label string, detail line) string {
-	selected := m.rsel == index && m.mode == modeMain
+	selected := m.cursor() == index && m.mode == modeMain
 	var l line
 	mark := "  "
 	if selected && !m.pendingResume {
@@ -401,7 +554,7 @@ func (m *Model) actionLine(w, index int, key, label string, detail line) string 
 	}
 	l.add(" "+mark, bold)
 	l.add(term.Fit(key, 3), m.fg(cyan))
-	l.add(term.Fit(label, 24), plain)
+	l.add(label, plain)
 	l = append(l, detail...)
 	return render(l, w, selected && m.focus == focusRight && !m.pendingResume)
 }
@@ -415,14 +568,22 @@ func (m *Model) rightPane(w, rows int) []string {
 		}
 		var t line
 		t.add(" New profile for "+who, m.xterm(r.Xterm, true))
-		return pad([]string{
-			render(t, w, false),
-			strings.Repeat(" ", w),
-			dim(term.Fit(" Press Enter and type a name. Claude's own login then runs in the new", w)),
-			dim(term.Fit(" profile, and a session starts in it. Nothing is copied from other profiles.", w)),
-			strings.Repeat(" ", w),
-			dim(term.Fit(" The same from the command line:  claude-profile new --account EMAIL NAME", w)),
-		}, w, rows)
+		out := []string{render(t, w, false), strings.Repeat(" ", w)}
+		if m.mode == modeName && m.note != "" {
+			for _, l := range wrap(m.note, w-2) {
+				out = append(out, m.fg(red)(term.Fit(" "+l, w)))
+			}
+			out = append(out, strings.Repeat(" ", w))
+		}
+		for _, l := range wrap("Press Enter and type a name. Claude's own login then runs in the new profile, and a session starts in it. "+
+			"Nothing is copied from other profiles.", w-2) {
+			out = append(out, dim(term.Fit(" "+l, w)))
+		}
+		out = append(out, strings.Repeat(" ", w))
+		for _, l := range wrap("From the command line: claude-profile new --account EMAIL NAME", w-2) {
+			out = append(out, dim(term.Fit(" "+l, w)))
+		}
+		return pad(out, w, rows)
 	}
 	p := m.Profiles[r.Profile]
 	inv := m.inv[r.Profile]
@@ -436,7 +597,10 @@ func (m *Model) rightPane(w, rows int) []string {
 		where = "in a new tmux window"
 	}
 	d.add(where, dim)
-	out = append(out, m.actionLine(w, actNew, "n", "New session", d))
+	if r.Detail != "" {
+		d.add("  · "+r.Detail, dim)
+	}
+	out = append(out, m.actionLine(w, actNew, "n", label(w, "New session", "New session"), d))
 
 	d = nil
 	if inv == nil {
@@ -450,11 +614,12 @@ func (m *Model) rightPane(w, rows int) []string {
 			d.add(" (not created yet)", dim)
 		}
 	}
-	out = append(out, m.actionLine(w, actSettings, "s", "Settings", d))
+	out = append(out, m.actionLine(w, actSettings, "s", label(w, "Settings", "Settings"), d))
 
 	d = nil
 	if len(p.Chromes) == 0 {
-		d.add("none set (the Chrome tools use whichever browser is connected)", dim)
+		d.add("none set", dim)
+		d.add(" (the Chrome tools use whichever browser is connected)", dim)
 	} else {
 		name := p.Chromes[0]
 		x := 0
@@ -476,7 +641,7 @@ func (m *Model) rightPane(w, rows int) []string {
 			d.add(fmt.Sprintf("  (+%d more it may use)", n), dim)
 		}
 	}
-	out = append(out, m.actionLine(w, actChrome, "c", "Chrome", d))
+	out = append(out, m.actionLine(w, actChrome, "c", label(w, "Chrome", "Chrome"), d))
 
 	d = nil
 	if inv == nil {
@@ -485,11 +650,15 @@ func (m *Model) rightPane(w, rows int) []string {
 		on, off := inv.Counts()
 		d.add(fmt.Sprintf("%d on", on), m.fg(green))
 		d.add(fmt.Sprintf(" · %d off · %d skills · %d MCP", off, len(inv.Skills), len(inv.MCP)), dim)
+		if w < 70 {
+			d = d[:1]
+			d.add(fmt.Sprintf(", %d off, %d skills, %d MCP", off, len(inv.Skills), len(inv.MCP)), dim)
+		}
 	}
-	out = append(out, m.actionLine(w, actPlugins, "p", "Plugins, skills, MCPs", d))
+	out = append(out, m.actionLine(w, actPlugins, "p", label(w, "Plugins, skills, MCPs", "Plugins"), d))
 
 	var rc line
-	rc.add("      "+term.Fit("Remote control", 24), dim)
+	rc.add("      "+label(w, "Remote control", "Remote"), dim)
 	if inv == nil {
 		rc.add(symLoading, dim)
 	} else {
@@ -499,12 +668,16 @@ func (m *Model) rightPane(w, rows int) []string {
 		case "off":
 			rc.add("off at startup", dim)
 		default:
-			rc.add("not set (Claude Code's default)", dim)
+			rc.add("not set", dim)
 		}
 	}
 	if m.snap != nil {
 		if c := m.snap.Count(r.Profile, ""); c.Running > 0 {
-			rc.add(fmt.Sprintf(" · %s %d of %d running attached", symRemote, c.Remote, c.Running), dim)
+			what := "running attached"
+			if w < 70 {
+				what = "attached"
+			}
+			rc.add(fmt.Sprintf(" · %s %d of %d %s", symRemote, c.Remote, c.Running, what), dim)
 		}
 	}
 	out = append(out, render(rc, w, false), strings.Repeat(" ", w))
@@ -512,28 +685,62 @@ func (m *Model) rightPane(w, rows int) []string {
 	return pad(append(out, m.sessionLines(w, rows-len(out))...), w, rows)
 }
 
-// Session columns: marker(3) glyph(1) state(6) when(7) window(10)
-// version(10) outdated(2) remote(2), then the directory and the label.
-const sessionFixed = 3 + 1 + 1 + 6 + 7 + 10 + 10 + 2 + 2
+// cols is which columns of a session fit in the right pane, and how wide.
+// A narrow pane drops the version (the ▲ stays), then the state's word
+// (the symbol stays), then the directory: the session's name is what
+// tells one from another.
+type cols struct {
+	state, version  bool
+	win, cwd, label int
+}
 
-func (m *Model) cwdWidth(w int) int { return max(12, min(32, (w-sessionFixed)*2/5)) }
+func sessionCols(w int) cols {
+	c := cols{state: w >= 60, version: w >= 84, win: 9}
+	if w >= 110 {
+		c.win = 14 // room for the window's name
+	}
+	// marker(3) symbol(1) when(1+6) window(1+win) outdated(2) remote(2)
+	fixed := 3 + 1 + 7 + 1 + c.win + 2 + 2
+	if c.state {
+		fixed += 6
+	}
+	if c.version {
+		fixed += 10
+	}
+	rest := w - fixed
+	if rest >= 30 {
+		c.cwd = max(10, min(32, (rest-1)*2/5))
+		rest -= c.cwd + 1
+	}
+	c.label = max(1, rest-1)
+	return c
+}
 
 func (m *Model) sessionLines(w, rows int) []string {
-	cw := m.cwdWidth(w)
-	lw := max(1, w-sessionFixed-cw-1)
+	c := sessionCols(w)
 	list, loaded := m.visible()
 
 	var h line
-	h.add("     "+term.Fit("state", 5)+" "+term.FitRight("active", 6)+" "+term.Fit("window", 9)+
-		" "+term.Fit("version", 9)+"     "+term.Fit("directory", cw)+" ", dim)
+	h.add("    ", dim)
+	if c.state {
+		h.add(" "+term.Fit("state", 5), dim)
+	}
+	h.add(" "+term.FitRight("active", 6)+" "+term.Fit("window", c.win), dim)
+	if c.version {
+		h.add(" "+term.Fit("version", 9), dim)
+	}
+	h.add("    ", dim)
+	if c.cwd > 0 {
+		h.add(" "+term.Fit("directory", c.cwd), dim)
+	}
 	tail := "session"
 	switch {
 	case loaded && m.filter != "":
-		tail = fmt.Sprintf("session  (%d match)", len(list))
+		tail = fmt.Sprintf("session  (%d) /%s", len(list), m.filter)
 	case loaded:
 		tail = fmt.Sprintf("session  (%d)", len(list))
 	}
-	h.add(term.Fit(tail, lw), dim)
+	h.add(" "+term.Fit(tail, c.label), dim)
 	out := []string{render(h, w, false)}
 	rows--
 
@@ -554,11 +761,12 @@ func (m *Model) sessionLines(w, rows int) []string {
 		l.add(text, dim)
 		return pad(append(out, render(l, w, m.pendingResume && m.focus == focusRight)), w, rows+1)
 	}
+	m.rightUp, m.rightDown = m.roff, max(0, len(list)-m.roff-rows)
 
 	now := m.Now()
 	for i := m.roff; i < len(list) && len(out) <= rows; i++ {
 		s := list[i]
-		selected := m.rsel == numActions+i && m.mode == modeMain
+		selected := m.cursor() == numActions+i && m.mode == modeMain
 		var l line
 		mark := "  "
 		if selected {
@@ -580,26 +788,33 @@ func (m *Model) sessionLines(w, rows int) []string {
 		default:
 			l.add(symNone, dim)
 		}
-		state := s.Status
-		switch s.State {
-		case sessions.Suspended:
-			state = "susp"
-		case sessions.Past:
-			state = ""
+		if c.state {
+			state := s.Status
+			switch s.State {
+			case sessions.Suspended:
+				state = "susp"
+			case sessions.Past:
+				state = ""
+			}
+			l.add(" "+term.Fit(state, 5), text)
 		}
-		l.add(" "+term.Fit(state, 5), text)
 		l.add(" "+term.FitRight(age(now, s.LastActive()), 6), text)
 		win := ""
 		switch {
 		case s.Tmux != nil:
 			win = s.Tmux.Label(m.TmuxSession)
+			if c.win >= 14 {
+				win += " " + term.Clean(s.Tmux.WindowName)
+			}
 		case s.State == sessions.Running && s.TmuxRef != "":
 			win = "?"
 		case s.State == sessions.Running:
 			win = fmt.Sprintf("pid %d", s.PID)
 		}
-		l.add(" "+term.Fit(win, 9), text)
-		l.add(" "+term.Fit(s.Version, 9), dim)
+		l.add(" "+term.Fit(win, c.win), text)
+		if c.version {
+			l.add(" "+term.Fit(s.Version, 9), dim)
+		}
 		if m.installedKnown && m.installed != "" && s.Version != "" && s.Version != m.installed {
 			l.add(" "+symOutdated, m.fg(yellow))
 		} else {
@@ -621,12 +836,14 @@ func (m *Model) sessionLines(w, rows int) []string {
 				label = "(untitled)"
 			}
 		}
-		l.add(" "+term.FitLeft(cwd, cw), dim)
+		if c.cwd > 0 {
+			l.add(" "+term.FitLeft(cwd, c.cwd), dim)
+		}
 		labelStyle := text
 		if label == symLoading {
 			labelStyle = dim
 		}
-		l.add(" "+term.Fit(label, lw), labelStyle)
+		l.add(" "+term.Fit(label, c.label), labelStyle)
 		out = append(out, render(l, w, selected && m.focus == focusRight))
 	}
 	return pad(out, w, rows+1)
@@ -644,9 +861,14 @@ func (m *Model) inventoryLines(w int, inv *inventory.Inventory) []string {
 		}
 		out = append(out, bold(term.Fit(" "+text, w)))
 	}
+	idW := 0
+	for _, p := range inv.Plugins {
+		idW = max(idW, term.Width(p.ID))
+	}
+	idW = min(idW, max(10, w-24))
 	item := func(sym string, style styler, text, detail string) {
 		var l line
-		l.add("  "+sym+" ", style)
+		l.add("  "+term.Fit(sym, 3)+" ", style)
 		l.add(text, plain)
 		if detail != "" {
 			l.add("  "+detail, dim)
@@ -674,11 +896,11 @@ func (m *Model) inventoryLines(w int, inv *inventory.Inventory) []string {
 		}
 		switch p.State {
 		case inventory.Enabled:
-			item(symOn, m.fg(green), p.ID, detail)
+			item(symOn, m.fg(green), term.Fit(p.ID, idW), detail)
 		case inventory.Disabled:
-			item(symOff, m.fg(red), p.ID, "off")
+			item(symOff, m.fg(red), term.Fit(p.ID, idW), "")
 		default:
-			item(symLoading, dim, p.ID, "installed, not switched on in settings.json")
+			item(symLoading, dim, term.Fit(p.ID, idW), "installed, not switched on in settings.json")
 		}
 	}
 	if len(inv.Plugins) == 0 {
@@ -709,17 +931,14 @@ func (m *Model) inventoryLines(w int, inv *inventory.Inventory) []string {
 	return out
 }
 
-func (m *Model) inventoryPane(w, rows int) []string {
-	out := []string{m.titleLine(w, ": plugins, skills, MCP servers"), strings.Repeat(" ", w)}
-	lines := m.inventoryLines(w, m.inv[m.Selected()])
+// scrollPane is a title over lines that scroll.
+func (m *Model) scrollPane(w, rows int, suffix string, lines []string) []string {
+	out := []string{m.titleLine(w, suffix), strings.Repeat(" ", w)}
 	space := rows - len(out)
 	m.scroll = max(0, min(m.scroll, len(lines)-space))
 	end := min(len(lines), m.scroll+space)
-	out = append(out, lines[m.scroll:end]...)
-	if end < len(lines) && len(out) > 0 {
-		out[len(out)-1] = dim(term.Fit(fmt.Sprintf("  ↓ %d more", len(lines)-end+1), w))
-	}
-	return pad(out, w, rows)
+	m.rightUp, m.rightDown = m.scroll, len(lines)-end
+	return pad(append(out, lines[m.scroll:end]...), w, rows)
 }
 
 func (m *Model) chromePane(w, rows int) []string {
@@ -731,6 +950,18 @@ func (m *Model) chromePane(w, rows int) []string {
 			dim(term.Fit(" \"Colours and Chromes\"), then choose it here.", w)))
 		return pad(out, w, rows)
 	}
+	// name, state and what it is to this profile always; its kind and its
+	// account where there is room.
+	nameW, accountW := 24, 28
+	if w < 84 {
+		nameW, accountW = 18, 0
+	}
+	var h line
+	h.add("   "+term.Fit("chrome", nameW)+" "+term.Fit("state", 9)+" "+term.Fit("here", 8), dim)
+	if accountW > 0 {
+		h.add(" "+term.Fit("kind", 8)+" "+term.Fit("logged in as", accountW), dim)
+	}
+	out = append(out, render(h, w, false))
 	for i, c := range m.Chromes {
 		selected := i == m.csel
 		var l line
@@ -739,28 +970,41 @@ func (m *Model) chromePane(w, rows int) []string {
 			mark = symCursor + " "
 		}
 		l.add(" "+mark, bold)
-		l.add(term.Fit(c.Name, 24), m.xterm(c.Xterm, false))
-		l.add(" "+term.Fit(c.Kind, 8), dim)
-		l.add(" "+term.Fit(c.Account, 28), dim)
+		l.add(term.Fit(c.Name, nameW), m.xterm(c.Xterm, false))
 		switch {
 		case m.chromeRunning == nil:
-			l.add(" "+symLoading+"        ", dim)
+			l.add(" "+term.Fit(symLoading, 9), dim)
 		case m.chromeRunning[c.Name]:
 			l.add(" "+symBusy+" running", m.fg(green))
 		default:
 			l.add(" "+symNone+" stopped", dim)
 		}
+		use := ""
 		for j, name := range p.Chromes {
-			if name != c.Name {
-				continue
+			if name == c.Name && j == 0 {
+				use = "default"
+			} else if name == c.Name {
+				use = "may use"
 			}
-			if j == 0 {
-				l.add("  default", bold)
-			} else {
-				l.add("  may use", dim)
+		}
+		if use == "default" {
+			l.add(" "+term.Fit(use, 8), bold)
+		} else {
+			l.add(" "+term.Fit(use, 8), dim)
+		}
+		if accountW > 0 {
+			l.add(" "+term.Fit(c.Kind, 8), dim)
+			account := dim
+			if c.Account != "" && p.Account != "" && c.Account != p.Account {
+				account = m.fg(yellow) // not this profile's account
 			}
+			l.add(" "+term.Fit(c.Account, accountW), account)
 		}
 		out = append(out, render(l, w, selected))
 	}
+	out = append(out, strings.Repeat(" ", w),
+		dim(term.Fit(" Enter puts it first in the profile's list", w)),
+		dim(term.Fit(" in config.json. To remove one, or to set", w)),
+		dim(term.Fit(" none, edit that file.", w)))
 	return pad(out, w, rows)
 }

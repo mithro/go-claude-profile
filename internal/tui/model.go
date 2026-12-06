@@ -39,6 +39,7 @@ type Row struct {
 	Config  string // RowConfig
 	Xterm   int    // the account's xterm-256 colour; 0 for none
 	Warn    string // RowProfile: what is wrong with it, if anything
+	Detail  string // RowConfig: what the config adds, e.g. its arguments
 }
 
 // Key identifies the row across runs, as menu.Item.Key does.
@@ -157,6 +158,7 @@ const (
 	modeMain mode = iota
 	modeInventory
 	modeChrome
+	modeHelp
 	modeName   // typing a new profile's name
 	modeFilter // typing a filter for the sessions
 )
@@ -189,6 +191,9 @@ type Model struct {
 	Window      string            // Here or NewWindow
 	LastDid     map[string]string // row key → DoNew or DoResume
 	Title       string            // above the panes, e.g. a note about why the picker is shown
+	// CheckName says what is wrong with a name for a new profile; "" for
+	// nothing. A name it refuses is not handed back as an action.
+	CheckName func(name string) string
 
 	W, H int
 
@@ -206,9 +211,11 @@ type Model struct {
 	mode       mode
 	input      string
 	filter     string
-	scroll     int // of the inventory view
-	csel       int // of the Chrome chooser
-	note       string
+	scroll     int // of the inventory and help views
+	// What the panes drew last has above and below it, for the borders.
+	leftUp, leftDown, rightUp, rightDown int
+	csel                                 int // of the Chrome chooser
+	note                                 string
 
 	// pendingResume: the cursor waits for the profile's sessions to load,
 	// to land on the first one that can be resumed. queuedEnter: Enter was
@@ -297,6 +304,25 @@ func (m *Model) enterProfile() {
 	if i := m.firstPast(); i >= 0 {
 		m.rsel = numActions + i
 	}
+}
+
+// cursor is the row of the right pane that is marked: where the cursor
+// is, or, while it is still in the left pane, where Enter would put it.
+// -1 is no row.
+func (m *Model) cursor() int {
+	if m.focus == focusRight {
+		return m.rsel
+	}
+	if m.LastDid[m.row().Key()] != DoResume {
+		return actNew
+	}
+	if _, loaded := m.lists[m.Selected()]; !loaded {
+		return -1
+	}
+	if i := m.firstPast(); i >= 0 {
+		return numActions + i
+	}
+	return actNew
 }
 
 func (m *Model) leaveProfile() {
@@ -458,13 +484,20 @@ func (m *Model) key(k term.Key) Action {
 	if k.Type == term.KeyUnknown {
 		return Action{}
 	}
+	if m.W < minW || m.H < minH {
+		// Nothing is shown to act on: only leaving works.
+		if k.Type == term.KeyEsc || (k.Type == term.KeyRune && k.Rune == 'q') {
+			return Action{Kind: ActQuit}
+		}
+		return Action{}
+	}
 	m.note = ""
 	switch m.mode {
 	case modeName:
 		return m.keyName(k)
 	case modeFilter:
 		return m.keyFilter(k)
-	case modeInventory:
+	case modeInventory, modeHelp:
 		return m.keyInventory(k)
 	case modeChrome:
 		return m.keyChrome(k)
@@ -560,6 +593,9 @@ func (m *Model) shortcut(c rune, r Row, onProfile bool) Action {
 	switch c {
 	case 'q':
 		return Action{Kind: ActQuit}
+	case '?':
+		m.mode, m.scroll = modeHelp, 0
+		return Action{}
 	case 'k':
 		return m.keyMain(term.Key{Type: term.KeyUp})
 	case 'j':
@@ -649,6 +685,12 @@ func (m *Model) keyName(k term.Key) Action {
 			m.mode = modeMain
 			return Action{}
 		}
+		if m.CheckName != nil {
+			if wrong := m.CheckName(name); wrong != "" {
+				m.note = wrong // and the name stays, to be corrected
+				return Action{}
+			}
+		}
 		return Action{Kind: ActNewProfile, Account: m.row().Account, Name: name, Window: m.Window, WindowChoice: m.Window}
 	}
 	return Action{}
@@ -662,8 +704,12 @@ func (m *Model) keyFilter(k term.Key) Action {
 	case cancelled:
 		m.filter, m.mode = "", modeMain
 	case done:
+		list, loaded := m.visible()
+		if m.filter != "" && loaded && len(list) == 0 {
+			break // nothing to keep: the filter stays open to be changed
+		}
 		m.mode = modeMain
-		if list, _ := m.visible(); m.filter != "" && len(list) > 0 {
+		if m.filter != "" && len(list) > 0 {
 			m.rsel = numActions
 		}
 	}
@@ -689,14 +735,16 @@ func (m *Model) keyInventory(k term.Key) Action {
 		m.scroll = 1 << 30
 	case term.KeyRune:
 		switch k.Rune {
-		case 'q', 'p', 'h':
+		case 'q', 'p', 'h', '?':
 			m.mode = modeMain
 		case 'k':
 			m.scroll--
 		case 'j':
 			m.scroll++
 		case 's':
-			return Action{Kind: ActSettings, Profile: m.Selected()}
+			if m.mode == modeInventory {
+				return Action{Kind: ActSettings, Profile: m.Selected()}
+			}
 		}
 	}
 	m.scroll = max(0, m.scroll) // View clamps the other end
@@ -711,6 +759,10 @@ func (m *Model) keyChrome(k term.Key) Action {
 		m.csel = max(0, m.csel-1)
 	case term.KeyDown:
 		m.csel = min(len(m.Chromes)-1, m.csel+1)
+	case term.KeyHome, term.KeyPgUp:
+		m.csel = 0
+	case term.KeyEnd, term.KeyPgDn:
+		m.csel = len(m.Chromes) - 1
 	case term.KeyEnter:
 		if m.csel >= 0 && m.csel < len(m.Chromes) {
 			return Action{Kind: ActSetChrome, Profile: m.Selected(), Chrome: m.Chromes[m.csel].Name}

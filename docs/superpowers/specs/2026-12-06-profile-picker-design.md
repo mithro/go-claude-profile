@@ -99,7 +99,10 @@ records. None of them stores a state: it is read from what is there.
 
 A registry entry's `tmux` names the session and pane but not the server,
 so the panes of every server in tmux's socket directory are listed, the
-one this process is in first.
+one this process is in first. The list is asked for with `:` between the
+fields and the window's name last: tmux prints a tab as `_` when the
+locale is not UTF-8, which made every pane unreadable from a bare
+environment.
 
 ## Piece 1: the picker
 
@@ -121,13 +124,13 @@ one this process is in first.
                                   │   ‖ susp     20h 5                       ~/src/project-5    A suspended refactor
                                   │   ○           3h                         ~/src/untitled     "A session with no title…
 ──────────────────────────────────┴──────────────────────────────────────────────────────────────────────────
- ↑↓ move  ⏎ select  1-9 profile  n new  r resume  s settings  c chrome  p plugins  / filter  Tab window  q quit
+ ↑↓ move  Enter open  1-9 profile  n new session  + new profile  Tab window  ? keys and symbols  q quit
 ```
 
 - **Left.** Accounts as headings in their colour; under each its profiles
   (numbered, for the digit shortcuts), a profile's configs, and "+ new
-  profile". Per profile: running sessions (`●`, yellow when any is busy,
-  else green; `○` for none), suspended (`‖`), running on another version
+  profile". Per profile: running sessions (a yellow `●` when any is busy,
+  else a green `◐`; `○` for none), suspended (`‖`), running on another version
   than the installed one (`▲`).
 - **Right.** The highlighted profile: four actions, the remote-control
   line, and one list of its sessions: running (busy first, then by last
@@ -152,7 +155,8 @@ one this process is in first.
 | n / N | a new session, where the Tab switch says / in a new tmux window |
 | r | onto the newest session that can be resumed |
 | Enter on a session | running or suspended: go to its tmux window; past: resume it |
-| s | open the profile's `settings.json` in `$VISUAL`/`$EDITOR` |
+| s | open the profile's `settings.json` in `$VISUAL`/`$EDITOR`, and come back |
+| ? | every key and what each symbol means |
 | c | choose the profile's default Chrome (writes `config.json`) |
 | p | the profile's plugins, skills, MCP servers and marketplaces |
 | + (a) | a new profile under the account the cursor is in |
@@ -160,6 +164,20 @@ one this process is in first.
 | Tab | start sessions in this window or a new tmux window (remembered) |
 | Ctrl-R | load everything again |
 | q, Ctrl-C | quit |
+
+The bottom line lists the keys that do something where the cursor is,
+in the longest form that fits; `?` has all of them.
+
+### Narrow terminals
+
+The left pane is 34 columns from 110 columns up and 28 below. The session
+list drops, as the right pane narrows, the version column (the `▲`
+stays), the state's word (its symbol stays), then the directory: the
+session's name is what tells one from another, so it goes last. The
+top line and the action rows have shorter forms too. Below 72×14 the
+picker says so and takes no key but `q`, so that nothing is done blind.
+Scroll positions are in the borders (`↑ 3 more`, `↓ 45 more`), where
+they move nothing.
 
 ### Enter, Enter
 
@@ -170,7 +188,8 @@ Enter goes into it and puts the cursor on New session, or, after a resume,
 on the newest past session. If the sessions have not loaded when the
 second Enter arrives, it is held and acted on when they do; moving the
 cursor drops it. It never falls back to starting a new session because
-the list was slow. A choice is remembered only once its launch is built,
+the list was slow. While the cursor is still in the left pane, the mark
+in the right pane is already on the row the second Enter will act on. A choice is remembered only once its launch is built,
 as before.
 
 ### Nothing moves
@@ -310,4 +329,8 @@ is wanted is undecided; a note in that repository's README says so.
   `claude`. The numbered menu's tests are unchanged: they give the menu a
   reader that is not a terminal.
 - By hand, and by independent testers, in a private tmux server with a
-  fake home and a fake `claude`.
+  fake home and a fake `claude`. Two such testers found, among smaller
+  things: unreadable session rows at 80 columns, a refused profile name
+  ending the picker, keys acting on the too-small screen, tmux panes
+  lost without a UTF-8 locale, and a registry entry with no transcript
+  resumable by name. Each has a test now.

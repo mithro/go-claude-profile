@@ -75,7 +75,7 @@ func sessionWorld(t *testing.T) (*fixture, string) {
 	f.process(600, 1, "1", "bash")
 	f.process(601, 600, "2", "/usr/bin/go-tmux-saver claude-resume "+sidSusp)
 	f.runOut = map[string]string{
-		"tmux -S /sock list-panes":      "main\t@3\t7\tbuild\t%4\t490\nmain\t@8\t2\tparked\t%9\t600\nmain\t@1\t0\tsh\t%1\t480\n",
+		"tmux -S /sock list-panes":      "%4:@3:7:490:main:build\n%9:@8:2:600:main:parked\n%1:@1:0:480:main:sh\n",
 		"tmux -S /sock display-message": "main\n",
 		filepath.Join(f.bin, "claude"):  "2.1.337 (Claude Code)\n",
 	}
@@ -257,6 +257,18 @@ func TestChromeCommand(t *testing.T) {
 	if code := f.run("claude-profile", "chrome", "work"); code != exitOK || f.out.String() != "one\tdefault\tstopped\tb@example.com\ntwo\tmay use\tstopped\tb@example.com\n" {
 		t.Errorf("after setting: %d %q", code, f.out)
 	}
+	// Choosing the default again changes nothing, the file included.
+	path := filepath.Join(f.home, ".config", "claude-profile", "config.json")
+	before, _ := os.ReadFile(path)
+	if err := os.WriteFile(path, append(before, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := f.run("claude-profile", "chrome", "work", "one"); code != exitOK || !strings.Contains(f.errb.String(), "already the default") {
+		t.Errorf("the default again: %d %s", code, f.errb)
+	}
+	if after, _ := os.ReadFile(path); string(after) != string(before)+"\n" {
+		t.Error("config.json was rewritten for no change")
+	}
 	// A launch now passes the new order on.
 	if f.run("claude-profile", "run", "--profile", "work"); len(f.execs) != 1 || !slices.Contains(f.execs[0].env, "CLAUDE_CHROMES=one,two") {
 		t.Errorf("the launch does not carry the new Chromes: %+v", f.execs)
@@ -348,7 +360,13 @@ func TestResumeCommand(t *testing.T) {
 	if code := f.run("claude-profile", "resume", "ffffffff-0000-4000-8000-00000000000f"); code != exitFail || !strings.Contains(f.errb.String(), "no session") {
 		t.Errorf("unknown: %d %s", code, f.errb)
 	}
-	for _, bad := range [][]string{{}, {"--window", "bogus", sidPast}, {"a", "b"}} {
+	// A registry entry that names a session with no transcript is nothing
+	// to resume.
+	f.write(filepath.Join(work, "sessions", "777.json"), `{"pid":777,"sessionId":"eeeeeeee-0000-4000-8000-00000000000e","procStart":"1","name":"ghost"}`, 0o644)
+	if code := f.run("claude-profile", "resume", "ghost"); code != exitFail || !strings.Contains(f.errb.String(), "no session") {
+		t.Errorf("a name with no transcript: %d %s", code, f.errb)
+	}
+	for _, bad := range [][]string{{}, {""}, {"--window", "bogus", sidPast}, {"a", "b"}} {
 		if code := f.run("claude-profile", append([]string{"resume"}, bad...)...); code != exitUsage {
 			t.Errorf("resume %v: exit %d", bad, code)
 		}

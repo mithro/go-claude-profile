@@ -393,12 +393,30 @@ func cmdNew(args []string, d Deps) int {
 // createProfile makes ~/.claude-<name> and runs Claude's own login in it,
 // with env (without a parent session's config: launch.StripInherited). No
 // credentials are copied from anywhere.
-func createProfile(d Deps, w *world, env map[string]string, name, account string) error {
+// checkNewProfile says why name cannot be a new profile's, before anything
+// is made.
+func checkNewProfile(w *world, name string) error {
+	if err := config.ValidProfileName(name); err != nil {
+		return usage.Errorf("%v", err)
+	}
+	if name == "default" {
+		return usage.Errorf("profile name %q is reserved", name)
+	}
 	if _, ok := profile.Find(w.profiles, name); ok {
 		return usage.Errorf("profile %q already exists", name)
 	}
 	if slices.Contains(w.cfg.IgnoreProfiles, name) {
 		return usage.Errorf("profile %q is in ignore_profiles in config.json", name)
+	}
+	if _, err := os.Lstat(filepath.Join(w.home, ".claude-"+name)); err == nil {
+		return usage.Errorf("%s already exists", filepath.Join(w.home, ".claude-"+name))
+	}
+	return nil
+}
+
+func createProfile(d Deps, w *world, env map[string]string, name, account string) error {
+	if err := checkNewProfile(w, name); err != nil {
+		return err
 	}
 	claude, err := launch.ResolveClaude(w.cfg.ClaudePath, env["PATH"], w.home, d.Self)
 	if err != nil {

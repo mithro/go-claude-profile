@@ -430,11 +430,16 @@ func TestFilter(t *testing.T) {
 	load(m)
 	press(m, '/', "WORK")
 	s := screen(m)
-	if !strings.Contains(s, "Filter sessions: WORK") || !strings.Contains(s, "(2 match)") || strings.Contains(s, "building") {
+	if !strings.Contains(s, "Filter sessions: WORK") || !strings.Contains(s, "session  (2) /WORK") || strings.Contains(s, "building") {
 		t.Errorf("filtering:\n%s", s)
 	}
-	// Enter keeps the filter and puts the cursor on the first match.
-	if act := press(m, term.KeyEnter, term.KeyEnter); act.Kind != ActResume || act.Session.ID != "id-past1" {
+	// Enter keeps the filter, still shown, and puts the cursor on the first
+	// match.
+	press(m, term.KeyEnter)
+	if s := screen(m); !strings.Contains(s, "session  (2) /WORK") {
+		t.Errorf("a kept filter is not shown:\n%s", s)
+	}
+	if act := press(m, term.KeyEnter); act.Kind != ActResume || act.Session.ID != "id-past1" {
 		t.Errorf("Enter Enter in a filter: %+v", act)
 	}
 	press(m, term.KeyEsc)
@@ -485,8 +490,9 @@ func TestChromeChooser(t *testing.T) {
 	load(m)
 	press(m, 'c')
 	s := screen(m)
-	if !strings.Contains(s, "default: default Chrome") || !regexp.MustCompile(symCursor+` chrome-a\s+account\s+a@example.com\s+`+symBusy+` running  default`).MatchString(s) ||
-		!regexp.MustCompile(`disc\s+purpose\s+a@example.com\s+`+symNone+` stopped  may use`).MatchString(s) {
+	if !strings.Contains(s, "default: default Chrome") || !regexp.MustCompile(`chrome\s+state\s+here\s+kind\s+logged in as`).MatchString(s) ||
+		!regexp.MustCompile(symCursor+` chrome-a\s+`+symBusy+` running default\s+account\s+a@example.com`).MatchString(s) ||
+		!regexp.MustCompile(`disc\s+`+symNone+` stopped may use\s+purpose\s+a@example.com`).MatchString(s) {
 		t.Errorf("chooser:\n%s", s)
 	}
 	act := press(m, term.KeyDown, term.KeyEnter)
@@ -515,8 +521,8 @@ func TestInventoryView(t *testing.T) {
 	load(m)
 	press(m, 'p')
 	s := screen(m)
-	for _, want := range []string{"default: plugins, skills, MCP servers", "Plugins (1 on, 1 off, 2 known)", symOn + " a@m  1.0", symOff + " b@m  off",
-		"Remote control at startup: on", symOn + " one", symOn + " srv  http", "Plugin marketplaces (1)"} {
+	for _, want := range []string{"default: plugins, skills, MCP servers", "Plugins (1 on, 1 off, 2 known)", symOn + "  a@m  1.0", symOff + " b@m",
+		"Remote control at startup: on", symOn + "  one", symOn + "  srv  http", "Plugin marketplaces (1)"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q in:\n%s", want, s)
 		}
@@ -581,5 +587,156 @@ func TestHeadingsAreSkipped(t *testing.T) {
 	press(m, term.KeyHome, term.KeyUp)
 	if m.row().Key() != "profile:default" {
 		t.Errorf("Up at the top went to %q", m.row().Key())
+	}
+}
+
+func TestANarrowTerminalStillNamesEverySession(t *testing.T) {
+	for _, size := range [][2]int{{80, 24}, {72, 14}, {100, 30}} {
+		m := testModel("")
+		m.Update(MsgResize{size[0], size[1]})
+		load(m)
+		s := screen(m)
+		// The name of the first session, and which window starts a session.
+		if !strings.Contains(s, " building") || !strings.Contains(s, "this window") {
+			t.Errorf("%dx%d: the session's name or the window switch is missing:\n%s", size[0], size[1], s)
+		}
+		for _, mode := range []rune{'c', 'p', '?'} {
+			press(m, mode)
+			checkSize(t, m, fmt.Sprintf("%dx%d after %c", size[0], size[1], mode))
+			press(m, term.KeyEsc)
+		}
+		// The keys shown are whole: none is cut off.
+		lines := strip(m.View())
+		if foot := lines[len(lines)-1]; strings.Contains(foot, "…") || !strings.Contains(foot, "? help") {
+			t.Errorf("%dx%d: footer %q", size[0], size[1], foot)
+		}
+	}
+	// The outdated mark stays when the version's column does not fit.
+	m := testModel("")
+	m.Update(MsgResize{80, 24})
+	load(m)
+	if s := screen(m); strings.Contains(s, "2.1.332") || !regexp.MustCompile(symIdle+`\s+3h 7\s+`+symOutdated).MatchString(s) {
+		t.Errorf("80 columns:\n%s", s)
+	}
+}
+
+func TestHelpExplainsEverySymbol(t *testing.T) {
+	m := testModel("")
+	m.Update(MsgResize{120, 60})
+	load(m)
+	press(m, '?')
+	s := screen(m)
+	for _, sym := range []string{symBusy, symIdle, symNone, symSuspended, symOutdated, symRemote, symLoading, "Ctrl-R", "Tab", "Esc"} {
+		if !strings.Contains(s[strings.Index(s, "Keys"):], sym) {
+			t.Errorf("help does not mention %q:\n%s", sym, s)
+		}
+	}
+	// It scrolls where it does not fit, and the border says so.
+	m.Update(MsgResize{90, 16})
+	if s := screen(m); !strings.Contains(s, "↓") || !strings.Contains(s, "more") {
+		t.Errorf("no hint that the help goes on:\n%s", s)
+	}
+	press(m, term.KeyEnd)
+	if s := screen(m); !regexp.MustCompile(`↑ \d+ more`).MatchString(s) || strings.Contains(s, "more ──────────┴") || regexp.MustCompile(`↓ \d+ more`).MatchString(s) {
+		t.Errorf("at the end of the help:\n%s", s)
+	}
+	if press(m, term.KeyEsc); m.mode != modeMain {
+		t.Error("Esc does not leave the help")
+	}
+}
+
+func TestScrollHintsAreInTheBorders(t *testing.T) {
+	m := testModel("")
+	var list []sessions.Session
+	for i := range 40 {
+		list = append(list, sess("default", fmt.Sprintf("id-%d", i), sessions.Past, "", fmt.Sprintf("s%d", i), time.Duration(i)*time.Hour))
+	}
+	m.Update(MsgResize{120, 20})
+	m.Update(MsgSessions{Profile: "default", List: list})
+	lines := strip(m.View())
+	if bottom := lines[len(lines)-2]; !strings.Contains(bottom, "↓ 33 more") {
+		t.Errorf("bottom border: %q", bottom)
+	}
+	press(m, term.KeyEnter, term.KeyEnd)
+	lines = strip(m.View())
+	if top, bottom := lines[1], lines[len(lines)-2]; !strings.Contains(top, "↑ 33 more") || strings.Contains(bottom, "more") {
+		t.Errorf("borders at the end: %q / %q", top, bottom)
+	}
+}
+
+func TestABadProfileNameKeepsThePrompt(t *testing.T) {
+	m := testModel("")
+	m.CheckName = func(name string) string {
+		if strings.Contains(name, " ") {
+			return "invalid profile name"
+		}
+		return ""
+	}
+	act := press(m, '+', "a b", term.KeyEnter)
+	if act.Kind != ActNone || m.mode != modeName || m.input != "a b" {
+		t.Fatalf("a refused name left the prompt: %+v mode %d input %q", act, m.mode, m.input)
+	}
+	if s := screen(m); !strings.Contains(s, "a b█") || !strings.Contains(s, "invalid profile name") {
+		t.Errorf("the reason is not shown beside the name:\n%s", s)
+	}
+	if act := press(m, term.KeyBackspace, term.KeyBackspace, "bc", term.KeyEnter); act.Kind != ActNewProfile || act.Name != "abc" {
+		t.Errorf("after correcting it: %+v", act)
+	}
+}
+
+func TestChooserHomeAndEnd(t *testing.T) {
+	m := testModel("")
+	load(m)
+	press(m, 'c', term.KeyEnd)
+	if m.csel != len(m.Chromes)-1 {
+		t.Errorf("End: %d", m.csel)
+	}
+	if press(m, term.KeyHome); m.csel != 0 {
+		t.Errorf("Home: %d", m.csel)
+	}
+}
+
+func TestTheMarkShowsWhereEnterWillLand(t *testing.T) {
+	m := testModel("profile:default")
+	m.LastDid["profile:default"] = DoResume
+	load(m)
+	// Still in the left pane: the mark is on the session Enter Enter
+	// resumes, not on New session.
+	s := screen(m)
+	if !regexp.MustCompile(symCursor+` `+symNone+`.*yesterday's work`).MatchString(s) || strings.Contains(s, symCursor+" n  New session") {
+		t.Errorf("the mark is not on the session to resume:\n%s", s)
+	}
+}
+
+func TestTabMovesNothingInTheHeader(t *testing.T) {
+	m := testModel("")
+	load(m)
+	_, before := position(strip(m.View()), "launch in:")
+	press(m, term.KeyTab)
+	if _, after := position(strip(m.View()), "launch in:"); after != before || before < 0 {
+		t.Errorf("\"launch in:\" moved from column %d to %d", before, after)
+	}
+}
+
+func TestATooSmallTerminalTakesNoKeysButQuit(t *testing.T) {
+	m := testModel("")
+	load(m)
+	m.Update(MsgResize{60, 12})
+	if act := press(m, '1', term.KeyDown, term.KeyEnter, 'n', term.KeyEnter); act.Kind != ActNone || m.focus != focusLeft {
+		t.Errorf("keys acted on a screen that shows nothing: %+v", act)
+	}
+	if act := press(m, 'q'); act.Kind != ActQuit {
+		t.Errorf("q: %+v", act)
+	}
+}
+
+func TestEnterOnAFilterThatMatchesNothingDoesNothing(t *testing.T) {
+	m := testModel("")
+	load(m)
+	if act := press(m, '/', "zzz", term.KeyEnter, term.KeyEnter); act.Kind != ActNone || m.mode != modeFilter {
+		t.Errorf("Enter with no match: %+v, mode %d", act, m.mode)
+	}
+	if press(m, term.KeyEsc); m.mode != modeMain || m.filter != "" {
+		t.Errorf("Esc: mode %d filter %q", m.mode, m.filter)
 	}
 }

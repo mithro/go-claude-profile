@@ -50,10 +50,10 @@ func TestSocketsListsOnlySockets(t *testing.T) {
 }
 
 func TestListPanesAndFind(t *testing.T) {
-	out := "default\t@68\t9\tclaude: tui\t%69\t1234\n" +
-		"chrome\t@68\t9\tclaude: tui\t%69\t1234\n" +
-		"default\t@3\t2\tname\twith tab\t%4\t99\n" + // a tab in a name: the line is skipped, not misread
-		"default\t@5\t4\tbash\t%6\t77\n\n"
+	out := "%69:@68:9:1234:default:claude: tui\n" + // a colon in a window's name
+		"%69:@68:9:1234:chrome:claude: tui\n" +
+		"default_@3_2_name_%4_99\n" + // not this format: the line is skipped, not misread
+		"%6:@5:4:77:default:bash\n\n"
 	var asked []string
 	run := func(argv []string) ([]byte, error) {
 		asked = argv
@@ -96,7 +96,7 @@ func TestAllPanesSkipsADeadServer(t *testing.T) {
 		if argv[2] == "/dead" {
 			return nil, errors.New("no server running")
 		}
-		return []byte("s\t@1\t1\tw\t%1\t5\n"), nil
+		return []byte("%1:@1:1:5:s:w\n"), nil
 	}
 	if got := AllPanes(run, []string{"/dead", "/live"}); len(got) != 1 || got[0].Socket != "/live" {
 		t.Errorf("AllPanes = %+v", got)

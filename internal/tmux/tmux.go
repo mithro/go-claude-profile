@@ -71,7 +71,11 @@ func Sockets(env map[string]string, uid int) []string {
 	return out
 }
 
-const paneFormat = "#{session_name}\t#{window_id}\t#{window_index}\t#{window_name}\t#{pane_id}\t#{pane_pid}"
+// paneFormat separates with ":", which a session's name cannot contain,
+// and puts the window's name, which can, last. Not a tab: tmux prints a
+// control character as "_" unless the locale is UTF-8, and a launch from
+// cron or ssh may have no locale at all.
+const paneFormat = "#{pane_id}:#{window_id}:#{window_index}:#{pane_pid}:#{session_name}:#{window_name}"
 
 // ListPanes lists every pane of the server on socket. A pane of a window
 // shared by grouped sessions is listed once per session.
@@ -86,12 +90,12 @@ func ListPanes(run Runner, socket string) ([]Pane, error) {
 func parsePanes(socket, out string) []Pane {
 	var panes []Pane
 	for _, line := range strings.Split(out, "\n") {
-		f := strings.Split(line, "\t")
-		if len(f) != 6 {
+		f := strings.SplitN(line, ":", 6)
+		if len(f) != 6 || !strings.HasPrefix(f[0], "%") || !strings.HasPrefix(f[1], "@") {
 			continue
 		}
-		pid, _ := strconv.Atoi(f[5])
-		panes = append(panes, Pane{Socket: socket, Session: f[0], WindowID: f[1], WindowIndex: f[2], WindowName: f[3], PaneID: f[4], PID: pid})
+		pid, _ := strconv.Atoi(f[3])
+		panes = append(panes, Pane{Socket: socket, Session: f[4], WindowID: f[1], WindowIndex: f[2], WindowName: f[5], PaneID: f[0], PID: pid})
 	}
 	return panes
 }

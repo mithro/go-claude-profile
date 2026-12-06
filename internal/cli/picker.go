@@ -144,7 +144,11 @@ func pickerRows(w *world) []tui.Row {
 			case menu.KindProfile:
 				rows = append(rows, tui.Row{Kind: tui.RowProfile, Profile: e.Item.Profile, Account: g.Account, Xterm: x, Warn: warnings[e.Item.Profile]})
 			case menu.KindConfig:
-				rows = append(rows, tui.Row{Kind: tui.RowConfig, Profile: e.Item.Profile, Config: e.Item.Config, Account: g.Account, Xterm: x})
+				detail := ""
+				if args := w.cfg.Configs[e.Item.Config].Args; len(args) > 0 {
+					detail = "claude " + strings.Join(args, " ")
+				}
+				rows = append(rows, tui.Row{Kind: tui.RowConfig, Profile: e.Item.Profile, Config: e.Item.Config, Account: g.Account, Xterm: x, Detail: detail})
 			case menu.KindNew:
 				rows = append(rows, tui.Row{Kind: tui.RowNew, Account: e.Item.Account, Xterm: x})
 			}
@@ -252,6 +256,12 @@ func pick(d Deps, w *world, o launchOpts, stripped map[string]string, note strin
 	m.Chromes, m.Home, m.Title = pickerChromes(w), w.home, note
 	m.Colour = d.Env["NO_COLOR"] == ""
 	m.LastDid = st.Did
+	m.CheckName = func(name string) string {
+		if err := checkNewProfile(w, name); err != nil {
+			return err.Error()
+		}
+		return ""
+	}
 	_, _, m.InTmux = tmux.Current(d.Env)
 	if m.InTmux && st.Window == windowNew {
 		m.Window = windowNew
@@ -282,6 +292,14 @@ func pick(d Deps, w *world, o launchOpts, stripped map[string]string, note strin
 			loadPicker(d, &again, stripped, m.Selected(), msgs, done)
 			send(tui.MsgNote{Text: "Reloaded."})
 		case tui.ActSetChrome:
+			current := w.cfg
+			if newCfg != nil {
+				current = newCfg
+			}
+			if has := current.ProfileChromes(a.Profile); len(has) > 0 && has[0] == a.Chrome {
+				send(tui.MsgNote{Text: fmt.Sprintf("%s is already the default Chrome of %s.", a.Chrome, a.Profile)})
+				return
+			}
 			if err := config.SetDefaultChrome(config.Path(d.Env, w.home), w.home, a.Profile, a.Chrome); err != nil {
 				send(tui.MsgNote{Text: "Not changed: " + err.Error()})
 				return
@@ -293,10 +311,30 @@ func pick(d Deps, w *world, o launchOpts, stripped map[string]string, note strin
 			}
 			newCfg = cfg
 			send(tui.MsgProfileChromes{Profile: a.Profile, Chromes: cfg.ProfileChromes(a.Profile)})
-			send(tui.MsgNote{Text: fmt.Sprintf("%s is now the default Chrome of %s (new sessions; running ones keep theirs).", a.Chrome, a.Profile)})
+			note := fmt.Sprintf("%s is now the default Chrome of %s (new sessions; running ones keep theirs).", a.Chrome, a.Profile)
+			if p, ok := profile.Find(w.profiles, a.Profile); ok {
+				if ca := cfg.Chromes[a.Chrome].Account; ca != "" && p.Account != "" && !strings.EqualFold(ca, p.Account) {
+					note = fmt.Sprintf("%s is now the default Chrome of %s. Note: it is logged in as %s, the profile as %s.", a.Chrome, a.Profile, ca, p.Account)
+				}
+			}
+			send(tui.MsgNote{Text: note})
 		}
 	}
-	act, err := tui.Run(tty, m, msgs, stay)
+	var act tui.Action
+	var err error
+	for {
+		act, err = tui.Run(tty, m, msgs, stay)
+		if err != nil || act.Kind != tui.ActSettings {
+			break
+		}
+		// The editor has the terminal, then the picker again, with what
+		// was changed.
+		if err := editSettings(d, w, act.Profile, tty); err != nil {
+			send(tui.MsgNote{Text: err.Error()})
+			continue
+		}
+		stay(tui.Action{Kind: tui.ActRefresh})
+	}
 	if newCfg != nil {
 		w.cfg = newCfg // the launch below passes the profile's new Chromes on
 	}
@@ -333,9 +371,6 @@ func pick(d Deps, w *world, o launchOpts, stripped map[string]string, note strin
 	case tui.ActGoto:
 		s := act.Session
 		return selection{instead: func() int { return gotoSession(d, s) }}, nil
-	case tui.ActSettings:
-		name := act.Profile
-		return selection{instead: func() int { return openSettings(d, w, name) }}, nil
 	}
 	return selection{}, menu.ErrCancelled
 }
@@ -422,9 +457,33 @@ func settingsPath(p profile.Profile) string { return filepath.Join(p.Dir, "setti
 // openSettings opens the profile's settings.json in the user's editor
 // (VISUAL, else EDITOR, else sensible-editor, editor, vi).
 func openSettings(d Deps, w *world, name string) int {
+	bin, argv, err := editorFor(d, w, name)
+	if err != nil {
+		return fail(d, err)
+	}
+	err = d.Exec(bin, argv, launch.EnvList(d.Env))
+	return fail(d, fmt.Errorf("exec %s: %w", bin, err))
+}
+
+// editSettings runs the editor on the profile's settings.json and comes
+// back when it ends: the picker goes on after it.
+func editSettings(d Deps, w *world, name string, tty *os.File) error {
+	bin, argv, err := editorFor(d, w, name)
+	if err != nil {
+		return err
+	}
+	if err := d.Run(append([]string{bin}, argv[1:]...), launch.EnvList(d.Env), tty, tty, tty); err != nil {
+		return fmt.Errorf("%s: %w", argv[0], err)
+	}
+	return nil
+}
+
+// editorFor is the editor's program and its arguments for the profile's
+// settings.json.
+func editorFor(d Deps, w *world, name string) (bin string, argv []string, err error) {
 	p, ok := profile.Find(w.profiles, name)
 	if !ok {
-		return fail(d, usage.Errorf("no profile named %q (see %s list)", name, toolName))
+		return "", nil, usage.Errorf("no profile named %q (see %s list)", name, toolName)
 	}
 	path := settingsPath(p)
 	var editor []string
@@ -443,13 +502,11 @@ func openSettings(d Deps, w *world, name string) int {
 		}
 	}
 	if editor == nil {
-		return fail(d, fmt.Errorf("no editor: set EDITOR (the file is %s)", path))
+		return "", nil, fmt.Errorf("no editor: set EDITOR (the file is %s)", path)
 	}
-	bin, err := d.LookPath(editor[0])
+	bin, err = d.LookPath(editor[0])
 	if err != nil {
-		return fail(d, fmt.Errorf("%s: %w (the file is %s)", editor[0], err, path))
+		return "", nil, fmt.Errorf("%s: %w (the file is %s)", editor[0], err, path)
 	}
-	argv := append(slices.Clone(editor), path)
-	err = d.Exec(bin, argv, launch.EnvList(d.Env))
-	return fail(d, fmt.Errorf("exec %s: %w", bin, err))
+	return bin, append(slices.Clone(editor), path), nil
 }

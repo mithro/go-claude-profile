@@ -293,11 +293,18 @@ func cmdChrome(args []string, d Deps) int {
 		if _, ok := w.cfg.Chromes[args[1]]; !ok {
 			return fail(d, usage.Errorf("no Chrome named %q in config.json (chromes: %s)", args[1], cmp.Or(strings.Join(w.cfg.ChromeNames(), ", "), "none")))
 		}
+		if has := w.cfg.ProfileChromes(p.Name); len(has) > 0 && has[0] == args[1] {
+			fmt.Fprintf(d.Stderr, "%s is already the default Chrome of %s.\n", args[1], p.Name)
+			return exitOK
+		}
 		path := config.Path(d.Env, w.home)
 		if err := config.SetDefaultChrome(path, w.home, p.Name, args[1]); err != nil {
 			return fail(d, err)
 		}
 		fmt.Fprintf(d.Stderr, "%s is now the default Chrome of %s, for sessions started from now on (%s).\n", args[1], p.Name, path)
+		if ca := w.cfg.Chromes[args[1]].Account; ca != "" && p.Account != "" && !strings.EqualFold(ca, p.Account) {
+			warn(d, "Chrome %s is logged in as %s, profile %s as %s", args[1], ca, p.Name, p.Account)
+		}
 		return exitOK
 	}
 	running := runningChromes(d, w)
@@ -391,7 +398,7 @@ func cmdResume(args []string, d Deps) int {
 	if code, ok := parseFlags(fs, args); !ok {
 		return code
 	}
-	if fs.NArg() != 1 {
+	if fs.NArg() != 1 || fs.Arg(0) == "" {
 		return fail(d, usage.Errorf("usage: %s resume [--window here|new] SESSION-UUID|SESSION-NAME", toolName))
 	}
 	if err := validWindow(*window); err != nil {
@@ -406,6 +413,9 @@ func cmdResume(args []string, d Deps) int {
 	if err != nil {
 		return fail(d, err)
 	}
+	// A registry entry left by a session that never wrote a transcript
+	// names nothing that can be resumed.
+	hits = slices.DeleteFunc(hits, func(h resume.Hit) bool { return h.Transcript == "" })
 	switch owners := hitOwners(hits); {
 	case len(hits) == 0:
 		return fail(d, fmt.Errorf("no session %q in any profile (see %s sessions --state all)", arg, toolName))
