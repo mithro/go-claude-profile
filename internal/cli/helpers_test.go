@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -26,8 +27,13 @@ type fixture struct {
 	out   *bytes.Buffer
 	errb  *bytes.Buffer
 	execs []execCall
+	runMu sync.Mutex
 	runs  [][]string
-	tty   string // menu answers; "" means there is no terminal
+	// chdirs are the directories changed to; runOut is what a program run
+	// through Deps.Run prints, by the first words of its command line.
+	chdirs []string
+	runOut map[string]string
+	tty    string // menu answers; "" means there is no terminal
 }
 
 var errExecRecorded = errors.New("exec recorded")
@@ -69,7 +75,15 @@ func newFixture(t *testing.T) *fixture {
 			return errExecRecorded
 		},
 		Run: func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
+			// The picker's loaders run programs from several goroutines.
+			f.runMu.Lock()
+			defer f.runMu.Unlock()
 			f.runs = append(f.runs, argv)
+			for prefix, out := range f.runOut {
+				if strings.HasPrefix(strings.Join(argv, " "), prefix) && stdout != nil {
+					io.WriteString(stdout, out)
+				}
+			}
 			return nil
 		},
 		LookPath: func(name string) (string, error) { return "/usr/bin/" + name, nil },
@@ -79,6 +93,7 @@ func newFixture(t *testing.T) *fixture {
 			}
 			return io.NopCloser(strings.NewReader(f.tty)), nil
 		},
+		Chdir:    func(dir string) error { f.chdirs = append(f.chdirs, dir); return nil },
 		CheckTmp: func(string, int) error { return nil },
 	}
 	return f

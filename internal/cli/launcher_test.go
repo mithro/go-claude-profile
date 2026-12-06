@@ -266,3 +266,30 @@ func TestNewRejectsExtraAndIgnoredNames(t *testing.T) {
 		t.Errorf("login ran %d times", logins)
 	}
 }
+
+// The account is handed to claude as an argument and names what the
+// profile is shown under: a word that is no email address is a mistake,
+// found before anything is created.
+func TestNewRejectsAnAccountThatIsNotAnEmail(t *testing.T) {
+	f := newFixture(t)
+	f.profile("default", "me@example.com")
+	logins := 0
+	f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
+		logins++
+		return nil
+	}
+	for _, account := range []string{"work", "@example.com", "me@", "a@b@c", "me @example.com", "--help@x"} {
+		if code := f.run("claude-profile", "new", "--account", account, "fresh"); code != exitUsage {
+			t.Errorf("new --account %q: exit %d, want %d; stderr %s", account, code, exitUsage, f.errb)
+		}
+		if !strings.Contains(f.errb.String(), "not an email address") {
+			t.Errorf("new --account %q: stderr %s", account, f.errb)
+		}
+		if _, err := os.Stat(filepath.Join(f.home, ".claude-fresh")); !os.IsNotExist(err) {
+			t.Errorf("new --account %q created ~/.claude-fresh: %v", account, err)
+		}
+	}
+	if logins != 0 {
+		t.Errorf("claude was run %d times", logins)
+	}
+}

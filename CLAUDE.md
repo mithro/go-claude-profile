@@ -146,11 +146,22 @@ command with an empty `summary` is internal (`scope-exec`, `clipbridge`,
 `config` (load, reject unknown keys) → `profile` (discover `~/.claude` and
 `~/.claude-*`, read each one's account from its `.claude.json`) → a choice
 (`--profile`/`--config`, the symlink's name, `resume` looking a session up by
-UUID or name, `CLAUDE_PROFILE`, else `menu`) → `launch` (the exact argv and
+UUID or name, `CLAUDE_PROFILE`, else the picker, or `menu` where there is no
+real terminal) → `launch` (the exact argv and
 environment) → `slice` + `managed` (the systemd slice unit files; a file that
 exists is rewritten only when its first line is the "Managed by
 claude-profile" marker) → exec. `setup` installs the per-user files;
 `tmpdir` checks the temp directory is on disk.
+
+The picker (`internal/tui`) is a pure model (`Update`, `View`) plus `Run`,
+which connects it to a terminal. It reads nothing itself:
+`internal/cli/picker.go` loads in the background (`sessions`: the
+registries, tmux panes and transcripts; `inventory`: a profile's plugins,
+skills and MCP servers) and sends messages. Every cell it draws has a
+fixed width, so data arriving never moves what is drawn: keep it so (the
+tests check widths and positions). Each view and action is also a command
+in `internal/cli/sessions.go`. Try it by hand in a private tmux server
+with a fake home, never in the real one.
 
 `migrate` is beside the pipeline, not in it: it starts no Claude. It moves or
 forks one session's files between two profiles (`internal/migrate`: plan,
@@ -200,7 +211,8 @@ source of a move), and refuses a session that is running.
   a host limit is compared with the running Chrome's switches as text.
 - **The JSON output is an interface** other tools read. The README says
   which keys are always present: "For other tools" for
-  `claude-profile list --json` and `which --json`, "claude-chrome" for
+  `claude-profile list --json`, `which --json`, `sessions --json` and
+  `show --json`, "claude-chrome" for
   `claude-chrome list --json`. So is the fallback colour palette (the README
   gives expected values other implementations check against).
 - **Config keys are a compatibility matter**: unknown keys are an error, so
@@ -212,8 +224,9 @@ source of a move), and refuses a session that is running.
   change in behaviour (a command, flag, exit status, config key, JSON key,
   refusal) updates it in the same branch.
 - `docs/superpowers/specs/` holds the design documents (`claude-profile`,
-  `claude-chrome`, and `claude-profile migrate`); they are kept current as the design
-  changes, not left as history.
+  `claude-chrome`, `claude-profile migrate`, and the picker with the
+  session commands); they are kept current as the design changes, not left
+  as history.
 - `docs/superpowers/plans/*-test-checklist.md` map each behaviour of
   claude-chrome (including each one inherited from the Python) to the test
   that covers it, one checklist per area (`list`, launch, CDP). A new

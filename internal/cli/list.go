@@ -88,8 +88,12 @@ func cmdList(args []string, d Deps) int {
 		}
 		return writeJSON(d, buildList(w, procs))
 	}
-	for _, g := range menu.Build(w.profiles, w.cfg) {
-		fmt.Fprintln(d.Stdout, g.Heading)
+	groups := menu.Build(w.profiles, w.cfg)
+	if colourOn(d, d.Stdout) {
+		menu.Colourise(groups, w.xterm)
+	}
+	for _, g := range groups {
+		fmt.Fprintln(d.Stdout, g.Title())
 		for _, e := range g.Entries {
 			if e.Item.Kind != menu.KindNew {
 				fmt.Fprintf(d.Stdout, "  %s\n", e.Label)

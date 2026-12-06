@@ -1,0 +1,210 @@
+// Package inventory reads what a profile has switched on: its plugins,
+// skills, MCP servers and remote control, from the files Claude Code keeps
+// in the profile's directory. It reads and never writes.
+package inventory
+
+import (
+	"encoding/json"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/mithro/go-claude-profile/internal/profile"
+)
+
+// Plugin is one plugin the profile's settings or plugin store names.
+type Plugin struct {
+	ID string `json:"id"` // name@marketplace
+	// State is "enabled", "disabled" (set to false in settings.json) or
+	// "installed" (in the store, but settings.json does not mention it).
+	State     string `json:"state"`
+	Installed bool   `json:"installed"`
+	Version   string `json:"version,omitempty"`
+}
+
+// Plugin states.
+const (
+	Enabled   = "enabled"
+	Disabled  = "disabled"
+	Installed = "installed"
+)
+
+// MCP is one MCP server configured for the whole profile (user scope).
+type MCP struct {
+	Name string `json:"name"`
+	Type string `json:"type,omitempty"` // stdio, http, sse
+}
+
+// Inventory is one profile's settings, as far as the picker shows them.
+type Inventory struct {
+	// Settings is the profile's settings.json; SettingsTarget is where it
+	// leads when it is a symlink (settings shared with another profile).
+	Settings       string `json:"settings"`
+	SettingsTarget string `json:"settings_target,omitempty"`
+	SettingsExists bool   `json:"settings_exists"`
+	// RemoteControl is settings.json's remoteControlAtStartup: "on", "off",
+	// or "unset" (Claude Code's default applies).
+	RemoteControl string   `json:"remote_control_at_startup"`
+	Model         string   `json:"model,omitempty"`
+	Plugins       []Plugin `json:"plugins"`
+	Skills        []string `json:"skills"`
+	MCP           []MCP    `json:"mcp_servers"`
+	Marketplaces  []string `json:"marketplaces"`
+	// Notes say what could not be read.
+	Notes []string `json:"notes,omitempty"`
+}
+
+// Counts is the numbers the picker puts on one line.
+func (inv Inventory) Counts() (enabled, disabled int) {
+	for _, p := range inv.Plugins {
+		switch p.State {
+		case Enabled:
+			enabled++
+		case Disabled:
+			disabled++
+		}
+	}
+	return enabled, disabled
+}
+
+// Read reads p's inventory. home is the user's home directory (the default
+// profile's .claude.json is there, not in the profile's directory).
+func Read(p profile.Profile, home string) Inventory {
+	inv := Inventory{Settings: filepath.Join(p.Dir, "settings.json"), RemoteControl: "unset",
+		Plugins: []Plugin{}, Skills: []string{}, MCP: []MCP{}, Marketplaces: []string{}}
+	if target, err := filepath.EvalSymlinks(inv.Settings); err == nil && target != inv.Settings {
+		if fi, err := os.Lstat(inv.Settings); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+			inv.SettingsTarget = target
+		}
+	}
+	var settings struct {
+		EnabledPlugins        map[string]bool            `json:"enabledPlugins"`
+		RemoteControl         *bool                      `json:"remoteControlAtStartup"`
+		Model                 string                     `json:"model"`
+		ExtraKnownMarketplace map[string]json.RawMessage `json:"extraKnownMarketplaces"`
+	}
+	switch err := readJSON(inv.Settings, &settings); {
+	case err == nil:
+		inv.SettingsExists = true
+	case !os.IsNotExist(err):
+		inv.SettingsExists = true
+		inv.Notes = append(inv.Notes, "settings.json: "+err.Error())
+	}
+	if settings.RemoteControl != nil {
+		inv.RemoteControl = map[bool]string{true: "on", false: "off"}[*settings.RemoteControl]
+	}
+	inv.Model = settings.Model
+
+	var store struct {
+		Plugins map[string][]struct {
+			Version string `json:"version"`
+		} `json:"plugins"`
+	}
+	if err := readJSON(filepath.Join(p.Dir, "plugins", "installed_plugins.json"), &store); err != nil && !os.IsNotExist(err) {
+		inv.Notes = append(inv.Notes, "installed_plugins.json: "+err.Error())
+	}
+	ids := map[string]bool{}
+	for id := range settings.EnabledPlugins {
+		ids[id] = true
+	}
+	for id := range store.Plugins {
+		ids[id] = true
+	}
+	for _, id := range sortedKeys(ids) {
+		pl := Plugin{ID: id, State: Installed}
+		if on, ok := settings.EnabledPlugins[id]; ok {
+			pl.State = map[bool]string{true: Enabled, false: Disabled}[on]
+		}
+		if entries, ok := store.Plugins[id]; ok {
+			pl.Installed = true
+			if len(entries) > 0 {
+				pl.Version = entries[0].Version
+			}
+		}
+		inv.Plugins = append(inv.Plugins, pl)
+	}
+
+	var known map[string]json.RawMessage
+	_ = readJSON(filepath.Join(p.Dir, "plugins", "known_marketplaces.json"), &known)
+	markets := map[string]bool{}
+	for name := range known {
+		markets[name] = true
+	}
+	for name := range settings.ExtraKnownMarketplace {
+		markets[name] = true
+	}
+	inv.Marketplaces = append(inv.Marketplaces, sortedKeys(markets)...)
+
+	inv.Skills = append(inv.Skills, skills(filepath.Join(p.Dir, "skills"))...)
+
+	var global struct {
+		MCPServers map[string]struct {
+			Type string `json:"type"`
+		} `json:"mcpServers"`
+	}
+	if err := readJSON(p.GlobalJSON(home), &global); err != nil && !os.IsNotExist(err) {
+		inv.Notes = append(inv.Notes, filepath.Base(p.GlobalJSON(home))+": "+err.Error())
+	}
+	for _, name := range slices.Sorted(maps.Keys(global.MCPServers)) {
+		t := global.MCPServers[name].Type
+		if t == "" {
+			t = "stdio"
+		}
+		inv.MCP = append(inv.MCP, MCP{Name: name, Type: t})
+	}
+	return inv
+}
+
+func readJSON(path string, v any) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(data, v)
+}
+
+func sortedKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// skills lists the skills under dir: every directory holding a SKILL.md, at
+// most three levels down (skills/<name> and skills/<group>/<name>), named
+// by its path below dir. Symlinked directories are followed one level.
+func skills(dir string) []string {
+	var out []string
+	var walk func(rel string, depth int)
+	walk = func(rel string, depth int) {
+		entries, err := os.ReadDir(filepath.Join(dir, rel))
+		if err != nil {
+			return
+		}
+		for _, e := range entries {
+			if strings.HasPrefix(e.Name(), ".") {
+				continue
+			}
+			sub := filepath.Join(rel, e.Name())
+			fi, err := os.Stat(filepath.Join(dir, sub))
+			if err != nil || !fi.IsDir() {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(dir, sub, "SKILL.md")); err == nil {
+				out = append(out, sub)
+				continue
+			}
+			if depth < 3 {
+				walk(sub, depth+1)
+			}
+		}
+	}
+	walk("", 1)
+	sort.Strings(out)
+	return out
+}

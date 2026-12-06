@@ -9,9 +9,10 @@ files on disk instead of a RAM-backed `/tmp`.
   and launches it there.
 - `claude-profile migrate` moves or forks a session into another profile,
   with its history.
-- With nothing to go on, it shows a menu of profiles grouped by the account
-  each is logged into. Bare `claude-profile` always shows it, and starts a
-  new session in the choice.
+- With nothing to go on, it shows a picker: the profiles, grouped by the
+  account each is logged into and in that account's colour, with what is
+  running, suspended and resumable in each. Bare `claude-profile` always
+  shows it.
 - **Configs** are named sets of launch arguments (model, environment, `PATH`
   prefix, limits). A symlink named after a config is a ready-made launcher:
   `claude-ac-coordinator` → `claude-profile`.
@@ -105,12 +106,18 @@ make build      # ./claude-profile and ./claude-chrome
 
 | Command | What it does |
 |---|---|
-| `claude-profile` | Show the profile menu, even inside a session (where `CLAUDE_PROFILE` is set), and start a new session in the choice, as `run --profile`/`--config` would. Without a terminal, a usage error (exit 2) listing the profiles. Any other first word that is not a command is a usage error: it is not passed to Claude. |
-| `claude-profile run [--profile P \| --config C] [--] [claude args]` | Launch Claude. |
+| `claude-profile` | Show [the picker](#the-picker), even inside a session (where `CLAUDE_PROFILE` is set): start or resume a session in the choice, as `run --profile`/`--config` would, or go to one that is running. Without a terminal, a usage error (exit 2) listing the profiles. Any other first word that is not a command is a usage error: it is not passed to Claude. |
+| `claude-profile run [--profile P \| --config C] [--window here \| new] [--] [claude args]` | Launch Claude; with `--window new`, in a new tmux window. |
+| `claude-profile sessions [--profile P] [--state S] [--limit N] [--json]` | The sessions of every profile (or one): running, suspended and past. `--state` is `active` (running and suspended, the default), `running`, `suspended`, `past` or `all`; `--limit` is how many past ones per profile (10; 0 for all). |
+| `claude-profile show [--json] PROFILE` | One profile: its account, sessions, Chromes, remote control, settings file, plugins, skills and MCP servers. |
+| `claude-profile resume [--window here \| new] <session-uuid \| session-name>` | Resume a session in the profile that owns it, from the directory it was started in. |
+| `claude-profile goto <session-uuid \| session-name \| pid>` | Go to the tmux window a running or suspended session is in. |
+| `claude-profile chrome PROFILE [CHROME]` | Show a profile's Chromes, or make CHROME its default (edits `config.json`). |
+| `claude-profile settings [--path] PROFILE` | Open the profile's `settings.json` in `$VISUAL` or `$EDITOR` (split into words as a shell would, so a path with a space may be quoted; no shell is run); `--path` prints where it is. |
 | `claude-profile list [--json]` | Accounts, profiles, config directories, configs. Warns on stderr when limits set in `config.json` cannot take effect (the slice units are not set up, or `claude` is not claude-profile); the output and exit status are unchanged. |
 | `claude-profile which [--json] <session-uuid \| session-name \| pid>` | The profile, config directory and account that own a session or a running Claude. |
 | `claude-profile migrate [--move \| --copy] [--to P] [--from P] [--dry-run] [--json] [session-uuid \| session-name]` | Move a session to another profile, or fork it there; with no session, pick everything from menus (see [Migrating a session](#migrating-a-session)). |
-| `claude-profile new [--account EMAIL] NAME` | Create `~/.claude-NAME` and run Claude's own login in it. |
+| `claude-profile new [--account EMAIL] NAME` | Create `~/.claude-NAME` and run Claude's own login in it. An `--account` that is not an email address is a usage error. |
 | `claude-profile setup install \| status \| uninstall` | Per-user files: slice units, the temp-dir cleanup rule, config symlinks. |
 | `claude-profile doctor` | Check that launching will work, that the config loads, that `setup install`'s files are there and current ("not set up" or "out of date"), that `claude` runs claude-profile (see [above](#make-claude-run-claude-profile)), and that each Chrome matches its profiles' accounts (with a warning for a Chrome whose account is neither in `accounts` nor logged in to any profile). |
 
@@ -126,17 +133,121 @@ argument to Claude. If the name is a config's name, that config is used.
 4. `CLAUDE_PROFILE` inherited from the environment (a launch from inside a
    wrapped session), used only when no profile or config was chosen by 1 or
    2 and the arguments do not name a session to resume (3).
-5. The menu. Without a terminal, the launch stops with an error listing the
-   profiles.
+5. [The picker](#the-picker). Without a terminal, the launch stops with an
+   error listing the profiles.
 
 If 1 or 2 picked a profile but the resumed session belongs to another one,
 the launch stops with an error naming both.
 
 Bare `claude-profile` gives no flags, name or arguments for 1 to 3, and
-ignores 4 (an inherited `CLAUDE_PROFILE`): it always shows the menu. In the
-menu, a config with `name_arg` asks for its NAME when the arguments give
+ignores 4 (an inherited `CLAUDE_PROFILE`): it always shows the picker.
+There, a config with `name_arg` asks for its NAME when the arguments give
 none and its variable is not set, and a choice becomes the next default
 (Enter) only once its launch could be built.
+
+### The picker
+
+Bare `claude-profile`, and any launch that has to ask which profile, shows
+a full-screen picker:
+
+```
+ claude-profile                              launch in: this window (Tab: new tmux window)   claude 2.1.337
+──────────────────────────────────┬──────────────────────────────────────────────────────────────────────────
+ claude@example.com               │ default  ~/.claude                                   claude@example.com
+▸1 default            ●4  ‖1  ▲1  │
+ 2 work               ○   ‖1      │ ▸ n  New session             in this window
+     claude-ac (config)           │   s  Settings                ~/.claude/settings.json
+   + new profile                  │   c  Chrome                  claude-example ● running  (+1 more it may use)
+ me@example.org                   │   p  Plugins, skills, MCPs   30 on · 2 off · 3 skills · 1 MCP
+ 3 personal           ●1      ▲1  │      Remote control          on at startup · ⇄ 1 of 4 running attached
+   + new profile                  │
+ not logged in                    │     state active window    version       directory          session  (66)
+   + new profile                  │   ● busy      1m 1         2.1.337     ⇄ ~/src/project-1    fix-the-build
+                                  │   ◐ idle      6m 2         2.1.337       ~/src/project-2    write-the-docs
+                                  │   ◐ idle      1d 3         2.1.332   ▲   ~/src/project-3    forgotten-session
+                                  │   ‖ susp     20h 5                       ~/src/project-5    A suspended refactor
+                                  │   ○           3h                         ~/src/untitled     "A session with no title…
+──────────────────────────────────┴──────────────────────────────────────────────────────────────────────────
+ ↑↓ move  Enter open  1-9 profile  n new session  + new profile  Tab window  ? keys and symbols  q quit
+```
+
+- **Left:** the accounts, each in its colour (the one the status line and
+  the Chrome themes use), with their profiles, configs and "+ new
+  profile". Beside a profile: sessions running (a yellow `●` when one is
+  busy, a green `◐` when all are idle), `‖` suspended, `▲` running on another Claude Code version than
+  the installed one.
+- **Right:** the highlighted profile's actions and its sessions: running
+  ones (`●` busy, `◐` idle, dim when idle for more than 15 minutes), then
+  suspended ones (`‖`: a tmux pane waiting at go-tmux-saver's
+  `claude-resume` placeholder, or claude-teleport's), then past ones (`○`),
+  newest first. `window` is the tmux window (`session:window` when it is
+  in another tmux session), `⇄` a remote-control session attached. A
+  narrow terminal drops columns (the version, the state's word, then the
+  directory) rather than the session's name; the borders say how many
+  rows are out of sight.
+- **Enter, Enter repeats the last use.** The cursor starts on the profile
+  used last; Enter goes into it, onto what was done there last (New
+  session, or the newest session that can be resumed); Enter again does
+  it.
+- **Nothing waits and nothing jumps.** The screen is drawn at once; what
+  takes time (sessions, tmux windows, titles, `claude --version`) fills
+  in where a dim `·` held its place.
+
+| Key | Does |
+|---|---|
+| ↑ ↓ (`j` `k`), PgUp PgDn, Home End | Move. |
+| Enter, → on a profile | Into the profile. ← or Esc goes back; Esc on the left quits. |
+| `1`-`9` | That profile. |
+| `n` / `N` | A new session: where the Tab switch says / in a new tmux window. |
+| `r` | Onto the newest session that can be resumed. |
+| Enter on a session | Running or suspended: go to its tmux window. Past: resume it, from the directory it was started in. |
+| `s` | Open the profile's `settings.json` in `$VISUAL` or `$EDITOR`; the picker comes back when the editor closes. |
+| `c` | Choose the profile's default Chrome. One logged in as another account than the profile is shown in yellow, and choosing it says so. |
+| `p` | The profile's plugins (on, off, installed), skills, MCP servers and marketplaces. |
+| `+` | A new profile under the account the cursor is in: type its name, and Claude's login runs. A name that cannot be used is refused there, with the reason. |
+| `?` | Every key, and what each symbol means. |
+| `/` | Filter the sessions. |
+| Tab | Start sessions in this window, or in a new tmux window (remembered). |
+| Ctrl-R | Load everything again. |
+| `q`, Ctrl-C | Quit. |
+
+The picker needs a terminal of at least 72×14; in a smaller one it says
+so and takes no key but `q`, Esc and Ctrl-C, which leave it. Where there is no real
+terminal, with `TERM=dumb`, or with `CLAUDE_PROFILE_MENU=plain`, a
+numbered menu is shown instead (it starts new sessions and creates
+profiles only). `NO_COLOR` turns the colours off.
+
+Everything the picker shows and does is a command too:
+
+```
+claude-profile sessions                       # running and suspended, every profile
+claude-profile sessions --profile work --state past --limit 20
+claude-profile show work                      # Chrome, remote control, plugins, skills, MCP servers
+claude-profile resume ac-issues               # in its profile, from its directory
+claude-profile resume --window new 0b1f…-…    # in a new tmux window
+claude-profile goto ac-issues                 # go to a running or suspended session's tmux window
+claude-profile run --profile work --window new
+claude-profile chrome work                    # which Chrome work uses
+claude-profile chrome work discord            # make discord its default
+claude-profile settings work                  # edit ~/.claude-work/settings.json
+```
+
+- `resume` refuses a session that is running (it says where) or that the
+  name finds more than once. A name is one given with `/rename` or
+  `--name`, as for `claude --resume`.
+- `chrome PROFILE CHROME` edits `config.json`: it puts the Chrome first in
+  `profiles.<profile>.chromes`, keeps every other key in the file's own
+  order, and checks that the result loads, and loads with that Chrome
+  first, before replacing the file (by a rename, so a crash leaves the
+  old file or the new one; a `config.json` that is a symlink stays one).
+  A file with the same key twice in one object is refused: fix it by
+  hand. The layout is normalised (two-space indentation). Choosing the Chrome that
+  is already the default changes nothing, and one logged in as another
+  account than the profile gets a warning. Sessions already running
+  keep the Chromes they were started with.
+- `--window new` needs to be inside tmux. The new window runs
+  `claude-profile run …` again from tmux's own environment, so the new
+  session inherits nothing from the session it was asked from.
 
 ### Migrating a session
 
@@ -295,7 +406,7 @@ optional; unknown keys are an error.
 | `profiles.<name>.account` | The account this profile should be logged into; a mismatch is a warning. | none |
 | `profiles.<name>.slice_limits` | Limits for all of the profile's sessions together. | none |
 | `profiles.<name>.session_limits` | Per-session overrides for this profile. | none |
-| `profiles.<name>.chromes` | The Chromes this profile's sessions may use, by name; the first is the default. Each must exist in `chromes`; a Chrome may be listed by several profiles. | none |
+| `profiles.<name>.chromes` | The Chromes this profile's sessions may use, by name; the first is the default. Each must exist in `chromes`; a Chrome may be listed by several profiles. `claude-profile chrome` and the picker's `c` write this key. | none |
 | `configs.<name>.profile` | The profile the config launches in. | required |
 | `configs.<name>.args` | Arguments placed before the user's. | none |
 | `configs.<name>.env` / `env_default` | Variables always set / set only when unset. | none |
@@ -448,7 +559,40 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
     `home` and `cdp` when set; and `pid` and `display` while a Chrome browser
     process on this host uses that user-data-dir.
 - `claude-profile run --profile <p> -- --resume <id>` resumes in a known
-  profile.
+  profile. `claude-profile resume <id>` finds the profile itself and
+  starts in the session's directory.
+- `claude-profile sessions --json` prints `{"installed_version",
+  "sessions"}`, both always present; `installed_version` is the first
+  word of `claude --version`, `""` when it cannot be asked. Each session
+  has `profile` (`""` for a suspended session whose transcript no profile
+  holds), `session_id`, `state` (`running`, `suspended` or `past`),
+  `label` (its name, else Claude Code's title, else its last prompt in
+  quotes), `cwd`, `fresh` (running, and busy or its status changed in the
+  last 15 minutes) and `outdated` (running on another version than
+  `installed_version`) always. When known it also has: `pid`, `status`
+  (Claude Code's own word: `busy`, `idle`, …), `version`, `started_at`,
+  `status_at`, `entrypoint` and `remote_session` (the remote-control
+  session attached to it) for a running session; `tmux` (`socket`,
+  `session`, `window_id`, `window_index`, `window_name`, `pane_id`) for
+  one in a tmux pane; `tmux_ref` (the registry's own
+  `session:@window.%pane`) whenever the registry records one, which is
+  all there is when no server has that pane any more;
+  `transcript`, `last_written`, `size` and `last_active`. Times are
+  RFC 3339.
+- `claude-profile show --json <profile>` prints one object: `profile`,
+  `config_dir`, `account`, `chromes` (a list of `{"name", "default",
+  "running"}`), `running`, `busy`, `suspended`, `remote_attached` and
+  `outdated` (counts of its sessions), `installed_version`, `settings`,
+  `settings_exists`, `remote_control_at_startup` (`on`, `off` or
+  `unset`), `plugins` (a list of `{"id", "state", "installed"}` and
+  `version` when installed; `state` is `enabled`, `disabled`, or
+  `installed` for one in the profile's store that its settings do not
+  mention), `skills` (the skills in the profile's own `skills`
+  directory), `mcp_servers` (`{"name", "type"}`, the ones set for every
+  project) and `marketplaces`, all always present; and `color`,
+  `settings_target` (when `settings.json` is a symlink: settings shared
+  with another profile), `model` and `notes` (what could not be read)
+  when there is something to say.
 - `claude-profile migrate --json …` prints one object: `action` (`move` or
   `copy`), `dry_run`, `from` and `to` (profile names), `source_session_id`,
   `session_id` and `transcript` (both at the destination; `session_id`

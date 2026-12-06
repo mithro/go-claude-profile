@@ -1,0 +1,381 @@
+# claude-profile: the picker, session views and monitor: design
+
+Date: 6 December 2026. Three pieces of work, each its own branch and pull
+request. This document is kept current as they land.
+
+| Piece | Status |
+|---|---|
+| 1. The picker, and its views and actions as commands | built (branch `tui`) |
+| 2. A new profile gets the normal dot-claude setup | designed below, not built |
+| 3. `claude-profile monitor` | designed below, not built |
+
+## Why
+
+Bare `claude-profile` showed a numbered list of profiles and started a new
+session in the one chosen. It said nothing about what each profile was
+doing, could not resume a session, and used no colour, although each
+account has a colour that the status line and the Chrome themes already
+show. Choosing where to work means knowing, for each profile: what is
+running and where, what is parked, which browser it will drive, and what
+it has switched on. That information was spread over `tmux`, each
+profile's directory and three other tools.
+
+## Goals
+
+- One screen that answers "what is each profile doing" and starts or
+  resumes a session in two key presses.
+- Account colours identical to the status line's and the Chrome themes'.
+- The first screen appears at once. Whatever takes time (the session
+  registries, tmux, transcripts, `claude --version`) loads in the
+  background and fills in **without moving anything already drawn**.
+- Enter, Enter repeats the last use: the first Enter enters the profile
+  used last, the second does what was done there last (a new session, or
+  a resume).
+- Arrow keys to move, and a shortcut for every profile and action.
+- Everything the picker shows or does is also a command, with `--json`
+  where it reports.
+
+## Non-goals
+
+- Changing a profile's plugins, skills or MCP servers from the picker. It
+  shows them and opens the settings file; Claude Code's own `/plugin` and
+  `claude mcp` change them. (Piece 2 chooses them when a profile is made.)
+- Starting, stopping or checking a Chrome: that stays `claude-chrome`'s.
+- Suspending a session. go-tmux-saver's `claude-suspend` does that; the
+  picker shows the result.
+- Other hosts. See "claude-fleet-status" below.
+
+## Anti-goals
+
+- A dependency. The module uses the standard library only, so the terminal
+  handling (raw mode, key decoding, column widths) is `internal/term`.
+- A picker that must work for a launch to work. Without a real terminal,
+  with `TERM=dumb` or with `CLAUDE_PROFILE_MENU=plain`, the numbered menu
+  is shown as before, and every scripted use (`run --profile`, a config's
+  symlink, `--resume`) never reaches either.
+- Guessing. A value that is not known yet is drawn as a dim `·`, never as
+  a zero or a blank that could be read as an answer.
+
+## Approaches considered
+
+1. **A two-pane picker written here (chosen).** Profiles by account on the
+   left, the highlighted profile on the right. Fixed-width cells make "no
+   jumping" a property of the layout rather than of careful ordering, and
+   the model (state, `Update`, `View`) is tested without a terminal.
+2. **A terminal UI library** (bubbletea, tcell). Less code to write, but
+   the module has no dependencies and the sibling tools (go-tmux-saver,
+   go-claude-teleport) have no interactive UI library either. Rejected.
+3. **Keep the numbered menu and add columns to it.** Cheap, and it stays
+   as the fallback, but a list printed once cannot fill in as data loads,
+   cannot be moved through with arrows, and has no room for a profile's
+   sessions. It does not meet the goals.
+
+## What a session's state means
+
+Agreed with go-tmux-saver and go-claude-teleport, which read the same
+records. None of them stores a state: it is read from what is there.
+
+- **Project directories.** A transcript is in
+  `<profile>/projects/<name>/`, where `<name>` is the session's directory
+  with every character that is not an ASCII letter or digit turned into
+  `-` (counted in UTF-16 units; past 200 characters it is cut and given a
+  hash). Claude Code finds a session to resume only from that directory.
+- **Running.** Claude Code writes `<profile>/sessions/<pid>.json` while it
+  runs: `sessionId`, `cwd`, `procStart`, `version`, `status` (`busy`,
+  `idle`, …), `statusUpdatedAt`, `tmux` (`<session>:@<window>.%<pane>`),
+  `name`, `bridgeSessionId`. An entry counts only while `/proc/<pid>/stat`
+  field 22 equals its `procStart`: a PID that was reused is not that
+  session. An entry without a `procStart`, or whose process's start time
+  cannot be read, counts while the PID exists. (claude-fleet-status checks only that the PID exists.)
+- **Recently active.** Running, and busy or its status changed in the
+  last 15 minutes.
+- **Suspended.** A tmux pane whose processes include a placeholder command
+  naming the session, and no Claude running it:
+  `claude-resume <uuid>` (go-tmux-saver, under either name) or
+  `claude-teleport placeholder … --resume <uuid>`. The placeholder names no
+  profile, and both tools look only in `~/.claude`; here the session
+  belongs to the profile whose directory holds its transcript.
+- **Past.** A transcript with neither of the above.
+- **Out of date.** Running on another Claude Code version than
+  `claude --version` reports now.
+- **Remote control.** A profile's `settings.json` says whether it is on at
+  startup (`remoteControlAtStartup`); a running session with a
+  `bridgeSessionId` has a remote session attached. The second is inferred
+  from the records: nothing documents the field.
+
+A registry entry's `tmux` names the session and pane but not the server,
+so the panes of every server in tmux's socket directory are listed, the
+one this process is in first. Window and pane IDs are small numbers each
+server counts for itself, so the pane taken is the one the session's
+process runs below; a pane in a tmux session of another name (it was
+renamed) is taken only on that evidence. The list is asked for with `:` between the
+fields and the window's name last: tmux prints a tab as `_` when the
+locale is not UTF-8, which made every pane unreadable from a bare
+environment.
+
+## Piece 1: the picker
+
+```
+ claude-profile                              launch in: this window (Tab: new tmux window)   claude 2.1.337
+──────────────────────────────────┬──────────────────────────────────────────────────────────────────────────
+ claude@example.com               │ default  ~/.claude                                   claude@example.com
+▸1 default            ●4  ‖1  ▲1  │
+ 2 work               ○   ‖1      │ ▸ n  New session             in this window
+     claude-ac (config)           │   s  Settings                ~/.claude/settings.json
+   + new profile                  │   c  Chrome                  claude-example ● running  (+1 more it may use)
+ me@example.org                   │   p  Plugins, skills, MCPs   30 on · 2 off · 3 skills · 1 MCP
+ 3 personal           ●1      ▲1  │      Remote control          on at startup · ⇄ 1 of 4 running attached
+   + new profile                  │
+ not logged in                    │     state active window    version       directory          session  (66)
+   + new profile                  │   ● busy      1m 1         2.1.337     ⇄ ~/src/project-1    fix-the-build
+                                  │   ◐ idle      6m 2         2.1.337       ~/src/project-2    write-the-docs
+                                  │   ◐ idle      1d 3         2.1.332   ▲   ~/src/project-3    forgotten-session
+                                  │   ‖ susp     20h 5                       ~/src/project-5    A suspended refactor
+                                  │   ○           3h                         ~/src/untitled     "A session with no title…
+──────────────────────────────────┴──────────────────────────────────────────────────────────────────────────
+ ↑↓ move  Enter open  1-9 profile  n new session  + new profile  Tab window  ? keys and symbols  q quit
+```
+
+- **Left.** Accounts as headings in their colour; under each its profiles
+  (numbered, for the digit shortcuts), a profile's configs, and "+ new
+  profile". Per profile: running sessions (a yellow `●` when any is busy,
+  else a green `◐`; `○` for none), suspended (`‖`), running on another version
+  than the installed one (`▲`).
+- **Right.** The highlighted profile: four actions, the remote-control
+  line, and one list of its sessions: running (busy first, then by last
+  activity), suspended, past (newest first).
+- **Symbols** are single-column characters. True emoji are two columns in
+  some terminals and one in others, which breaks the columns in tmux.
+- **Colours.** An account's is `38;5;<xterm>` with the index
+  `list --json` reports (`config.ColourFor`), so the picker cannot
+  disagree with the status line, which reads that output. State colours
+  are the basic ones: yellow busy and out of date, green recently active,
+  dim idle and past, cyan suspended, magenta remote control. `NO_COLOR`
+  turns colours off; bold, dim and reverse stay.
+
+### Keys
+
+| Key | Does |
+|---|---|
+| ↑ ↓ (j k), PgUp PgDn, Home End | move in the pane that has the cursor |
+| Enter, → (l) on a profile | into the right pane, onto what was done there last |
+| ← (h), Esc | back to the left pane; Esc there quits |
+| 1-9 | that profile, into its right pane |
+| n / N | a new session, where the Tab switch says / in a new tmux window |
+| r | onto the newest session that can be resumed |
+| Enter on a session | running or suspended: go to its tmux window; past: resume it |
+| s | open the profile's `settings.json` in `$VISUAL`/`$EDITOR`, and come back |
+| ? | every key and what each symbol means |
+| c | choose the profile's default Chrome (writes `config.json`) |
+| p | the profile's plugins, skills, MCP servers and marketplaces |
+| + (a) | a new profile under the account the cursor is in |
+| / | filter the sessions by text |
+| Tab | start sessions in this window or a new tmux window (remembered) |
+| Ctrl-R | load everything again |
+| q, Ctrl-C | quit |
+
+The bottom line lists the keys that do something where the cursor is,
+in the longest form that fits; `?` has all of them.
+
+### Keys as they arrive
+
+A key's escape sequence, or the bytes of one character, can arrive in two
+reads over a slow link. The reader keeps an unfinished end back for 50 ms
+and takes it for what it is alone (an ESC for Escape) only when nothing
+follows; otherwise an arrow would be Escape, which quits, and two
+letters. ESC and a key in one read is Alt+key, which the picker ignores.
+Every key of a read is acted on, also those after one the picker stays
+open for.
+
+### Loads
+
+Ctrl-R and the return from the editor load everything again. Each load
+has a number and its own stop: the one before is stopped, and what it
+had already sent is dropped by the model, which listens to the latest
+number only. The model keeps its own copy of each list it is sent.
+
+### What is drawn
+
+Names, titles, paths and versions come from files and from tmux. Control
+characters in them become spaces, and characters that turn the text
+direction are dropped, before anything is drawn (`term.Printable`). In
+the text of `sessions` and `show` each value is made one line of plain
+text before it is put in its place, so a tab or a newline in a name is
+not a column or a row, and a writer below replaces any control character
+that is left. Widths come from
+Unicode's East_Asian_Width (W and F are two columns): a width that is
+wrong by one moves every row below it.
+
+### Narrow terminals
+
+The left pane is 34 columns from 110 columns up and 28 below. The session
+list drops, as the right pane narrows, the version column (the `▲`
+stays), the state's word (its symbol stays), then the directory: the
+session's name is what tells one from another, so it goes last. The
+top line and the action rows have shorter forms too. Below 72×14 the
+picker says so and takes no key but those that leave it (`q`, Esc,
+Ctrl-C), so that nothing is done blind.
+Scroll positions are in the borders (`↑ 3 more`, `↓ 45 more`), where
+they move nothing.
+
+### Enter, Enter
+
+`$XDG_STATE_HOME/claude-profile/last.json` holds `last` (the row), `did`
+(per row: `new` or `resume`) and `window` (where the Tab switch stood).
+Older versions read and write only `last`. The cursor starts on `last`.
+Enter goes into it and puts the cursor on New session, or, after a resume,
+on the newest past session. If the sessions have not loaded when the
+second Enter arrives, it is held and acted on when they do; moving the
+cursor drops it. It never falls back to starting a new session because
+the list was slow. While the cursor is still in the left pane, the mark
+in the right pane is already on the row the second Enter will act on. A choice is remembered only once its launch is built,
+as before.
+
+### Nothing moves
+
+Every cell is cut or padded to a fixed number of columns before it is
+styled, and every line is exactly the terminal's width. A profile's
+sessions arrive as one message, already in order, into a region whose
+height is fixed by the terminal; the labels that need each transcript
+read arrive later into their own cells. The list is not re-sorted while
+it is shown: Ctrl-R loads it again. The tests assert the positions of the
+fixed text before and after each kind of data arrives.
+
+### Launching
+
+- **Here.** As `run --profile`/`--config` does, in the environment
+  without a parent session's config (`launch.StripInherited`).
+- **A new tmux window.** `tmux new-window -n <name> -c <dir> --
+  claude-profile run --profile <p> -- <args>`: the window runs this
+  program again, from tmux's own environment, so the new session inherits
+  nothing from the session the picker was opened in. The launch is built
+  once here first, so a launch that cannot work is reported in the
+  terminal that asked, not in a window that closes at once.
+- **Resuming.** Claude Code finds a transcript only from the directory
+  whose munged name is the project directory holding it, so a resume
+  starts in that directory: the last directory the session worked in if
+  it fits, else the first its transcript records (as go-tmux-saver's
+  placeholder does). If neither exists any more it starts where it is,
+  with a warning.
+- **Going to a session.** In the tmux session the user is in:
+  `select-window`. In another session of the same server:
+  `switch-client`. From outside tmux, or another server: `attach-session`.
+
+### Commands
+
+| Picker | Command |
+|---|---|
+| the lists | `sessions [--profile P] [--state active\|running\|suspended\|past\|all] [--limit N] [--json]` |
+| the right pane, `p` | `show [--json] PROFILE` |
+| `c` | `chrome PROFILE [CHROME]` |
+| `s` | `settings [--path] PROFILE` |
+| Enter on a past session | `resume [--window here\|new] SESSION` |
+| Enter on a running or suspended one | `goto SESSION\|PID` |
+| `n`, `N`, Tab | `run [--window here\|new] …` |
+| `+` | `new [--account EMAIL] NAME` (existing) |
+
+`sessions --json` and `show --json` are interfaces (README, "For other
+tools").
+
+### Writing config.json
+
+`chrome PROFILE CHROME` and the picker's `c` are the first things that
+write `config.json`, which is otherwise written by hand. The change keeps
+every key and the order of the keys at every level, replaces only
+`profiles.<p>.chromes` (the chosen Chrome first, the others the profile
+may use after it), and is judged by what loading the new text gives (it
+must load, with that Chrome first) before the file is replaced. The new
+text is written beside the file and renamed over it; when `config.json`
+is itself a symlink, over the file it leads to, so the symlink stays. A
+key that is there twice in one object is refused (loading would use the
+last, an edit would change the first), and a field spelt in another case
+(`"Profiles"`, which loading accepts) is the key that is changed. The layout is
+normalised (two-space indentation, a list of plain values on one line).
+
+### Code
+
+- `internal/term`: raw mode, window size, key decoding, column widths.
+- `internal/tmux`: the panes of every server; the commands to open a
+  window and to go to one.
+- `internal/sessions`: running, suspended and past sessions.
+- `internal/inventory`: a profile's plugins, skills, MCP servers,
+  marketplaces and remote-control setting.
+- `internal/tui`: the picker. `Model` is pure (`Update`, `View`); `Run`
+  connects it to a terminal and leaves nothing reading the terminal when
+  it returns.
+- `internal/cli/picker.go` loads the data in the background and turns the
+  picker's action into a launch; `internal/cli/sessions.go` holds the
+  commands.
+- `internal/config/edit.go`: the order-keeping edit of `config.json`.
+
+## Piece 2: a new profile gets the normal setup (not built)
+
+Today only `default` has the owner's setup, because `~/.claude` is a
+symlink to the dot-claude repository. A profile made with `new` has no
+status line, no `mithro-personal` marketplace, no permissions and at most
+two plugins.
+
+Intended: `new` (and the picker's "+ new profile") gives the profile the
+setup of a **template profile** (default: `default`) unless told
+otherwise, and an advanced path chooses which settings, plugins, skills
+and MCP servers to take.
+
+Decided by the owner (6 December 2026): the template's `settings.json`
+is **copied** into the new profile, not symlinked. A profile may then
+differ from the template, at the price that a later change to the
+template does not reach profiles already made.
+
+Open, to settle with the owner before building:
+
+- Plugins are installed per profile (`<dir>/plugins/`): enabling them in
+  settings is not enough, and installing needs the profile's own login.
+- Which keys never transfer (`model`? `permissions`?), and whether MCP
+  servers in the template's `.claude.json` are copied.
+- A config key for the template is a compatibility matter (older
+  binaries reject unknown keys).
+
+## Piece 3: `claude-profile monitor` (not built)
+
+Every active session with what it costs: CPU and memory from its scope's
+cgroup (`cpu.stat`, `memory.current`, `memory.peak`, `pids.current`)
+against its session limits and its profile's slice limits; tokens and
+model from the transcript (`message.usage`, summed per `message.id`,
+since a message's usage is repeated across records); sub-agents
+(`<uuid>/subagents/`); child processes. It refreshes every 5 seconds
+while it is being looked at and every 15 minutes while it is not, and
+`monitor --json` prints one snapshot.
+
+Open, to settle with the owner before building:
+
+- What "being looked at" means: the tmux window is the active one of an
+  attached client, or the terminal has focus (focus events), or both.
+- What the 15-minute refresh is for when nobody looks: keeping a history,
+  or only so the screen is not stale when it is next looked at.
+- Sessions started without claude-profile have no scope: shown with what
+  `/proc` gives, marked as outside the limits.
+
+## claude-fleet-status
+
+The owner's Python tool of May 2026 reads the same registry over SSH, for
+one config directory per host, and has no resource data. `sessions --json`
+is shaped so that `ssh <host> claude-profile sessions --json` can replace
+its probe on hosts that have claude-profile. Its history (SQLite), HTML
+report, summaries and manual marks are not replaced. Whether a fleet view
+is wanted is undecided; a note in that repository's README says so.
+
+## Testing
+
+- `internal/tui`: key sequences against the model; every line's width at
+  several sizes and in every mode; fixed text does not move as each kind
+  of data arrives; colours on and off.
+- `internal/sessions`, `tmux`, `inventory`, `config`: fixture trees and a
+  fake `/proc`.
+- `internal/cli`: each command through `Deps`, with a fake `tmux` and
+  `claude`. The numbered menu's tests are unchanged: they give the menu a
+  reader that is not a terminal.
+- By hand, and by independent testers, in a private tmux server with a
+  fake home and a fake `claude`. Two such testers found, among smaller
+  things: unreadable session rows at 80 columns, a refused profile name
+  ending the picker, keys acting on the too-small screen, tmux panes
+  lost without a UTF-8 locale, and a registry entry with no transcript
+  resumable by name. Each has a test now.
