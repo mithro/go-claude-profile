@@ -137,7 +137,16 @@ For the fork's identity:
   destination already has, so a session moved back does not duplicate them.
 - **Undo.** If verification fails, or a move's second check does, the
   recorded paths are removed from the destination again, so the session is
-  never in two profiles under one ID. The appended history lines stay.
+  never in two profiles under one ID. The appended history lines stay. A
+  created file whose size or mtime is no longer what Apply left is not
+  removed (something has written to it: a Claude that resumed the session
+  there), and the error names it. `RemoveSource` refuses after a Verify
+  that failed.
+- **Same directory.** A destination directory that is the source's own
+  (both profiles linking a project directory to one shared place) is
+  refused, as a link into the source profile is.
+- **The login check** gives `claude auth status` 15 seconds; no answer is
+  treated as no information.
 - **Warnings.** The destination profile is not logged in: it names no
   account in `.claude.json`, or `claude auth status` run in it says
   `"loggedIn": false` (an expired login leaves the account's name behind, so

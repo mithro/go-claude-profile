@@ -48,8 +48,12 @@ type Plan struct {
 	Request
 	Items   []Item // the transcript first
 	history []byte // prompt-history lines for the destination's history.jsonl
-	// created is every path Apply made at the destination, in the order made.
+	// created is every path Apply made at the destination, in the order made;
+	// made is each as Apply left it.
 	created []string
+	made    map[string]stamp
+	// verifyFailed is set while the last Verify found a difference.
+	verifyFailed bool
 	// verified is each source path Verify read, as it was then.
 	verified map[string]stamp
 }
@@ -150,6 +154,9 @@ func New(r Request) (*Plan, error) {
 		if err := p.staysOut(filepath.Dir(it.Dst)); err != nil {
 			return nil, err
 		}
+		if err := sameDir(filepath.Dir(it.Src), filepath.Dir(it.Dst)); err != nil {
+			return nil, err
+		}
 		if _, err := os.Lstat(it.Dst); err == nil {
 			return nil, fmt.Errorf("%s already exists", it.Dst)
 		} else if !errors.Is(err, fs.ErrNotExist) {
@@ -210,6 +217,20 @@ func lineSet(path string) (map[string]bool, error) {
 	return set, nil
 }
 
+// sameDir refuses a destination directory that is the source's own, reached
+// another way: both profiles may link a project directory to one shared
+// place outside either.
+func sameDir(src, dst string) error {
+	s, err := os.Stat(src)
+	if err != nil {
+		return err
+	}
+	if d, err := os.Stat(dst); err == nil && os.SameFile(s, d) {
+		return fmt.Errorf("%s and %s are the same directory: the session would not leave it", dst, src)
+	}
+	return nil
+}
+
 // staysOut refuses a destination directory that is really inside the source
 // profile: a profile can hold symlinks into another (Claude Code's project
 // directories are sometimes shared that way), and what was copied "to the
@@ -247,7 +268,12 @@ func (p *Plan) staysOut(dir string) error {
 func (p *Plan) Apply() (err error) {
 	c := copier{old: p.SessionID, new: p.TargetID()}
 	defer func() {
-		p.created = c.created
+		p.created, p.made = c.created, map[string]stamp{}
+		for _, path := range c.created {
+			if fi, lerr := os.Lstat(path); lerr == nil && fi.Mode().IsRegular() {
+				p.made[path] = stampOf(fi)
+			}
+		}
 		if err != nil {
 			if uerr := p.Undo(); uerr != nil {
 				err = fmt.Errorf("%w; and the destination could not be cleaned up: %w", err, uerr)
@@ -274,9 +300,12 @@ func (p *Plan) Apply() (err error) {
 
 // Undo removes from the destination what Apply created there: the files,
 // the directories, and the directories made to hold them unless something
-// else has used them since. Lines added to the destination's history.jsonl
-// stay (other sessions append to that file); a later move does not add them
-// twice. It returns an error naming what it could not remove.
+// else has used them since. A file written since Apply made it is left too,
+// with its directories, and named in the error: a Claude that resumed the
+// session at the destination meanwhile has put a turn in it. Lines added to
+// the destination's history.jsonl stay (other sessions append to that file);
+// a later move does not add them twice. It returns an error naming what it
+// could not or would not remove.
 func (p *Plan) Undo() error {
 	// A directory copied with a read-only mode must be writable to empty.
 	for _, path := range p.created {
@@ -286,12 +315,18 @@ func (p *Plan) Undo() error {
 	}
 	var errs []error
 	for i := len(p.created) - 1; i >= 0; i-- {
+		if was, ok := p.made[p.created[i]]; ok {
+			if fi, err := os.Lstat(p.created[i]); err == nil && stampOf(fi) != was {
+				errs = append(errs, fmt.Errorf("%s was written after it was copied, and is left in place", p.created[i]))
+				continue
+			}
+		}
 		err := os.Remove(p.created[i])
 		if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTEMPTY) && !errors.Is(err, fs.ErrExist) {
 			errs = append(errs, err)
 		}
 	}
-	p.created = nil
+	p.created, p.made = nil, nil
 	return errors.Join(errs...)
 }
 
@@ -302,9 +337,13 @@ var ErrSourceChanged = errors.New("the source changed after it was verified")
 // RemoveSource deletes the session's files from the source profile, after
 // Apply. After Verify, it first checks that nothing in the source was written
 // since (a Claude that resumed the session meanwhile would lose what it
-// added), and then removes nothing. Its prompt-history lines stay: other
-// sessions append to that file.
+// added), and then removes nothing; after a Verify that failed it removes
+// nothing either. Its prompt-history lines stay: other sessions append to
+// that file.
 func (p *Plan) RemoveSource() error {
+	if p.verifyFailed {
+		return errors.New("the destination did not verify against the source, which is left alone")
+	}
 	if p.verified != nil {
 		seen := 0
 		for _, it := range p.Items {
@@ -509,7 +548,13 @@ func isIDValue(before []byte) bool {
 		return false
 	}
 	b = bytes.TrimRight(b[:len(b)-1], " \t")
-	return bytes.HasSuffix(b, []byte(`"sessionId"`)) || bytes.HasSuffix(b, []byte(`"session_id"`))
+	for _, key := range []string{`"sessionId"`, `"session_id"`} {
+		// Not the end of a longer key that holds an escaped quote.
+		if rest, ok := bytes.CutSuffix(b, []byte(key)); ok && !bytes.HasSuffix(rest, []byte{'\\'}) {
+			return true
+		}
+	}
+	return false
 }
 
 // hasID reports whether line has a session ID field holding id.
@@ -580,11 +625,19 @@ func appendFile(path string, data []byte) error {
 }
 
 // Running reports whether a live process has session id open in the profile
-// at dir, and its PID.
+// at dir, and its PID. A live process whose registry entry cannot be read
+// may have any session open, id included.
 func Running(dir, procRoot, id string) (pid int, ok bool) {
-	pid, ok = RunningSessions(dir, procRoot)[id]
+	all := RunningSessions(dir, procRoot)
+	if pid, ok = all[id]; !ok {
+		pid, ok = all[AnySession]
+	}
 	return pid, ok
 }
+
+// AnySession is the key, in RunningSessions' result, of a live process whose
+// registry entry could not be read: which session it has open is not known.
+const AnySession = "*"
 
 var uuidAnywhereRE = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 
@@ -603,7 +656,15 @@ func RunningSessions(dir, procRoot string) map[string]int {
 	files, _ := names(filepath.Join(dir, "sessions"), func(n string) bool { return strings.HasSuffix(n, ".json") })
 	for _, name := range files {
 		data, err := os.ReadFile(filepath.Join(dir, "sessions", name))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // it exited between the listing and now
+		}
 		if err != nil {
+			if pid, _ := strconv.Atoi(strings.TrimSuffix(name, ".json")); pid > 0 {
+				if _, alive := startTime(procRoot, pid); alive {
+					out[AnySession] = pid
+				}
+			}
 			continue
 		}
 		var (

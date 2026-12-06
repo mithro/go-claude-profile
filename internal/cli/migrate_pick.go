@@ -83,6 +83,9 @@ func pickMigration(d Deps, w *world, c migrateChoice) (migrateChoice, error) {
 			if pid, ok := running[list[i].ID]; ok {
 				return fmt.Sprintf("That session is running (PID %d); exit it first.", pid)
 			}
+			if pid, ok := running[migrate.AnySession]; ok {
+				return fmt.Sprintf("A running Claude (PID %d) may have that session open: its registry entry cannot be read. Exit it first.", pid)
+			}
 			return ""
 		},
 	}.Choose(br, out)

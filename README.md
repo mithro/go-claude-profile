@@ -135,6 +135,10 @@ all again). A running session is listed but cannot be picked.
 - **A move checks the source once more before removing it.** If the session
   was started while it was being copied, or any of its files was written
   after it was compared, the source stays and the copy is removed.
+- **The copy is removed only as it was made.** A file of the copy that has
+  been written since (a Claude resumed the session at the destination
+  meanwhile) is left where it is and named in the error, so that turn is
+  not lost; the session is then in both profiles until you remove one.
 
 What travels is everything Claude Code keeps under the session's ID: the
 transcript (messages, the session's name, mode and permission mode), its
@@ -153,7 +157,9 @@ It refuses, changing nothing, when:
   Nothing at the destination is overwritten, and a failed migration removes
   only what it created itself.
 - a directory the session would go into at the destination is a symlink
-  into the source profile: the session would not leave it.
+  into the source profile, or is the very directory the session is in now
+  (both profiles linking a project directory to one shared place): the
+  session would not leave it.
 
 Limits:
 

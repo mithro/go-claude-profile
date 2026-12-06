@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/mithro/go-claude-profile/internal/launch"
 	"github.com/mithro/go-claude-profile/internal/migrate"
@@ -194,6 +195,9 @@ func runningAnywhere(d Deps, w *world, id string) (pid int, in string, running b
 	return 0, "", false
 }
 
+// authStatusTimeout is how long claude auth status gets to answer.
+var authStatusTimeout = 15 * time.Second
+
 // loggedIn reports whether Claude Code can use profile p's login. The
 // account named in .claude.json outlives a login that has expired, so Claude
 // Code itself is asked (claude auth status); when it gives no answer, the
@@ -212,9 +216,21 @@ func loggedIn(d Deps, w *world, p profile.Profile) bool {
 	} else {
 		env["CLAUDE_CONFIG_DIR"] = p.Dir
 	}
-	// It exits 1 when not logged in, having printed the same JSON.
+	// It exits 1 when not logged in, having printed the same JSON. A Claude
+	// that does not answer is no answer: this is only for a warning.
+	answer := make(chan []byte, 1)
+	go func() {
+		var out bytes.Buffer
+		d.Run([]string{claude, "auth", "status"}, launch.EnvList(env), nil, &out, io.Discard)
+		answer <- out.Bytes()
+	}()
 	var out bytes.Buffer
-	d.Run([]string{claude, "auth", "status"}, launch.EnvList(env), nil, &out, io.Discard)
+	select {
+	case data := <-answer:
+		out.Write(data)
+	case <-time.After(authStatusTimeout):
+		return true
+	}
 	var st struct {
 		LoggedIn *bool `json:"loggedIn"`
 	}

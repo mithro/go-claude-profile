@@ -47,7 +47,7 @@ func (p *Plan) Verify() (Verified, error) {
 			}
 		}
 	}
-	p.verified = nil
+	p.verified, p.verifyFailed = nil, v.count > 0
 	if v.count == 0 {
 		p.verified = v.seen
 	}
