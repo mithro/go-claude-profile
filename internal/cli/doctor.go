@@ -163,16 +163,21 @@ func checkSlices(d Deps, w *world, limits []string) error {
 	if err == nil || len(res.Foreign) > 0 {
 		return err
 	}
-	var sliceLimits []string
-	for _, l := range limits {
-		if strings.HasSuffix(l, ".slice_limits") {
-			sliceLimits = append(sliceLimits, l)
-		}
-	}
-	if len(sliceLimits) > 0 {
-		return fmt.Errorf("%w; until then %s do not take effect", err, strings.Join(sliceLimits, ", "))
+	if sl := sliceLimits(limits); len(sl) > 0 {
+		return fmt.Errorf("%w; until then %s do not take effect", err, strings.Join(sl, ", "))
 	}
 	return err
+}
+
+// sliceLimits are the profiles' slice_limits among ConfiguredLimits.
+func sliceLimits(limits []string) []string {
+	var out []string
+	for _, l := range limits {
+		if strings.HasSuffix(l, ".slice_limits") {
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 func checkTmpfilesRule(d Deps, w *world) error {
@@ -231,12 +236,11 @@ func checkTimer(d Deps) error {
 // config.json sets limits, which then do not take effect. With no claude
 // anywhere there is nothing to say.
 func claudeCommand(d Deps, w *world, limits []string) (line string, bad bool) {
-	cmd, err := launch.FindClaude(d.Env["PATH"], w.home, launch.IsExecutable, nil)
-	if err != nil {
+	cmd, isProfile := userClaude(d, w)
+	switch {
+	case cmd == "":
 		return "", false
-	}
-	r, err := filepath.EvalSymlinks(cmd)
-	if err == nil && (r == d.Self || launch.IsClaudeProfile(r)) {
+	case isProfile:
 		return fmt.Sprintf("ok    claude command %s is %s", cmd, toolName), false
 	}
 	msg := fmt.Sprintf("%s is not %s, so sessions started as claude get no scope, limits or temp dir", cmd, toolName)
@@ -249,6 +253,41 @@ func claudeCommand(d Deps, w *world, limits []string) (line string, bad bool) {
 		return msg, true
 	}
 	return "warn  claude command: " + msg, false
+}
+
+// userClaude is what running `claude` starts, "" if nothing, and whether
+// that is claude-profile.
+func userClaude(d Deps, w *world) (cmd string, isProfile bool) {
+	cmd, err := launch.FindClaude(d.Env["PATH"], w.home, launch.IsExecutable, nil)
+	if err != nil {
+		return "", false
+	}
+	r, err := filepath.EvalSymlinks(cmd)
+	return cmd, err == nil && (r == d.Self || launch.IsClaudeProfile(r))
+}
+
+// warnLimitsWithoutEffect warns, for list, about limits config.json sets
+// that cannot take effect: slice_limits while the slice units are not
+// installed as the config wants, and every limit when claude is not
+// claude-profile. It reads files only; doctor runs the full checks.
+func warnLimitsWithoutEffect(d Deps, w *world) {
+	limits := w.cfg.ConfiguredLimits()
+	if len(limits) == 0 {
+		return
+	}
+	if sl := sliceLimits(limits); len(sl) > 0 {
+		res, err := managed.Sync(slice.UnitDir(d.Env, w.home), slice.Desired(w.profiles, w.cfg), true)
+		if err == nil {
+			err = setupState(res)
+		}
+		if err != nil {
+			warn(d, "%s do not take effect: the slice units are %v", strings.Join(sl, ", "), err)
+		}
+	}
+	if cmd, isProfile := userClaude(d, w); cmd != "" && !isProfile {
+		warn(d, "%s do not take effect for sessions started as claude: %s is not %s (see %s doctor)",
+			strings.Join(limits, ", "), cmd, toolName, toolName)
+	}
 }
 
 // knownAccount reports whether email is in accounts or logged in to a profile.
