@@ -260,7 +260,9 @@ stops with a usage error listing the profiles.
 ## Launch
 
 1. Resolve the real Claude binary: `claude_path` if set, otherwise the first
-   `claude` on `PATH` that does not resolve to this executable.
+   `claude` on `PATH`, then `~/.local/bin/claude`, then `~/.claude/local/claude`
+   (`launch.FindClaude`, shared with claude-chrome), passing over any that
+   resolves to claude-profile.
 2. Build the environment: `CLAUDE_CONFIG_DIR` per the rule above,
    `CLAUDE_PROFILE=<name>`, `CLAUDE_CODE_TMPDIR` and `TMPDIR`, then the
    config's `env`, `env_default` and `path_prepend`.

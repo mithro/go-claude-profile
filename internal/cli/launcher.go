@@ -70,7 +70,7 @@ func launchClaude(d Deps, o launchOpts) int {
 		cc := w.cfg.Configs[cfgName]
 		c = &cc
 	}
-	claude, err := launch.ResolveClaude(w.cfg.ClaudePath, d.Env["PATH"], d.Self)
+	claude, err := launch.ResolveClaude(w.cfg.ClaudePath, d.Env["PATH"], w.home, d.Self)
 	if err != nil {
 		return fail(d, err)
 	}
@@ -283,7 +283,7 @@ func createProfile(d Deps, w *world, name, account string) error {
 	if slices.Contains(w.cfg.IgnoreProfiles, name) {
 		return usage.Errorf("profile %q is in ignore_profiles in config.json", name)
 	}
-	claude, err := launch.ResolveClaude(w.cfg.ClaudePath, d.Env["PATH"], d.Self)
+	claude, err := launch.ResolveClaude(w.cfg.ClaudePath, d.Env["PATH"], w.home, d.Self)
 	if err != nil {
 		return err
 	}

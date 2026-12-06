@@ -50,7 +50,7 @@ func cmdDoctor(args []string, d Deps) int {
 		fmt.Fprintf(d.Stdout, "ok    %s\n", name)
 	}
 
-	claude, err := launch.ResolveClaude(w.cfg.ClaudePath, d.Env["PATH"], d.Self)
+	claude, err := launch.ResolveClaude(w.cfg.ClaudePath, d.Env["PATH"], w.home, d.Self)
 	check("claude binary "+claude, err)
 	if path, err := d.LookPath("systemd-run"); err != nil {
 		check("systemd-run --user", err)

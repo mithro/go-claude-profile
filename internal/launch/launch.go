@@ -143,8 +143,10 @@ func Build(r Request) (Plan, error) {
 }
 
 // ResolveClaude finds the real claude binary: configured if set, otherwise
-// the first claude on pathEnv that is not this program (self, resolved).
-func ResolveClaude(configured, pathEnv, self string) (string, error) {
+// as FindClaude does (pathEnv, then where Claude Code installs itself under
+// home), passing over this program (self, resolved) and anything else that
+// is claude-profile.
+func ResolveClaude(configured, pathEnv, home, self string) (string, error) {
 	if configured != "" {
 		if !IsExecutable(configured) {
 			return "", usage.Errorf("claude_path %s is not an executable file", configured)
@@ -154,11 +156,12 @@ func ResolveClaude(configured, pathEnv, self string) (string, error) {
 		}
 		return configured, nil
 	}
-	isSelf := func(r string) bool { return r == self }
-	if p, err := FindClaude(pathEnv, "", IsExecutable, isSelf); err == nil {
+	isSelf := func(r string) bool { return r == self || IsClaudeProfile(r) }
+	p, err := FindClaude(pathEnv, home, IsExecutable, isSelf)
+	if err == nil {
 		return p, nil
 	}
-	return "", errors.New("no claude on PATH other than claude-profile itself (set claude_path in config.json)")
+	return "", fmt.Errorf("%v, other than claude-profile itself (set claude_path in config.json)", err)
 }
 
 // ClaudeHomeInstalls are where Claude Code installs itself under the

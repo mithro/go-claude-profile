@@ -206,7 +206,7 @@ func loggedIn(d Deps, w *world, p profile.Profile) bool {
 	if p.Account == "" {
 		return false
 	}
-	claude, err := launch.ResolveClaude(w.cfg.ClaudePath, d.Env["PATH"], d.Self)
+	claude, err := launch.ResolveClaude(w.cfg.ClaudePath, d.Env["PATH"], w.home, d.Self)
 	if err != nil {
 		return true
 	}

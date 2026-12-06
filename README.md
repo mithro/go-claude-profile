@@ -229,7 +229,7 @@ optional; unknown keys are an error.
 | Key | Meaning | Default |
 |---|---|---|
 | `accounts` | Accounts the menu always shows, even with no profile. Each entry is an email, or `{"email", "color"}` (see below). | none |
-| `claude_path` | The real `claude` binary. | first `claude` on `PATH` that isn't this program |
+| `claude_path` | The real `claude` binary. | the first `claude` on `PATH`, else `~/.local/bin/claude` or `~/.claude/local/claude` (where Claude Code installs itself), that isn't claude-profile |
 | `tmp_dir` | Claude's temp directory (`CLAUDE_CODE_TMPDIR`, `TMPDIR`). Must be on disk, and `<tmp_dir>/claude-<uid>` at most 44 bytes. | `~/.claude-tmp` |
 | `link_dir` | Where `setup install` puts one symlink per config. | `~/bin` |
 | `ignore_profiles` | Discovered profiles to hide. | none |
