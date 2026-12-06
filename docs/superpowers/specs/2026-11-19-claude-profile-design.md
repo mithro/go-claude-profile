@@ -286,7 +286,9 @@ stops with a usage error listing the profiles.
    can still take them out. Everything below (the `PATH` searched for
    Claude, the scope decision, the environment built) uses this
    environment, and the menu uses the stripped one to decide whether a
-   `name_arg` config still needs its NAME.
+   `name_arg` config still needs its NAME. A new profile's login (`new`, or
+   the menu's "new profile") also runs in the stripped environment: it is
+   not a continuation of the session it is started from.
 1. Resolve the real Claude binary: `claude_path` if set, otherwise the first
    `claude` on `PATH`, then `~/.local/bin/claude`, then `~/.claude/local/claude`
    (`launch.FindClaude`, shared with claude-chrome), passing over any that

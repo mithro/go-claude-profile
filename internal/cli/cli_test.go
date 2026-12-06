@@ -264,27 +264,71 @@ func TestNoArgumentsMenuQuit(t *testing.T) {
 	}
 }
 
-func TestNoArgumentsNewProfile(t *testing.T) {
-	f := bareMenuFixture(t)
+// fakeLogin makes d.Run log a new profile in as w@example.com, recording
+// the login's argv and environment.
+func (f *fixture) fakeLogin() (loginArgv, loginEnv *[]string) {
+	var la, le []string
 	f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		f.runs = append(f.runs, argv)
 		if len(argv) < 3 || argv[1] != "auth" || argv[2] != "login" {
 			return nil // systemctl daemon-reload after the new profile's slice
 		}
+		la, le = argv, env
 		dir := envOf(env)["CLAUDE_CONFIG_DIR"]
 		return os.WriteFile(filepath.Join(dir, ".claude.json"), []byte(`{"oauthAccount": {"emailAddress": "w@example.com"}}`), 0o600)
 	}
-	f.tty = "7\nfresh\n"
-	f.run("claude-profile")
-	if len(f.runs) == 0 || !slices.Equal(f.runs[0][1:], []string{"auth", "login", "--claudeai", "--email", "w@example.com"}) {
-		t.Fatalf("login runs = %q; stderr %s", f.runs, f.errb)
+	return &la, &le
+}
+
+// checkLogin checks the login ran the claude from the original PATH, with
+// none of a parent claude-ac session's variables.
+func (f *fixture) checkLogin(argv, env []string) {
+	f.t.Helper()
+	if want := []string{filepath.Join(f.bin, "claude"), "auth", "login", "--claudeai", "--email", "w@example.com"}; !slices.Equal(argv, want) {
+		f.t.Fatalf("login argv = %q, want %q; stderr %s", argv, want, f.errb)
 	}
-	if len(f.execs) != 1 || envOf(f.execs[0].env)["CLAUDE_CONFIG_DIR"] != filepath.Join(f.home, ".claude-fresh") {
-		t.Fatalf("execs = %+v; stderr %s", f.execs, f.errb)
+	e := envOf(env)
+	for _, k := range []string{"AC_SESSION", "AC_FLAG", "CLAUDE_PROFILE_CONFIG", "CLAUDE_PROFILE_SET"} {
+		if v, ok := e[k]; ok {
+			f.t.Errorf("login env %s = %q", k, v)
+		}
 	}
-	if got := f.lastChoice(); got != "profile:fresh" {
-		t.Errorf("last choice = %q", got)
+	if e["PATH"] != f.bin || e["CLAUDE_CONFIG_DIR"] != filepath.Join(f.home, ".claude-fresh") {
+		f.t.Errorf("login env PATH = %q, CLAUDE_CONFIG_DIR = %q", e["PATH"], e["CLAUDE_CONFIG_DIR"])
 	}
+}
+
+func TestNoArgumentsNewProfile(t *testing.T) {
+	for name, inSession := range map[string]bool{"fresh": false, "inside a claude-ac session": true} {
+		t.Run(name, func(t *testing.T) {
+			f := bareMenuFixture(t)
+			if inSession {
+				f.parentSession()
+			}
+			loginArgv, loginEnv := f.fakeLogin()
+			f.tty = "7\nfresh\n"
+			f.run("claude-profile")
+			f.checkLogin(*loginArgv, *loginEnv)
+			if len(f.execs) != 1 || envOf(f.execs[0].env)["CLAUDE_CONFIG_DIR"] != filepath.Join(f.home, ".claude-fresh") {
+				t.Fatalf("execs = %+v; stderr %s", f.execs, f.errb)
+			}
+			if got := f.lastChoice(); got != "profile:fresh" {
+				t.Errorf("last choice = %q", got)
+			}
+		})
+	}
+}
+
+// claude-profile new from inside a config's session is a fresh login, not a
+// continuation of the session.
+func TestNewInsideConfigSession(t *testing.T) {
+	f := bareMenuFixture(t)
+	f.parentSession()
+	loginArgv, loginEnv := f.fakeLogin()
+	if code := f.run("claude-profile", "new", "--account", "w@example.com", "fresh"); code != exitOK {
+		t.Fatalf("exit %d; stderr %s", code, f.errb)
+	}
+	f.checkLogin(*loginArgv, *loginEnv)
 }
 
 // parentSession launches claude-ac "parent" from the bare menu and makes its

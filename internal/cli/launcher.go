@@ -257,7 +257,7 @@ func chooseInteractively(d Deps, w *world, o launchOpts, stripped map[string]str
 		if err != nil {
 			return selection{}, err
 		}
-		if err := createProfile(d, w, name, item.Account); err != nil {
+		if err := createProfile(d, w, stripped, name, item.Account); err != nil {
 			return selection{}, err
 		}
 		item = menu.Item{Kind: menu.KindProfile, Profile: name}
@@ -335,22 +335,28 @@ func cmdNew(args []string, d Deps) int {
 	if err != nil {
 		return fail(d, err)
 	}
-	if err := createProfile(d, w, name, *account); err != nil {
+	// A fresh login is not a continuation of the session it is run from.
+	env, warning := launch.StripInherited(d.Env)
+	if warning != "" {
+		warn(d, "%s", warning)
+	}
+	if err := createProfile(d, w, env, name, *account); err != nil {
 		return fail(d, err)
 	}
 	return exitOK
 }
 
-// createProfile makes ~/.claude-<name> and runs Claude's own login in it. No
+// createProfile makes ~/.claude-<name> and runs Claude's own login in it,
+// with env (without a parent session's config: launch.StripInherited). No
 // credentials are copied from anywhere.
-func createProfile(d Deps, w *world, name, account string) error {
+func createProfile(d Deps, w *world, env map[string]string, name, account string) error {
 	if _, ok := profile.Find(w.profiles, name); ok {
 		return usage.Errorf("profile %q already exists", name)
 	}
 	if slices.Contains(w.cfg.IgnoreProfiles, name) {
 		return usage.Errorf("profile %q is in ignore_profiles in config.json", name)
 	}
-	claude, err := launch.ResolveClaude(w.cfg.ClaudePath, d.Env["PATH"], w.home, d.Self)
+	claude, err := launch.ResolveClaude(w.cfg.ClaudePath, env["PATH"], w.home, d.Self)
 	if err != nil {
 		return err
 	}
@@ -362,7 +368,7 @@ func createProfile(d Deps, w *world, name, account string) error {
 	if account != "" {
 		argv = append(argv, "--email", account)
 	}
-	env := maps.Clone(d.Env)
+	env = maps.Clone(env)
 	env["CLAUDE_CONFIG_DIR"] = dir
 	fmt.Fprintf(d.Stderr, "Logging in profile %s (%s)...\n", name, dir)
 	if err := d.Run(argv, launch.EnvList(env), d.Stdin, d.Stdout, d.Stderr); err != nil {

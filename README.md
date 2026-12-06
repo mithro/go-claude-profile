@@ -418,7 +418,9 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
   `name_arg` config asks for a NAME again) or its `PATH` entries, and finds
   `claude` on the `PATH` the parent started from. A variable whose value
   changed since, or a `PATH` no longer starting with the recorded entries,
-  is left alone. A launch that takes the inherited `CLAUDE_PROFILE` (a plain
+  is left alone. The login of a new profile (`new`, or the menu's "+ new
+  profile") also runs without them. A launch that takes the inherited
+  `CLAUDE_PROFILE` (a plain
   `claude -p` from a hook, `run` with nothing chosen) inherits everything
   unchanged, these two variables included.
 - `claude-profile which --json <uuid|name|pid>` prints a list of
