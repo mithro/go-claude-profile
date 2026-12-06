@@ -4,11 +4,13 @@ import (
 	"cmp"
 	"flag"
 	"fmt"
+	"io"
 	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode"
 
 	"github.com/mithro/go-claude-profile/internal/colour"
 	"github.com/mithro/go-claude-profile/internal/config"
@@ -128,7 +130,7 @@ func cmdSessions(args []string, d Deps) int {
 	if socket, pane, ok := tmux.Current(d.Env); ok {
 		mine = tmux.SessionOf(d.tmuxRunner(), socket, pane)
 	}
-	tw := tabwriter.NewWriter(d.Stdout, 0, 4, 2, ' ', 0)
+	tw := tabwriter.NewWriter(printableWriter{d.Stdout}, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "PROFILE\tSTATE\tACTIVE\tWINDOW\tVERSION\tREMOTE\tSESSION\tDIRECTORY\tLABEL")
 	for _, s := range out.Sessions {
 		state := s.State
@@ -213,7 +215,7 @@ func cmdShow(args []string, d Deps) int {
 	if *asJSON {
 		return writeJSON(d, out)
 	}
-	o := d.Stdout
+	o := printableWriter{d.Stdout}
 	fmt.Fprintf(o, "profile          %s\nconfig directory %s\naccount          %s\n", p.Name, p.Dir, cmp.Or(p.Account, "(not logged in)"))
 	fmt.Fprintf(o, "sessions         %d running (%d busy), %d suspended", counts.Running, counts.Busy, counts.Suspended)
 	if counts.Outdated > 0 {
@@ -444,4 +446,24 @@ func cmdResume(args []string, d Deps) int {
 	}
 	return launchClaude(d, launchOpts{invoked: toolName, profile: hit.Profile, window: *window, dir: dir,
 		args: []string{"--resume", hit.SessionID}})
+}
+
+// printableWriter writes text to a terminal with each control character but the
+// newline replaced by "?": a session's name and directory, a plugin's and
+// a skill's name come from files anyone may have written, and must not
+// reach the terminal as a control sequence. The JSON outputs need none of
+// this: JSON escapes them.
+type printableWriter struct{ w io.Writer }
+
+func (p printableWriter) Write(b []byte) (int, error) {
+	clean := strings.Map(func(r rune) rune {
+		if r != '\n' && unicode.IsControl(r) {
+			return '?'
+		}
+		return r
+	}, string(b))
+	if _, err := io.WriteString(p.w, clean); err != nil {
+		return 0, err
+	}
+	return len(b), nil
 }

@@ -3,6 +3,7 @@ package term
 import (
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -103,5 +104,22 @@ func TestNotATerminal(t *testing.T) {
 	}
 	if _, err := MakeRaw(int(f.Fd())); err == nil {
 		t.Error("MakeRaw on /dev/null should fail")
+	}
+}
+
+func TestPrintableLeavesNothingATerminalActsOn(t *testing.T) {
+	in := "a\x1b]0;title\x07b‮c\u009bd"
+	got := Printable(in)
+	if strings.ContainsFunc(got, func(r rune) bool { return r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || r == 0x202e }) {
+		t.Errorf("Printable(%q) = %q", in, got)
+	}
+	if Width(got) != Width(in) {
+		t.Errorf("Printable changed the width: %d, was %d", Width(got), Width(in))
+	}
+	if Printable("plain ✓ text") != "plain ✓ text" {
+		t.Error("Printable changed text with nothing to remove")
+	}
+	if fit := Fit("\x1b[31mred", 12); strings.Contains(fit, "\x1b") || Width(fit) != 12 {
+		t.Errorf("Fit = %q", fit)
 	}
 }

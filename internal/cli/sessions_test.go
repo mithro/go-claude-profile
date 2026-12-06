@@ -551,3 +551,38 @@ func TestStateKeepsWhatWasDone(t *testing.T) {
 		t.Error("LoadLast")
 	}
 }
+
+func TestSessionsAndShowTextCarryNoControlSequenceFromData(t *testing.T) {
+	f, work := sessionWorld(t)
+	evil := "\x1b]0;owned\x07\x1b[2J"
+	cwd := filepath.Join(f.root, "src", "evil")
+	if err := os.MkdirAll(cwd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	line := func(v map[string]string) string {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b) + "\n"
+	}
+	id := "eeeeeeee-0000-4000-8000-00000000000e"
+	f.write(filepath.Join(work, "projects", sessions.Munge(cwd), id+".jsonl"),
+		line(map[string]string{"type": "user", "cwd": cwd})+line(map[string]string{"type": "custom-title", "customTitle": "title" + evil}), 0o644)
+	f.write(filepath.Join(work, "skills", "skill"+evil, "SKILL.md"), "x", 0o644)
+	if code := f.run("claude-profile", "sessions", "--state", "all"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	if !strings.Contains(f.out.String(), id) || !strings.Contains(f.out.String(), "title") {
+		t.Fatalf("the session is not listed:\n%s", f.out)
+	}
+	if strings.ContainsAny(f.out.String(), "\x1b\x07") {
+		t.Errorf("sessions wrote a control character from a title: %q", f.out)
+	}
+	if code := f.run("claude-profile", "show", "work"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	if !strings.Contains(f.out.String(), "skill") || strings.ContainsAny(f.out.String(), "\x1b\x07") {
+		t.Errorf("show wrote a control character from a skill's name, or no skill: %q", f.out)
+	}
+}

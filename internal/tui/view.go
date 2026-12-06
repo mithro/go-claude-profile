@@ -92,7 +92,9 @@ func (l *line) add(text string, style styler) {
 	if style == nil {
 		style = plain
 	}
-	*l = append(*l, seg{text, style})
+	// Names, paths and versions come from files and from tmux: nothing in
+	// them may reach the terminal as a control sequence.
+	*l = append(*l, seg{term.Printable(text), style})
 }
 
 // render draws l in exactly w columns. A selected line is drawn in reverse

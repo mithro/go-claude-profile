@@ -69,6 +69,30 @@ func Clean(s string) string {
 	return b.String()
 }
 
+// Printable is s with nothing in it that a terminal would act on rather
+// than draw: each control character becomes a space, and the characters
+// that change the direction of the text after them are dropped. Its Width
+// is that of s.
+func Printable(s string) string {
+	bad := func(r rune) bool { return unicode.IsControl(r) || bidi(r) }
+	if strings.IndexFunc(s, bad) < 0 {
+		return s
+	}
+	return strings.Map(func(r rune) rune {
+		switch {
+		case bidi(r):
+			return -1
+		case unicode.IsControl(r):
+			return ' '
+		}
+		return r
+	}, s)
+}
+
+func bidi(r rune) bool {
+	return r == 0x061C || r == 0x200E || r == 0x200F || (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069)
+}
+
 // Truncate cuts s to at most w columns, ending it with … when it was cut.
 func Truncate(s string, w int) string {
 	if w <= 0 {
@@ -114,7 +138,7 @@ func TruncateLeft(s string, w int) string {
 
 // Fit is s cut or padded with spaces to exactly w columns.
 func Fit(s string, w int) string {
-	s = Truncate(s, w)
+	s = Truncate(Printable(s), w)
 	if pad := w - Width(s); pad > 0 {
 		s += strings.Repeat(" ", pad)
 	}
@@ -123,7 +147,7 @@ func Fit(s string, w int) string {
 
 // FitLeft is Fit, cutting from the left.
 func FitLeft(s string, w int) string {
-	s = TruncateLeft(s, w)
+	s = TruncateLeft(Printable(s), w)
 	if pad := w - Width(s); pad > 0 {
 		s += strings.Repeat(" ", pad)
 	}
@@ -132,7 +156,7 @@ func FitLeft(s string, w int) string {
 
 // FitRight is s cut or padded on the left to exactly w columns.
 func FitRight(s string, w int) string {
-	s = Truncate(s, w)
+	s = Truncate(Printable(s), w)
 	if pad := w - Width(s); pad > 0 {
 		s = strings.Repeat(" ", pad) + s
 	}

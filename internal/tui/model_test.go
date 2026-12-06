@@ -740,3 +740,35 @@ func TestEnterOnAFilterThatMatchesNothingDoesNothing(t *testing.T) {
 		t.Errorf("Esc: mode %d filter %q", m.mode, m.filter)
 	}
 }
+
+// What a registry file, a transcript or tmux says is drawn, never obeyed:
+// the only escape sequences on the screen are the picker's own colours.
+func TestNoControlSequenceFromDataReachesTheScreen(t *testing.T) {
+	evil := "\x1b]0;owned\x07\x1b[2J"
+	m := testModel("default")
+	s := sess("default", "id-evil", sessions.Running, "busy"+evil, "label"+evil, time.Minute)
+	s.Version, s.Cwd = "2.1"+evil, "/home/u/"+evil
+	s.Tmux.Session, s.Tmux.WindowName = "main"+evil, "win"+evil
+	m.Update(MsgSessions{Profile: "default", List: []sessions.Session{s}})
+	m.Update(MsgInventory{Profile: "default", Inv: inventory.Inventory{
+		Plugins: []inventory.Plugin{{ID: "plug" + evil, State: inventory.Enabled, Installed: true}},
+		Skills:  []string{"skill" + evil}, Marketplaces: []string{"market" + evil},
+		MCP: []inventory.MCP{{Name: "mcp" + evil, Type: "stdio" + evil}}, Notes: []string{"note" + evil}}})
+	check := func(what string) {
+		t.Helper()
+		for _, w := range []int{72, 80, 120, 160} {
+			m.Update(MsgResize{w, 30})
+			for _, l := range m.View() {
+				if strings.ContainsAny(l, "\x07") || strings.Contains(l, "\x1b]") || strings.Contains(l, "\x1b[2J") {
+					t.Fatalf("%s at %d columns: a control sequence from the data is on the screen: %q", what, w, l)
+				}
+			}
+		}
+	}
+	check("sessions")
+	m.Update(term.Key{Type: term.KeyRune, Rune: 'p'})
+	if m.mode != modeInventory {
+		t.Fatal("p did not open the inventory")
+	}
+	check("inventory")
+}
