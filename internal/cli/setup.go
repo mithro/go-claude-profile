@@ -55,8 +55,7 @@ func setupApply(d Deps, w *world, dryRun bool) int {
 	if err != nil {
 		return fail(d, err)
 	}
-	rule, err := managed.Sync(setup.TmpfilesDir(d.Env, w.home),
-		map[string]string{setup.TmpfilesName: setup.TmpfilesContent(w.cfg.TmpDir)}, dryRun)
+	rule, err := managed.Sync(setup.TmpfilesDir(d.Env, w.home), tmpfilesRule(w), dryRun)
 	if err != nil {
 		return fail(d, err)
 	}
@@ -128,4 +127,9 @@ func setupUninstall(d Deps, w *world) int {
 		}
 	}
 	return exitOK
+}
+
+// tmpfilesRule is the tmpfiles.d rule file setup install writes, by name.
+func tmpfilesRule(w *world) map[string]string {
+	return map[string]string{setup.TmpfilesName: setup.TmpfilesContent(w.cfg.TmpDir)}
 }

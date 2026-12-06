@@ -306,6 +306,7 @@ func TestDoctorConfig(t *testing.T) {
 			f := newFixture(t)
 			f.profile("default", "me@example.com")
 			f.profile("work", "claude@example.com")
+			f.claudeIsProfile()
 			f.write(filepath.Join(f.root, "cgroup", "user.slice", "user-1000.slice", "user@1000.service", "cgroup.controllers"), "cpu memory pids\n", 0o644)
 			f.run("claude-profile", "setup", "install")
 			f.config(tc.config)

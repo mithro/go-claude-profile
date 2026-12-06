@@ -13,6 +13,7 @@ import (
 	"github.com/mithro/go-claude-profile/internal/launch"
 	"github.com/mithro/go-claude-profile/internal/managed"
 	"github.com/mithro/go-claude-profile/internal/profile"
+	"github.com/mithro/go-claude-profile/internal/setup"
 	"github.com/mithro/go-claude-profile/internal/slice"
 	"github.com/mithro/go-claude-profile/internal/usage"
 )
@@ -52,6 +53,12 @@ func cmdDoctor(args []string, d Deps) int {
 
 	claude, err := launch.ResolveClaude(w.cfg.ClaudePath, d.Env["PATH"], w.home, d.Self)
 	check("claude binary "+claude, err)
+	limits := w.cfg.ConfiguredLimits()
+	if line, bad := claudeCommand(d, w, limits); bad {
+		check("claude command", errors.New(line))
+	} else if line != "" {
+		fmt.Fprintln(d.Stdout, line)
+	}
 	if path, err := d.LookPath("systemd-run"); err != nil {
 		check("systemd-run --user", err)
 	} else {
@@ -60,13 +67,9 @@ func cmdDoctor(args []string, d Deps) int {
 	}
 	check("cgroup controllers delegated", checkControllers(d))
 	check("temp directory "+w.cfg.TmpDir, d.CheckTmp(w.cfg.TmpDir, d.UID))
-	check("slice units", checkSlices(d, w))
-	if err := d.Run([]string{"systemctl", "--user", "is-active", "--quiet", tmpfilesTimer},
-		launch.EnvList(d.Env), nil, d.Stdout, d.Stdout); err != nil {
-		check("tmpfiles cleanup timer", fmt.Errorf("%w (run: %s)", err, strings.Join(tmpfilesTimerEnable, " ")))
-	} else {
-		check("tmpfiles cleanup timer", nil)
-	}
+	check("slice units", checkSlices(d, w, limits))
+	check("tmpfiles rule", checkTmpfilesRule(d, w))
+	check("tmpfiles cleanup timer", checkTimer(d))
 	for _, p := range w.profiles {
 		switch {
 		case p.Mismatch():
@@ -148,18 +151,104 @@ func checkControllers(d Deps) error {
 	return nil
 }
 
-func checkSlices(d Deps, w *world) error {
+// checkSlices compares the slice unit files with the config. Profiles'
+// slice_limits live only in those files, so while they are missing or
+// stale the limits do not take effect, and the failure says so.
+func checkSlices(d Deps, w *world, limits []string) error {
 	res, err := managed.Sync(slice.UnitDir(d.Env, w.home), slice.Desired(w.profiles, w.cfg), true)
 	if err != nil {
 		return err
 	}
-	if len(res.Foreign) > 0 {
+	err = setupState(res)
+	if err == nil || len(res.Foreign) > 0 {
+		return err
+	}
+	var sliceLimits []string
+	for _, l := range limits {
+		if strings.HasSuffix(l, ".slice_limits") {
+			sliceLimits = append(sliceLimits, l)
+		}
+	}
+	if len(sliceLimits) > 0 {
+		return fmt.Errorf("%w; until then %s do not take effect", err, strings.Join(sliceLimits, ", "))
+	}
+	return err
+}
+
+func checkTmpfilesRule(d Deps, w *world) error {
+	res, err := managed.Sync(setup.TmpfilesDir(d.Env, w.home), tmpfilesRule(w), true)
+	if err != nil {
+		return err
+	}
+	return setupState(res)
+}
+
+// setupState turns a dry-run Sync of files setup install writes into a
+// check: files that belong to the user, none of the files there (setup
+// install never ran), or some missing or different (it ran for an older
+// config or version).
+func setupState(res managed.Result) error {
+	const fix = "run " + toolName + " setup install"
+	switch {
+	case len(res.Foreign) > 0:
 		return fmt.Errorf("not managed by %s: %s", toolName, strings.Join(res.Foreign, ", "))
+	case !res.Changed():
+		return nil
+	case len(res.Unchanged) == 0 && len(res.Missing) == len(res.Written):
+		return errors.New("not set up; " + fix)
 	}
-	if res.Changed() {
-		return errors.New("out of date; run claude-profile setup install")
+	var what []string
+	for _, p := range res.Written {
+		if slices.Contains(res.Missing, p) {
+			what = append(what, filepath.Base(p)+" is missing")
+		} else {
+			what = append(what, filepath.Base(p)+" differs")
+		}
 	}
-	return nil
+	return fmt.Errorf("out of date (%s); %s", strings.Join(what, ", "), fix)
+}
+
+// checkTimer checks that the timer applying the tmpfiles rule runs, and
+// tells a timer setup install never enabled from one that is stopped.
+func checkTimer(d Deps) error {
+	env := launch.EnvList(d.Env)
+	err := d.Run([]string{"systemctl", "--user", "is-active", "--quiet", tmpfilesTimer}, env, nil, d.Stdout, d.Stdout)
+	if err == nil {
+		return nil
+	}
+	enable := strings.Join(tmpfilesTimerEnable, " ")
+	if d.Run([]string{"systemctl", "--user", "is-enabled", "--quiet", tmpfilesTimer}, env, nil, d.Stdout, d.Stdout) != nil {
+		return fmt.Errorf("not enabled; run %s setup install (or run: %s)", toolName, enable)
+	}
+	return fmt.Errorf("enabled but not active: %w (run: %s)", err, enable)
+}
+
+// claudeCommand reports what running `claude` starts: the first claude
+// on PATH, else where Claude Code installs itself (launch.FindClaude, as
+// for the real claude, but without passing over claude-profile). A
+// session started through anything but claude-profile gets no scope,
+// limits or temp dir. That is a warning, or a failure (bad) when
+// config.json sets limits, which then do not take effect. With no claude
+// anywhere there is nothing to say.
+func claudeCommand(d Deps, w *world, limits []string) (line string, bad bool) {
+	cmd, err := launch.FindClaude(d.Env["PATH"], w.home, launch.IsExecutable, nil)
+	if err != nil {
+		return "", false
+	}
+	r, err := filepath.EvalSymlinks(cmd)
+	if err == nil && (r == d.Self || launch.IsClaudeProfile(r)) {
+		return fmt.Sprintf("ok    claude command %s is %s", cmd, toolName), false
+	}
+	msg := fmt.Sprintf("%s is not %s, so sessions started as claude get no scope, limits or temp dir", cmd, toolName)
+	if len(limits) > 0 {
+		msg += fmt.Sprintf(", and %s do not take effect for them", strings.Join(limits, ", "))
+	}
+	msg += fmt.Sprintf("; to fix, put a symlink named claude to %s in a directory ahead of %s on PATH, "+
+		"or start sessions with %s or a config's command", d.Self, filepath.Dir(cmd), toolName)
+	if len(limits) > 0 {
+		return msg, true
+	}
+	return "warn  claude command: " + msg, false
 }
 
 // knownAccount reports whether email is in accounts or logged in to a profile.
