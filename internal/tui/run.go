@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 
@@ -20,8 +21,9 @@ const (
 // loaders; stay is called for an action the picker goes on after
 // (ActSetChrome, ActRefresh), and may send more on msgs.
 //
-// The terminal is put back as it was before Run returns, and nothing is
-// left reading it: the caller may hand it to another program straight away.
+// The terminal is put back as it was before Run returns (also when Update
+// or View panics, and on SIGTERM and SIGHUP, which end the picker as q
+// does), and nothing is left reading it: the caller may hand it to another program straight away.
 func Run(tty *os.File, m *Model, msgs <-chan any, stay func(Action)) (Action, error) {
 	fd := int(tty.Fd())
 	old, err := term.MakeRaw(fd)
@@ -32,14 +34,26 @@ func Run(tty *os.File, m *Model, msgs <-chan any, stay func(Action)) (Action, er
 	keys := make(chan []term.Key)
 	readerDone := make(chan struct{})
 	quit := make(chan struct{})
+	var once sync.Once
 	restore := func() {
-		stop.Store(true)
-		close(quit)
-		<-readerDone
-		_, _ = tty.WriteString(leaveScreen)
-		_ = term.Restore(fd, old)
+		once.Do(func() {
+			stop.Store(true)
+			close(quit)
+			<-readerDone
+			_, _ = tty.WriteString(leaveScreen)
+			_ = term.Restore(fd, old)
+		})
 	}
 	go readKeys(fd, keys, &stop, quit, readerDone)
+	// Also on a panic in Update or View: the terminal is put back before
+	// the panic's message is printed, so that it can be read.
+	defer restore()
+
+	// A signal that would end the process ends the picker instead, so that
+	// the terminal is not left raw on the alternate screen.
+	ending := make(chan os.Signal, 1)
+	signal.Notify(ending, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(ending)
 
 	winch := make(chan os.Signal, 1)
 	signal.Notify(winch, syscall.SIGWINCH)
@@ -94,6 +108,9 @@ func Run(tty *os.File, m *Model, msgs <-chan any, stay func(Action)) (Action, er
 					break drain
 				}
 			}
+		case <-ending:
+			restore()
+			return Action{Kind: ActQuit}, nil
 		case <-winch:
 			if w, h, err := term.Size(fd); err == nil {
 				m.Update(MsgResize{w, h})
