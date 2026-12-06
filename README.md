@@ -62,19 +62,25 @@ claude-profile only governs the sessions it starts. A session started with
 Claude Code's own `claude` (the native installer puts it in
 `~/.local/bin/claude`) gets no scope, no limits and no temp directory. To
 make a plain `claude` go through claude-profile, put a symlink named
-`claude` to it in a directory that comes before Claude Code's on `PATH`:
+`claude` to it in a directory that comes before Claude Code's on `PATH`.
+
+`~/bin` does not work as it is on Debian: the default `~/.profile` puts
+`~/.local/bin` ahead of it. Use a directory of its own, put first on `PATH`
+in `~/.profile` (and `~/.bashrc`, for non-login shells):
 
 ```
-mkdir -p ~/bin
-ln -s /usr/bin/claude-profile ~/bin/claude
+mkdir -p ~/.local/claude-profile/bin
+ln -s /usr/bin/claude-profile ~/.local/claude-profile/bin/claude
+echo 'PATH="$HOME/.local/claude-profile/bin:$PATH"' >> ~/.profile
+# then, in a new login shell:
 command -v claude    # must print the symlink
 ```
 
 - Leave `~/.local/bin/claude` alone: Claude Code's installer and updater
   rewrite it. claude-profile finds the real Claude past the symlink (see
   `claude_path`).
-- Debian's default `~/.profile` puts `~/.local/bin` ahead of `~/bin`. Swap
-  the two there, or use another directory early on `PATH`.
+- A hard link to claude-profile works too; a copy is not recognised as
+  claude-profile.
 - Without the symlink, start sessions with `claude-profile` or a config's
   command instead.
 
