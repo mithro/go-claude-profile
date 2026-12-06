@@ -386,3 +386,111 @@ func TestSameTime(t *testing.T) {
 		}
 	}
 }
+
+// Both profiles may link a project directory to one shared place: the
+// destination is then the source, by another route.
+func TestRefusesADestinationThatIsTheSourceDirectory(t *testing.T) {
+	for _, newID := range []string{"", idNew} {
+		root := t.TempDir()
+		src, dst, shared := filepath.Join(root, "src"), filepath.Join(root, "dst"), filepath.Join(root, "shared", proj)
+		tr := session(t, src)
+		if err := os.MkdirAll(filepath.Dir(shared), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(filepath.Join(src, "projects", proj), shared); err != nil {
+			t.Fatal(err)
+		}
+		mkfile(t, filepath.Join(dst, "keep"), "")
+		for _, profile := range []string{src, dst} {
+			if err := os.MkdirAll(filepath.Join(profile, "projects"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(shared, filepath.Join(profile, "projects", proj)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		before := tree(t, root)
+		// The transcript as resume hands it over: resolved.
+		_, err := New(Request{SrcDir: src, DstDir: dst, SessionID: idA, Transcript: filepath.Join(shared, filepath.Base(tr)), NewID: newID})
+		if err == nil || !(strings.Contains(err.Error(), "are the same directory") || strings.Contains(err.Error(), "already")) {
+			t.Errorf("NewID %q: New: %v", newID, err)
+		}
+		if newID != "" && (err == nil || !strings.Contains(err.Error(), "are the same directory")) {
+			t.Errorf("a fork: New: %v", err)
+		}
+		if got := tree(t, root); !equal(got, before) {
+			t.Error("something changed")
+		}
+	}
+}
+
+// Undo leaves a file that was written after Apply made it: a Claude resumed
+// the session at the destination and put a turn in it.
+func TestUndoLeavesAFileWrittenSince(t *testing.T) {
+	p, _, dst := applied(t, "")
+	tr := filepath.Join(dst, "projects", proj, idA+".jsonl")
+	f, err := os.OpenFile(tr, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(line("user", idA, `,"message":"typed at the destination"`))
+	f.Close()
+	if err := p.Undo(); err == nil || !strings.Contains(err.Error(), "was written after it was copied") {
+		t.Fatalf("Undo: %v", err)
+	}
+	if got := tree(t, dst); !equal(got, []string{"history.jsonl", "projects/", "projects/" + proj + "/", "projects/" + proj + "/" + idA + ".jsonl"}) {
+		t.Errorf("after Undo the destination has:\n%s", strings.Join(got, "\n"))
+	}
+	if !strings.Contains(read(t, tr), "typed at the destination") {
+		t.Error("the turn is gone")
+	}
+}
+
+// After a Verify that failed, RemoveSource removes nothing.
+func TestRemoveSourceRefusesAfterAFailedVerify(t *testing.T) {
+	p, src, dst := applied(t, "")
+	if _, err := p.Verify(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dst, "debug", idA+".txt")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Verify(); err == nil {
+		t.Fatal("Verify passed a damaged copy")
+	}
+	before := tree(t, src)
+	if err := p.RemoveSource(); err == nil || !strings.Contains(err.Error(), "did not verify") {
+		t.Fatalf("RemoveSource: %v", err)
+	}
+	if got := tree(t, src); !equal(got, before) {
+		t.Error("something was removed from the source")
+	}
+}
+
+// A live process whose registry entry cannot be read may have any session.
+func TestRunningWithAnUnreadableEntry(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	dir, proc := filepath.Join(t.TempDir(), "p"), filepath.Join(t.TempDir(), "proc")
+	entry := filepath.Join(dir, "sessions", "100.json")
+	mkfile(t, entry, `{"pid":100,"sessionId":"`+idB+`"}`)
+	if err := os.Chmod(entry, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := Running(dir, proc, idA); ok {
+		t.Error("an exited process counts")
+	}
+	mkfile(t, filepath.Join(proc, "100", "stat"), "100 (claude) S 1\n")
+	if pid, ok := Running(dir, proc, idA); !ok || pid != 100 {
+		t.Errorf("Running = %d, %v; want 100, true", pid, ok)
+	}
+}
+
+func TestReIDLeavesALongerKey(t *testing.T) {
+	in := `{"x\"sessionId":"` + idA + `","sessionId":"` + idA + `"}`
+	want := `{"x\"sessionId":"` + idA + `","sessionId":"` + idNew + `"}`
+	if got := string(reID([]byte(in), idA, idNew)); got != want {
+		t.Errorf("reID = %s\nwant   %s", got, want)
+	}
+}

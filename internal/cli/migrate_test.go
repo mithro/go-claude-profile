@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mithro/go-claude-profile/internal/migrate"
 )
@@ -260,7 +261,9 @@ func TestMigrateKeepsTheSourceUnlessTheCopyChecksOut(t *testing.T) {
 		copyOK bool // a --copy still succeeds
 	}{
 		{"the copy is damaged", func(t *testing.T, f *fixture, p *migrate.Plan, def, work string) (migrate.Verified, error) {
-			f.write(filepath.Join(def, "file-history", p.TargetID(), "abc@v1"), "new", 0o644)
+			if err := os.Remove(filepath.Join(def, "file-history", p.TargetID(), "abc@v1")); err != nil {
+				t.Fatal(err)
+			}
 			return real(p)
 		}, "its copy did not check out, and the copy in profile default was removed again", false},
 		{"the session is started meanwhile", func(t *testing.T, f *fixture, p *migrate.Plan, def, work string) (migrate.Verified, error) {
@@ -317,5 +320,50 @@ func TestMigrateDryRunCopySaysTheIDIsAnExample(t *testing.T) {
 	f, _, _ := migrateFixture(t)
 	if got := f.run("claude-profile", "migrate", "--copy", "--dry-run", "--to", "default", sid); got != exitOK || !strings.Contains(f.out.String(), "(an example: the copy gets a new random ID each time)") {
 		t.Errorf("exit %d:\n%s", got, f.out)
+	}
+}
+
+// A copy that was written at the destination before it was checked (a Claude
+// resumed it there) is not the source's any more, and not migrate's to
+// delete: both sides stay, and the error says so.
+func TestMigrateLeavesACopyThatWasWrittenTo(t *testing.T) {
+	real := verifyPlan
+	defer func() { verifyPlan = real }()
+	f, def, work := migrateFixture(t)
+	var copyPath string
+	verifyPlan = func(p *migrate.Plan) (migrate.Verified, error) {
+		copyPath = p.Transcript()
+		data, _ := os.ReadFile(copyPath)
+		f.write(copyPath, string(data)+`{"type":"user","sessionId":"`+sid+`"}`+"\n", 0o600)
+		return real(p)
+	}
+	got := f.run("claude-profile", "migrate", "--move", "--to", "default", sid)
+	for _, want := range []string{"is still in profile work, untouched", "could not be removed again", "was written after it was copied, and is left in place"} {
+		if got != exitFail || !strings.Contains(f.errb.String(), want) {
+			t.Errorf("exit %d, want %d with %q:\n%s", got, exitFail, want, f.errb)
+		}
+	}
+	if !exists(filepath.Join(work, "projects", "-src", sid+".jsonl")) || !exists(copyPath) {
+		t.Error("a transcript is gone")
+	}
+	// What was not written to is removed.
+	if exists(filepath.Join(def, "file-history")) {
+		t.Error("file-history is left in the destination")
+	}
+}
+
+func TestMigrateDoesNotWaitForAClaudeThatHangs(t *testing.T) {
+	old := authStatusTimeout
+	authStatusTimeout = 20 * time.Millisecond
+	defer func() { authStatusTimeout = old }()
+	f, _, _ := migrateFixture(t)
+	hang := make(chan struct{})
+	defer close(hang)
+	f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
+		<-hang
+		return nil
+	}
+	if got := f.run("claude-profile", "migrate", "--copy", "--to", "default", sid); got != exitOK || strings.Contains(f.errb.String(), "not logged in") {
+		t.Errorf("exit %d:\n%s", got, f.errb)
 	}
 }
