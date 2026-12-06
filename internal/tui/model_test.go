@@ -805,3 +805,50 @@ func TestTheModelKeepsItsOwnCopyOfASessionList(t *testing.T) {
 		t.Errorf("the model wrote into the list it was sent: %+v", sent[0])
 	}
 }
+
+// With more Chromes than rows, the chooser moves so that the one Enter
+// would take is on the screen, and says how many are out of sight.
+func TestChromeChooserScrollsToTheSelectedOne(t *testing.T) {
+	m := testModel("default")
+	m.Chromes = nil
+	for i := 0; i < 30; i++ {
+		m.Chromes = append(m.Chromes, Chrome{Name: fmt.Sprintf("chrome-%02d", i), Kind: "account", Account: "a@example.com", Xterm: 208})
+	}
+	m.Update(MsgResize{100, 16})
+	press(m, 'c')
+	for i := 0; i < len(m.Chromes); i++ {
+		s := screen(m)
+		if !regexp.MustCompile(symCursor + ` ` + m.Chromes[i].Name + `\b`).MatchString(s) {
+			t.Fatalf("chrome %d is selected and not on the screen:\n%s", i, s)
+		}
+		above, below := regexp.MustCompile(`↑ \d+ more`).MatchString(s), regexp.MustCompile(`↓ \d+ more`).MatchString(s)
+		if (i == 0 && above) || (i == len(m.Chromes)-1 && below) || (i == 0 && !below) || (i == len(m.Chromes)-1 && !above) {
+			t.Fatalf("at chrome %d: more above %v, more below %v:\n%s", i, above, below, s)
+		}
+		for _, l := range strip(m.View()) {
+			if term.Width(l) != 100 {
+				t.Fatalf("a line is %d columns wide, not 100: %q", term.Width(l), l)
+			}
+		}
+		press(m, term.KeyDown)
+	}
+}
+
+// A filter belongs to the profile it was typed in: Home and End leave the
+// profile as the arrows do.
+func TestHomeAndEndInTheLeftPaneDropTheFilter(t *testing.T) {
+	for _, key := range []term.KeyType{term.KeyHome, term.KeyEnd} {
+		m := testModel("default")
+		load(m)
+		press(m, term.KeyEnter, '/', "build", term.KeyEnter, term.KeyLeft)
+		if m.filter == "" || m.focus != focusLeft {
+			t.Fatalf("setup: filter %q, focus %v", m.filter, m.focus)
+		}
+		press(m, term.KeyDown, term.KeyUp) // away and back, to be on a row Home and End both leave
+		m.filter = "build"
+		press(m, key)
+		if m.filter != "" {
+			t.Errorf("after key %v the filter is still %q", key, m.filter)
+		}
+	}
+}

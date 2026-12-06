@@ -553,13 +553,15 @@ func (m *Model) keyMain(k term.Key) Action {
 		if m.focus == focusRight {
 			m.moveRight(-1 << 30)
 		} else {
-			m.lsel = m.nextSelectable(-1, 1)
+			m.lsel = -1
+			m.moveLeft(1)
 		}
 	case term.KeyEnd:
 		if m.focus == focusRight {
 			m.moveRight(1 << 30)
 		} else {
-			m.lsel = m.nextSelectable(len(m.Rows), -1)
+			m.lsel = len(m.Rows)
+			m.moveLeft(-1)
 		}
 	case term.KeyRight:
 		if m.focus == focusLeft && onProfile {

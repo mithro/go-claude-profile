@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -630,5 +631,29 @@ func TestPickerLoadsTwiceWithoutARaceAndKeepsTheLaterOne(t *testing.T) {
 	screen := strings.Join(m.View(), "\n")
 	if !strings.Contains(screen, "running-one") {
 		t.Errorf("the later load's sessions are not shown:\n%s", screen)
+	}
+}
+
+func TestSplitCommand(t *testing.T) {
+	for in, want := range map[string][]string{
+		"":                           nil,
+		"  vi  ":                     {"vi"},
+		"code --wait":                {"code", "--wait"},
+		`"/opt/My Editor/bin/ed" -w`: {"/opt/My Editor/bin/ed", "-w"},
+		`emacsclient -a '' -t`:       {"emacsclient", "-a", "", "-t"},
+		`vim -c 'set ft=json' "+1"`:  {"vim", "-c", "set ft=json", "+1"},
+		`/opt/my\ editor/ed`:         {"/opt/my editor/ed"},
+		`ed "a \"b\" \\ c\d"`:        {"ed", `a "b" \ c\d`},
+		`ed $HOME;rm`:                {"ed", "$HOME;rm"}, // nothing is expanded or run
+	} {
+		got, err := splitCommand(in)
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("splitCommand(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{`vi "unclosed`, `vi 'unclosed`, `vi \`} {
+		if got, err := splitCommand(in); err == nil {
+			t.Errorf("splitCommand(%q) = %q, want an error", in, got)
+		}
 	}
 }

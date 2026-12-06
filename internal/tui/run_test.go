@@ -1,0 +1,184 @@
+package tui
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+	"unsafe"
+
+	"github.com/mithro/go-claude-profile/internal/sessions"
+)
+
+// pty is a pseudo-terminal: Run gets the terminal's side, and the test
+// types on and reads from the other.
+type pty struct {
+	t      *testing.T
+	master *os.File
+	tty    *os.File
+	mu     sync.Mutex
+	out    bytes.Buffer
+}
+
+func ioctl(fd uintptr, req uintptr, arg unsafe.Pointer) error {
+	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, fd, req, uintptr(arg)); e != 0 {
+		return e
+	}
+	return nil
+}
+
+func openPty(t *testing.T) *pty {
+	t.Helper()
+	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		t.Skipf("no pseudo-terminal here: %v", err)
+	}
+	var unlock, n int32
+	if err := ioctl(master.Fd(), syscall.TIOCSPTLCK, unsafe.Pointer(&unlock)); err != nil {
+		t.Skipf("cannot unlock the pseudo-terminal: %v", err)
+	}
+	if err := ioctl(master.Fd(), syscall.TIOCGPTN, unsafe.Pointer(&n)); err != nil {
+		t.Skipf("cannot name the pseudo-terminal: %v", err)
+	}
+	tty, err := os.OpenFile(fmt.Sprintf("/dev/pts/%d", n), os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		t.Skipf("cannot open the pseudo-terminal: %v", err)
+	}
+	p := &pty{t: t, master: master, tty: tty}
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, err := master.Read(buf)
+			p.mu.Lock()
+			p.out.Write(buf[:n])
+			p.mu.Unlock()
+			if err != nil {
+				return
+			}
+		}
+	}()
+	t.Cleanup(func() { tty.Close(); master.Close() })
+	return p
+}
+
+func (p *pty) termios() syscall.Termios {
+	p.t.Helper()
+	var tio syscall.Termios
+	if err := ioctl(p.tty.Fd(), syscall.TCGETS, unsafe.Pointer(&tio)); err != nil {
+		p.t.Fatal(err)
+	}
+	return tio
+}
+
+func (p *pty) typed(s string) {
+	p.t.Helper()
+	if _, err := p.master.WriteString(s); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+// shown waits until the terminal has been sent want.
+func (p *pty) shown(want string) {
+	p.t.Helper()
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		p.mu.Lock()
+		ok := strings.Contains(p.out.String(), want)
+		p.mu.Unlock()
+		if ok {
+			return
+		}
+	}
+	p.t.Fatalf("the terminal was never sent %q", want)
+}
+
+type ran struct {
+	act Action
+	err error
+}
+
+func runOn(p *pty, m *Model, stay func(Action)) <-chan ran {
+	done := make(chan ran, 1)
+	go func() {
+		act, err := Run(p.tty, m, make(chan any), stay)
+		done <- ran{act, err}
+	}()
+	p.shown(enterScreen)
+	return done
+}
+
+func (p *pty) ended(done <-chan ran) ran {
+	p.t.Helper()
+	select {
+	case r := <-done:
+		return r
+	case <-time.After(10 * time.Second):
+		p.t.Fatal("Run did not return")
+		return ran{}
+	}
+}
+
+// Keys that arrive in one read after a key the picker stays open for are
+// acted on, not dropped; and the terminal is as it was when Run returns.
+func TestRunTakesTheKeysAfterAnActionItStaysOpenFor(t *testing.T) {
+	p := openPty(t)
+	before := p.termios()
+	var stayed []ActionKind
+	done := runOn(p, testModel("default"), func(a Action) { stayed = append(stayed, a.Kind) })
+	if raw := p.termios(); raw.Lflag&syscall.ICANON != 0 || raw.Lflag&syscall.ECHO != 0 {
+		t.Error("the terminal is not raw while the picker runs")
+	}
+	p.typed("\x12q") // Ctrl-R, then q, at once
+	r := p.ended(done)
+	if r.err != nil || r.act.Kind != ActQuit {
+		t.Errorf("Run = %+v, %v; want quit", r.act, r.err)
+	}
+	if len(stayed) != 1 || stayed[0] != ActRefresh {
+		t.Errorf("stay was called for %v, want one refresh", stayed)
+	}
+	if after := p.termios(); after != before {
+		t.Error("the terminal was not put back as it was")
+	}
+	p.shown(leaveScreen)
+}
+
+// An Escape that nothing follows is the Escape key, once the wait for the
+// rest of a sequence is over.
+func TestRunTakesALoneEscapeForTheKey(t *testing.T) {
+	p := openPty(t)
+	done := runOn(p, testModel("default"), nil)
+	p.typed("\x1b")
+	if r := p.ended(done); r.err != nil || r.act.Kind != ActQuit {
+		t.Errorf("Run = %+v, %v; want quit", r.act, r.err)
+	}
+}
+
+// A panic while drawing must not leave the terminal raw on the alternate
+// screen with no cursor: the message could not be read.
+func TestRunPutsTheTerminalBackWhenDrawingPanics(t *testing.T) {
+	p := openPty(t)
+	before := p.termios()
+	m := testModel("default")
+	m.Update(MsgSessions{Profile: "default", List: []sessions.Session{sess("default", "id-a", sessions.Running, "busy", "x", time.Minute)}})
+	m.Now = func() time.Time { panic("drawing failed") }
+	paniced := make(chan any, 1)
+	go func() {
+		defer func() { paniced <- recover() }()
+		_, _ = Run(p.tty, m, make(chan any), nil)
+	}()
+	select {
+	case v := <-paniced:
+		if v == nil {
+			t.Fatal("the model did not panic: the test checks nothing")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not end")
+	}
+	if after := p.termios(); after != before {
+		t.Error("the terminal was left raw after a panic")
+	}
+	p.shown(leaveScreen)
+}

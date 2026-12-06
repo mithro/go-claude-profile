@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"cmp"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -517,7 +518,11 @@ func editorFor(d Deps, w *world, name string) (bin string, argv []string, err er
 	path := settingsPath(p)
 	var editor []string
 	for _, v := range []string{"VISUAL", "EDITOR"} {
-		if f := strings.Fields(d.Env[v]); len(f) > 0 {
+		f, err := splitCommand(d.Env[v])
+		if err != nil {
+			return "", nil, fmt.Errorf("%s (%s): %w", v, d.Env[v], err)
+		}
+		if len(f) > 0 {
 			editor = f
 			break
 		}
@@ -538,4 +543,62 @@ func editorFor(d Deps, w *world, name string) (bin string, argv []string, err er
 		return "", nil, fmt.Errorf("%s: %w (the file is %s)", editor[0], err, path)
 	}
 	return bin, append(slices.Clone(editor), path), nil
+}
+
+// splitCommand splits the value of EDITOR or VISUAL into a program and its
+// arguments as a shell would split it into words: white space separates,
+// single quotes keep everything, double quotes keep all but a backslash
+// before a quote or a backslash, and a backslash outside quotes keeps the
+// next character. Nothing is expanded and no shell is run.
+func splitCommand(s string) ([]string, error) {
+	var words []string
+	var cur strings.Builder
+	in, quote := false, rune(0)
+	r := []rune(s)
+	for i := 0; i < len(r); i++ {
+		c := r[i]
+		switch {
+		case quote == '\'':
+			if c == '\'' {
+				quote = 0
+			} else {
+				cur.WriteRune(c)
+			}
+		case quote == '"':
+			switch {
+			case c == '"':
+				quote = 0
+			case c == '\\' && i+1 < len(r) && (r[i+1] == '"' || r[i+1] == '\\'):
+				i++
+				cur.WriteRune(r[i])
+			default:
+				cur.WriteRune(c)
+			}
+		case c == '\'' || c == '"':
+			quote, in = c, true
+		case c == '\\':
+			if i+1 >= len(r) {
+				return nil, errors.New("a backslash at the end")
+			}
+			i++
+			cur.WriteRune(r[i])
+			in = true
+		case c == ' ' || c == '\t' || c == '\n':
+			if in {
+				words = append(words, cur.String())
+				cur.Reset()
+				in = false
+			}
+		default:
+			cur.WriteRune(c)
+			in = true
+		}
+	}
+	if quote != 0 {
+		return nil, errors.New("a quote that is not closed")
+	}
+	if in {
+		words = append(words, cur.String())
+	}
+	return words, nil
 }

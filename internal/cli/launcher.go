@@ -122,7 +122,10 @@ func launchClaude(d Deps, o launchOpts) int {
 	// A menu choice is remembered only once it makes a launch: a config
 	// that cannot start must not become Enter's default.
 	window, dir := cmp.Or(sel.window, o.window), cmp.Or(sel.dir, o.dir)
-	if sel.remember != "" {
+	remember := func() {
+		if sel.remember == "" {
+			return
+		}
 		path := menu.StatePath(d.Env, w.home)
 		st := menu.LoadState(path)
 		st.Last = sel.remember
@@ -139,8 +142,14 @@ func launchClaude(d Deps, o launchOpts) int {
 	if window == windowNew {
 		// The launch above was built only to check it: the new window
 		// builds its own, from tmux's environment.
-		return launchInWindow(d, p.Name, cfgName, dir, sel.args)
+		code := launchInWindow(d, p.Name, cfgName, dir, sel.args)
+		if code == exitOK {
+			remember()
+		}
+		return code
 	}
+	// Here the launch replaces this process: there is no after.
+	remember()
 	if dir != "" {
 		if err := d.Chdir(dir); err != nil {
 			return fail(d, fmt.Errorf("cannot start in %s: %w", dir, err))

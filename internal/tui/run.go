@@ -96,9 +96,15 @@ func Run(tty *os.File, m *Model, msgs <-chan any, stay func(Action)) (Action, er
 				if k.Type == term.KeyCtrlL {
 					_, _ = tty.WriteString("\x1b[2J")
 				}
-				if act = m.Update(k); act.Kind != ActNone {
+				if act = m.Update(k); !act.Stays() {
 					break
 				}
+				// The picker goes on: so do the keys typed after this
+				// one, which arrived in the same read.
+				if act.Kind != ActNone && stay != nil {
+					stay(act)
+				}
+				act = Action{}
 			}
 		case msg := <-msgs:
 			act = m.Update(msg)

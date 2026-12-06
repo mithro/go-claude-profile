@@ -964,7 +964,13 @@ func (m *Model) chromePane(w, rows int) []string {
 		h.add(" "+term.Fit("kind", 8)+" "+term.Fit("logged in as", accountW), dim)
 	}
 	out = append(out, render(h, w, false))
-	for i, c := range m.Chromes {
+	// As many as fit between the heading and the four lines below, moved
+	// so that the selected one is among them.
+	fit := max(1, rows-len(out)-4)
+	first := max(0, min(m.csel-fit+1, len(m.Chromes)-fit))
+	last := min(len(m.Chromes), first+fit)
+	for i := first; i < last; i++ {
+		c := m.Chromes[i]
 		selected := i == m.csel
 		var l line
 		mark := "  "
@@ -1004,7 +1010,14 @@ func (m *Model) chromePane(w, rows int) []string {
 		}
 		out = append(out, render(l, w, selected))
 	}
-	out = append(out, strings.Repeat(" ", w),
+	more := ""
+	if first > 0 {
+		more = fmt.Sprintf(" ↑ %d more", first)
+	}
+	if last < len(m.Chromes) {
+		more += fmt.Sprintf(" ↓ %d more", len(m.Chromes)-last)
+	}
+	out = append(out, dim(term.Fit(more, w)),
 		dim(term.Fit(" Enter puts it first in the profile's list", w)),
 		dim(term.Fit(" in config.json. To remove one, or to set", w)),
 		dim(term.Fit(" none, edit that file.", w)))
