@@ -346,6 +346,13 @@ func pick(d Deps, w *world, o launchOpts, stripped map[string]string, note strin
 		sel := selection{profile: act.Profile, config: act.Config, args: o.args, remember: act.Remember, did: act.Did,
 			window: act.Window, windowChoice: act.WindowChoice}
 		if act.Kind == tui.ActResume {
+			// What the picker shows was read when it loaded: the session
+			// may have been resumed somewhere else since.
+			for _, s := range sessions.Scan(w.profiles, d.ProcRoot, d.panes()).Live {
+				if s.ID == act.Session.ID {
+					return selection{}, fmt.Errorf("session %s is already running (PID %d): %s goto %s", s.ID, s.PID, toolName, s.ID)
+				}
+			}
 			sel.args = append([]string{"--resume", act.Session.ID}, o.args...)
 			if sel.dir = sessions.LaunchDir(act.Session); sel.dir == "" {
 				warn(d, "the directory session %s was started in is gone; Claude may not find it from here", act.Session.ID)
