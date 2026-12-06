@@ -762,3 +762,23 @@ func TestFutureMtimes(t *testing.T) {
 		})
 	}
 }
+
+// LevelDB's own text log (LOG, LOG.old) is a log too: a change to it alone
+// does not keep a store from being taken.
+func TestLevelDBInfoLog(t *testing.T) {
+	w := newHotWorld(t)
+	w.write("Session Storage/CURRENT", "MANIFEST-000001\n")
+	w.write("Session Storage/MANIFEST-000001", "m")
+	w.write("Session Storage/LOG", "l")
+	w.write("Session Storage/LOG.old", "o")
+	n := 0
+	afterCopy = w.count(func(rel, dest string, try int) {
+		n++
+		w.write("Session Storage/LOG", strings.Repeat("l", n+1))
+		w.write("Session Storage/LOG.old", strings.Repeat("o", n+1))
+	})
+	r, err := w.copy(noSQL)
+	if err != nil || len(r.DroppedStores)+len(r.Unsettled) != 0 || w.tries["Session Storage"] != copyTries {
+		t.Errorf("%v %+v %v", err, r, w.tries)
+	}
+}

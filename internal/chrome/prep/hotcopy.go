@@ -238,7 +238,7 @@ func (g *group) copy() (settled bool, err error) {
 			}
 			if now != before[n] {
 				same = false
-				logOnly = logOnly && strings.HasSuffix(n, ".log")
+				logOnly = logOnly && isLevelDBLog(n)
 				continue
 			}
 			if !now.exists {
@@ -247,7 +247,7 @@ func (g *group) copy() (settled bool, err error) {
 			mt, fresh := time.Unix(0, now.mtime), freshFor(now)
 			if !mt.Before(start.Add(-fresh)) && !mt.After(start.Add(futureSkew)) {
 				same = false // too recent to tell
-				logOnly = logOnly && strings.HasSuffix(n, ".log")
+				logOnly = logOnly && isLevelDBLog(n)
 				if at := mt.Add(fresh); at.After(settleAt) {
 					settleAt = at
 				}
@@ -263,6 +263,13 @@ func (g *group) copy() (settled bool, err error) {
 		}
 	}
 	return g.leveldb && logOnly, nil
+}
+
+// isLevelDBLog tells a LevelDB directory's logs: the write-ahead logs
+// (NNNNNN.log), whose torn end LevelDB drops, and its text info log (LOG,
+// LOG.old), which it never reads.
+func isLevelDBLog(name string) bool {
+	return strings.HasSuffix(name, ".log") || name == "LOG" || name == "LOG.old"
 }
 
 // clean removes from the copy the files no longer in the group.
