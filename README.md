@@ -694,8 +694,10 @@ reader can make Chrome's own writes fail). Instead:
   next wait is long enough for it: the kernel's clock for file times is
   coarse. One whose mtime is a whole second (a filesystem that keeps only
   seconds) must be 2 s old, so such a busy file can take up to about 8 s.
-  An mtime more than 1 s in the future (a clock that was ahead) says
-  nothing about recency, and only the looks decide. A SQLite
+  An mtime more than 1 s in the future (a clock that was ahead, or an NFS
+  or SMB server ahead of this machine) says nothing about recency: such a
+  file is taken only once the same look has held for those 25 ms (2 s),
+  timed on this machine's clock, which costs one more copy. A SQLite
   database is copied with its `-journal` and `-wal` as one group (its
   `-shm` is never copied: SQLite remakes it). A file still changing after
   the last copy is copied as last read, with a warning.
@@ -710,9 +712,14 @@ reader can make Chrome's own writes fail). Instead:
   anyway).
 - **Every database is checked in the copy.** A file that starts with
   SQLite's header, whatever its name, must have held still through one of
-  its copies (one still empty but for its `-wal` too), and is opened in the copy (which rolls back a transaction
+  its copies, and is opened in the copy (which rolls back a transaction
   the copy caught mid-write) and must pass `pragma quick_check`; an
-  essential one (below) that is not empty must have the header. One that
+  essential one (below) that is not empty must have the header. As a
+  guard, an empty file beside a non-empty `-wal` is judged as a database,
+  and an essential one must hold still whenever any of its files is not
+  empty: SQLite itself never leaves an empty main file in WAL mode (and
+  deletes an empty one's `-wal` on open), but a live write may show one
+  for a moment. One that
   fails is copied again, up to 3 copies. Then `Cookies`,
   `Network/Cookies`, `Login Data`, `Web Data` and `History` (the logins,
   saved passwords, autofill and history the copy is for) stop the start

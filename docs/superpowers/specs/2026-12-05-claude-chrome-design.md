@@ -268,8 +268,9 @@ Adds checks:
      its `-journal` and `-wal`; a LevelDB directory) is looked at (size,
      mtime, ctime, inode) before and after its copy and copied again if it
      changed, up to 5 copies (a file with a whole-second mtime must be 2 s
-     old to be judged; one more than 1 s in the future is judged by the
-     looks alone); `-shm` is never copied. A LevelDB directory whose
+     old to be judged; one more than 1 s in the future, whose mtime cannot
+     tell, only once the same look has held that long on this machine's
+     clock); `-shm` is never copied. A LevelDB directory whose
      tables or MANIFEST still change is copied again until 3 s after its
      first copy, then once more (about 3.5 to 5 s), then left out with a
      warning (its store starts empty); a change to its logs only (`*.log`,
