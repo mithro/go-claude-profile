@@ -516,3 +516,18 @@ func TestStripInherited(t *testing.T) {
 		}
 	})
 }
+
+// A config that sets nothing to record does not pass on a record describing
+// another config's launch.
+func TestBuildConfigDropsStaleRecord(t *testing.T) {
+	r := base()
+	r.Env[SetEnv] = `{"env":{"AC_SESSION":"ac-parent"}}`
+	r.Config, r.ConfigName = &config.Config{Profile: "west-corp", Args: []string{"--model", "opus"}}, "claude-w"
+	p, err := Build(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env := envOf(p); env[ConfigEnv] != "claude-w" || env[SetEnv] != "" {
+		t.Errorf("%s = %q, %s = %q", ConfigEnv, env[ConfigEnv], SetEnv, env[SetEnv])
+	}
+}
