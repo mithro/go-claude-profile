@@ -772,3 +772,36 @@ func TestNoControlSequenceFromDataReachesTheScreen(t *testing.T) {
 	}
 	check("inventory")
 }
+
+// After a reload, what the load before still sends is older than what is
+// shown: it is dropped.
+func TestAnEarlierLoadIsNotListenedTo(t *testing.T) {
+	m := testModel("default")
+	m.Update(MsgLoad{Load: 0, Msg: MsgSessions{Profile: "default", List: defaultList()}})
+	if len(m.lists["default"]) != len(defaultList()) {
+		t.Fatal("the first load's sessions were not taken")
+	}
+	m.Load++
+	fresh := []sessions.Session{sess("default", "id-new", sessions.Running, "idle", "fresh", time.Minute)}
+	m.Update(MsgLoad{Load: 1, Msg: MsgSessions{Profile: "default", List: fresh}})
+	m.Update(MsgLoad{Load: 0, Msg: MsgSessions{Profile: "default", List: defaultList()}})
+	m.Update(MsgLoad{Load: 0, Msg: MsgDescribed{Profile: "default", ID: "id-new", Label: "stale"}})
+	if got := m.lists["default"]; len(got) != 1 || got[0].ID != "id-new" || got[0].Label != "fresh" {
+		t.Errorf("an earlier load replaced the later one's sessions: %+v", got)
+	}
+}
+
+// The loader goes on reading the list it sent while the model writes
+// labels into its own.
+func TestTheModelKeepsItsOwnCopyOfASessionList(t *testing.T) {
+	m := testModel("default")
+	sent := []sessions.Session{sess("default", "id-a", sessions.Past, "", "", time.Hour)}
+	m.Update(MsgSessions{Profile: "default", List: sent})
+	m.Update(MsgDescribed{Profile: "default", ID: "id-a", Label: "described", Cwd: "/somewhere"})
+	if m.lists["default"][0].Label != "described" {
+		t.Fatal("the description was not taken")
+	}
+	if sent[0].Label != "" {
+		t.Errorf("the model wrote into the list it was sent: %+v", sent[0])
+	}
+}

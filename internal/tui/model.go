@@ -11,6 +11,7 @@
 package tui
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -144,6 +145,13 @@ type (
 		Profile string
 		Chromes []string
 	}
+	// MsgLoad is a message from one load of the data. Only the load
+	// started last (Model.Load) is listened to: what an earlier one still
+	// sends after a reload is older than what is shown.
+	MsgLoad struct {
+		Load int
+		Msg  any
+	}
 	// MsgNote is a line for the bottom of the screen.
 	MsgNote struct{ Text string }
 	// MsgTmux is the tmux session the picker itself runs in.
@@ -191,6 +199,10 @@ type Model struct {
 	Window      string            // Here or NewWindow
 	LastDid     map[string]string // row key → DoNew or DoResume
 	Title       string            // above the panes, e.g. a note about why the picker is shown
+	// Load is the number of the load of the data that is listened to: a
+	// MsgLoad of another number is dropped. The caller adds one when it
+	// starts loading again.
+	Load int
 	// CheckName says what is wrong with a name for a new profile; "" for
 	// nothing. A name it refuses is not handed back as an action.
 	CheckName func(name string) string
@@ -418,6 +430,11 @@ func (m *Model) Update(msg any) Action {
 	switch t := msg.(type) {
 	case term.Key:
 		return m.key(t)
+	case MsgLoad:
+		if t.Load != m.Load {
+			return Action{}
+		}
+		return m.Update(t.Msg)
 	case MsgResize:
 		if t.W > 0 && t.H > 0 {
 			m.W, m.H = t.W, t.H
@@ -425,7 +442,9 @@ func (m *Model) Update(msg any) Action {
 	case MsgSnapshot:
 		m.snap = &t.Snap
 	case MsgSessions:
-		m.lists[t.Profile] = t.List
+		// The model's own copy: it writes labels into it, and the sender
+		// may still be reading its list.
+		m.lists[t.Profile] = slices.Clone(t.List)
 		for _, s := range t.List {
 			if s.Transcript == "" {
 				m.described[s.ID] = true // nothing more will be known

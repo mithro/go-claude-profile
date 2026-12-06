@@ -586,3 +586,49 @@ func TestSessionsAndShowTextCarryNoControlSequenceFromData(t *testing.T) {
 		t.Errorf("show wrote a control character from a skill's name, or no skill: %q", f.out)
 	}
 }
+
+// Reloading starts a second load while the first may still be sending.
+// Run under the race detector: the model reads and writes what both send.
+func TestPickerLoadsTwiceWithoutARaceAndKeepsTheLaterOne(t *testing.T) {
+	f, _ := sessionWorld(t)
+	w, err := load(f.d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := tui.New(pickerRows(w), pickerProfiles(w), "profile:work")
+	m.Update(tui.MsgResize{W: 120, H: 30})
+	msgs := make(chan any, 4)
+	done := make(chan struct{})
+	defer close(done)
+	first, second := *w, *w
+	cancel := make(chan struct{})
+	fin1 := loadPicker(f.d, &first, f.d.Env, "work", 0, msgs, done, cancel)
+	// Take a few of the first load's messages, then reload as Ctrl-R does.
+	for i := 0; i < 3; i++ {
+		m.Update(<-msgs)
+		m.View()
+	}
+	close(cancel)
+	m.Load++
+	fin2 := loadPicker(f.d, &second, f.d.Env, "work", 1, msgs, done, make(chan struct{}))
+	for fin1 != nil || fin2 != nil {
+		select {
+		case msg := <-msgs:
+			m.Update(msg)
+			m.View()
+		case <-fin1:
+			fin1 = nil
+		case <-fin2:
+			fin2 = nil
+		case <-time.After(20 * time.Second):
+			t.Fatal("the loads did not finish")
+		}
+	}
+	for len(msgs) > 0 {
+		m.Update(<-msgs)
+	}
+	screen := strings.Join(m.View(), "\n")
+	if !strings.Contains(screen, "running-one") {
+		t.Errorf("the later load's sessions are not shown:\n%s", screen)
+	}
+}

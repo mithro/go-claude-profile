@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/mithro/go-claude-profile/internal/chromeproc"
 	"github.com/mithro/go-claude-profile/internal/config"
@@ -179,14 +180,24 @@ func pickerChromes(w *world) []tui.Chrome {
 const describeLimit = 400
 
 // loadPicker reads everything the picker shows and sends it on msgs as it
-// becomes known, the profile named first before the others. It stops when
-// done is closed. Nothing here is needed for the first screen.
-func loadPicker(d Deps, w *world, env map[string]string, first string, msgs chan<- any, done <-chan struct{}) {
+// becomes known, the profile named first before the others. Each message
+// carries load, the number of this load, so that the picker can tell it
+// from an earlier one's. It stops when done or cancel is closed, and closes
+// finished when it has sent everything or stopped. Nothing here is needed
+// for the first screen.
+func loadPicker(d Deps, w *world, env map[string]string, first string, load int, msgs chan<- any, done, cancel <-chan struct{}) (finished <-chan struct{}) {
+	var wg sync.WaitGroup
+	fin := make(chan struct{})
+	defer func() {
+		go func() { wg.Wait(); close(fin) }()
+	}()
 	send := func(m any) bool {
 		select {
-		case msgs <- m:
+		case msgs <- tui.MsgLoad{Load: load, Msg: m}:
 			return true
 		case <-done:
+			return false
+		case <-cancel:
 			return false
 		}
 	}
@@ -200,16 +211,20 @@ func loadPicker(d Deps, w *world, env map[string]string, first string, msgs chan
 		}
 		return 0
 	})
-	go func() { send(tui.MsgInstalled{Version: installedVersion(d, w, env)}) }()
-	go func() { send(tui.MsgChromes{Running: runningChromes(d, w)}) }()
-	go func() {
+	start := func(f func()) {
+		wg.Add(1)
+		go func() { defer wg.Done(); f() }()
+	}
+	start(func() { send(tui.MsgInstalled{Version: installedVersion(d, w, env)}) })
+	start(func() { send(tui.MsgChromes{Running: runningChromes(d, w)}) })
+	start(func() {
 		for _, p := range order {
 			if !send(tui.MsgInventory{Profile: p.Name, Inv: inventory.Read(p, w.home)}) {
 				return
 			}
 		}
-	}()
-	go func() {
+	})
+	start(func() {
 		if socket, pane, ok := tmux.Current(d.Env); ok {
 			if !send(tui.MsgTmux{Session: tmux.SessionOf(d.tmuxRunner(), socket, pane)}) {
 				return
@@ -244,7 +259,8 @@ func loadPicker(d Deps, w *world, env map[string]string, first string, msgs chan
 				}
 			}
 		}
-	}()
+	})
+	return fin
 }
 
 // pick shows the full-screen picker on tty and turns what the user asked
@@ -272,7 +288,8 @@ func pick(d Deps, w *world, o launchOpts, stripped map[string]string, note strin
 	defer close(done)
 	// The loaders read a copy: choosing a Chrome replaces w.cfg below.
 	loaded := *w
-	loadPicker(d, &loaded, stripped, m.Selected(), msgs, done)
+	cancel := make(chan struct{})
+	loadPicker(d, &loaded, stripped, m.Selected(), m.Load, msgs, done, cancel)
 	var newCfg *config.File
 	send := func(msg any) {
 		go func() {
@@ -289,7 +306,12 @@ func pick(d Deps, w *world, o launchOpts, stripped map[string]string, note strin
 			if newCfg != nil {
 				again.cfg = newCfg
 			}
-			loadPicker(d, &again, stripped, m.Selected(), msgs, done)
+			// The load before stops, and what it has already sent is
+			// not listened to: it must not replace what this one finds.
+			close(cancel)
+			cancel = make(chan struct{})
+			m.Load++
+			loadPicker(d, &again, stripped, m.Selected(), m.Load, msgs, done, cancel)
 			send(tui.MsgNote{Text: "Reloaded."})
 		case tui.ActSetChrome:
 			current := w.cfg
