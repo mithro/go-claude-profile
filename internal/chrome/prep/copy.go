@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 )
 
 // copyExclude are profile parts never copied: caches (large, rebuilt), the
@@ -71,7 +72,8 @@ func CopyProfile(src, build string, sql SQL) (CopyReport, error) {
 	if _, err := os.Lstat(dest); err == nil {
 		return CopyReport{}, fmt.Errorf("%s exists already", dest)
 	}
-	c := &copier{root: src, build: build, sql: sql}
+	c := &copier{root: src, build: build, sql: sql, seen: sightings{}}
+	c.survey(src)
 	if err := c.tree(src, dest, true); err != nil {
 		return c.report, err
 	}
@@ -90,6 +92,30 @@ type copier struct {
 	sql         SQL
 	report      CopyReport
 	groups      []*group
+	seen        sightings
+}
+
+// survey looks at every file of the profile once, before any is copied,
+// and records each look (sightings). It reads no content and takes no
+// lock; a file it cannot look at is left for the copy to find.
+func (c *copier) survey(src string) {
+	filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if path != src && excluded(d.Name(), filepath.Dir(path) == src) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Type().IsRegular() {
+			if st, err := look(path); err == nil && st.exists {
+				c.seen.note(path, st, time.Now())
+			}
+		}
+		return nil
+	})
 }
 
 // inside reports whether the link at path, whose text is target, points to
@@ -109,6 +135,7 @@ func (c *copier) rel(path string) string {
 
 // add copies one group and keeps it for checkCopy.
 func (c *copier) add(g *group) error {
+	g.seen = c.seen
 	if _, err := g.copy(); err != nil {
 		return err
 	}

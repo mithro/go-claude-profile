@@ -133,6 +133,29 @@ type group struct {
 	leveldb   bool
 	settled   bool // its last copy was taken while it held still
 	dropped   bool // left out of the copy
+	seen      sightings
+}
+
+// sighting is a look at a file and when it was taken.
+type sighting struct {
+	st fileState
+	at time.Time // just after the look
+}
+
+// sightings are the first look at each file (by its path in the live
+// profile) that every look since has matched. A file whose mtime cannot
+// tell how recent its last write was (one in the future) is judged by how
+// long its look has held. They are kept for the whole copy, and seeded by
+// one look at every file before it (copier.survey), so that many such
+// files cost one fresh window in all, not one each.
+type sightings map[string]sighting
+
+// note records the look st at path, taken just before at, unless it is
+// the look already recorded: a changed look starts again.
+func (s sightings) note(path string, st fileState, at time.Time) {
+	if old, ok := s[path]; !ok || old.st != st {
+		s[path] = sighting{st, at}
+	}
 }
 
 // names lists the group's files as they are now: a file and its sidecars
@@ -189,11 +212,9 @@ func (g *group) copy() (settled bool, err error) {
 	logOnly := false
 	var wait time.Duration
 	begin := time.Now()
-	type sighting struct {
-		st fileState
-		at time.Time
+	if g.seen == nil {
+		g.seen = sightings{}
 	}
-	seen := map[string]sighting{} // each file's look, and the start of the try that first saw it
 	for try := 0; try < copyTries || (g.leveldb && !logOnly && time.Since(begin) < leveldbBudget); try++ {
 		if try > 0 {
 			time.Sleep(max(min(copyBackoff<<min(try-1, 16), maxBackoff), wait))
@@ -207,10 +228,9 @@ func (g *group) copy() (settled bool, err error) {
 		if err != nil {
 			return false, err
 		}
+		lookedAt := time.Now() // later than any of the looks: errs safe
 		for _, n := range names {
-			if s, ok := seen[n]; !ok || s.st != before[n] {
-				seen[n] = sighting{before[n], start}
-			}
+			g.seen.note(filepath.Join(g.src, n), before[n], lookedAt)
 		}
 		if beforeCopy != nil {
 			beforeCopy(g.rel, g.main, try)
@@ -266,7 +286,7 @@ func (g *group) copy() (settled bool, err error) {
 			var at time.Time // when the file will be old enough to judge; zero if it is
 			switch {
 			case mt.After(start.Add(futureSkew)): // the mtime cannot tell; how long this look has held can
-				if s := seen[n]; start.Sub(s.at) < fresh {
+				if s := g.seen[filepath.Join(g.src, n)]; start.Sub(s.at) < fresh {
 					at = s.at.Add(fresh)
 				}
 			case !mt.Before(start.Add(-fresh)):

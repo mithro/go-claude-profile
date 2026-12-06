@@ -742,8 +742,8 @@ func TestHotCopyWALDatabase(t *testing.T) {
 // A clock that was, or is, ahead (a localtime RTC under dual boot, a
 // profile restored from a machine ahead) leaves mtimes in the future.
 // Those say nothing about how recent a write was: the copy is taken once
-// the same look has held for the file's fresh window (one more try), and
-// never given up on.
+// the same look has held for the file's fresh window (one wait in all, as
+// the whole profile was looked at first), and never given up on.
 func TestFutureMtimes(t *testing.T) {
 	sql := sqlite3(t)
 	future := func(path string, whole bool) {
@@ -777,11 +777,11 @@ func TestFutureMtimes(t *testing.T) {
 			if err != nil || len(r.Unsettled)+len(r.Dropped)+len(r.DroppedStores) != 0 {
 				t.Fatalf("%v %+v", err, r)
 			}
-			limit := time.Second // two groups, each one fresh window more
+			limit := time.Second // one fresh window in all
 			if whole {
-				limit = 2*coarseWindow + time.Second
+				limit = coarseWindow + time.Second
 			}
-			if w.tries["History"] != 2 || w.tries["Local Storage/leveldb"] != 2 || time.Since(start) > limit {
+			if w.tries["History"] != 2 || w.tries["Local Storage/leveldb"] > 2 || time.Since(start) > limit {
 				t.Errorf("tries %v in %v", w.tries, time.Since(start))
 			}
 		})
@@ -892,6 +892,41 @@ func TestFutureClockWriter(t *testing.T) {
 			}
 			if got := w.read("Data"); got != "version 2" || w.tries["Data"] < 2 {
 				t.Errorf("copy %q after %d tries: a rewrite in the writer's tick was taken as settled", got, w.tries["Data"])
+			}
+		})
+	}
+}
+
+// Many files with future mtimes (a profile restored from a machine ahead,
+// a dual-boot clock) cost about one fresh window in all, not one each.
+func TestManyFutureMtimes(t *testing.T) {
+	for _, tc := range []struct {
+		whole bool
+		n     int
+	}{{false, 200}, {true, 50}} {
+		t.Run(fmt.Sprintf("whole seconds %v", tc.whole), func(t *testing.T) {
+			w := newHotWorld(t)
+			freshWindow, coarseWindow = 25*time.Millisecond, 300*time.Millisecond
+			stamp := time.Now().Add(time.Hour + 123)
+			window := freshWindow
+			if tc.whole {
+				stamp, window = stamp.Truncate(time.Second), coarseWindow
+			}
+			for i := range tc.n {
+				name := fmt.Sprintf("f/%03d", i)
+				w.write(name, "x")
+				if err := os.Chtimes(filepath.Join(w.src, name), stamp, stamp); err != nil {
+					t.Fatal(err)
+				}
+			}
+			start := time.Now()
+			r, err := w.copy(noSQL)
+			took := time.Since(start)
+			if err != nil || len(r.Unsettled) != 0 {
+				t.Fatalf("%v %+v", err, r)
+			}
+			if limit := 3*window + time.Second; took > limit { // well under n windows
+				t.Errorf("%d files took %v, over %v: each waited its own window", tc.n, took, limit)
 			}
 		})
 	}
