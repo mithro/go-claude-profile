@@ -362,3 +362,36 @@ func TestResolveClaudeHomeFallbacks(t *testing.T) {
 		t.Errorf("ResolveClaude with only claude-profile err = %v; want one saying where it looked", err)
 	}
 }
+
+// A hard link to claude-profile, whatever its name, is claude-profile:
+// ResolveClaude passes over it. (A copy is not recognised.)
+func TestResolveClaudeSkipsHardLink(t *testing.T) {
+	root := t.TempDir()
+	self := filepath.Join(root, "usr", "bin", "cprof")
+	bin := filepath.Join(root, "home", "bin")
+	realDir := filepath.Join(root, "real")
+	for _, d := range []string{filepath.Dir(self), bin, realDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	real := filepath.Join(realDir, "claude")
+	for _, f := range []string{self, real} {
+		if err := os.WriteFile(f, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Link(self, filepath.Join(bin, "claude")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ResolveClaude("", bin+":"+realDir, "", self); err != nil || got != real {
+		t.Errorf("ResolveClaude = %q, %v; want %q past the hard link", got, err, real)
+	}
+	if _, err := ResolveClaude(filepath.Join(bin, "claude"), "", "", self); err == nil || !strings.Contains(err.Error(), "is claude-profile itself") {
+		t.Errorf("ResolveClaude(configured hard link) err = %v, want one naming claude-profile itself", err)
+	}
+	_, err := ResolveClaude("", bin, "", self)
+	if err == nil || err.Error() != "no claude other than claude-profile itself on PATH (set claude_path in config.json)" {
+		t.Errorf("ResolveClaude with only claude-profile on PATH err = %v", err)
+	}
+}
