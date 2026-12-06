@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/mithro/go-claude-profile/internal/term"
 )
@@ -159,12 +160,16 @@ func readKeys(fd int, keys chan<- []term.Key, stop *atomic.Bool, quit <-chan str
 		}
 	}
 	for !stop.Load() {
+		// The words of an FdSet and the fields of a Timeval are 32 bits
+		// wide on a 32-bit machine: neither is written with a fixed size.
 		var set syscall.FdSet
-		set.Bits[fd/64] |= 1 << (uint(fd) % 64)
-		tv := syscall.Timeval{Usec: 100_000}
+		word := int(unsafe.Sizeof(set.Bits[0])) * 8
+		set.Bits[fd/word] |= 1 << (uint(fd) % uint(word))
+		wait := 100 * time.Millisecond
 		if dec.Pending() {
-			tv.Usec = partWait.Microseconds()
+			wait = partWait
 		}
+		tv := syscall.NsecToTimeval(wait.Nanoseconds())
 		n, err := syscall.Select(fd+1, &set, nil, nil, &tv)
 		if err == syscall.EINTR {
 			continue
