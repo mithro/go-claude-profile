@@ -1,0 +1,585 @@
+package tui
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mithro/go-claude-profile/internal/inventory"
+	"github.com/mithro/go-claude-profile/internal/sessions"
+	"github.com/mithro/go-claude-profile/internal/term"
+	"github.com/mithro/go-claude-profile/internal/tmux"
+)
+
+var now = time.Date(2026, 12, 6, 15, 0, 0, 0, time.UTC)
+
+func testModel(last string) *Model {
+	rows := []Row{
+		{Kind: RowHeading, Text: "a@example.com", Account: "a@example.com", Xterm: 208},
+		{Kind: RowProfile, Profile: "default", Account: "a@example.com", Xterm: 208},
+		{Kind: RowProfile, Profile: "work", Account: "a@example.com", Xterm: 208},
+		{Kind: RowConfig, Profile: "work", Config: "claude-ac", Account: "a@example.com", Xterm: 208},
+		{Kind: RowNew, Account: "a@example.com", Xterm: 208},
+		{Kind: RowHeading, Text: "b@example.com", Account: "b@example.com", Xterm: 141},
+		{Kind: RowProfile, Profile: "other", Account: "b@example.com", Xterm: 141},
+		{Kind: RowNew, Account: "b@example.com", Xterm: 141},
+		{Kind: RowHeading, Text: "not logged in"},
+		{Kind: RowNew},
+	}
+	profiles := map[string]Profile{
+		"default": {Name: "default", Dir: "/home/u/.claude", Account: "a@example.com", Xterm: 208, Chromes: []string{"chrome-a", "disc"}},
+		"work":    {Name: "work", Dir: "/home/u/.claude-work", Account: "a@example.com", Xterm: 208},
+		"other":   {Name: "other", Dir: "/home/u/.claude-other", Account: "b@example.com", Xterm: 141},
+	}
+	m := New(rows, profiles, last)
+	m.Home, m.InTmux, m.TmuxSession, m.Colour = "/home/u", true, "main", true
+	m.Now = func() time.Time { return now }
+	m.Chromes = []Chrome{{Name: "chrome-a", Kind: "account", Account: "a@example.com", Xterm: 208},
+		{Name: "disc", Kind: "purpose", Account: "a@example.com", Xterm: 99}}
+	m.Update(MsgResize{120, 30})
+	return m
+}
+
+func sess(profile, id, state, status, label string, ago time.Duration) sessions.Session {
+	s := sessions.Session{Profile: profile, ID: id, State: state, Status: status, Label: label, Cwd: "/home/u/src/" + label,
+		Transcript: "/t/" + id + ".jsonl", ModTime: now.Add(-ago)}
+	if state == sessions.Running {
+		s.PID, s.Version, s.StatusAt = 4242, "2.1.337", now.Add(-ago)
+		s.Tmux = &tmux.Pane{Socket: "/sock", Session: "main", WindowID: "@7", WindowIndex: "7", PaneID: "%9"}
+	}
+	if state == sessions.Suspended {
+		s.Tmux = &tmux.Pane{Socket: "/sock", Session: "side", WindowID: "@8", WindowIndex: "3", PaneID: "%10"}
+	}
+	return s
+}
+
+func defaultList() []sessions.Session {
+	return []sessions.Session{
+		sess("default", "id-busy", sessions.Running, "busy", "building", time.Minute),
+		sess("default", "id-idle", sessions.Running, "idle", "idling", 3*time.Hour),
+		sess("default", "id-susp", sessions.Suspended, "", "parked", 26*time.Hour),
+		sess("default", "id-past1", sessions.Past, "", "yesterday's work", 30*time.Hour),
+		sess("default", "id-past2", sessions.Past, "", "older work", 40*24*time.Hour),
+	}
+}
+
+// load sends everything a real run eventually sends.
+func load(m *Model) {
+	list := defaultList()
+	list[1].Version = "2.1.332"
+	list[0].Remote = "session_x"
+	snap := sessions.Snapshot{Live: []sessions.Session{list[0], list[1]}, Suspended: []sessions.Session{list[2]}}
+	m.Update(MsgSnapshot{snap})
+	m.Update(MsgInstalled{"2.1.337"})
+	m.Update(MsgSessions{"default", list})
+	m.Update(MsgSessions{"work", nil})
+	m.Update(MsgSessions{"other", nil})
+	for _, s := range list {
+		m.Update(MsgDescribed{"default", s.ID, s.Label, s.Cwd})
+	}
+	for _, p := range []string{"default", "work", "other"} {
+		m.Update(MsgInventory{p, inventory.Inventory{Settings: "/home/u/.claude/settings.json", SettingsExists: true, RemoteControl: "on",
+			Plugins: []inventory.Plugin{{ID: "a@m", State: inventory.Enabled, Installed: true, Version: "1.0"}, {ID: "b@m", State: inventory.Disabled}},
+			Skills:  []string{"one"}, MCP: []inventory.MCP{{Name: "srv", Type: "http"}}, Marketplaces: []string{"m"}}})
+	}
+	m.Update(MsgChromes{map[string]bool{"chrome-a": true}})
+}
+
+var ansiRE = regexp.MustCompile(`\x1b\[[0-9;?]*[a-zA-Z]`)
+
+func strip(lines []string) []string {
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = ansiRE.ReplaceAllString(l, "")
+	}
+	return out
+}
+
+func screen(m *Model) string { return strings.Join(strip(m.View()), "\n") }
+
+func press(m *Model, keys ...any) Action {
+	var act Action
+	for _, k := range keys {
+		switch t := k.(type) {
+		case term.KeyType:
+			act = m.Update(term.Key{Type: t})
+		case rune:
+			act = m.Update(term.Key{Type: term.KeyRune, Rune: t})
+		case string:
+			for _, r := range t {
+				act = m.Update(term.Key{Type: term.KeyRune, Rune: r})
+			}
+		}
+	}
+	return act
+}
+
+func checkSize(t *testing.T, m *Model, what string) {
+	t.Helper()
+	lines := strip(m.View())
+	if len(lines) != m.H {
+		t.Errorf("%s: %d lines, want %d", what, len(lines), m.H)
+	}
+	for i, l := range lines {
+		if w := term.Width(l); w != m.W {
+			t.Errorf("%s: line %d is %d columns, want %d: %q", what, i, w, m.W, l)
+		}
+	}
+}
+
+func TestEveryLineIsExactlyTheTerminalsWidth(t *testing.T) {
+	for _, size := range [][2]int{{72, 14}, {80, 24}, {110, 30}, {200, 60}} {
+		for _, loaded := range []bool{false, true} {
+			m := testModel("")
+			m.Update(MsgResize{size[0], size[1]})
+			if loaded {
+				load(m)
+			}
+			what := fmt.Sprintf("%dx%d loaded=%v", size[0], size[1], loaded)
+			checkSize(t, m, what)
+			press(m, term.KeyEnter, term.KeyDown, term.KeyDown, term.KeyDown, term.KeyDown, term.KeyDown, term.KeyDown)
+			checkSize(t, m, what+" in the sessions")
+			press(m, 'p')
+			checkSize(t, m, what+" inventory")
+			press(m, term.KeyEsc, 'c')
+			checkSize(t, m, what+" chrome")
+			press(m, term.KeyEsc, '/', "past")
+			checkSize(t, m, what+" filter")
+			press(m, term.KeyEsc, term.KeyEsc, '+', "name")
+			checkSize(t, m, what+" naming a profile")
+		}
+	}
+}
+
+func TestATooSmallTerminalSaysSo(t *testing.T) {
+	m := testModel("")
+	m.Update(MsgResize{60, 10})
+	checkSize(t, m, "small")
+	if s := screen(m); !strings.Contains(s, "needs 72×14") || !strings.Contains(s, "run --profile") {
+		t.Errorf("small screen:\n%s", s)
+	}
+	if act := press(m, 'q'); act.Kind != ActQuit {
+		t.Error("q does not quit a too-small picker")
+	}
+}
+
+// position finds text on the screen.
+func position(lines []string, text string) (row, col int) {
+	for i, l := range lines {
+		if j := strings.Index(l, text); j >= 0 {
+			return i, term.Width(l[:j])
+		}
+	}
+	return -1, -1
+}
+
+func TestNothingMovesAsDataArrives(t *testing.T) {
+	m := testModel("")
+	anchors := []string{"claude-profile", "a@example.com", "default", "work", "claude-ac (config)", "+ new profile", "b@example.com",
+		"other", "New session", "Settings", "Chrome", "Plugins, skills, MCPs", "Remote control", "state", "active", "window",
+		"version", "directory", "session", "launch in:", "chrome-a"}
+	before := strip(m.View())
+	where := map[string][2]int{}
+	for _, a := range anchors {
+		r, c := position(before, a)
+		if r < 0 {
+			t.Fatalf("%q is not on the first screen:\n%s", a, strings.Join(before, "\n"))
+		}
+		where[a] = [2]int{r, c}
+	}
+	check := func(step string) {
+		t.Helper()
+		lines := strip(m.View())
+		if len(lines) != len(before) {
+			t.Fatalf("%s: %d lines, were %d", step, len(lines), len(before))
+		}
+		for _, a := range anchors {
+			if r, c := position(lines, a); [2]int{r, c} != where[a] {
+				t.Errorf("after %s, %q moved from %v to %v", step, a, where[a], [2]int{r, c})
+			}
+		}
+	}
+	list := defaultList()
+	bare := make([]sessions.Session, len(list))
+	for i, s := range list {
+		bare[i] = s
+		if s.State == sessions.Past {
+			bare[i].Label, bare[i].Cwd = "", ""
+		}
+	}
+	m.Update(MsgSnapshot{sessions.Snapshot{Live: list[:2], Suspended: list[2:3]}})
+	check("the snapshot")
+	m.Update(MsgInstalled{"2.1.337"})
+	check("the installed version")
+	m.Update(MsgSessions{"default", bare})
+	check("the sessions")
+	rowOf := func(text string) int { r, _ := position(strip(m.View()), text); return r }
+	// A row whose label is still unknown holds its place with a dot.
+	lines := strip(m.View())
+	pastRow := rowOf("building") + 3
+	if !strings.Contains(lines[pastRow], symLoading) {
+		t.Errorf("the undescribed session's row has no placeholder: %q", lines[pastRow])
+	}
+	m.Update(MsgDescribed{"default", "id-past1", "yesterday's work", "/home/u/src/y"})
+	check("a description")
+	if got := rowOf("yesterday's work"); got != pastRow {
+		t.Errorf("the description appeared on row %d, not in its own row %d", got, pastRow)
+	}
+	m.Update(MsgInventory{"default", inventory.Inventory{Settings: "/home/u/.claude/settings.json", RemoteControl: "on"}})
+	check("the inventory")
+	m.Update(MsgChromes{map[string]bool{"chrome-a": true}})
+	check("the Chromes")
+}
+
+func TestAccountColours(t *testing.T) {
+	m := testModel("")
+	load(m)
+	raw := strings.Join(m.View(), "\n")
+	// The heading, the profile's name and the account in the right pane use
+	// the account's xterm colour; the Chrome uses its own.
+	for _, want := range []string{"\x1b[38;5;208;1m a@example.com", "\x1b[38;5;141;1m b@example.com", "\x1b[38;5;208mchrome-a"} {
+		if !strings.Contains(raw, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if !regexp.MustCompile(`\x1b\[38;5;141m\s*other`).MatchString(raw) {
+		t.Error("profile other is not in its account's colour")
+	}
+	m.Colour = false
+	if raw := strings.Join(m.View(), "\n"); strings.Contains(raw, "38;5;") || strings.Contains(raw, "\x1b[3") {
+		t.Error("colours drawn with colour off")
+	}
+}
+
+func TestEnterEnterRepeatsTheLastUse(t *testing.T) {
+	// Last time: a new session in work.
+	m := testModel("profile:work")
+	load(m)
+	if m.Selected() != "work" {
+		t.Fatalf("starts on %q, not the last used profile", m.Selected())
+	}
+	if act := press(m, term.KeyEnter); act.Kind != ActNone {
+		t.Fatalf("the first Enter did %+v", act)
+	}
+	act := press(m, term.KeyEnter)
+	if act.Kind != ActLaunch || act.Profile != "work" || act.Window != Here || act.Remember != "profile:work" || act.Did != DoNew {
+		t.Errorf("the second Enter: %+v", act)
+	}
+
+	// Last time: a resume in default. The cursor lands on the newest past
+	// session, not on a running one.
+	m = testModel("profile:default")
+	m.LastDid["profile:default"] = DoResume
+	load(m)
+	press(m, term.KeyEnter)
+	act = press(m, term.KeyEnter)
+	if act.Kind != ActResume || act.Session.ID != "id-past1" || act.Profile != "default" || act.Did != DoResume {
+		t.Errorf("resume: %+v", act)
+	}
+}
+
+func TestEnterEnterBeforeTheSessionsLoaded(t *testing.T) {
+	m := testModel("profile:default")
+	m.LastDid["profile:default"] = DoResume
+	if act := press(m, term.KeyEnter, term.KeyEnter); act.Kind != ActNone {
+		t.Fatalf("Enter Enter with nothing loaded did %+v: it must wait, not start a new session", act)
+	}
+	if s := screen(m); !strings.Contains(s, symCursor+" loading sessions…") {
+		t.Errorf("the cursor is not shown waiting:\n%s", s)
+	}
+	act := m.Update(MsgSessions{"default", defaultList()})
+	if act.Kind != ActResume || act.Session.ID != "id-past1" {
+		t.Errorf("when the sessions arrived: %+v", act)
+	}
+
+	// Moving while it waits cancels the queued Enter.
+	m = testModel("profile:default")
+	m.LastDid["profile:default"] = DoResume
+	press(m, term.KeyEnter, term.KeyEnter, term.KeyDown)
+	if act := m.Update(MsgSessions{"default", defaultList()}); act.Kind != ActNone {
+		t.Errorf("a queued Enter survived moving the cursor: %+v", act)
+	}
+
+	// A profile with nothing to resume falls back to New session.
+	m = testModel("profile:work")
+	m.LastDid["profile:work"] = DoResume
+	press(m, term.KeyEnter, term.KeyEnter)
+	if act := m.Update(MsgSessions{"work", nil}); act.Kind != ActLaunch || act.Profile != "work" {
+		t.Errorf("nothing to resume: %+v", act)
+	}
+}
+
+func TestShortcuts(t *testing.T) {
+	m := testModel("")
+	load(m)
+	if act := press(m, '3', 'n'); act.Kind != ActLaunch || act.Profile != "other" || act.Window != Here {
+		t.Errorf("3 n: %+v", act)
+	}
+	if act := press(m, '2', 'N'); act.Kind != ActLaunch || act.Profile != "work" || act.Window != NewWindow {
+		t.Errorf("2 N: %+v", act)
+	}
+	if act := press(m, '1', 's'); act.Kind != ActSettings || act.Profile != "default" {
+		t.Errorf("1 s: %+v", act)
+	}
+	press(m, '9')
+	if !strings.Contains(screen(m), "There is no profile 9.") {
+		t.Error("no note for a profile number that does not exist")
+	}
+	// r jumps to the first session that can be resumed.
+	if act := press(m, '1', 'r', term.KeyEnter); act.Kind != ActResume || act.Session.ID != "id-past1" {
+		t.Errorf("1 r Enter: %+v", act)
+	}
+	// Tab changes where sessions start.
+	if act := press(m, term.KeyEsc, term.KeyTab, 'n'); act.Window != NewWindow {
+		t.Errorf("after Tab: %+v", act)
+	}
+	// A config row launches with its config.
+	m = testModel("config:claude-ac")
+	if act := press(m, 'n'); act.Kind != ActLaunch || act.Profile != "work" || act.Config != "claude-ac" || act.Remember != "config:claude-ac" {
+		t.Errorf("config: %+v", act)
+	}
+	for _, k := range []any{'q', term.KeyCtrlC, term.KeyEsc} {
+		if act := press(testModel(""), k); act.Kind != ActQuit {
+			t.Errorf("%v does not quit: %+v", k, act)
+		}
+	}
+}
+
+func TestOutsideTmux(t *testing.T) {
+	m := testModel("")
+	m.InTmux = false
+	load(m)
+	if act := press(m, 'N'); act.Kind != ActNone || !strings.Contains(screen(m), "Not inside tmux") {
+		t.Errorf("N outside tmux: %+v", act)
+	}
+	press(m, term.KeyTab)
+	if m.Window != Here {
+		t.Error("Tab chose a new window outside tmux")
+	}
+	if !strings.Contains(screen(m), "in this terminal") {
+		t.Error("the picker does not say sessions start in this terminal")
+	}
+}
+
+func TestEnterOnASession(t *testing.T) {
+	m := testModel("")
+	load(m)
+	// Enter the profile, go down past the four actions to the sessions.
+	press(m, term.KeyEnter, term.KeyDown, term.KeyDown, term.KeyDown, term.KeyDown)
+	if act := press(m, term.KeyEnter); act.Kind != ActGoto || act.Session.ID != "id-busy" {
+		t.Errorf("a running session: %+v", act)
+	}
+	press(m, term.KeyDown, term.KeyDown)
+	if act := press(m, term.KeyEnter); act.Kind != ActGoto || act.Session.ID != "id-susp" {
+		t.Errorf("a suspended session: %+v", act)
+	}
+	press(m, term.KeyDown)
+	if act := press(m, term.KeyEnter); act.Kind != ActResume || act.Session.ID != "id-past1" {
+		t.Errorf("a past session: %+v", act)
+	}
+	// End goes to the last one, and Down stops there.
+	press(m, term.KeyEnd, term.KeyDown, term.KeyDown)
+	if act := press(m, term.KeyEnter); act.Session.ID != "id-past2" {
+		t.Errorf("End: %+v", act)
+	}
+
+	// A running session outside tmux cannot be gone to.
+	m = testModel("")
+	list := defaultList()
+	list[0].Tmux = nil
+	m.Update(MsgSessions{"default", list})
+	press(m, term.KeyEnter, term.KeyDown, term.KeyDown, term.KeyDown, term.KeyDown)
+	if act := press(m, term.KeyEnter); act.Kind != ActNone || !strings.Contains(screen(m), "PID 4242") {
+		t.Errorf("no tmux: %+v\n%s", act, screen(m))
+	}
+}
+
+func TestSessionRows(t *testing.T) {
+	m := testModel("")
+	load(m)
+	s := screen(m)
+	for _, want := range []string{
+		symBusy + ` busy\s+1m 7\s+2\.1\.337\s+` + symRemote + ` .*building`, // busy, remote control attached
+		symIdle + ` idle\s+3h 7\s+2\.1\.332\s+` + symOutdated + ` .*idling`, // an older Claude Code
+		symSuspended + ` susp\s+1d side:3\s+.*parked`,                       // in another tmux session
+		symNone + `\s+1d\s+.*yesterday's work`,                              // past
+		symNone + `\s+27 Oct\s+.*older work`,                                // day first
+		`~/src/building`,
+		`session  \(5\)`,
+		symRemote + ` 1 of 2 running attached`,
+		`1 on · 1 off · 1 skills · 1 MCP`,
+		`chrome-a ` + symBusy + ` running  \(\+1 more it may use\)`,
+	} {
+		if !regexp.MustCompile(want).MatchString(s) {
+			t.Errorf("missing %q in:\n%s", want, s)
+		}
+	}
+	// The left pane counts: 2 running, 1 suspended, 1 on another version.
+	if !regexp.MustCompile(`1 default\s+` + symBusy + `2\s+` + symSuspended + `1\s+` + symOutdated + `1`).MatchString(s) {
+		t.Errorf("left pane counts:\n%s", s)
+	}
+	if !regexp.MustCompile(`2 work\s+` + symNone).MatchString(s) {
+		t.Errorf("a profile with nothing running:\n%s", s)
+	}
+}
+
+func TestFilter(t *testing.T) {
+	m := testModel("")
+	load(m)
+	press(m, '/', "WORK")
+	s := screen(m)
+	if !strings.Contains(s, "Filter sessions: WORK") || !strings.Contains(s, "(2 match)") || strings.Contains(s, "building") {
+		t.Errorf("filtering:\n%s", s)
+	}
+	// Enter keeps the filter and puts the cursor on the first match.
+	if act := press(m, term.KeyEnter, term.KeyEnter); act.Kind != ActResume || act.Session.ID != "id-past1" {
+		t.Errorf("Enter Enter in a filter: %+v", act)
+	}
+	press(m, term.KeyEsc)
+	if s := screen(m); !strings.Contains(s, "building") {
+		t.Errorf("Esc did not clear the filter:\n%s", s)
+	}
+	press(m, '/', "zzz")
+	if !strings.Contains(screen(m), "no session matches /zzz") {
+		t.Error("no message for a filter that matches nothing")
+	}
+	// Letters typed in a filter are text, not shortcuts.
+	m = testModel("")
+	load(m)
+	if act := press(m, '/', "qn"); act.Kind != ActNone {
+		t.Errorf("a shortcut fired inside the filter: %+v", act)
+	}
+}
+
+func TestNewProfile(t *testing.T) {
+	m := testModel("")
+	load(m)
+	press(m, term.KeyDown, term.KeyDown, term.KeyDown) // default → work → config → + new profile
+	if s := screen(m); !strings.Contains(s, "New profile for a@example.com") {
+		t.Fatalf("not on the new-profile row:\n%s", s)
+	}
+	press(m, term.KeyEnter, "wrk", term.KeyBackspace, "ork2")
+	if s := screen(m); !strings.Contains(s, "Name for the new profile (a@example.com): wrork2") {
+		t.Errorf("typing:\n%s", s)
+	}
+	press(m, term.KeyCtrlU, "fresh")
+	if act := press(m, term.KeyEnter); act.Kind != ActNewProfile || act.Name != "fresh" || act.Account != "a@example.com" {
+		t.Errorf("create: %+v", act)
+	}
+	// + from a profile's row names one under that profile's account.
+	m = testModel("profile:other")
+	if act := press(m, '+', "x", term.KeyEnter); act.Kind != ActNewProfile || act.Account != "b@example.com" || act.Name != "x" {
+		t.Errorf("+ : %+v", act)
+	}
+	// Esc, or an empty name, creates nothing.
+	m = testModel("")
+	if act := press(m, '+', "abc", term.KeyEsc, term.KeyEnter); act.Kind != ActNone {
+		t.Errorf("after Esc: %+v", act)
+	}
+}
+
+func TestChromeChooser(t *testing.T) {
+	m := testModel("")
+	load(m)
+	press(m, 'c')
+	s := screen(m)
+	if !strings.Contains(s, "default: default Chrome") || !regexp.MustCompile(symCursor+` chrome-a\s+account\s+a@example.com\s+`+symBusy+` running  default`).MatchString(s) ||
+		!regexp.MustCompile(`disc\s+purpose\s+a@example.com\s+`+symNone+` stopped  may use`).MatchString(s) {
+		t.Errorf("chooser:\n%s", s)
+	}
+	act := press(m, term.KeyDown, term.KeyEnter)
+	if act.Kind != ActSetChrome || act.Profile != "default" || act.Chrome != "disc" || !act.Stays() {
+		t.Errorf("choose: %+v", act)
+	}
+	m.Update(MsgProfileChromes{"default", []string{"disc", "chrome-a"}})
+	press(m, term.KeyEsc)
+	if s := screen(m); !regexp.MustCompile(`Chrome\s+disc`).MatchString(s) {
+		t.Errorf("the new default is not shown:\n%s", s)
+	}
+	// With no Chromes configured it says how to add one.
+	m = testModel("")
+	m.Chromes = nil
+	press(m, '2', 'c')
+	if s := screen(m); !strings.Contains(s, "config.json has no Chromes") {
+		t.Errorf("no Chromes:\n%s", s)
+	}
+	if act := press(m, term.KeyEnter); act.Kind != ActNone {
+		t.Errorf("Enter with no Chromes: %+v", act)
+	}
+}
+
+func TestInventoryView(t *testing.T) {
+	m := testModel("")
+	load(m)
+	press(m, 'p')
+	s := screen(m)
+	for _, want := range []string{"default: plugins, skills, MCP servers", "Plugins (1 on, 1 off, 2 known)", symOn + " a@m  1.0", symOff + " b@m  off",
+		"Remote control at startup: on", symOn + " one", symOn + " srv  http", "Plugin marketplaces (1)"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q in:\n%s", want, s)
+		}
+	}
+	// Scrolling stops at both ends.
+	press(m, term.KeyUp, term.KeyUp)
+	if m.scroll != 0 {
+		t.Errorf("scrolled above the top: %d", m.scroll)
+	}
+	press(m, term.KeyEnd)
+	m.View()
+	if m.scroll != 0 { // it all fits in 30 rows
+		t.Errorf("scrolled past the end: %d", m.scroll)
+	}
+	if act := press(m, 's'); act.Kind != ActSettings || act.Profile != "default" {
+		t.Errorf("s in the inventory: %+v", act)
+	}
+	press(m, term.KeyEsc)
+	if !strings.Contains(screen(m), "New session") {
+		t.Error("Esc did not return to the profile")
+	}
+}
+
+func TestLongListsScrollWithTheCursor(t *testing.T) {
+	m := testModel("")
+	var list []sessions.Session
+	for i := range 100 {
+		list = append(list, sess("default", fmt.Sprintf("id-%03d", i), sessions.Past, "", fmt.Sprintf("session-%03d", i), time.Duration(i)*time.Hour))
+	}
+	m.Update(MsgSessions{"default", list})
+	press(m, term.KeyEnter, term.KeyEnd)
+	s := screen(m)
+	if !strings.Contains(s, symCursor+" "+symNone) || !strings.Contains(s, "session-099") || strings.Contains(s, "session-000") {
+		t.Errorf("End did not scroll to the last session:\n%s", s)
+	}
+	checkSize(t, m, "scrolled")
+	press(m, term.KeyHome)
+	if s := screen(m); !strings.Contains(s, symCursor+" n  New session") {
+		t.Errorf("Home did not return to the top:\n%s", s)
+	}
+	press(m, term.KeyPgDn, term.KeyPgDn)
+	if act := press(m, term.KeyEnter); act.Kind != ActResume {
+		t.Errorf("PgDn then Enter: %+v", act)
+	}
+}
+
+func TestHeadingsAreSkipped(t *testing.T) {
+	m := testModel("")
+	var seen []string
+	for range 8 {
+		r := m.row()
+		seen = append(seen, r.Key())
+		if r.Kind == RowHeading {
+			t.Fatal("the cursor is on a heading")
+		}
+		press(m, term.KeyDown)
+	}
+	want := "profile:default profile:work config:claude-ac new:a@example.com profile:other new:b@example.com new: new:"
+	if got := strings.Join(seen, " "); got != want {
+		t.Errorf("down:\n got %s\nwant %s", got, want)
+	}
+	press(m, term.KeyHome, term.KeyUp)
+	if m.row().Key() != "profile:default" {
+		t.Errorf("Up at the top went to %q", m.row().Key())
+	}
+}

@@ -1,0 +1,723 @@
+// Package tui is the full-screen profile picker: profiles on the left,
+// grouped by account, and on the right the highlighted profile's actions
+// and sessions. Model holds the state and is all logic (Update for a key or
+// for data that arrived, View for the lines to draw); Run connects one to a
+// terminal.
+//
+// Nothing here reads a file or runs a program. The caller sends what it
+// loads as messages, in whatever order it becomes known, and the screen is
+// laid out so that data arriving never moves what is already drawn: every
+// cell has a fixed width and shows a dim "·" until its value is known.
+package tui
+
+import (
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/mithro/go-claude-profile/internal/inventory"
+	"github.com/mithro/go-claude-profile/internal/sessions"
+	"github.com/mithro/go-claude-profile/internal/term"
+)
+
+// RowKind is what a row of the left pane is.
+type RowKind int
+
+const (
+	RowHeading RowKind = iota // an account; not selectable
+	RowProfile
+	RowConfig
+	RowNew // "+ new profile" for the account
+)
+
+// Row is one row of the left pane.
+type Row struct {
+	Kind    RowKind
+	Text    string // RowHeading: the heading
+	Account string // the account the row is under; "" for "not logged in"
+	Profile string // RowProfile, RowConfig
+	Config  string // RowConfig
+	Xterm   int    // the account's xterm-256 colour; 0 for none
+	Warn    string // RowProfile: what is wrong with it, if anything
+}
+
+// Key identifies the row across runs, as menu.Item.Key does.
+func (r Row) Key() string {
+	switch r.Kind {
+	case RowProfile:
+		return "profile:" + r.Profile
+	case RowConfig:
+		return "config:" + r.Config
+	case RowNew:
+		return "new:" + r.Account
+	}
+	return ""
+}
+
+// Profile is what the right pane says about a profile before anything is
+// loaded.
+type Profile struct {
+	Name, Dir, Account string
+	Xterm              int
+	Chromes            []string // default first
+}
+
+// Chrome is one Chrome of config.json.
+type Chrome struct {
+	Name, Kind, Account string
+	Xterm               int
+}
+
+// Where a session is launched.
+const (
+	Here      = "here"
+	NewWindow = "new"
+)
+
+// The two things Enter does in a profile, remembered per profile.
+const (
+	DoNew    = "new"
+	DoResume = "resume"
+)
+
+// ActionKind is what the user asked for.
+type ActionKind int
+
+const (
+	ActNone ActionKind = iota
+	ActQuit
+	ActLaunch     // a new session in Profile (with Config)
+	ActResume     // resume Session
+	ActGoto       // go to the tmux window of Session
+	ActNewProfile // create profile Name for Account
+	ActSettings   // open Profile's settings
+	ActSetChrome  // make Chrome the default of Profile; the picker stays
+	ActRefresh    // load everything again; the picker stays
+)
+
+// Action is one request from the picker.
+type Action struct {
+	Kind    ActionKind
+	Profile string
+	Config  string
+	Session sessions.Session
+	Window  string // Here or NewWindow
+	Account string
+	Name    string
+	Chrome  string
+	// Remember is the row's key and what was done there, for next time.
+	Remember string
+	Did      string
+}
+
+// Stays reports whether the picker goes on after the action.
+func (a Action) Stays() bool {
+	return a.Kind == ActNone || a.Kind == ActSetChrome || a.Kind == ActRefresh
+}
+
+// Messages: data that arrived.
+type (
+	// MsgSnapshot is what is running and suspended, in every profile.
+	MsgSnapshot struct{ Snap sessions.Snapshot }
+	// MsgSessions is one profile's sessions, in display order.
+	MsgSessions struct {
+		Profile string
+		List    []sessions.Session
+	}
+	// MsgDescribed is what a session's transcript says about it.
+	MsgDescribed struct{ Profile, ID, Label, Cwd string }
+	// MsgInventory is a profile's plugins, skills and MCP servers.
+	MsgInventory struct {
+		Profile string
+		Inv     inventory.Inventory
+	}
+	// MsgInstalled is the installed Claude Code's version ("" if unknown).
+	MsgInstalled struct{ Version string }
+	// MsgChromes says which Chromes are running.
+	MsgChromes struct{ Running map[string]bool }
+	// MsgProfileChromes is a profile's Chromes after a change.
+	MsgProfileChromes struct {
+		Profile string
+		Chromes []string
+	}
+	// MsgNote is a line for the bottom of the screen.
+	MsgNote struct{ Text string }
+	// MsgResize is the terminal's new size.
+	MsgResize struct{ W, H int }
+)
+
+type mode int
+
+const (
+	modeMain mode = iota
+	modeInventory
+	modeChrome
+	modeName   // typing a new profile's name
+	modeFilter // typing a filter for the sessions
+)
+
+const (
+	focusLeft = iota
+	focusRight
+)
+
+// The right pane's rows above the sessions.
+const (
+	actNew = iota
+	actSettings
+	actChrome
+	actPlugins
+	numActions
+)
+
+// Model is the picker's state.
+type Model struct {
+	// Set by the caller before the first View.
+	Rows        []Row
+	Profiles    map[string]Profile
+	Chromes     []Chrome
+	Home        string
+	InTmux      bool
+	TmuxSession string // the tmux session the picker itself is in, "" outside tmux
+	Colour      bool
+	Now         func() time.Time
+	Window      string            // Here or NewWindow
+	LastDid     map[string]string // row key → DoNew or DoResume
+	Title       string            // above the panes, e.g. a note about why the picker is shown
+
+	W, H int
+
+	snap           *sessions.Snapshot
+	installed      string
+	installedKnown bool
+	lists          map[string][]sessions.Session
+	described      map[string]bool
+	inv            map[string]*inventory.Inventory
+	chromeRunning  map[string]bool
+
+	lsel, loff int
+	focus      int
+	rsel, roff int
+	mode       mode
+	input      string
+	filter     string
+	scroll     int // of the inventory view
+	csel       int // of the Chrome chooser
+	note       string
+
+	// pendingResume: the cursor waits for the profile's sessions to load,
+	// to land on the first one that can be resumed. queuedEnter: Enter was
+	// pressed while it waited.
+	pendingResume, queuedEnter bool
+}
+
+// New makes a model. last is the key of the row to start on.
+func New(rows []Row, profiles map[string]Profile, last string) *Model {
+	m := &Model{Rows: rows, Profiles: profiles, Now: time.Now, Window: Here, LastDid: map[string]string{},
+		W: 100, H: 30, lists: map[string][]sessions.Session{}, described: map[string]bool{},
+		inv: map[string]*inventory.Inventory{}}
+	m.lsel = -1
+	for i, r := range rows {
+		if r.Kind != RowHeading && r.Key() == last {
+			m.lsel = i
+		}
+	}
+	if m.lsel < 0 {
+		m.lsel = m.nextSelectable(-1, 1)
+	}
+	return m
+}
+
+func (m *Model) nextSelectable(from, step int) int {
+	for i := from + step; i >= 0 && i < len(m.Rows); i += step {
+		if m.Rows[i].Kind != RowHeading {
+			return i
+		}
+	}
+	return from
+}
+
+// row is the highlighted row of the left pane.
+func (m *Model) row() Row {
+	if m.lsel < 0 || m.lsel >= len(m.Rows) {
+		return Row{Kind: RowHeading}
+	}
+	return m.Rows[m.lsel]
+}
+
+// Selected is the profile whose details the right pane shows; "" on a
+// "+ new profile" row.
+func (m *Model) Selected() string { return m.row().Profile }
+
+// visible is the highlighted profile's sessions, through the filter. ok is
+// false while they are loading.
+func (m *Model) visible() (list []sessions.Session, ok bool) {
+	all, ok := m.lists[m.Selected()]
+	if !ok || m.filter == "" {
+		return all, ok
+	}
+	want := strings.ToLower(m.filter)
+	for _, s := range all {
+		if strings.Contains(strings.ToLower(s.Label+" "+s.Cwd+" "+s.ID+" "+s.State+" "+s.Status), want) {
+			list = append(list, s)
+		}
+	}
+	return list, true
+}
+
+// firstPast is the index in visible() of the first session Enter would
+// resume; -1 for none.
+func (m *Model) firstPast() int {
+	list, _ := m.visible()
+	for i, s := range list {
+		if s.State == sessions.Past {
+			return i
+		}
+	}
+	return -1
+}
+
+// enterProfile moves to the right pane, onto what was done in this profile
+// last time.
+func (m *Model) enterProfile() {
+	m.focus, m.rsel, m.roff = focusRight, actNew, 0
+	m.pendingResume, m.queuedEnter = false, false
+	if m.LastDid[m.row().Key()] != DoResume {
+		return
+	}
+	if _, loaded := m.lists[m.Selected()]; !loaded {
+		m.pendingResume = true
+		return
+	}
+	if i := m.firstPast(); i >= 0 {
+		m.rsel = numActions + i
+	}
+}
+
+func (m *Model) leaveProfile() {
+	m.focus, m.pendingResume, m.queuedEnter = focusLeft, false, false
+}
+
+func (m *Model) moveLeft(step int) {
+	m.lsel = m.nextSelectable(m.lsel, step)
+	m.rsel, m.roff, m.filter = actNew, 0, ""
+	m.pendingResume, m.queuedEnter = false, false
+}
+
+func (m *Model) moveRight(step int) {
+	m.pendingResume, m.queuedEnter = false, false
+	list, _ := m.visible()
+	m.rsel = max(0, min(m.rsel+step, numActions+len(list)-1))
+}
+
+// jumpProfile selects the n-th profile (from 1) and enters it.
+func (m *Model) jumpProfile(n int) bool {
+	for i, r := range m.Rows {
+		if r.Kind != RowProfile {
+			continue
+		}
+		if n--; n == 0 {
+			m.lsel = i
+			m.filter = ""
+			m.enterProfile()
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Model) launch(window string) Action {
+	r := m.row()
+	return Action{Kind: ActLaunch, Profile: r.Profile, Config: r.Config, Window: window, Remember: r.Key(), Did: DoNew}
+}
+
+func (m *Model) otherWindow() string {
+	if m.Window == Here {
+		return NewWindow
+	}
+	return Here
+}
+
+// activate is Enter on the right pane.
+func (m *Model) activate() Action {
+	r := m.row()
+	switch m.rsel {
+	case actNew:
+		return m.launch(m.Window)
+	case actSettings:
+		return Action{Kind: ActSettings, Profile: r.Profile}
+	case actChrome:
+		m.openChrome()
+		return Action{}
+	case actPlugins:
+		m.mode, m.scroll = modeInventory, 0
+		return Action{}
+	}
+	list, _ := m.visible()
+	i := m.rsel - numActions
+	if i < 0 || i >= len(list) {
+		return Action{}
+	}
+	s := list[i]
+	if s.State == sessions.Past {
+		return Action{Kind: ActResume, Profile: r.Profile, Config: r.Config, Session: s, Window: m.Window, Remember: r.Key(), Did: DoResume}
+	}
+	if s.Tmux == nil {
+		if s.State == sessions.Running {
+			m.note = "That session is running (PID " + strconv.Itoa(s.PID) + ") but not in a tmux window this user can reach."
+		}
+		return Action{}
+	}
+	return Action{Kind: ActGoto, Profile: r.Profile, Session: s}
+}
+
+func (m *Model) openChrome() {
+	m.mode, m.csel = modeChrome, 0
+	if p, ok := m.Profiles[m.Selected()]; ok && len(p.Chromes) > 0 {
+		for i, c := range m.Chromes {
+			if c.Name == p.Chromes[0] {
+				m.csel = i
+			}
+		}
+	}
+}
+
+// Update applies one message: a key press or data that arrived.
+func (m *Model) Update(msg any) Action {
+	switch t := msg.(type) {
+	case term.Key:
+		return m.key(t)
+	case MsgResize:
+		if t.W > 0 && t.H > 0 {
+			m.W, m.H = t.W, t.H
+		}
+	case MsgSnapshot:
+		m.snap = &t.Snap
+	case MsgSessions:
+		m.lists[t.Profile] = t.List
+		for _, s := range t.List {
+			if s.Transcript == "" {
+				m.described[s.ID] = true // nothing more will be known
+			}
+		}
+		if t.Profile == m.Selected() && m.pendingResume && m.focus == focusRight {
+			m.pendingResume = false
+			if i := m.firstPast(); i >= 0 {
+				m.rsel = numActions + i
+			}
+			if m.queuedEnter {
+				m.queuedEnter = false
+				return m.activate()
+			}
+		}
+	case MsgDescribed:
+		list := m.lists[t.Profile]
+		for i := range list {
+			if list[i].ID != t.ID {
+				continue
+			}
+			if list[i].Label == "" {
+				list[i].Label = t.Label
+			}
+			if list[i].Cwd == "" {
+				list[i].Cwd = t.Cwd
+			}
+		}
+		m.described[t.ID] = true
+	case MsgInventory:
+		m.inv[t.Profile] = &t.Inv
+	case MsgInstalled:
+		m.installed, m.installedKnown = t.Version, true
+	case MsgChromes:
+		m.chromeRunning = t.Running
+		if m.chromeRunning == nil {
+			m.chromeRunning = map[string]bool{}
+		}
+	case MsgProfileChromes:
+		if p, ok := m.Profiles[t.Profile]; ok {
+			p.Chromes = t.Chromes
+			m.Profiles[t.Profile] = p
+		}
+	case MsgNote:
+		m.note = t.Text
+	}
+	return Action{}
+}
+
+func (m *Model) key(k term.Key) Action {
+	if k.Type == term.KeyCtrlC {
+		return Action{Kind: ActQuit}
+	}
+	if k.Type == term.KeyUnknown {
+		return Action{}
+	}
+	m.note = ""
+	switch m.mode {
+	case modeName:
+		return m.keyName(k)
+	case modeFilter:
+		return m.keyFilter(k)
+	case modeInventory:
+		return m.keyInventory(k)
+	case modeChrome:
+		return m.keyChrome(k)
+	}
+	return m.keyMain(k)
+}
+
+func (m *Model) keyMain(k term.Key) Action {
+	r := m.row()
+	onProfile := r.Kind == RowProfile || r.Kind == RowConfig
+	page := max(1, m.sessionRows()-1)
+	switch k.Type {
+	case term.KeyUp:
+		if m.focus == focusLeft {
+			m.moveLeft(-1)
+		} else {
+			m.moveRight(-1)
+		}
+	case term.KeyDown:
+		if m.focus == focusLeft {
+			m.moveLeft(1)
+		} else {
+			m.moveRight(1)
+		}
+	case term.KeyPgUp:
+		if m.focus == focusRight {
+			m.moveRight(-page)
+		}
+	case term.KeyPgDn:
+		if m.focus == focusRight {
+			m.moveRight(page)
+		}
+	case term.KeyHome:
+		if m.focus == focusRight {
+			m.moveRight(-1 << 30)
+		} else {
+			m.lsel = m.nextSelectable(-1, 1)
+		}
+	case term.KeyEnd:
+		if m.focus == focusRight {
+			m.moveRight(1 << 30)
+		} else {
+			m.lsel = m.nextSelectable(len(m.Rows), -1)
+		}
+	case term.KeyRight:
+		if m.focus == focusLeft && onProfile {
+			m.enterProfile()
+		}
+	case term.KeyLeft:
+		m.leaveProfile()
+	case term.KeyEsc:
+		switch {
+		case m.filter != "":
+			m.filter, m.rsel, m.roff = "", actNew, 0
+		case m.focus == focusRight:
+			m.leaveProfile()
+		default:
+			return Action{Kind: ActQuit}
+		}
+	case term.KeyTab, term.KeyBackTab:
+		if !m.InTmux {
+			m.note = "Not inside tmux: sessions start in this terminal."
+		} else {
+			m.Window = m.otherWindow()
+		}
+	case term.KeyCtrlR:
+		m.note = "Reloading…"
+		return Action{Kind: ActRefresh}
+	case term.KeyEnter:
+		switch {
+		case r.Kind == RowNew:
+			m.mode, m.input = modeName, ""
+		case m.focus == focusLeft && onProfile:
+			m.enterProfile()
+		case m.focus == focusRight && m.pendingResume:
+			m.queuedEnter = true
+		case m.focus == focusRight:
+			return m.activate()
+		}
+	case term.KeyRune:
+		return m.shortcut(k.Rune, r, onProfile)
+	}
+	return Action{}
+}
+
+func (m *Model) shortcut(c rune, r Row, onProfile bool) Action {
+	if c >= '1' && c <= '9' {
+		if !m.jumpProfile(int(c - '0')) {
+			m.note = "There is no profile " + string(c) + "."
+		}
+		return Action{}
+	}
+	switch c {
+	case 'q':
+		return Action{Kind: ActQuit}
+	case 'k':
+		return m.keyMain(term.Key{Type: term.KeyUp})
+	case 'j':
+		return m.keyMain(term.Key{Type: term.KeyDown})
+	case 'h':
+		return m.keyMain(term.Key{Type: term.KeyLeft})
+	case 'l':
+		return m.keyMain(term.Key{Type: term.KeyRight})
+	case '+', 'a':
+		// A new profile under the account the cursor is in.
+		for i := m.lsel; i < len(m.Rows); i++ {
+			if m.Rows[i].Kind == RowNew && m.Rows[i].Account == r.Account {
+				m.lsel, m.focus = i, focusLeft
+				m.mode, m.input = modeName, ""
+				return Action{}
+			}
+		}
+	}
+	if !onProfile {
+		return Action{}
+	}
+	switch c {
+	case 'n':
+		return m.launch(m.Window)
+	case 'N':
+		if !m.InTmux {
+			m.note = "Not inside tmux: cannot open a new window."
+			return Action{}
+		}
+		return m.launch(NewWindow)
+	case 'r':
+		m.focus = focusRight
+		m.pendingResume, m.queuedEnter = false, false
+		if _, loaded := m.lists[m.Selected()]; !loaded {
+			m.pendingResume = true
+		} else if i := m.firstPast(); i >= 0 {
+			m.rsel = numActions + i
+		} else {
+			m.note = "No past session to resume in " + r.Profile + "."
+		}
+	case 's':
+		return Action{Kind: ActSettings, Profile: r.Profile}
+	case 'c':
+		m.focus = focusRight
+		m.rsel = actChrome
+		m.openChrome()
+	case 'p':
+		m.focus = focusRight
+		m.rsel = actPlugins
+		m.mode, m.scroll = modeInventory, 0
+	case '/':
+		m.focus = focusRight
+		m.mode, m.input = modeFilter, m.filter
+	}
+	return Action{}
+}
+
+// edit applies a key to the line being typed; done is true for Enter.
+func (m *Model) edit(k term.Key) (done, cancelled bool) {
+	switch k.Type {
+	case term.KeyEnter:
+		return true, false
+	case term.KeyEsc:
+		return false, true
+	case term.KeyBackspace:
+		if r := []rune(m.input); len(r) > 0 {
+			m.input = string(r[:len(r)-1])
+		}
+	case term.KeyCtrlU:
+		m.input = ""
+	case term.KeyRune:
+		if len(m.input) < 200 {
+			m.input += string(k.Rune)
+		}
+	}
+	return false, false
+}
+
+func (m *Model) keyName(k term.Key) Action {
+	done, cancelled := m.edit(k)
+	switch {
+	case cancelled:
+		m.mode = modeMain
+	case done:
+		name := strings.TrimSpace(m.input)
+		if name == "" {
+			m.mode = modeMain
+			return Action{}
+		}
+		return Action{Kind: ActNewProfile, Account: m.row().Account, Name: name, Window: m.Window}
+	}
+	return Action{}
+}
+
+func (m *Model) keyFilter(k term.Key) Action {
+	done, cancelled := m.edit(k)
+	m.filter = m.input
+	m.rsel, m.roff = actNew, 0
+	switch {
+	case cancelled:
+		m.filter, m.mode = "", modeMain
+	case done:
+		m.mode = modeMain
+		if list, _ := m.visible(); m.filter != "" && len(list) > 0 {
+			m.rsel = numActions
+		}
+	}
+	return Action{}
+}
+
+func (m *Model) keyInventory(k term.Key) Action {
+	page := max(1, m.bodyRows()-4)
+	switch k.Type {
+	case term.KeyEsc, term.KeyLeft, term.KeyEnter:
+		m.mode = modeMain
+	case term.KeyUp:
+		m.scroll--
+	case term.KeyDown:
+		m.scroll++
+	case term.KeyPgUp:
+		m.scroll -= page
+	case term.KeyPgDn:
+		m.scroll += page
+	case term.KeyHome:
+		m.scroll = 0
+	case term.KeyEnd:
+		m.scroll = 1 << 30
+	case term.KeyRune:
+		switch k.Rune {
+		case 'q', 'p', 'h':
+			m.mode = modeMain
+		case 'k':
+			m.scroll--
+		case 'j':
+			m.scroll++
+		case 's':
+			return Action{Kind: ActSettings, Profile: m.Selected()}
+		}
+	}
+	m.scroll = max(0, m.scroll) // View clamps the other end
+	return Action{}
+}
+
+func (m *Model) keyChrome(k term.Key) Action {
+	switch k.Type {
+	case term.KeyEsc, term.KeyLeft:
+		m.mode = modeMain
+	case term.KeyUp:
+		m.csel = max(0, m.csel-1)
+	case term.KeyDown:
+		m.csel = min(len(m.Chromes)-1, m.csel+1)
+	case term.KeyEnter:
+		if m.csel >= 0 && m.csel < len(m.Chromes) {
+			return Action{Kind: ActSetChrome, Profile: m.Selected(), Chrome: m.Chromes[m.csel].Name}
+		}
+	case term.KeyRune:
+		switch k.Rune {
+		case 'q', 'c', 'h':
+			m.mode = modeMain
+		case 'k':
+			m.csel = max(0, m.csel-1)
+		case 'j':
+			m.csel = min(len(m.Chromes)-1, m.csel+1)
+		}
+	}
+	m.csel = max(0, m.csel)
+	return Action{}
+}
