@@ -263,6 +263,9 @@ func TestNoArgumentsNewProfile(t *testing.T) {
 	f := bareMenuFixture(t)
 	f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		f.runs = append(f.runs, argv)
+		if len(argv) < 3 || argv[1] != "auth" || argv[2] != "login" {
+			return nil // systemctl daemon-reload after the new profile's slice
+		}
 		dir := envOf(env)["CLAUDE_CONFIG_DIR"]
 		return os.WriteFile(filepath.Join(dir, ".claude.json"), []byte(`{"oauthAccount": {"emailAddress": "w@example.com"}}`), 0o600)
 	}

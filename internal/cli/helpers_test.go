@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -34,6 +35,14 @@ var errExecRecorded = errors.New("exec recorded")
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	root := t.TempDir()
+	// A fake that writes through an unset variable (a path relative to the
+	// working directory) would leave files in the package directory.
+	before := dirNames(t, ".")
+	t.Cleanup(func() {
+		if after := dirNames(t, "."); !slices.Equal(before, after) {
+			t.Errorf("the test changed the package directory: %q, now %q", before, after)
+		}
+	})
 	f := &fixture{t: t, root: root, home: filepath.Join(root, "home"), bin: filepath.Join(root, "bin"),
 		out: &bytes.Buffer{}, errb: &bytes.Buffer{}}
 	f.write(filepath.Join(f.bin, "claude"), "#!/bin/sh\nexit 0\n", 0o755)
@@ -73,6 +82,19 @@ func newFixture(t *testing.T) *fixture {
 		CheckTmp: func(string, int) error { return nil },
 	}
 	return f
+}
+
+func dirNames(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, len(entries))
+	for i, e := range entries {
+		names[i] = e.Name()
+	}
+	return names
 }
 
 func (f *fixture) write(path, body string, mode fs.FileMode) {
