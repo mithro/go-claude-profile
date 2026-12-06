@@ -986,9 +986,22 @@ func futureFiles(t *testing.T, dir string, n int) time.Duration {
 	return coarseWindow
 }
 
-// The one wait in all for future mtimes holds for a profile reached
-// through a symbolic link too.
+// The one wait in all for future mtimes holds for every tree copied: an
+// extension's directory, and a profile reached through a symbolic link.
 func TestFutureMtimesOneWait(t *testing.T) {
+	t.Run("an extension directory", func(t *testing.T) {
+		quickCopy(t)
+		freshWindow, coarseWindow = 25*time.Millisecond, 300*time.Millisecond
+		root := t.TempDir()
+		window := futureFiles(t, filepath.Join(root, "ext"), 50)
+		start := time.Now()
+		if err := copyTreeInto(filepath.Join(root, "ext"), filepath.Join(root, "out", "ext")); err != nil {
+			t.Fatal(err)
+		}
+		if took, limit := time.Since(start), 3*window+time.Second; took > limit {
+			t.Errorf("50 files took %v, over %v: each waited its own window", took, limit)
+		}
+	})
 	t.Run("a profile that is a symbolic link", func(t *testing.T) {
 		w := newHotWorld(t)
 		freshWindow, coarseWindow = 25*time.Millisecond, 300*time.Millisecond

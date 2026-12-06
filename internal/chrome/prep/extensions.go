@@ -192,9 +192,12 @@ func copyTreeInto(src, dest string) error {
 	if _, err := os.Stat(src); err != nil {
 		return err // tree takes a directory gone mid-copy in stride; the extension's own is an error
 	}
-	// Links out of the extension are left out, as in a profile copy.
-	c := &copier{root: src}
-	return c.tree(src, dest, false)
+	// Links out of the extension are left out, as in a profile copy. Its
+	// files are looked at first, as a profile's are, so that many with
+	// future mtimes cost one wait in all.
+	c := &copier{root: filepath.Clean(src), seen: sightings{}}
+	c.survey(false)
+	return c.tree(c.root, dest, false)
 }
 
 // NativeHost is the Claude Code native-messaging manifest's file name.
