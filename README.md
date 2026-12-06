@@ -538,7 +538,8 @@ EX_USAGE; exit 2 means only NEEDS USER.
    profile signed in to its account (scrubbed of the Chrome sign-in and sync
    identity; needs `sqlite3`), or empty with `--fresh` or when there is
    none. `--profile DIR` picks the profile. A purpose Chrome is always
-   empty. The user's Chrome must be closed while its profile is copied.
+   empty. The user's Chrome may stay open: see "Copying a profile while
+   Chrome runs" below.
 5. **Prepare**, while Chrome is stopped: purpose prefs, the host limit, the
    profile name (below), the Claude extension and its native host, and the
    theme extension.
@@ -679,6 +680,37 @@ to a grant file holds a lock on the directory's `.lock`.
   browser of this user running with `--user-data-dir` NAME's directory,
   through its windows' close buttons when it is on the nested display, then
   SIGTERM. Then `claude-chrome start NAME`.
+
+#### Copying a profile while Chrome runs
+
+The copy never disturbs the user's Chrome. Its profile is only read as
+plain files: no database in it is opened and no lock is taken (a SQLite
+reader can make Chrome's own writes fail). Instead:
+
+- **Each file is copied until it holds still.** It is looked at (size,
+  mtime, ctime, inode) before and after its copy, and copied again if
+  either changed, up to 5 copies with a short wait between (at most a
+  third of a second). A file written in the last 25 ms waits too: the
+  kernel's clock for file times is coarse. A SQLite database is copied
+  with its `-journal` and `-wal` as one group (its `-shm` is never
+  copied: SQLite remakes it); a LevelDB directory (Local Storage,
+  IndexedDB, …) is one group, whose log may still be changing on the
+  last copy (LevelDB drops a torn end of its log). A file still changing
+  after the last copy is copied as last read, with a warning.
+- **Every database is checked in the copy.** A file that starts with
+  SQLite's header, whatever its name, is opened in the copy (which rolls
+  back a transaction the copy caught mid-write) and must pass
+  `pragma quick_check`. One that does not is copied again, up to 3
+  copies. Then `Cookies`, `Network/Cookies`, `Login Data`, `Web Data` and
+  `History` (the logins, saved passwords, autofill and history the copy is
+  for) stop the start with an error and nothing launched; any other
+  database is left out with a warning, and Chrome makes it anew.
+- `Preferences`, `Secure Preferences` and `Bookmarks` (which Chrome
+  replaces whole) must parse, or are copied again, up to 3 copies.
+
+Only then is the copy scrubbed of the Chrome sign-in identity and its
+extensions pruned; a failure of either is an error, and the copy is
+removed before any Chrome opens it.
 
 #### Driving the window
 

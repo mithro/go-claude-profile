@@ -56,7 +56,7 @@ Abbreviations: `launcher` is `internal/chrome/launcher`, `prep`
 | source_untouched | prep `TestScrub/source untouched` |
 | unreadable_database_aborts | prep `TestScrub/unreadable database aborts` |
 | corrupt_preferences_aborts | prep `TestScrub/corrupt Preferences aborts` |
-| start_aborts_before_launch_and_leaves_no_copy | launcher `TestStartChecklist/a scrub failure leaves no copy and launches nothing` (sqlite3 fails: no profile, no `.partial`, no Chrome started); `TestStartRefusals/the user's Chrome holds the profile to copy` |
+| start_aborts_before_launch_and_leaves_no_copy | launcher `TestStartChecklist/a scrub failure leaves no copy and launches nothing` (sqlite3 fails: no profile, no `.partial`, no Chrome started); `TestStartRefusals/a copy is taken while the user's Chrome runs` |
 | launch_flags_disable_sync_and_signin | prep `TestChromeArgs` |
 
 ### Cdp
@@ -197,7 +197,7 @@ gone: a Chrome that cannot be reused is refused, never routed around.
 | device_id_kept_with_the_profile | launcher `TestStartIdentifiesValidatesAndGrants` (meta) |
 | never_logged_in_asks_the_user_instead_of_piling_up_profiles | launcher `TestStartNewChromeNeedsUser` (second start reuses it) |
 | new_one_not_logged_in_exits_2_and_stays_running | launcher `TestStartNewChromeNeedsUser` |
-| asked_source_must_match | launcher `sourceMatches`; `TestStartRefusals/the user's Chrome holds the profile to copy` |
+| asked_source_must_match | launcher `sourceMatches` |
 | refresh_of_a_running_profile_refused | Not ported: no `--refresh` |
 | mcp_server_failure_starts_nothing | launcher `TestIdentity/the browser MCP server failing starts no Chrome` |
 | second_start_waits_for_the_first | state `TestLockSerialises` |
@@ -317,3 +317,20 @@ Python counterpart except where named. `x11` is `internal/x11`.
 | `release`: every key and button QueryKeymap/QueryPointer report down released, Caps Lock toggled off, nothing sent when nothing is held; same display checks as driving; not refused for held keys | x11 `TestKeysDown`; display `TestRelease`; launcher `TestRelease`; chromecli `TestLauncherUsage`; live `TestLiveVNC/windows, key, type...` (`release live`) |
 | `caps_lock` names Caps Lock | x11 `TestKeysyms` |
 | ServerPID: the socket file and the abstract socket must name the same pid (either alone will do); disagreeing sockets refuse the desktop | x11 `TestServerPIDAgrees`, live `TestLiveXvfb`; display `TestDesktopServerKind` (`:6`) |
+
+## Copying a profile while the user's Chrome runs
+
+No Python counterpart: the Python refused to copy while Chrome ran.
+
+| Case | Go |
+|---|---|
+| A running Chrome is copied from, not refused, and said so | launcher `TestStartRefusals/a copy is taken while the user's Chrome runs` |
+| A file changed (or replaced by a rename) during its copy is copied again | prep `TestHotCopyFiles/a file changed while it is copied is copied again`, `.../a file replaced by a rename is copied again` |
+| A file changing on every try: 5 copies, then the last kept and reported | prep `TestHotCopyFiles/a file that changes on every try is given up on and reported` |
+| A file written in the last moments waits until its mtime can tell a change | prep `TestHotCopyFiles/a file written just now waits until it is quiet` |
+| A file deleted mid-copy is left out; `-shm` never copied | prep `TestHotCopyFiles/a file deleted before it is copied is left out`, `.../the shared-memory index is never copied` |
+| A concurrent writer never leaves a torn copy reported as settled | prep `TestHotCopyFiles/a writer goroutine never leaves a torn copy` |
+| A database, `-journal` and `-wal` copied and retried as one group | prep `TestHotCopySQLiteGroup` |
+| A LevelDB directory is one group; a log-only change is accepted | prep `TestHotCopyLevelDB` |
+| JSON files reparsed; recopied, then an error | prep `TestHotCopyJSON` |
+| Databases told by header, checked with quick_check in the copy, hot journal rolled back, torn copy recopied, unimportant ones dropped, essential ones an error, missing sqlite3 named | prep `TestHotCopyChecksDatabases` (real sqlite3) |

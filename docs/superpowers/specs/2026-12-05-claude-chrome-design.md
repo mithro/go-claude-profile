@@ -261,8 +261,19 @@ Adds checks:
    limit is refused as wrongly set up.
 4. **Create if missing.**
    - Account Chrome: if `list` finds a user profile on this host signed in to
-     the account's Google identity and not in use, copy it. The copy is
-     scrubbed of sync state as today.
+     the account's Google identity, copy it, whether or not the user's
+     Chrome is running on it: the user's Chrome is never disturbed. The
+     live profile is only read as plain files (no SQLite opened, no lock
+     taken). Each group of files that must agree (a SQLite database with
+     its `-journal` and `-wal`; a LevelDB directory) is looked at (size,
+     mtime, ctime, inode) before and after its copy and copied again if it
+     changed, up to 5 copies; `-shm` is never copied. Each SQLite database
+     in the copy (by its header) is opened there, which rolls back a hot
+     journal, and must pass `quick_check`, else it is copied again, up to 3
+     copies; then `Cookies`, `Network/Cookies`, `Login Data`, `Web Data`
+     and `History` are an error and others are left out with a warning.
+     `Preferences`, `Secure Preferences` and `Bookmarks` must parse. The
+     copy is then scrubbed of sync state as today; a failed scrub is fatal.
    - Purpose Chrome, or no such profile: create it fresh. The first use will
      need a login (NEEDS USER).
 5. **Prepare** (only while Chrome is stopped):
