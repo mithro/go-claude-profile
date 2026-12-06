@@ -782,3 +782,22 @@ func TestLevelDBInfoLog(t *testing.T) {
 		t.Errorf("%v %+v %v", err, r, w.tries)
 	}
 }
+
+// A database whose main file is still empty, with its data in its -wal,
+// must hold still while copied like any other.
+func TestEmptyDatabaseWithWAL(t *testing.T) {
+	w := newHotWorld(t)
+	w.write("History", "")
+	w.write("History-wal", "wal frames")
+	n := 0
+	afterCopy = w.count(func(rel, dest string, try int) {
+		if rel == "History" {
+			n++
+			touch(filepath.Join(w.src, "History-wal"), n)
+		}
+	})
+	_, err := w.copy(noSQL)
+	if err == nil || !strings.Contains(err.Error(), "History") || !strings.Contains(err.Error(), "kept changing") {
+		t.Errorf("%v", err)
+	}
+}

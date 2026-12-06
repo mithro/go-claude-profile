@@ -291,6 +291,16 @@ func (g *group) clean(names []string) error {
 	return nil
 }
 
+// size is the size of the group's file (sidecar "" for the file itself)
+// in the copy; 0 when there is none.
+func (g *group) size(sidecar string) int64 {
+	st, err := os.Stat(filepath.Join(g.dest, g.base+sidecar))
+	if err != nil {
+		return 0
+	}
+	return st.Size()
+}
+
 // drop removes the group's files from the copy.
 func (g *group) drop() error {
 	g.dropped = true
@@ -391,7 +401,7 @@ func (c *copier) checkCopy() error {
 				if _, _, err := readJSON(g.main); err != nil {
 					why = err.Error()
 				}
-			case isSQLite(g.main):
+			case isSQLite(g.main) || (g.size("") == 0 && g.size("-wal") > 0): // a database, maybe all in its -wal yet
 				if !g.settled {
 					why = "it kept changing while it was copied"
 					break
@@ -404,7 +414,10 @@ func (c *copier) checkCopy() error {
 				}
 				why = checkDB(c.sql, g.main)
 			case essentialDBs[g.rel]:
-				if st, err := os.Stat(g.main); err == nil && st.Size() > 0 {
+				switch {
+				case !g.settled && g.size("")+g.size("-journal")+g.size("-wal") > 0:
+					why = "it kept changing while it was copied"
+				case g.size("") > 0:
 					why = "no SQLite header"
 				}
 			}
