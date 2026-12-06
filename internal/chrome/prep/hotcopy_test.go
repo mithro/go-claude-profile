@@ -25,12 +25,12 @@ import (
 func quickCopy(t *testing.T) {
 	t.Helper()
 	tries, backoff, fresh, checks, before, after := copyTries, copyBackoff, freshWindow, checkTries, beforeCopy, afterCopy
-	budget, coarse := leveldbBudget, coarseWindow
+	budget, coarse, file := leveldbBudget, coarseWindow, afterFile
 	copyBackoff, freshWindow, leveldbBudget = time.Millisecond, 0, 100*time.Millisecond
-	beforeCopy, afterCopy = nil, nil
+	beforeCopy, afterCopy, afterFile = nil, nil, nil
 	t.Cleanup(func() {
 		copyTries, copyBackoff, freshWindow, checkTries, beforeCopy, afterCopy = tries, backoff, fresh, checks, before, after
-		leveldbBudget, coarseWindow = budget, coarse
+		leveldbBudget, coarseWindow, afterFile = budget, coarse, file
 	})
 }
 
@@ -192,30 +192,40 @@ func TestHotCopyFiles(t *testing.T) {
 		const size = 1 << 20
 		path := filepath.Join(w.src, "Data")
 		w.write("Data", strings.Repeat("a", size))
-		done := make(chan struct{})
+		started, done := make(chan struct{}), make(chan struct{})
 		go func() {
 			defer close(done)
 			f, err := os.OpenFile(path, os.O_WRONLY, 0)
 			if err != nil {
+				close(started)
 				return
 			}
 			defer f.Close()
-			for i := 1; i < 40; i++ { // rewritten in place, in pieces: a reader can see two versions
+			end := time.Now().Add(150 * time.Millisecond)
+			for i := 1; time.Now().Before(end); i++ { // rewritten in place, in pieces: a reader can see two versions
 				b := bytes.Repeat([]byte{byte('a' + i%26)}, size/4)
 				for off := 0; off < size; off += len(b) {
 					f.WriteAt(b, int64(off))
 				}
+				if i == 1 {
+					close(started)
+				}
 				time.Sleep(time.Millisecond)
 			}
 		}()
+		<-started // the copy starts while the writer writes
+		afterCopy = w.count(nil)
 		r, err := w.copy(noSQL)
 		<-done
 		if err != nil {
 			t.Fatal(err)
 		}
+		if w.tries["Data"] < 2 {
+			t.Errorf("the copy never met the writer: %d tries", w.tries["Data"])
+		}
 		got := w.read("Data")
-		if len(r.Unsettled) == 0 && (len(got) != size || strings.Count(got, got[:1]) != size) {
-			t.Errorf("torn copy reported settled: %d bytes, first %q", len(got), got[:1])
+		if len(r.Unsettled) != 0 || len(got) != size || strings.Count(got, got[:1]) != size {
+			t.Errorf("%+v: %d bytes, first %q", r, len(got), got[:1])
 		}
 	})
 }
@@ -236,6 +246,26 @@ func TestHotCopySQLiteGroup(t *testing.T) {
 		}
 		if w.tries["DB"] != 2 || w.tries["DB-journal"] != 0 || w.read("DB-journal") != "journal 2" || w.read("DB-wal") != "wal" {
 			t.Errorf("tries %v", w.tries)
+		}
+	})
+	t.Run("a commit between the database's copy and its journal's copies the group again", func(t *testing.T) {
+		w := newHotWorld(t)
+		w.write("DB", "db 1")
+		w.write("DB-journal", "journal")
+		afterCopy = w.count(nil)
+		committed := false
+		afterFile = func(rel, name string) {
+			if rel == "DB" && name == "DB" && !committed { // the commit: database written, journal deleted
+				committed = true
+				w.write("DB", "db 2")
+				os.Remove(filepath.Join(w.src, "DB-journal"))
+			}
+		}
+		if _, err := w.copy(noSQL); err != nil {
+			t.Fatal(err)
+		}
+		if w.tries["DB"] != 2 || w.read("DB") != "db 2" || w.has("DB-journal") {
+			t.Errorf("tries %v, journal copied %v", w.tries, w.has("DB-journal"))
 		}
 	})
 	t.Run("a journal that appears mid-copy makes the group copy again", func(t *testing.T) {
@@ -618,4 +648,77 @@ func TestCoarseTimestamps(t *testing.T) {
 			t.Errorf("%v %+v, tries %d", err, r, w.tries["Data"])
 		}
 	})
+}
+
+// A WAL-mode database written by a live writer (sqlite3 standing in for
+// Chrome) while it is copied: the commits only in its -wal reach the copy,
+// and the copy checks out.
+func TestHotCopyWALDatabase(t *testing.T) {
+	sql := sqlite3(t)
+	w := newHotWorld(t)
+	copyBackoff, freshWindow = 20*time.Millisecond, 25*time.Millisecond
+	db := filepath.Join(w.src, "History")
+	sqliteDB(t, sql, db, 10)
+	path, _ := exec.LookPath("sqlite3")
+	cmd := exec.Command(path, "-init", os.DevNull, db)
+	stdin, _ := cmd.StdinPipe()
+	stdout, _ := cmd.StdoutPipe()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer cmd.Wait()
+	defer stdin.Close() // the writer exits on end of input
+	out := bufio.NewReader(stdout)
+	say := func(script string) {
+		t.Helper()
+		io.WriteString(stdin, script+" select 'ready';\n")
+		for { // pragma journal_mode answers too
+			line, err := out.ReadString('\n')
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.TrimSpace(line) == "ready" {
+				return
+			}
+		}
+	}
+	// Kept open, without checkpoints: the new rows are in the -wal only.
+	say("pragma journal_mode=wal; pragma wal_autocheckpoint=0; insert into t select 'wal' from (with recursive c(i) as (select 1 union all select i+1 from c where i<100) select i from c);")
+	if st, err := os.Stat(db + "-wal"); err != nil || st.Size() == 0 {
+		t.Fatalf("no -wal: %v", err)
+	}
+	stop := make(chan struct{})
+	writing := make(chan struct{})
+	go func() { // one commit every few milliseconds while the copy runs
+		defer close(writing)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			io.WriteString(stdin, "insert into t values ('more');\n")
+			time.Sleep(3 * time.Millisecond)
+		}
+	}()
+	time.AfterFunc(100*time.Millisecond, func() { close(stop) })
+	afterCopy = w.count(nil)
+	r, err := w.copy(sql)
+	<-writing
+	if err != nil || len(r.Dropped)+len(r.Unsettled) != 0 {
+		t.Fatalf("%v %+v", err, r)
+	}
+	if w.tries["History"] < 2 {
+		t.Errorf("the copy never met the writer: %d tries", w.tries["History"])
+	}
+	if w.has("History-shm") {
+		t.Error("-shm copied")
+	}
+	n, _ := strconv.Atoi(rows(t, sql, filepath.Join(w.build, "Default", "History")))
+	if n < 110 {
+		t.Errorf("%d rows: the commits in the -wal are missing", n)
+	}
+	if ok := checkDB(sql, filepath.Join(w.build, "Default", "History")); ok != "" {
+		t.Errorf("copy: %s", ok)
+	}
 }

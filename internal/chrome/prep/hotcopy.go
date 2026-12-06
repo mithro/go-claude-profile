@@ -51,6 +51,9 @@ var (
 	// with /), its path in the copy and the try (from 0), just before the
 	// group is copied and just after.
 	beforeCopy, afterCopy func(rel, dest string, try int)
+	// afterFile is called after each file of a group is copied, with the
+	// group's name and the file's.
+	afterFile func(rel, name string)
 )
 
 // fileState is what a look at a file says about its content: a change of
@@ -206,6 +209,9 @@ func (g *group) copy() (settled bool, err error) {
 			// A source gone since the look shows in the second look.
 			if err := copyFile(filepath.Join(g.src, n), d); err != nil && !errors.Is(err, errSourceGone) {
 				return false, err
+			}
+			if afterFile != nil {
+				afterFile(g.rel, n)
 			}
 		}
 		if afterCopy != nil {
