@@ -403,13 +403,14 @@ func TestResolveClaudeSkipsHardLink(t *testing.T) {
 func TestStripInherited(t *testing.T) {
 	cfg := &config.Config{
 		Profile:     "west-corp",
-		Env:         map[string]string{"FOO": "bar"},
+		Env:         map[string]string{"FOO": "bar", "EDITOR": "vim"},
 		EnvDefault:  map[string]string{"MODEL": "sonnet", "KEPT": "default"},
 		PathPrepend: []string{"/w1", "/w2"},
 		NameArg:     &config.NameArg{Env: "AC_SESSION", Prefix: "ac-"},
 	}
 	parentReq := base()
 	parentReq.Env["KEPT"] = "users"
+	parentReq.Env["EDITOR"] = "vim" // already the config's value: not the config's doing
 	parentReq.Config, parentReq.ConfigName, parentReq.Args = cfg, "claude-ac", []string{"issues"}
 	parent, err := Build(parentReq)
 	if err != nil {
@@ -418,6 +419,9 @@ func TestStripInherited(t *testing.T) {
 	penv := envOf(parent)
 	if penv[ConfigEnv] != "claude-ac" || penv[SetEnv] == "" {
 		t.Fatalf("parent %s = %q, %s = %q", ConfigEnv, penv[ConfigEnv], SetEnv, penv[SetEnv])
+	}
+	if strings.Contains(penv[SetEnv], "EDITOR") {
+		t.Errorf("%s records EDITOR, which already had the config's value: %s", SetEnv, penv[SetEnv])
 	}
 	strip := func(env map[string]string) map[string]string {
 		t.Helper()
@@ -446,8 +450,8 @@ func TestStripInherited(t *testing.T) {
 				t.Errorf("%s = %q inherited", k, v)
 			}
 		}
-		if env["PATH"] != "/usr/bin" || env["KEPT"] != "users" {
-			t.Errorf("PATH = %q, KEPT = %q", env["PATH"], env["KEPT"])
+		if env["PATH"] != "/usr/bin" || env["KEPT"] != "users" || env["EDITOR"] != "vim" {
+			t.Errorf("PATH = %q, KEPT = %q, EDITOR = %q", env["PATH"], env["KEPT"], env["EDITOR"])
 		}
 		if !maps.Equal(in, penv) {
 			t.Errorf("StripInherited changed its argument")

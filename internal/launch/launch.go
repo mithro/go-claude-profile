@@ -168,8 +168,13 @@ func Build(r Request) (Plan, error) {
 	} else {
 		delete(env, ChromesEnv)
 	}
-	maps.Copy(env, c.Env)
-	maps.Copy(rec.Env, c.Env)
+	for k, v := range c.Env {
+		// A variable that already had the value is not the config's doing.
+		if cur, ok := env[k]; !ok || cur != v {
+			rec.Env[k] = v
+		}
+		env[k] = v
+	}
 	for k, v := range c.EnvDefault {
 		if env[k] == "" {
 			env[k] = v
