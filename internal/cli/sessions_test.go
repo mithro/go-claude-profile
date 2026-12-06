@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -658,6 +659,7 @@ func TestSplitCommand(t *testing.T) {
 		`/opt/my\ editor/ed`:         {"/opt/my editor/ed"},
 		`ed "a \"b\" \\ c\d"`:        {"ed", `a "b" \ c\d`},
 		`ed $HOME;rm`:                {"ed", "$HOME;rm"}, // nothing is expanded or run
+		"ed \"a\\$b\\`c\"":           {"ed", "a$b`c"},
 	} {
 		got, err := splitCommand(in)
 		if err != nil || !reflect.DeepEqual(got, want) {
@@ -766,5 +768,111 @@ func TestSessionsAndShowKeepEachValueOnItsLine(t *testing.T) {
 	}
 	if !strings.Contains(f.out.String(), "  one two\n") {
 		t.Errorf("show: the skill's name is not one line:\n%s", f.out)
+	}
+}
+
+func TestGotoFindsASuspendedSessionByItsName(t *testing.T) {
+	f, _ := sessionWorld(t)
+	if code := f.run("claude-profile", "goto", "suspended-one"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	var ran []string
+	for _, r := range f.runs {
+		if r[0] == "tmux" && slices.Contains(r, "select-window") {
+			ran = append(ran, strings.Join(r[3:], " "))
+		}
+	}
+	if !slices.Equal(ran, []string{"select-window -t main:@8"}) {
+		t.Errorf("ran %v", ran)
+	}
+	// A past session of that kind of name is neither running nor suspended.
+	if code := f.run("claude-profile", "goto", "past-one"); code != exitFail || !strings.Contains(f.errb.String(), "no running or suspended session") {
+		t.Errorf("a past session's name: exit %d: %s", code, f.errb)
+	}
+}
+
+// A session that is running and has written no transcript yet is known
+// only from its registry entry: resume says it is running, not that there
+// is no such session.
+func TestResumeSaysARunningSessionWithoutATranscriptIsRunning(t *testing.T) {
+	f, work := sessionWorld(t)
+	id := "dddddddd-0000-4000-8000-00000000000d"
+	f.process(700, 1, "7", "claude")
+	f.write(filepath.Join(work, "sessions", "700.json"), `{"pid":700,"sessionId":"`+id+`","procStart":"7","name":"fresh-one","status":"idle"}`, 0o644)
+	for _, arg := range []string{"fresh-one", id} {
+		if code := f.run("claude-profile", "resume", arg); code != exitFail || !strings.Contains(f.errb.String(), "already running (PID 700)") {
+			t.Errorf("resume %s: exit %d: %s", arg, code, f.errb)
+		}
+	}
+	if len(f.execs) != 0 {
+		t.Errorf("something was launched: %+v", f.execs)
+	}
+}
+
+func TestWithoutResume(t *testing.T) {
+	for _, c := range []struct{ in, want []string }{
+		{nil, []string{}},
+		{[]string{"--model", "opus"}, []string{"--model", "opus"}},
+		{[]string{"--resume", "x", "--model", "opus"}, []string{"--model", "opus"}},
+		{[]string{"-r", "x"}, []string{}},
+		{[]string{"--resume=x", "-c"}, []string{"-c"}},
+		{[]string{"--resume", "--model", "opus"}, []string{"--model", "opus"}}, // --resume with no value
+		{[]string{"--", "--resume", "x"}, []string{"--", "--resume", "x"}},     // a prompt, not a flag
+	} {
+		if got := withoutResume(c.in); !slices.Equal(got, c.want) {
+			t.Errorf("withoutResume(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestStartWindow(t *testing.T) {
+	for _, c := range []struct {
+		inTmux            bool
+		remembered, asked string
+		want              string
+	}{
+		{true, "", "", ""},
+		{true, windowNew, "", windowNew},
+		{false, windowNew, "", ""}, // no tmux: nothing to open a window in
+		{true, "", windowNew, windowNew},
+		{true, windowNew, windowHere, windowHere}, // asked for now wins over remembered
+		{false, "", windowNew, ""},
+	} {
+		if got := startWindow(c.inTmux, c.remembered, c.asked); got != c.want {
+			t.Errorf("startWindow(%v, %q, %q) = %q, want %q", c.inTmux, c.remembered, c.asked, got, c.want)
+		}
+	}
+}
+
+// A menu choice that starts in a new tmux window is written to last.json:
+// the whole path, from the choice to the file.
+func TestAMenuChoiceInANewWindowIsRemembered(t *testing.T) {
+	f, _ := sessionWorld(t)
+	f.tty = "1\n"
+	f.run("claude-profile", "run", "--window", "new")
+	if len(f.execs) != 1 || f.execs[0].argv[3] != "new-window" {
+		t.Fatalf("no new window: %+v\n%s", f.execs, f.errb)
+	}
+	st := menu.LoadState(menu.StatePath(f.d.Env, f.home))
+	if st.Last == "" {
+		t.Errorf("the choice was not remembered: %+v", st)
+	}
+}
+
+// "+ new profile" under an account config.json names in a form that is no
+// email address still works: only new's own --account is checked.
+func TestCreateProfileUnderAnAccountThatIsNoEmail(t *testing.T) {
+	f := newFixture(t)
+	f.profile("default", "a@example.com")
+	w, err := load(f.d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
+		return errors.New("login stopped here")
+	}
+	err = createProfile(f.d, w, f.d.Env, "fresh", "work")
+	if err == nil || strings.Contains(err.Error(), "not an email address") || !strings.Contains(err.Error(), "login") {
+		t.Errorf("err = %v, want the login's own failure", err)
 	}
 }

@@ -289,6 +289,33 @@ func (m *Model) visible() (list []sessions.Session, ok bool) {
 	return list, true
 }
 
+// cursorSession is the ID of the session the cursor is on in the right
+// pane; "" when it is on an action row or the list is not shown.
+func (m *Model) cursorSession() string {
+	list, _ := m.visible()
+	if i := m.rsel - numActions; i >= 0 && i < len(list) {
+		return list[i].ID
+	}
+	return ""
+}
+
+// stayOn puts the cursor back on the session with that ID after the list
+// changed under it: Enter must act on the session the user chose, not on
+// whichever is now in its place. When the session is no longer listed the
+// cursor keeps its place.
+func (m *Model) stayOn(id string) {
+	if id == "" {
+		return
+	}
+	list, _ := m.visible()
+	for i, s := range list {
+		if s.ID == id {
+			m.rsel = numActions + i
+			return
+		}
+	}
+}
+
 // firstPast is the index in visible() of the first session Enter would
 // resume; -1 for none.
 func (m *Model) firstPast() int {
@@ -442,9 +469,11 @@ func (m *Model) Update(msg any) Action {
 	case MsgSnapshot:
 		m.snap = &t.Snap
 	case MsgSessions:
+		on := m.cursorSession()
 		// The model's own copy: it writes labels into it, and the sender
 		// may still be reading its list.
 		m.lists[t.Profile] = slices.Clone(t.List)
+		m.stayOn(on)
 		for _, s := range t.List {
 			if s.Transcript == "" {
 				m.described[s.ID] = true // nothing more will be known
@@ -461,6 +490,9 @@ func (m *Model) Update(msg any) Action {
 			}
 		}
 	case MsgDescribed:
+		// A label that arrives can bring a session into a kept filter,
+		// above the one the cursor is on.
+		defer m.stayOn(m.cursorSession())
 		list := m.lists[t.Profile]
 		for i := range list {
 			if list[i].ID != t.ID {

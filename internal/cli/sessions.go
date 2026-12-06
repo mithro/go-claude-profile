@@ -385,6 +385,19 @@ func cmdGoto(args []string, d Deps) int {
 	}
 	snap := sessions.Scan(w.profiles, d.ProcRoot, d.panes())
 	found := findActive(snap, args[0])
+	if len(found) == 0 {
+		// A suspended session has no name in any registry: its name is
+		// in its transcript, where resume looks too.
+		if hits, err := resume.Lookup(w.profiles, args[0]); err == nil {
+			for _, h := range hits {
+				for _, s := range findActive(snap, h.SessionID) {
+					if !slices.ContainsFunc(found, func(f sessions.Session) bool { return f.ID == s.ID }) {
+						found = append(found, s)
+					}
+				}
+			}
+		}
+	}
 	switch len(found) {
 	case 0:
 		return fail(d, fmt.Errorf("no running or suspended session %q (see %s sessions)", args[0], toolName))
@@ -420,11 +433,31 @@ func cmdResume(args []string, d Deps) int {
 	if err != nil {
 		return fail(d, err)
 	}
-	// A registry entry left by a session that never wrote a transcript
-	// names nothing that can be resumed.
+	snap := sessions.Scan(w.profiles, d.ProcRoot, d.panes())
+	running := func(id string) (sessions.Session, bool) {
+		i := slices.IndexFunc(snap.Live, func(s sessions.Session) bool { return s.ID == id })
+		if i < 0 {
+			return sessions.Session{}, false
+		}
+		return snap.Live[i], true
+	}
+	refuse := func(s sessions.Session) int {
+		where := "PID " + strconv.Itoa(s.PID)
+		if s.Tmux != nil {
+			where = "tmux window " + s.Tmux.Session + ":" + s.Tmux.WindowIndex
+		}
+		return fail(d, fmt.Errorf("session %s is already running (%s): %s goto %s", s.ID, where, toolName, s.ID))
+	}
+	// A registry entry without a transcript names nothing that can be
+	// resumed: what a session that never wrote anything left, or a session
+	// that is running and has written nothing yet, which is said to be
+	// running rather than not to exist.
 	hits = slices.DeleteFunc(hits, func(h resume.Hit) bool { return h.Transcript == "" })
 	switch owners := hitOwners(hits); {
 	case len(hits) == 0:
+		if live := findActive(sessions.Snapshot{Live: snap.Live}, arg); len(live) == 1 && live[0].ID != "" {
+			return refuse(live[0])
+		}
 		return fail(d, fmt.Errorf("no session %q in any profile (see %s sessions --state all)", arg, toolName))
 	case len(owners) > 1 || len(hits) > 1:
 		var where []string
@@ -435,15 +468,8 @@ func cmdResume(args []string, d Deps) int {
 			arg, strings.Join(where, ", "), toolName))
 	}
 	hit := hits[0]
-	snap := sessions.Scan(w.profiles, d.ProcRoot, d.panes())
-	for _, s := range snap.Live {
-		if s.ID == hit.SessionID {
-			where := "PID " + strconv.Itoa(s.PID)
-			if s.Tmux != nil {
-				where = "tmux window " + s.Tmux.Session + ":" + s.Tmux.WindowIndex
-			}
-			return fail(d, fmt.Errorf("session %s is already running (%s): %s goto %s", hit.SessionID, where, toolName, hit.SessionID))
-		}
+	if s, ok := running(hit.SessionID); ok {
+		return refuse(s)
 	}
 	dir := sessions.LaunchDir(sessions.Session{ID: hit.SessionID, Transcript: hit.Transcript})
 	if dir == "" {

@@ -238,7 +238,10 @@ styled, and every line is exactly the terminal's width. A profile's
 sessions arrive as one message, already in order, into a region whose
 height is fixed by the terminal; the labels that need each transcript
 read arrive later into their own cells. The list is not re-sorted while
-it is shown: Ctrl-R loads it again. The tests assert the positions of the
+it is shown: Ctrl-R loads it again. The cursor is on a session, not on a
+place in the list: when a label that arrives brings another session into
+a kept filter, or a reload lists a new one, the cursor moves with the
+session it was on, so that Enter never resumes another. The tests assert the positions of the
 fixed text before and after each kind of data arrives.
 
 ### Launching

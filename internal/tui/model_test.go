@@ -852,3 +852,39 @@ func TestHomeAndEndInTheLeftPaneDropTheFilter(t *testing.T) {
 		}
 	}
 }
+
+// The cursor is on a session, not on a place in the list: when a label
+// arrives that brings another session into a kept filter above it, or a
+// reload lists a new session above it, Enter still resumes the one chosen.
+func TestTheCursorStaysOnItsSessionWhenTheListChangesUnderIt(t *testing.T) {
+	m := testModel("default")
+	list := []sessions.Session{
+		sess("default", "id-first", sessions.Past, "", "", time.Hour),
+		sess("default", "id-chosen", sessions.Past, "", "works", 2*time.Hour),
+	}
+	list[0].Label, list[0].Cwd = "", "/home/u/src/other"
+	m.Update(MsgSessions{Profile: "default", List: list})
+	press(m, term.KeyEnter, '/', "work", term.KeyEnter)
+	if got := m.cursorSession(); got != "id-chosen" {
+		t.Fatalf("setup: the cursor is on %q", got)
+	}
+	m.Update(MsgDescribed{Profile: "default", ID: "id-first", Label: "yesterday's work"})
+	if got := m.cursorSession(); got != "id-chosen" {
+		t.Errorf("after a label arrived the cursor is on %q", got)
+	}
+	if act := press(m, term.KeyEnter); act.Kind != ActResume || act.Session.ID != "id-chosen" {
+		t.Errorf("Enter: %+v", act)
+	}
+
+	m = testModel("default")
+	m.Update(MsgSessions{Profile: "default", List: list})
+	press(m, term.KeyEnter, term.KeyEnd)
+	if got := m.cursorSession(); got != "id-chosen" {
+		t.Fatalf("setup: the cursor is on %q", got)
+	}
+	reloaded := append([]sessions.Session{sess("default", "id-new", sessions.Past, "", "new", time.Minute)}, list...)
+	m.Update(MsgSessions{Profile: "default", List: reloaded})
+	if got := m.cursorSession(); got != "id-chosen" {
+		t.Errorf("after a reload the cursor is on %q", got)
+	}
+}

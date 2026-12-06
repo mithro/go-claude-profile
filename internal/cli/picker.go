@@ -280,8 +280,8 @@ func pick(d Deps, w *world, o launchOpts, stripped map[string]string, note strin
 		return ""
 	}
 	_, _, m.InTmux = tmux.Current(d.Env)
-	if m.InTmux && st.Window == windowNew {
-		m.Window = windowNew
+	if win := startWindow(m.InTmux, st.Window, o.window); win != "" {
+		m.Window = win
 	}
 
 	msgs := make(chan any, 64)
@@ -374,7 +374,9 @@ func pick(d Deps, w *world, o launchOpts, stripped map[string]string, note strin
 			if err := notRunning(d, w, act.Session.ID); err != nil {
 				return selection{}, err
 			}
-			sel.args = append([]string{"--resume", act.Session.ID}, o.args...)
+			// The picker may be shown because a --resume named no
+			// session: the one chosen here takes its place.
+			sel.args = append([]string{"--resume", act.Session.ID}, withoutResume(o.args)...)
 			if sel.dir = sessions.LaunchDir(act.Session); sel.dir == "" {
 				warn(d, "the directory session %s was started in is gone; Claude may not find it from here", act.Session.ID)
 			}
@@ -614,4 +616,40 @@ func notRunning(d Deps, w *world, id string) error {
 		}
 	}
 	return nil
+}
+
+// withoutResume is args without Claude's --resume (or -r) and its value,
+// read as resume.Value reads them; what follows "--" is left alone.
+func withoutResume(args []string) []string {
+	out := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--":
+			return append(out, args[i:]...)
+		case strings.HasPrefix(a, "--resume="):
+		case a == "--resume" || a == "-r":
+			if i+1 < len(args) && args[i+1] != "" && !strings.HasPrefix(args[i+1], "-") {
+				i++
+			}
+		default:
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// startWindow is where the picker starts sessions until Tab says
+// otherwise: what --window asked for now, else what was remembered; ""
+// for the picker's own default. A new window needs tmux.
+func startWindow(inTmux bool, remembered, asked string) string {
+	switch {
+	case asked == windowHere:
+		return windowHere
+	case asked == windowNew && inTmux:
+		return windowNew
+	case asked == "" && remembered == windowNew && inTmux:
+		return windowNew
+	}
+	return ""
 }

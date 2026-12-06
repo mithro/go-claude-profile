@@ -107,11 +107,11 @@ make build      # ./claude-profile and ./claude-chrome
 | Command | What it does |
 |---|---|
 | `claude-profile` | Show [the picker](#the-picker), even inside a session (where `CLAUDE_PROFILE` is set): start or resume a session in the choice, as `run --profile`/`--config` would, or go to one that is running. Without a terminal, a usage error (exit 2) listing the profiles. Any other first word that is not a command is a usage error: it is not passed to Claude. |
-| `claude-profile run [--profile P \| --config C] [--window here \| new] [--] [claude args]` | Launch Claude; with `--window new`, in a new tmux window. |
+| `claude-profile run [--profile P \| --config C] [--window here \| new] [--] [claude args]` | Launch Claude; with `--window new`, in a new tmux window. When the picker is shown, `--window` is where it starts sessions until Tab says otherwise. |
 | `claude-profile sessions [--profile P] [--state S] [--limit N] [--json]` | The sessions of every profile (or one): running, suspended and past. `--state` is `active` (running and suspended, the default), `running`, `suspended`, `past` or `all`; `--limit` is how many past ones per profile (10; 0 for all). |
 | `claude-profile show [--json] PROFILE` | One profile: its account, sessions, Chromes, remote control, settings file, plugins, skills and MCP servers. |
-| `claude-profile resume [--window here \| new] <session-uuid \| session-name>` | Resume a session in the profile that owns it, from the directory it was started in. |
-| `claude-profile goto <session-uuid \| session-name \| pid>` | Go to the tmux window a running or suspended session is in. |
+| `claude-profile resume [--window here \| new] <session-uuid \| session-name>` | Resume a session in the profile that owns it, from the directory it was started in. A session that is running is refused, with where it runs. |
+| `claude-profile goto <session-uuid \| session-name \| pid>` | Go to the tmux window a running or suspended session is in. A name is one given with `/rename` or `--name`, as for `resume`. |
 | `claude-profile chrome PROFILE [CHROME]` | Show a profile's Chromes, or make CHROME its default (edits `config.json`). |
 | `claude-profile settings [--path] PROFILE` | Open the profile's `settings.json` in `$VISUAL` or `$EDITOR` (split into words as a shell would, so a path with a space may be quoted; no shell is run); `--path` prints where it is. |
 | `claude-profile list [--json]` | Accounts, profiles, config directories, configs. Warns on stderr when limits set in `config.json` cannot take effect (the slice units are not set up, or `claude` is not claude-profile); the output and exit status are unchanged. |

@@ -1003,7 +1003,7 @@ func (m *Model) chromePane(w, rows int) []string {
 		if accountW > 0 {
 			l.add(" "+term.Fit(c.Kind, 8), dim)
 			account := dim
-			if c.Account != "" && p.Account != "" && c.Account != p.Account {
+			if c.Account != "" && p.Account != "" && !strings.EqualFold(c.Account, p.Account) {
 				account = m.fg(yellow) // not this profile's account
 			}
 			l.add(" "+term.Fit(c.Account, accountW), account)
