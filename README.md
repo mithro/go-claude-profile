@@ -66,15 +66,21 @@ make a plain `claude` go through claude-profile, put a symlink named
 
 `~/bin` does not work as it is on Debian: the default `~/.profile` puts
 `~/.local/bin` ahead of it. Use a directory of its own, put first on `PATH`
-in `~/.profile` (and `~/.bashrc`, for non-login shells):
+in `~/.profile` for login shells and in `~/.bashrc` for non-login ones:
 
 ```
 mkdir -p ~/.local/claude-profile/bin
 ln -s /usr/bin/claude-profile ~/.local/claude-profile/bin/claude
 echo 'PATH="$HOME/.local/claude-profile/bin:$PATH"' >> ~/.profile
-# then, in a new login shell:
+echo 'PATH="$HOME/.local/claude-profile/bin:$PATH"' >> ~/.bashrc
+# then, in a new shell:
 command -v claude    # must print the symlink
+claude-profile doctor
 ```
+
+The `~/.bashrc` line must come after any line there that puts
+`~/.local/bin` first on `PATH`; Claude Code's installer advises adding one.
+Appending, as above, does that, unless such a line is added later.
 
 - Leave `~/.local/bin/claude` alone: Claude Code's installer and updater
   rewrite it. claude-profile finds the real Claude past the symlink (see
