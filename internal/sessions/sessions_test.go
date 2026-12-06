@@ -278,3 +278,52 @@ func TestLaunchDir(t *testing.T) {
 		t.Errorf("Munge = %q", got)
 	}
 }
+
+// The expected names here are written out, not made with Munge, so the
+// test does not agree with the code by construction. They follow Claude
+// Code's own rule: every character but an ASCII letter or digit is "-".
+func TestMungeIsClaudeCodesProjectName(t *testing.T) {
+	for dir, want := range map[string]string{
+		"/home/u/a.b/c":        "-home-u-a-b-c",
+		"/home/u/my_project":   "-home-u-my-project",
+		"/home/u/two words":    "-home-u-two-words",
+		"/home/u/a+b@c~d":      "-home-u-a-b-c-d",
+		"/home/u/.worktrees/x": "-home-u--worktrees-x",
+		"/home/u/café":         "-home-u-caf-",
+		"/home/u/😀":            "-home-u---", // two UTF-16 units
+	} {
+		if got := Munge(dir); got != want {
+			t.Errorf("Munge(%q) = %q, want %q", dir, got, want)
+		}
+	}
+}
+
+func TestLaunchDirOfADirectoryWithAnUnderscore(t *testing.T) {
+	w := newWorld(t, "one")
+	real := filepath.Join(w.root, "my_project v2")
+	if err := os.MkdirAll(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	project := strings.NewReplacer("/", "-", "_", "-", " ", "-", ".", "-").Replace(real)
+	path := filepath.Join(w.dir("one"), "projects", project, idA+".jsonl")
+	w.write(path, fmt.Sprintf(`{"type":"user","cwd":"%s"}`+"\n", real))
+	if got := LaunchDir(Session{Transcript: path}); got != real {
+		t.Errorf("LaunchDir = %q, want %q", got, real)
+	}
+}
+
+// A long path's project name is cut at 200 characters and given a hash
+// this program cannot make: the part before the hash decides.
+func TestProjectIsForALongPath(t *testing.T) {
+	dir := "/home/u/" + strings.Repeat("a", 250)
+	cut := "-home-u-" + strings.Repeat("a", 192)
+	if !projectIs(cut+"-1x2y3z", dir) {
+		t.Error("a long path does not fit its cut and hashed project name")
+	}
+	if projectIs(cut, dir) || projectIs("-home-u-"+strings.Repeat("b", 192)+"-1x2y3z", dir) {
+		t.Error("a long path fits a project name that is not its own")
+	}
+	if projectIs("-home-u-ab-extra", "/home/u/ab") {
+		t.Error("a short path fits a longer project name")
+	}
+}

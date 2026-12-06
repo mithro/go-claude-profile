@@ -415,15 +415,40 @@ func Describe(s *Session) {
 	}
 }
 
+// mungeMax is the longest project directory name Claude Code makes from a
+// path alone: past it, it keeps this many characters and adds a hash.
+const mungeMax = 200
+
 // Munge is how Claude Code names a project directory after the directory
-// the session was started in.
+// the session was started in: every character that is not an ASCII letter
+// or digit becomes "-". It counts as JavaScript does, in UTF-16 units, so a
+// character outside the basic plane becomes two. A name longer than
+// mungeMax is cut and given a hash, which Munge does not make: compare
+// with projectIs.
 func Munge(dir string) string {
-	return strings.Map(func(r rune) rune {
-		if r == '/' || r == '.' {
-			return '-'
+	var b strings.Builder
+	for _, r := range dir {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+		case r > 0xFFFF:
+			b.WriteString("--")
+		default:
+			b.WriteByte('-')
 		}
-		return r
-	}, dir)
+	}
+	return b.String()
+}
+
+// projectIs reports whether project is the project directory name Claude
+// Code gives dir. For a long path only the part before the hash is
+// compared.
+func projectIs(project, dir string) bool {
+	m := Munge(dir)
+	if len(m) <= mungeMax {
+		return m == project
+	}
+	return strings.HasPrefix(project, m[:mungeMax]+"-")
 }
 
 // LaunchDir is the directory to resume the session from: Claude Code finds
@@ -437,7 +462,7 @@ func LaunchDir(s Session) string {
 	}
 	project := filepath.Base(filepath.Dir(s.Transcript))
 	fits := func(dir string) bool {
-		if dir == "" || Munge(dir) != project {
+		if dir == "" || !projectIs(project, dir) {
 			return false
 		}
 		fi, err := os.Stat(dir)
