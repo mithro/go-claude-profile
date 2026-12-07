@@ -600,3 +600,37 @@ func TestMigrateSessionColumnsFillTheRow(t *testing.T) {
 		}
 	}
 }
+
+// A terminal that was left reporting its focus (by a program before this
+// one) sends ESC [ I and ESC [ O as its window is switched to and from.
+// They are no key presses: nothing on the screen changes for them, not
+// even the note that the next key takes away.
+func TestMigrateAFocusReportIsNoKey(t *testing.T) {
+	focus := term.Parse([]byte("\x1b[I\x1b[O"))
+	if len(focus) != 2 || focus[0].Type != term.KeyFocusIn || focus[1].Type != term.KeyFocusOut {
+		t.Fatalf("the reports decode as %+v", focus)
+	}
+	for name, keys := range map[string][]any{
+		"a note":     {term.KeyEnd, term.KeyEnter},
+		"the filter": {term.KeyDown, term.KeyEnter, '/', "src"},
+		"the go-ahead": {term.KeyDown, term.KeyEnter, term.KeyEnter, term.KeyEnter, term.KeyEnter,
+			term.KeyDown},
+	} {
+		m := migrateModel("", "", false, false, false)
+		pressM(m, keys...)
+		before := screenM(m)
+		for _, k := range focus {
+			if act := m.Update(k); act.Kind != ActNone {
+				t.Errorf("%s: %+v gave %+v", name, k, act)
+			}
+		}
+		if got := screenM(m); got != before {
+			t.Errorf("%s: a focus report changed the screen:\n%s\nbefore:\n%s", name, got, before)
+		}
+	}
+	m := migrateModel("", "", false, false, false)
+	pressM(m, term.KeyEnd, term.KeyEnter)
+	if !strings.Contains(screenM(m), "other has no sessions.") {
+		t.Fatalf("no note to keep:\n%s", screenM(m))
+	}
+}

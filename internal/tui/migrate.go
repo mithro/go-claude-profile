@@ -238,7 +238,10 @@ func (m *Migrate) key(k term.Key) Action {
 	if k.Type == term.KeyCtrlC {
 		return Action{Kind: ActQuit}
 	}
-	if k.Type == term.KeyUnknown {
+	if k.Type == term.KeyUnknown || k.Type == term.KeyFocusIn || k.Type == term.KeyFocusOut {
+		// Not a key press: not even the note goes for it. A focus report
+		// comes from a terminal another program left reporting; this
+		// picker does not ask for them.
 		return Action{}
 	}
 	if k.Paste {
