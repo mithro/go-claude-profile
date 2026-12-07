@@ -540,10 +540,32 @@ to replace `nested_chrome.py --cdp/--port` and `cdp_eval.py`.
     has the theme. An entry of another path, or one turned off (picking
     another theme in Chrome turns it off), is written anew: the colour is
     what tells the account's Chromes apart.
-  - This covers every way a profile comes to be: a copy (whose
+  - A profile has one of claude-chrome's themes registered, never two. A
+    Chrome's theme directory changes when a purpose Chrome gets or loses a
+    `color` of its own, and when the data directory moves (`XDG_DATA_HOME`,
+    or a symbolic link on the way); the old directory's entry would stay
+    loadable beside the new one. So every start (and `--seed-colour`, see
+    Fallback) also removes, with its hashes, every other entry that is one
+    of claude-chrome's themes. That is an entry with location 4 whose path:
+    - is directly in the themes directory, compared both as written and
+      with symbolic links resolved, against the themes directory both as
+      configured and resolved (so a theme directory that is gone still
+      counts); or
+    - is a `…/claude-chrome/themes/<name>` anywhere else (a data directory
+      of before), or what a symbolic link directly in the themes directory
+      leads to, **and** still holds a manifest claude-chrome wrote (a theme
+      named `claude-chrome …` with no key but the ones it writes).
+    Nothing else is removed: an unpacked extension the user is developing
+    is location 4 too. An old data directory's theme whose directory is
+    gone is left registered (its path alone does not say whose it was);
+    Chrome cannot load it.
+  - This covers the ways a profile comes to be: a copy (whose
     `extensions.theme` may name a Web Store theme the copy no longer has),
     `--fresh`, a purpose Chrome, one moved in with `adopt` (at its first
-    `start`), and a profile made before this, at its next `start`.
+    `start`), and a profile made before this, at its next `start`. It does
+    not cover a theme the user installs or picks in the running Chrome
+    afterwards: that one is in use until the next `start` (see Detecting
+    it).
   - `adopt` itself writes nothing to the profile; `status` says
     `theme: missing` between `adopt` and the first `start`.
 - **A changed colour.** Chrome writes the colours it built from the

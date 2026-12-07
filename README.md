@@ -1165,7 +1165,11 @@ to a grant file holds a lock on the directory's `.lock`.
   nothing done by hand, and a profile made by an older claude-chrome gets
   it at its next start. A changed colour shows at the Chrome's next start
   too (the colours Chrome cached in the theme's directory, `Cached
-  Theme.pak`, are removed when the theme is rewritten).
+  Theme.pak`, are removed when the theme is rewritten). A profile has one
+  of these themes: when a Chrome's theme directory changes (a purpose
+  Chrome gets or loses its own `color`, or the data directory moves), the
+  next start takes the old one's registration out. No other unpacked
+  extension is touched.
   `theme: missing` is left for a Chrome that is running and was started
   without the theme, or had another theme picked in it (`claude-chrome
   stop NAME`, then start it again), and for one whose theme files are

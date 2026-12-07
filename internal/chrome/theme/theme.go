@@ -105,7 +105,7 @@ func NewManifest(name string, c colour.Colour) (Manifest, error) {
 		return Manifest{}, fmt.Errorf("dark: %w", err)
 	}
 	toolbar := mix(light, white, 0.8)
-	m := Manifest{ManifestVersion: 3, Name: "claude-chrome " + name, Version: "1",
+	m := Manifest{ManifestVersion: 3, Name: namePrefix + name, Version: "1",
 		Description: "The colour of " + name + "'s Chromes, made by claude-chrome."}
 	m.Theme.Colors = map[string]RGB{
 		"frame":                        light,
@@ -181,6 +181,26 @@ func dropPack(pack string) error {
 		return err
 	}
 	return nil
+}
+
+// namePrefix starts the name of every theme claude-chrome makes.
+const namePrefix = "claude-chrome "
+
+// Made is whether dir holds a manifest claude-chrome wrote: a theme, with
+// exactly the keys NewManifest writes and its name. A manifest with any
+// other key (a script, a permission) is not one.
+func Made(dir string) bool {
+	data, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		return false
+	}
+	var m Manifest
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&m); err != nil {
+		return false
+	}
+	return strings.HasPrefix(m.Name, namePrefix) && len(m.Theme.Colors) > 0
 }
 
 // Resolve is the path Chrome knows an extension loaded unpacked from dir

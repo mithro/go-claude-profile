@@ -166,3 +166,30 @@ func TestWriteDropsChromesCacheOfOldColours(t *testing.T) {
 		t.Errorf("a cache older than its manifest: changed %v, cache kept %v, %v", changed, has(), err)
 	}
 }
+
+// Made tells a manifest claude-chrome wrote from any other.
+func TestMade(t *testing.T) {
+	dir := t.TempDir()
+	if Made(dir) {
+		t.Error("a directory without a manifest")
+	}
+	m, _ := NewManifest("me@example.invalid", colour.Palette[0])
+	if _, err := Write(dir, m); err != nil {
+		t.Fatal(err)
+	}
+	if !Made(dir) {
+		t.Error("the manifest Write wrote")
+	}
+	for name, content := range map[string]string{
+		"with a script":   `{"manifest_version": 3, "name": "claude-chrome x", "version": "1", "description": "d", "theme": {"colors": {"frame": [1, 2, 3]}}, "background": {"service_worker": "background.js"}}`,
+		"with images":     `{"manifest_version": 3, "name": "claude-chrome x", "version": "1", "description": "d", "theme": {"colors": {"frame": [1, 2, 3]}, "images": {"theme_frame": "x.png"}}}`,
+		"of another name": `{"manifest_version": 3, "name": "mine", "version": "1", "description": "d", "theme": {"colors": {"frame": [1, 2, 3]}}}`,
+		"not a theme":     `{"manifest_version": 3, "name": "claude-chrome x", "version": "1", "description": "d"}`,
+		"not JSON":        `{`,
+	} {
+		os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(content), 0o644)
+		if Made(dir) {
+			t.Errorf("a manifest %s", name)
+		}
+	}
+}

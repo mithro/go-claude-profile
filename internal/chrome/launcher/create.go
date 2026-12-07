@@ -171,9 +171,9 @@ func (l *Launcher) installTheme(c Chrome) error {
 		return nil
 	}
 	if l.SeedColour {
-		return prep.RemoveTheme(c.Dest, id)
+		return prep.RemoveTheme(c.Dest, l.Paths.ThemesDir(), id)
 	}
-	return prep.EnsureTheme(c.Dest, path, id)
+	return prep.EnsureTheme(c.Dest, l.Paths.ThemesDir(), path, id)
 }
 
 // prepare writes, while c's Chrome is stopped, everything a start needs.

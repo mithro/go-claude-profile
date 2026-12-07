@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -271,4 +272,97 @@ func TestSeedColourInsteadOfTheTheme(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.installed("work", w.accountTheme())
+}
+
+// registered is the IDs of the extensions registered in name's profile.
+func (w *world) registered(name string) []string {
+	w.t.Helper()
+	ids := []string{}
+	for id := range w.themePrefs(name).Extensions.Settings {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// editPrefs changes name's Preferences as its stopped Chrome left them.
+func (w *world) editPrefs(name string, edit func(prefs map[string]any)) {
+	w.t.Helper()
+	file := filepath.Join(w.chrome(name).Dest, "Default", "Preferences")
+	var prefs map[string]any
+	data, err := os.ReadFile(file)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &prefs); err != nil {
+		w.t.Fatal(err)
+	}
+	edit(prefs)
+	if data, err = json.Marshal(prefs); err != nil {
+		w.t.Fatal(err)
+	}
+	if err := os.WriteFile(file, data, 0o600); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// A profile has one of claude-chrome's themes registered, never two: when
+// the Chrome's theme directory changes, the old one's registration goes.
+func TestThemeOfAnotherDirectoryIsRemoved(t *testing.T) {
+	ownColour := func(w *world, c *colour.Colour) {
+		chat := w.l.Cfg.Chromes["chat"]
+		chat.Color = c
+		w.l.Cfg.Chromes["chat"] = chat
+	}
+	t.Run("a purpose Chrome is given a colour of its own, and loses it again", func(t *testing.T) {
+		w := newWorld(t)
+		w.working("chat")
+		w.installed("chat", w.accountTheme())
+		w.l.Stop("chat")
+		ownColour(w, &colour.Colour{Light: "#5865f2", Dark: "#7983f5", Xterm: 63})
+		if err := w.start("chat", CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		own := filepath.Join(w.l.Paths.ThemesDir(), "purpose-chat")
+		w.installed("chat", own)
+		_, id, _ := theme.Resolve(own)
+		if got := w.registered("chat"); !slices.Equal(got, []string{id}) {
+			t.Errorf("registered %v, want only its own theme %s", got, id)
+		}
+		w.l.Stop("chat")
+		ownColour(w, nil)
+		if err := w.start("chat", CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		w.installed("chat", w.accountTheme())
+		_, id, _ = theme.Resolve(w.accountTheme())
+		if got := w.registered("chat"); !slices.Equal(got, []string{id}) {
+			t.Errorf("registered %v, want only its account's theme %s", got, id)
+		}
+	})
+	t.Run("--seed-colour takes every one of them out, and no other unpacked extension", func(t *testing.T) {
+		w := newWorld(t)
+		w.working("work")
+		w.l.Stop("work")
+		old := filepath.Join(w.l.Paths.ThemesDir(), "purpose-old")
+		w.editPrefs("work", func(prefs map[string]any) {
+			ext := prefs["extensions"].(map[string]any)
+			settings := ext["settings"].(map[string]any)
+			settings["oldtheme"] = map[string]any{"location": 4, "path": old}
+			settings["users"] = map[string]any{"location": 4, "path": filepath.Join(w.root, "home", "src", "my-extension")}
+			prefs["protection"] = map[string]any{"macs": map[string]any{"extensions": map[string]any{
+				"settings": map[string]any{"oldtheme": "m", "users": "u"}}}}
+		})
+		w.l.SeedColour = true
+		if err := w.start("work", CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if got := w.registered("work"); !slices.Equal(got, []string{"users"}) {
+			t.Errorf("registered %v, want only the user's own extension", got)
+		}
+		data, _ := os.ReadFile(filepath.Join(w.chrome("work").Dest, "Default", "Preferences"))
+		if strings.Contains(string(data), `"oldtheme"`) || !strings.Contains(string(data), `"users":"u"`) {
+			t.Errorf("the hashes: %s", data)
+		}
+	})
 }
