@@ -236,11 +236,9 @@ its text is ignored.
   `CPUWeight`. Session limits merge in the order top level, profile.
 - `configs` and `profiles.<name>.config`: see
   `2026-12-07-profile-configs-design.md`.
-- `link_dir`: where `setup install` finds the launcher links an earlier
-  version made, and removes those named after nothing (see "Setup").
-  Nothing is made there until `claude-XXX`
-  means the profile XXX (section 1 of
-  `2026-12-07-names-and-configs-design.md`).
+- `link_dir`: where `setup install` makes the `claude-XXX` launcher
+  links, one per profile and per config, and removes those named after
+  nothing (see "Setup").
 - **Launch presets (removed).** `configs.<name>` used to be a launch
   preset: `profile`, `args` (placed before the user's arguments), `env`,
   `env_default`, `path_prepend`, `require_env`, `session_limits`, and
@@ -291,22 +289,64 @@ Claude).
 
 ### Invoked under any other name: launcher
 
+`cli.RunMultiCall` goes by the base name of `argv[0]`:
+
+| Run as | Meaning |
+|---|---|
+| `claude-profile` | The tool: its own commands and flags. |
+| `claude-XXX` | The profile XXX. Every argument goes to Claude. |
+| anything else (`claude`, `cc`) | The profile is worked out ("Selecting the profile"). Every argument goes to Claude. |
+
 Every argument is passed to Claude unchanged, with no exception: a launcher
 is `claude` with the profile chosen. The arguments Claude gets are
 exactly the arguments given, so a positional
 argument is Claude's prompt and `--name`, `-n`, `-p`, `--resume` and `--`
 are Claude's own (the resume lookup reads `--resume`; it does not change
 it). The launcher takes no argument as a session's name and adds none.
-The name itself chooses nothing in this version: every name is the generic
-launcher. (`claude-XXX` meaning the profile XXX is section 1 of
-`2026-12-07-names-and-configs-design.md`, not built yet.) This allows a
-`claude` symlink earlier on `PATH`; `setup` never creates one.
+A name that does not start with `claude-` allows a
+`claude` symlink earlier on `PATH`; `setup` never creates that one.
+
+**`claude-XXX`** (`runLauncher`) is `run --profile XXX -- ARGS` through
+the same function (`launchIn`), so the scope, limits, environment, checks
+and refusals are the same, with two differences that follow from "the
+name says which profile": an inherited `CLAUDE_PROFILE` was never read
+when a profile is named, and the resume lookup is not made
+(`launchOpts.named`), so a session in another profile is Claude's to
+report and not a usage error. What is remembered is what `run --profile`
+remembers (section 3 of the names design changes that).
+
+- XXX must pass `config.ValidProfileName`. `claude-tmp`, `claude-` and
+  the like are usage errors (exit 2) that say the name names no profile;
+  `claude-chrome` is one that says it is another program. None of them is
+  treated as `claude`. The packages ship `claude-chrome` as its own binary
+  (`cmd/claude-chrome`), so this is reached only through a link or copy
+  made by hand.
+- The profile exists: launch. `claude-default` is refused as `run
+  --profile default` is (reserved for Claude Desktop).
+- No profile, and XXX is in `ignore_profiles`: usage error, as for `run
+  --profile` (which says there is no such profile).
+- No profile and a config XXX (`config.ConfigNamed`: the built-in
+  `default` and `clean` count): `makeNamedProfile`. What `new` would
+  refuse (`checkNewProfile`: `default`, a directory in the way) is a
+  usage error first. Then, where the picker could be shown
+  (`pickerTerminal`: stdin a terminal, a controlling terminal, `TERM` set
+  and not `dumb`; the same rule as "remembered from a terminal", chosen
+  because the login that follows needs the person who would answer the
+  picker), one line on stderr says the profile is being made, and
+  `createProfile` is called exactly as `new XXX` calls it. An error from
+  it is `new`'s error and exit status, and nothing is launched; that
+  includes a profile that was made and logged in with part of its config
+  failed. Without that terminal: a usage error naming `claude-profile
+  new XXX`, and nothing is made.
+- Neither: a usage error naming both, with the profiles and the configs
+  there are.
 
 ### Selecting the profile
 
 First match wins:
 
-1. `run --profile`.
+1. `run --profile`, or the name of a `claude-XXX` launcher (after which
+   2 to 4 are not looked at, and the resume lookup is not made).
 2. Resume lookup, when the arguments name a session.
 3. `CLAUDE_PROFILE` inherited from the environment (a launch from inside a
    wrapped session).
@@ -316,11 +356,22 @@ First match wins:
 Bare `claude-profile` gives no flags or arguments for 1 and 2, and
 ignores 3 (an inherited `CLAUDE_PROFILE`): it always shows the picker.
 
-If 1 selected a profile and the resume lookup finds the session only in
-a different profile, the launch stops with a usage error naming both
-profiles. If nothing selects a profile and the picker cannot open, the
+If `run --profile` selected a profile and the resume lookup finds the
+session only in a different profile, the launch stops with a usage error
+naming both profiles. If nothing selects a profile and the picker cannot open, the
 launch stops with a usage error that says how to name one and lists the
 profiles.
+
+A help or version request (`--help`, `-h`, `--version` or `-v` among the
+arguments before any `--`: Claude Code's own spellings, it has no `-V`)
+that reaches 4 does not open the picker and needs no terminal
+(`profileForHelp`): it runs in the profile `last.json` names, when that
+one can still be started in, else in the first profile that can. The
+names design says "then `default`"; `default` is reserved for Claude
+Desktop and nothing is started there, so it is the first usable profile
+instead, and with none the picker's rule applies. `last.json` is read and
+not written. A flag given as another option's value is taken for a
+request too.
 
 ### Resume lookup
 
@@ -509,26 +560,39 @@ any other way do not. It is idempotent and writes only per-user files:
 
 - `claude.slice` and one `claude-<profile>.slice` per discovered profile;
 - the `tmpfiles.d` rule and the temp directory;
-- no symlinks. It removes the ones an earlier version made in `link_dir`
-  for launch presets that name nothing now: a symlink named `claude-<x>`
-  (not `claude-profile`) that resolves to this binary, where `<x>` is
-  neither a discovered profile's name nor a config's, the built-in
-  `default` and `clean` included (`setup.SyncLinks` with no names and
-  those to keep). A link where `<x>` is one of them is left as it is and
-  reported as kept: it is one of the links step 2 of
-  `2026-12-07-names-and-configs-design.md` makes. `claude`, a regular
-  file, a link to another program and a link under any other name are
-  left alone.
+- the launcher symlinks in `link_dir` (`launcherLinks`, `setup.SyncLinks`):
+  `claude-XXX`, pointing at this binary, for each discovered profile that
+  is not reserved and each config in `config.json`. `link_dir` is made
+  when there is a link to make and it is missing. Not linked: the
+  reserved profile (`default`, or another name for its directory) and a
+  name in `ignore_profiles`, which such a launcher would only refuse; the
+  built-in configs `default` and `clean`, which every machine has (a
+  profile called `clean` gets its link as a profile); and anything whose
+  link would be named `claude-profile`, `claude-chrome` or `claude-tmp`
+  (`setup.LinkName`). `claude` itself is never made.
+- A path under a link's name that is not a symlink resolving to this
+  binary (a file, a link to another program or to another copy of this
+  one) is never replaced: it is reported as `not managed`, the rest is
+  done, and the exit status is 1, as for a unit file that is not ours.
+- It removes the links of its own that are named after nothing: a
+  symlink named `claude-<x>` (not `claude-profile`) that resolves to this
+  binary, where `<x>` is neither a discovered profile's name nor a
+  config's, the built-in `default` and `clean` included. One where `<x>`
+  is one of those and that `install` does not make (`claude-clean`,
+  `claude-default`) is left as it is and reported as kept. `claude`, a
+  regular file, a link to another program and a link under any other
+  name are left alone.
 
-`setup status` reports what differs, a link that `install` would remove
-included. `setup uninstall` removes only files that carry the marker and
-the symlinks `install` would remove: a kept link was not made by a
-version that removes links, so it is not uninstall's to take.
+`setup status` reports what differs and exits 1 for a link that `install`
+would make or remove. `setup uninstall` removes only files that carry the
+marker, the symlinks `install` makes and the ones it would remove; a kept
+link stays. `doctor` has no check for the links (it had none for the
+preset links): `setup status` is the check.
 
 `link_dir` is read before anything is written or removed. One that
 cannot be read (a file, no permission) is a warning on stderr for all
 three, which then leave the links out and do the rest; a link that
-cannot be removed is an error reported after the rest is done.
+cannot be made or removed is an error reported after the rest is done.
 
 ## Doctor
 

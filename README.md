@@ -5,6 +5,8 @@ Launch [Claude Code](https://claude.com/claude-code) in the right **profile**
 **account**, inside a resource-limited systemd user scope, with its temp
 files on disk instead of a RAM-backed `/tmp`.
 
+- `claude-work` is Claude in the profile `work`: the name the program is
+  run as says which profile, and every argument goes to Claude.
 - `claude-profile run -- --resume <id>` finds which profile owns the session
   and launches it there.
 - `claude-profile migrate` moves or forks a session into another profile,
@@ -52,26 +54,45 @@ claude-profile doctor
 ```
 
 `setup install` writes the slice units (which carry `slice_limits`) and the
-`tmpfiles.d` rule that cleans the temp directory, and enables
-`systemd-tmpfiles-clean.timer`. Until it has run, `slice_limits`
-do nothing and the temp directory is never cleaned. Run it again after
-adding a profile or changing `slice_limits` or `tmp_dir`; `doctor` says
-which files are not set up and which are out of date.
+`tmpfiles.d` rule that cleans the temp directory, enables
+`systemd-tmpfiles-clean.timer`, and makes the launcher symlinks. Until it
+has run, `slice_limits` do nothing and the temp directory is never
+cleaned. Run it again after adding a profile or a config, or changing
+`slice_limits`, `tmp_dir` or `link_dir`; `doctor` says which unit files
+are not set up and which are out of date, and `setup status` says the same
+of the links.
 
-It makes no symlinks in this version. It removes the ones an earlier
-version made in `link_dir` for launch presets that name nothing now: a
-symlink there named `claude-<x>` (other than `claude-profile`) that leads
-to claude-profile itself is removed when `<x>` is neither a profile's name
-nor a config's (`default` and `clean`, the two built in, are configs).
-When `<x>` is a profile or a config, the link is left as it is and listed
-as `kept`: a later version makes exactly those links, one per profile and
-per config. Under this version a kept `claude-XXX` link is still the
-generic launcher: it does not choose the profile XXX (see
-[Commands](#commands)). Nothing else is touched: not `claude`, not a file, not a link
-to another program, and not a link to claude-profile under a name that
-does not start with `claude-` (remove that one by hand). `setup status`
-lists what `install` would remove and keep, and `setup uninstall` removes
-the same links and keeps the same: it removes only what `install` would.
+**The launcher symlinks.** In `link_dir` (`~/bin` unless `config.json`
+says otherwise; it is made if there is a link to put in it) `setup
+install` makes one symlink to claude-profile per profile and per config in
+`config.json`, named `claude-XXX`: run under that name, the program is
+Claude in the profile XXX (see [Commands](#commands)). A config's link is
+how its profile gets made the first time. `link_dir` must be on `PATH` for
+the names to be typed as commands.
+
+- No link is made for the `default` profile (it is Claude Desktop's:
+  nothing is started there), for a name in `ignore_profiles`, or for the
+  two built-in configs `default` and `clean` (unless there is a profile
+  called `clean`). None is ever named `claude-profile`, `claude-chrome` or
+  `claude-tmp`, so a profile called `profile` or `chrome` has no link: use
+  `claude-profile run --profile`. And `claude` itself is not made: that
+  link shadows the real program, and is the deliberate step
+  [below](#make-claude-run-claude-profile).
+- A file, a link to another program, or a link to another copy of
+  claude-profile that is already there under a link's name is never
+  replaced: it is listed as `not managed`, the rest is done, and `install`
+  and `status` exit 1 until it is moved away.
+- A symlink in `link_dir` named `claude-<x>` (other than `claude-profile`)
+  that leads to this claude-profile is taken for one `setup install` made.
+  It is removed when `<x>` is no longer a profile's name nor a config's.
+  One that someone made for a name `install` gives no link (`claude-clean`
+  for the built-in config, `claude-default`) is left and listed as `kept`.
+  Nothing else is touched: not `claude`, not a file, and not a link to
+  claude-profile under a name that does not start with `claude-`.
+- `setup status` lists what `install` would link, remove and keep, changes
+  nothing, and exits 1 when a link is missing or would be removed. `setup
+  uninstall` removes the links `install` makes and the ones it would
+  remove, and leaves the `kept` ones.
 
 `link_dir` is looked at before anything is written. If it cannot be read
 (it is a file, or a directory you may not read), `install`, `status` and
@@ -140,22 +161,65 @@ make build      # ./claude-profile and ./claude-chrome
 | `claude-profile migrate [--move \| --copy] [--to P] [--from P] [--dry-run] [--json] [session-uuid \| session-name]` | Move a session to another profile (never into `default`), or fork it there; with no session, choose it and whatever else was not given in a full-screen picker, or, where that cannot open, a usage error (exit 2) that says what to give (see [Migrating a session](#migrating-a-session)). |
 | `claude-profile new [--account EMAIL] [--config NAME] NAME` | Create `~/.claude-NAME`, give it a config (the one named NAME when there is one, in `config.json` or the built-in `clean`, else `default`, unless `--config` names another: see [Configs](#configs)) and run Claude's own login in it, for `--account`, else for the account `config.json` already gives the profile (`profiles.NAME.account`), else for the config's `account`. An `--account` that is not an email address, or a config that does not exist, is a usage error. |
 | `claude-profile apply [--config NAME] [--dry-run] PROFILE` | Bring a profile to its config, or to `--config NAME`, which is then recorded for it. `--dry-run` prints what would change, with the diffs, and changes nothing (exit 1 when there is something to do). See [Configs](#configs). |
-| `claude-profile setup install \| status \| uninstall` | Per-user files: slice units and the temp-dir cleanup rule (and the removal of an earlier version's launcher symlinks that name neither a profile nor a config). |
+| `claude-profile setup install \| status \| uninstall` | Per-user files: slice units, the temp-dir cleanup rule, and one `claude-XXX` launcher symlink per profile and per config in `link_dir` (see [Once per user on each host](#once-per-user-on-each-host)). |
 | `claude-profile doctor [--configs=fail\|warn\|skip]` | Check that launching will work, that each profile matches its config (see [Configs](#configs); `--configs=warn` reports a difference without failing, `skip` leaves the check out), that `config.json` loads, that `setup install`'s files are there and current ("not set up" or "out of date"), that `claude` runs claude-profile (see [above](#make-claude-run-claude-profile)), and that each Chrome matches its profiles' accounts (with a warning for a Chrome whose account is neither in `accounts` nor logged in to any profile). |
 
-Invoked under any other name (a symlink: `claude`, or `claude-w`), the
-binary is a launcher and passes every argument to Claude, unchanged and in
-the order given. It takes none for itself: `claude-w "fix the bug"` gives
-Claude the prompt, as `claude "fix the bug"` does, and `--name`, `-n`,
-`-p`, `--resume` and `--` are Claude's own. (`--resume` is also read, not
-changed, to find the session's profile: see below.)
-In this version the name chooses nothing: `claude-XXX` does not yet mean
-the profile XXX, and a launcher under any name chooses its profile as
-`claude` does, from 2 to 4 below.
+**The name the program is run as says what it is.** The package installs
+it as `claude-profile`; the other names are symlinks to it.
+
+| Run as | Meaning |
+|---|---|
+| `claude-profile` | The tool: the commands and flags above. |
+| `claude-XXX` | Claude in the profile XXX. Every argument goes to Claude. |
+| any other name (`claude`, `cc`) | Claude in a profile that is worked out (see [How the profile is chosen](#how-the-profile-is-chosen)). Every argument goes to Claude. |
+
+Under the last two it is a launcher: it passes every argument to Claude,
+unchanged and in the order given, and takes none for itself.
+`claude-work "fix the bug"` gives Claude the prompt, as `claude "fix the
+bug"` does, and `--name`, `-n`, `-p`, `--resume` and `--` are Claude's
+own.
+
+**`claude-XXX`** is `claude-profile run --profile XXX -- ARGS` under a
+shorter name: the same scope, limits, environment, checks and refusals.
+XXX is anything a profile can be called, an address included
+(`claude-me@example.com`).
+
+- `CLAUDE_PROFILE` in the environment is not looked at: `claude-work`
+  typed inside a session of `home` starts in `work`.
+- A session that `--resume` names is not looked for in the profiles: the
+  arguments go to Claude as they are, and if the session is in another
+  profile it is Claude that says it has none. (`claude --resume ID` and
+  `claude-profile resume ID` are the ones that find the profile.)
+- **No profile XXX, and a config XXX** (in `config.json`, or the built-in
+  `clean`): at a terminal it says so in one line, makes the profile as
+  `claude-profile new XXX` does (the config XXX, Claude's own login for
+  the config's `account`, both recorded in `config.json`), and then starts
+  Claude in it with the arguments given. If the profile is not made (the
+  login fails or is abandoned, or a step of the config fails) nothing is
+  started and the exit status is `new`'s. "At a terminal" is the picker's
+  rule: stdin is a terminal, there is a controlling terminal, and `TERM`
+  is set and not `dumb`. Anywhere else nothing is made: it is a usage
+  error (exit 2) that names the command, `claude-profile new XXX`.
+- **Neither a profile nor a config XXX**: a usage error (exit 2) that
+  says so and lists the profiles and the configs. Nothing is made.
+- `claude-default` is the profile `default`, which is Claude Desktop's:
+  refused, as `run --profile default` is. A name in `ignore_profiles` is
+  refused too.
+- `claude-chrome` is another program and `tmp` is not a profile's name
+  (`~/.claude-tmp` is the temp directory): claude-profile run under
+  `claude-chrome`, `claude-tmp`, or any other `claude-…` name that could
+  not be a profile's, is a usage error (exit 2). Such a name is never
+  taken for `claude`. A release's `claude-profile-linux-amd64` has to be
+  renamed `claude-profile` to be the tool.
+
+`setup install` makes the `claude-XXX` symlinks (see
+[Once per user on each host](#once-per-user-on-each-host)); one made by
+hand works the same.
 
 ### How the profile is chosen
 
-1. `run --profile`.
+1. `run --profile`, or the launcher's own name: `claude-XXX` is the
+   profile XXX, and 2 to 4 are not looked at.
 2. For `--resume <id>`, `--resume=<id>` or `-r <id>`: the profile that owns
    that session, by UUID or by session name.
 3. `CLAUDE_PROFILE` inherited from the environment (a launch from inside a
@@ -167,8 +231,16 @@ the profile XXX, and a launcher under any name chooses its profile as
    the profile (`claude-profile run --profile NAME`, or `CLAUDE_PROFILE`)
    and lists the profiles.
 
-If 1 picked a profile but the resumed session belongs to another one,
-the launch stops with an error naming both.
+A launch that only prints Claude's help or version (`--help`, `-h`,
+`--version` or `-v` among the arguments, before any `--`) and gets as far
+as 4 asks nothing: the answer is the same in every profile. It runs in
+the profile used last (see below), else in the first profile there is,
+and needs no terminal. The picker is not opened, and what was used last
+is not changed. (`default` is never the one: it is Claude Desktop's. With
+no other profile, 4 applies.)
+
+If `run --profile` picked a profile but the resumed session belongs to
+another one, the launch stops with an error naming both.
 
 Bare `claude-profile` gives no flags or arguments for 1 and 2, and
 ignores 3 (an inherited `CLAUDE_PROFILE`): it always shows the picker.
@@ -303,7 +375,8 @@ resumed. It is written by:
 
 - a choice made in the picker;
 - a launch that names its profile, made from a terminal:
-  `claude-profile run --profile P`, `claude-profile resume ID`, and a
+  `claude-profile run --profile P`, `claude-XXX`,
+  `claude-profile resume ID`, and a
   `--resume ID` that finds the profile the session is in. A launch whose
   arguments name a session to resume (`--resume ID`, `-r ID`) counts as a
   resume, any other as a new session.
@@ -329,6 +402,8 @@ Not remembered:
 
 - a launch that only takes the inherited `CLAUDE_PROFILE` (number 3 in
   [How the profile is chosen](#how-the-profile-is-chosen)): it names no profile;
+- a help or version request that ran in the profile used last because
+  nothing said which;
 - a launch that is refused or fails before anything is started (no such
   profile, the profile reserved for Claude Desktop,
   the temp directory, a directory that cannot be
@@ -938,7 +1013,7 @@ the command wrote.
 | `accounts` | Accounts the picker and `list` always show, even with no profile. Each entry is an email, or `{"email", "color"}` (see below); `colour ACCOUNT` writes the `color`. | none |
 | `claude_path` | The real `claude` binary. | the first `claude` on `PATH`, else `~/.local/bin/claude` or `~/.claude/local/claude` (where Claude Code installs itself), that isn't claude-profile |
 | `tmp_dir` | Claude's temp directory (`CLAUDE_CODE_TMPDIR`, `TMPDIR`). Must be on disk, and `<tmp_dir>/claude-<uid>` at most 44 bytes. | `~/.claude-tmp` |
-| `link_dir` | Where `setup install` looks for the launcher symlinks an earlier version made, to remove those that name neither a profile nor a config. It makes none in this version. | `~/bin` |
+| `link_dir` | Where `setup install` makes the `claude-XXX` launcher symlinks, one per profile and per config. Made if it is not there and there is a link to make. Put it on `PATH`. | `~/bin` |
 | `ignore_profiles` | Discovered profiles to hide. | none |
 | `extra_profiles` | Profiles outside `~/.claude-*`: name → directory. | none |
 | `session_limits` | Limits for every session's scope. | `MemoryHigh=6G`, `MemoryMax=8G`, `MemorySwapMax=2G`, `TasksMax=4096` |
@@ -1239,7 +1314,7 @@ Edit the file by hand:
 
   | A preset's key | Now |
   |---|---|
-  | `profile` | Nothing to write. Name the profile when launching: `claude-profile run --profile NAME`. (`claude-XXX` does not yet mean the profile XXX.) |
+  | `profile` | Nothing to write. Name the profile when launching: `claude-NAME`, or `claude-profile run --profile NAME`. |
   | `args` (such as `--model opus`) | `settings` in the profile's config (`"settings": {"model": "opus"}`), or the profile's own `settings.json`; or give the arguments when launching. |
   | `env` | `settings.env` in the profile's config, or the `env` of the profile's `settings.json`: Claude Code applies it. |
   | `env_default`, `require_env`, `path_prepend` | Nothing replaces them. `PATH` for Claude's tools can be set in `settings.env`; a variable a session needs is set by whoever starts it. |
@@ -1259,16 +1334,25 @@ Edit the file by hand:
   `CLAUDE_PROFILE_SET`, its `env`, its `PATH` entries) and passes them to
   what it starts, a launch through this version included, until it ends.
 - **Launcher symlinks.** `setup install` used to make one symlink per
-  preset in `link_dir`. Run `claude-profile setup install` once: it
-  removes those (a symlink named `claude-<x>` that leads to
-  claude-profile) unless `<x>` is the name of a profile or of a config,
-  and makes none. A link that is kept, or not yet removed, still
-  runs claude-profile, as a launcher whose name chooses nothing: it
-  starts Claude in the profile of the session `--resume` names, else
-  `CLAUDE_PROFILE`'s, else the one chosen in the picker, without the
-  preset's arguments or variables. A preset's link that points at another
-  copy of the binary than the one `setup install` is run from is not
-  removed: remove it by hand.
+  preset in `link_dir`, under the preset's name. Run `claude-profile
+  setup install` once: it removes those (a symlink named `claude-<x>`
+  that leads to claude-profile) unless `<x>` is the name of a profile or
+  of a config, and makes `claude-XXX` for each profile and each config. A
+  preset's link that points at another copy of the binary than the one
+  `setup install` is run from is not removed: remove it by hand.
+- **`claude-XXX` now selects the profile XXX.** Until this version a
+  launcher under any name chose its profile as `claude` does. Now a
+  symlink to claude-profile whose name starts with `claude-` starts Claude
+  in the profile named by the rest, even when `CLAUDE_PROFILE` says
+  otherwise and whatever session `--resume` names, makes that profile from
+  the config of the same name when it is missing (at a terminal), and is a
+  usage error (exit 2) when the rest names neither a profile nor a config:
+  a link such as `claude-w` or `claude-launch` that used to behave as
+  `claude` no longer starts anything. Rename it to a name without the
+  prefix (`cw`), or to `claude-` and the profile's name.
+- **`claude --version` and `claude --help` no longer open the picker**
+  when nothing says which profile: see
+  [How the profile is chosen](#how-the-profile-is-chosen).
 
 ## How it works
 
