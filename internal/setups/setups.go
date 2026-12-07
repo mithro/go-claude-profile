@@ -377,11 +377,32 @@ func Equal(a, b any) bool {
 		if a == b {
 			return true
 		}
+		// Only numbers of an ordinary size are worked out: a very long
+		// one is slow to read, and a very large or small one is no
+		// longer told from another. Those are the same only as written.
+		if len(a) > 64 || len(b) > 64 {
+			return false
+		}
 		x, ok1 := new(big.Float).SetPrec(512).SetString(a.String())
 		y, ok2 := new(big.Float).SetPrec(512).SetString(b.String())
-		return ok1 && ok2 && x.Cmp(y) == 0
+		if !ok1 || !ok2 || x.IsInf() || y.IsInf() {
+			return false
+		}
+		if x.Sign() == 0 || y.Sign() == 0 {
+			// Zero, or too small to hold: equal only if both are written
+			// as zero.
+			return isZero(a.String()) && isZero(b.String())
+		}
+		return x.Cmp(y) == 0
 	}
 	return reflect.DeepEqual(a, b)
+}
+
+// isZero reports whether a JSON number is written as zero: no digit of
+// its mantissa is other than 0.
+func isZero(n string) bool {
+	mantissa, _, _ := strings.Cut(strings.ToLower(n), "e")
+	return !strings.ContainsAny(mantissa, "123456789")
 }
 
 // sameSettings reports whether two settings.json objects hold the same,
@@ -409,12 +430,16 @@ var secretKeys = []string{"env"}
 func shown(settings map[string]any) map[string]any {
 	out := maps.Clone(settings)
 	for _, key := range secretKeys {
-		if vars, ok := out[key].(map[string]any); ok {
+		switch vars := out[key].(type) {
+		case nil:
+		case map[string]any:
 			hidden := map[string]any{}
 			for name := range vars {
 				hidden[name] = "(not shown)"
 			}
 			out[key] = hidden
+		default:
+			out[key] = "(not shown)"
 		}
 	}
 	return out
@@ -789,7 +814,8 @@ func applyFiles(e *Expected, dir string, dryRun, keep bool) ([]Change, error) {
 	}
 	fi, lerr := os.Lstat(path)
 	isLink := lerr == nil && fi.Mode()&fs.ModeSymlink != 0
-	if lerr != nil || isLink || broken || !sameSettings(have, e.Settings) {
+	// No file is the same as an empty one, as Diff has it.
+	if isLink || broken || !sameSettings(have, e.Settings) {
 		what := "written"
 		switch {
 		case isLink:

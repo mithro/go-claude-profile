@@ -451,6 +451,8 @@ sessions. A base is only read. Where a profile shares a directory with
 its base through a link (a hand-made `~/.claude-x/skills` →
 `~/.claude/skills`), nothing is made, replaced or removed through that
 link: `doctor` and `apply` say the directory is not the profile's own.
+The same holds for `plugins/` and `.claude.json`: where one is a link,
+Claude Code is not asked to install plugins or add MCP servers there.
 A setup cannot be made from the profile it is given to.
 
 **What `new` does.** It works the setup out (an error stops it before
@@ -464,8 +466,11 @@ synced from the account, or a marketplace pinned to a branch or a
 subdirectory) is left out, with a note. A step that fails is
 printed and the rest carry on; `new` then exits 1 and names the `apply`
 command that retries. The setup is recorded as `profiles.<name>.setup`.
-If the login ends with nobody logged in, the directory is left, and the
-message gives the two commands that finish the job.
+If the login fails before Claude Code has written anything, the
+directory is removed again. If it ends with nobody logged in, or fails
+after Claude Code wrote its own files, the directory is left with the
+setup's files, and the message gives the two commands that finish the
+job (the login, then `apply --setup`).
 
 **`doctor` compares** every profile that has a recorded setup with what
 the setup gives *now* (the base is read as it is today), and fails on any
@@ -485,7 +490,8 @@ So a `/model` in either the base or the profile fails `doctor` until
 `apply` is run, or the difference is written into the setup's
 `settings`. MCP server definitions and the values under `env` in
 `settings.json` are never printed (they can hold tokens), and numbers
-are compared by value (`1.0` is `1`). A server the
+are compared by value (`1.0` is `1`). No `settings.json` is the same as
+an empty one. A server the
 profile has and the setup does not is a `note`, not a failure. A profile
 with no recorded setup (every profile made before setups) is not
 checked: `apply --setup NAME` gives it one.

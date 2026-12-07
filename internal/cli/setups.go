@@ -107,15 +107,13 @@ func applySetup(d Deps, w *world, dir setups.Dir, e *setups.Expected, dryRun boo
 	}
 	env := toolEnv(d.Env, dir.Path)
 	// run reports what is being done, does it, and records a failure.
-	run := func(what string, stdin io.Reader, args ...string) bool {
+	// value is the one argument that comes from a file (a name, an ID, a
+	// source): one that starts with a dash would be read as an option.
+	run := func(what string, stdin io.Reader, value string, args ...string) bool {
 		res.changes++
-		// A name from a file is an argument here: one that starts with a
-		// dash would be read as an option.
-		for _, arg := range args[2:] {
-			if arg != "-" && arg != "--scope" && strings.HasPrefix(arg, "-") {
-				res.failures = append(res.failures, fmt.Sprintf("%s: %q cannot be given to claude: it starts with a dash", what, arg))
-				return false
-			}
+		if value == "" || strings.HasPrefix(value, "-") {
+			res.failures = append(res.failures, fmt.Sprintf("%s: %q cannot be given to claude as an argument", what, value))
+			return false
 		}
 		if dryRun {
 			say("%s (would run: claude %s)", what, strings.Join(args, " "))
@@ -145,10 +143,7 @@ func applySetup(d Deps, w *world, dir setups.Dir, e *setups.Expected, dryRun boo
 	}
 	// A .claude.json that is a link is another profile's too (Claude
 	// Desktop's, if it leads to ~/.claude.json): not changed through here.
-	shared := false
-	if fi, err := os.Lstat(dir.GlobalJSON); err == nil && fi.Mode()&os.ModeSymlink != 0 {
-		shared = true
-	}
+	shared := isLink(dir.GlobalJSON)
 	for _, name := range slices.Sorted(maps.Keys(e.MCP)) {
 		got, ok := have[name]
 		if ok && setups.Equal(got, e.MCP[name]) {
@@ -159,7 +154,7 @@ func applySetup(d Deps, w *world, dir setups.Dir, e *setups.Expected, dryRun boo
 			res.failures = append(res.failures, fmt.Sprintf("MCP server %s: not changed, %s is a link to a file other profiles use", name, dir.GlobalJSON))
 			continue
 		}
-		if ok && !run("MCP server "+name+": removed, to be added again", nil, "mcp", "remove", "--scope", "user", name) {
+		if ok && !run("MCP server "+name+": removed, to be added again", nil, name, "mcp", "remove", "--scope", "user", name) {
 			continue
 		}
 		// On stdin, never the command line: a definition can hold a token.
@@ -167,7 +162,7 @@ func applySetup(d Deps, w *world, dir setups.Dir, e *setups.Expected, dryRun boo
 		if err != nil {
 			return res, err
 		}
-		run("MCP server "+name+": added", bytes.NewReader(def), "mcp", "add-json", "--scope", "user", name, "-")
+		run("MCP server "+name+": added", bytes.NewReader(def), name, "mcp", "add-json", "--scope", "user", name, "-")
 	}
 
 	installed, err := setups.Installed(dir.Path)
@@ -178,13 +173,31 @@ func applySetup(d Deps, w *world, dir setups.Dir, e *setups.Expected, dryRun boo
 	if err != nil {
 		return res, err
 	}
+	// The same for plugins/ and the two files Claude Code keeps in it: a
+	// link there is another profile's store (the base's, if it is shared),
+	// and claude would install into it.
+	sharedStore := ""
+	for _, rel := range []string{"plugins", "plugins/installed_plugins.json", "plugins/known_marketplaces.json"} {
+		if isLink(filepath.Join(dir.Path, rel)) {
+			sharedStore = filepath.Join(dir.Path, rel)
+			break
+		}
+	}
+	if sharedStore == "" && shared {
+		sharedStore = dir.GlobalJSON
+	}
 	failed := map[string]bool{}
 	for _, p := range e.Plugins {
 		if p.Source == "" || installed[p.ID] {
 			continue
 		}
+		if sharedStore != "" {
+			res.changes++
+			res.failures = append(res.failures, fmt.Sprintf("plugin %s: not installed, %s is a link to what other profiles use", p.ID, sharedStore))
+			continue
+		}
 		if !known[p.Marketplace] && !failed[p.Marketplace] {
-			if run("marketplace "+p.Marketplace+": added from "+p.Source, nil, "plugin", "marketplace", "add", p.Source) {
+			if run("marketplace "+p.Marketplace+": added from "+p.Source, nil, p.Source, "plugin", "marketplace", "add", p.Source) {
 				known[p.Marketplace] = true
 			} else {
 				failed[p.Marketplace] = true
@@ -195,7 +208,7 @@ func applySetup(d Deps, w *world, dir setups.Dir, e *setups.Expected, dryRun boo
 			res.failures = append(res.failures, "plugin "+p.ID+": not installed, its marketplace could not be added")
 			continue
 		}
-		run("plugin "+p.ID+": installed", nil, "plugin", "install", p.ID, "--scope", "user")
+		run("plugin "+p.ID+": installed", nil, p.ID, "plugin", "install", p.ID, "--scope", "user")
 	}
 	if dryRun {
 		return res, nil
@@ -318,6 +331,11 @@ func reportApplied(d Deps, name, setup string, res applied) int {
 	return exitOK
 }
 
+func isLink(path string) bool {
+	fi, err := os.Lstat(path)
+	return err == nil && fi.Mode()&os.ModeSymlink != 0
+}
+
 // ownBase reports whether the setup is made from the profile's own
 // directory.
 func ownBase(e *setups.Expected, p profile.Profile) bool {
@@ -366,6 +384,28 @@ func removeApplied(dir string, e *setups.Expected) {
 	for _, sub := range slices.Compact(dirs) {
 		os.Remove(filepath.Join(dir, sub))
 	}
+}
+
+// onlyApplied reports whether dir holds nothing but what applying e's
+// files made.
+func onlyApplied(dir string, e *setups.Expected) bool {
+	ours := map[string]bool{"settings.json": true, "CLAUDE.md": true}
+	for link := range e.Links {
+		ours[strings.Split(link, "/")[0]] = true
+	}
+	for _, sub := range setups.LinkDirs {
+		ours[sub] = true
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if !ours[entry.Name()] {
+			return false
+		}
+	}
+	return true
 }
 
 // ownDirs reports whether rel, under dir, is real directories all the way.

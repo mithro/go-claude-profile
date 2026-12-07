@@ -1584,7 +1584,8 @@ func TestApplyFilesFresh(t *testing.T) {
 	}
 }
 
-// An empty setup still writes a settings.json: {}.
+// An empty setup writes nothing: no settings.json is the same as an
+// empty one, for Diff and for ApplyFiles alike.
 func TestApplyFilesEmptySetup(t *testing.T) {
 	home := newHome(t)
 	e, err := Resolve(loadConfig(t, home, `{}`), home, noProfiles, "clean")
@@ -1594,14 +1595,14 @@ func TestApplyFilesEmptySetup(t *testing.T) {
 	profile := filepath.Join(home, ".claude-new")
 	mkdir(t, profile)
 	changes, err := ApplyFiles(e, profile, false)
-	if err != nil || !reflect.DeepEqual(changePaths(changes), []string{"settings.json"}) {
+	if err != nil || len(changes) != 0 {
 		t.Errorf("changes:%s, %v", showChanges(changes), err)
 	}
-	if got := read(t, filepath.Join(profile, "settings.json")); got != "{}\n" {
-		t.Errorf("settings.json = %q", got)
-	}
-	if entries, _ := os.ReadDir(profile); len(entries) != 1 {
+	if entries, _ := os.ReadDir(profile); len(entries) != 0 {
 		t.Errorf("the profile holds %v", entries)
+	}
+	if diffs, err := Diff(e, Dir{Path: profile, GlobalJSON: filepath.Join(profile, ".claude.json")}); err != nil || len(diffs) != 0 {
+		t.Errorf("Diff = %s, %v", show(diffs), err)
 	}
 }
 
@@ -1936,7 +1937,7 @@ func TestApplyFilesLinkInANewDirectory(t *testing.T) {
 	profile := filepath.Join(home, ".claude-new")
 	mkdir(t, profile)
 	changes, err := ApplyFiles(e, profile, false)
-	if err != nil || !reflect.DeepEqual(changePaths(changes), []string{"settings.json", "a/b/c.json", "keybindings.json"}) {
+	if err != nil || !reflect.DeepEqual(changePaths(changes), []string{"a/b/c.json", "keybindings.json"}) {
 		t.Fatalf("changes:%s (%v)", showChanges(changes), err)
 	}
 	for _, link := range []string{"keybindings.json", "a/b/c.json"} {
@@ -2079,5 +2080,126 @@ func TestApplyFilesRepairsWhatDiffReports(t *testing.T) {
 	}
 	if diffs := f.diff(t); len(diffs) != 0 {
 		t.Errorf("after ApplyFiles the profile still differs:%s", show(diffs))
+	}
+}
+
+// Numbers are the same by value, within reason: a very long one, or one
+// too large or too small to hold, is the same only as written.
+func TestEqualNumbers(t *testing.T) {
+	n := func(s string) any { return json.Number(s) }
+	long := strings.Repeat("9", 5<<20)
+	for _, tc := range []struct {
+		a, b string
+		want bool
+	}{
+		{"1", "1.0", true}, {"100", "1e2", true}, {"-0", "0", true}, {"0.0", "0e5", true}, {"1.50", "1.5", true},
+		{"1", "2", false}, {"0", "1e-999999999", false},
+		{"1e999999999", "2e999999999", false}, {"1e999999999", "1e999999999", true},
+		{"1e-999999999", "2e-999999999", false},
+		{long, long, true}, {long, long + "0", false},
+	} {
+		if got := Equal(n(tc.a), n(tc.b)); got != tc.want {
+			t.Errorf("Equal(%.20s, %.20s) = %v, want %v", tc.a, tc.b, got, tc.want)
+		}
+	}
+	if Equal(n("1"), "1") || !Equal(map[string]any{"a": []any{n("1.0")}}, map[string]any{"a": []any{n("1")}}) {
+		t.Errorf("Equal across kinds, or inside a list")
+	}
+}
+
+// An env that is not an object is hidden whole.
+func TestShownHidesEnv(t *testing.T) {
+	got := string(pretty(shown(map[string]any{"env": "TOKEN=sekrit", "model": "opus"})))
+	if strings.Contains(got, "sekrit") || !strings.Contains(got, `"env": "(not shown)"`) || !strings.Contains(got, "opus") {
+		t.Errorf("shown = %s", got)
+	}
+}
+
+// A directory named CLAUDE.md is in the way: not moved, not replaced.
+func TestApplyFilesClaudeMDIsADirectory(t *testing.T) {
+	f := newFixture(t)
+	remove(t, f.path("CLAUDE.md"))
+	write(t, filepath.Join(f.path("CLAUDE.md"), "inside"), "mine")
+	changes, err := ApplyFiles(f.e, f.dir.Path, false)
+	if !errors.Is(err, ErrInTheWay) || !strings.Contains(err.Error(), "CLAUDE.md") {
+		t.Errorf("ApplyFiles = %s, %v", showChanges(changes), err)
+	}
+	if got := read(t, filepath.Join(f.path("CLAUDE.md"), "inside")); got != "mine" {
+		t.Errorf("the directory was touched")
+	}
+	if _, err := os.Lstat(f.path("CLAUDE.md.before-apply")); err == nil {
+		t.Errorf("the directory was moved away")
+	}
+	if diffs, err := Diff(f.e, f.dir); err != nil || !strings.Contains(show(diffs), "not a file") {
+		t.Errorf("Diff = %s, %v", show(diffs), err)
+	}
+}
+
+// A marketplace pinned to a branch or kept in a subdirectory cannot be
+// said in the one argument `marketplace add` takes.
+func TestSourceArg(t *testing.T) {
+	for want, source := range map[string]map[string]any{
+		"o/r":                       {"source": "github", "repo": "o/r"},
+		"/srv/m":                    {"source": "directory", "path": "/srv/m"},
+		"":                          {"source": "github", "repo": "o/r", "ref": "dev"},
+		" ":                         {"source": "git", "url": "https://example.com/m.git", "path": "sub"},
+		"https://example.com/m.git": {"source": "git", "url": "https://example.com/m.git"},
+	} {
+		if got := sourceArg(source); got != strings.TrimSpace(want) {
+			t.Errorf("sourceArg(%v) = %q, want %q", source, got, strings.TrimSpace(want))
+		}
+	}
+}
+
+// Links more than one directory down: nothing is made through a link at
+// any depth, in a profile whose own directory may itself be a link.
+func TestApplyFilesNothingThroughADeepLink(t *testing.T) {
+	home := newHome(t)
+	write(t, filepath.Join(home, "mine", "keys.json"), "{}\n")
+	elsewhere := filepath.Join(home, "elsewhere")
+	mkdir(t, filepath.Join(elsewhere, "b"))
+	cfg := loadConfig(t, home, `{"setups": {"w": {"from": "clean", "links": {"a/b/c.json": "~/mine/keys.json"}}}}`)
+	e, err := Resolve(cfg, home, noProfiles, "w")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, make := range map[string]func(profile string){
+		"a is a link": func(p string) { os.Symlink(elsewhere, filepath.Join(p, "a")) },
+		"a/b is a link": func(p string) {
+			mkdir(t, filepath.Join(p, "a"))
+			os.Symlink(filepath.Join(elsewhere, "b"), filepath.Join(p, "a", "b"))
+		},
+		"a is a file": func(p string) { write(t, filepath.Join(p, "a"), "x") },
+	} {
+		real := filepath.Join(home, "real-"+strings.ReplaceAll(name, " ", "-"))
+		real = strings.ReplaceAll(real, "/b-", "-b-")
+		mkdir(t, real)
+		profile := real + "-link"
+		if err := os.Symlink(real, profile); err != nil {
+			t.Fatal(err)
+		}
+		make(profile)
+		changes, err := ApplyFiles(e, profile, false)
+		if !errors.Is(err, ErrInTheWay) {
+			t.Errorf("%s: ApplyFiles = %s, %v", name, showChanges(changes), err)
+		}
+		if entries, _ := os.ReadDir(filepath.Join(elsewhere, "b")); len(entries) != 0 {
+			t.Errorf("%s: something was made elsewhere: %v", name, entries)
+		}
+		if entries, _ := os.ReadDir(elsewhere); len(entries) != 1 {
+			t.Errorf("%s: something was made elsewhere: %v", name, entries)
+		}
+	}
+	// And through the profile's own directory being a link, it works.
+	real := filepath.Join(home, "real-ok")
+	mkdir(t, real)
+	if err := os.Symlink(real, real+"-link"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApplyFiles(e, real+"-link", false); err != nil {
+		t.Errorf("a profile directory that is a link: %v", err)
+	}
+	if got, _ := os.Readlink(filepath.Join(real, "a", "b", "c.json")); got != filepath.Join(home, "mine", "keys.json") {
+		t.Errorf("the link was not made: %q", got)
 	}
 }

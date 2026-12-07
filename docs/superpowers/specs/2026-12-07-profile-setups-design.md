@@ -197,8 +197,10 @@ Order, so that a failure leaves the least behind:
    setup).
 2. Create the directory; write `settings.json` and `CLAUDE.md` (0600
    is not needed: 0644, as Claude Code writes its own) and the links.
-3. Run the login, as today. If it fails, remove exactly what step 2
-   wrote and then the directory if empty; otherwise say what is left.
+3. Run the login, as today. If it fails and the directory holds only
+   what step 2 wrote, remove that and the directory. If Claude Code has
+   put files of its own there, leave everything, the setup's files too,
+   and give the two commands that finish the job.
    A login that ends without the profile being logged in stops here
    too, with the directory left, and the message gives the login
    command and the `apply --setup` that finish it.
@@ -256,11 +258,21 @@ this exists gets a setup, and the repair for a failed `doctor`.
   setup's `links`). Found by review: without this, `apply` rewrote and
   removed links inside `~/.claude`.
 - A `.claude.json` that is a link is not changed: MCP steps for that
-  profile are failures.
+  profile are failures. Where `plugins/`, `plugins/installed_plugins.json`,
+  `plugins/known_marketplaces.json` or `.claude.json` is a link, no
+  `claude plugin` command is run for the profile either (found by the
+  second review: with `plugins/` linked to the base's, `claude` would
+  install into the base).
+- A name, ID or source that is empty or starts with a dash is not given
+  to `claude` (it would be read as an option, or as the `-` that means
+  stdin).
+- No `settings.json` and an empty one are the same: a setup that gives
+  nothing writes none.
 - A setup made from the profile it is applied to is a usage error.
 - What `claude` prints when an `mcp` command fails is not repeated, and
   the values under `env` in `settings.json` are not shown in any diff.
-- Numbers are compared by value; an empty `enabledPlugins` or
+- Numbers are compared by value (ones over 64 characters, or too large
+  or small to hold, only as written); an empty `enabledPlugins` or
   `extraKnownMarketplaces` is the same as none, for `doctor` and `apply`
   alike.
 - A marketplace source with a `ref`, or a `path` into a repository, is
