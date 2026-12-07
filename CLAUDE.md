@@ -106,8 +106,10 @@ Two binaries from one module, sharing `internal/config` (one
   already runs inside the profile's slice or `CLAUDE_PROFILE_NO_CGROUP=1`
   (`launch.WantScope`). It is a multi-call binary: `cli.RunMultiCall` looks
   at `argv[0]`, and under any name other than `claude-profile` it is a
-  launcher that passes every argument to Claude and takes the name as a
-  config's name.
+  launcher that passes every argument to Claude. The name chooses nothing
+  yet: `claude-XXX` meaning the profile XXX is section 1 of
+  `docs/superpowers/specs/2026-12-07-names-and-configs-design.md`, not
+  built.
 - **`claude-chrome`** (`cmd/claude-chrome` → `internal/chromecli`) finds,
   starts, validates and stops the Chromes that Claude Code drives through
   the Claude in Chrome extension, and is the Claude Code hook
@@ -150,10 +152,11 @@ itself). claude-profile's one, `color`, is not: it is the other spelling of
 
 `config` (load, reject unknown keys) → `profile` (discover `~/.claude` and
 `~/.claude-*`, read each one's account from its `.claude.json`) → a choice
-(`--profile`/`--config`, the symlink's name, `resume` looking a session up by
+(`--profile`, `resume` looking a session up by
 UUID or name, `CLAUDE_PROFILE`, else the picker, or a usage error where
 stdin or the picker's terminal is not a terminal) → `launch` (the exact argv and
-environment) → `slice` + `managed` (the systemd slice unit files; a file that
+environment: the caller's, with the profile's variables and the temp
+directory set, and nothing else) → `slice` + `managed` (the systemd slice unit files; a file that
 exists is rewritten only when its first line is the "Managed by
 claude-profile" marker) → exec. `setup` installs the per-user files;
 `tmpdir` checks the temp directory is on disk.
@@ -168,10 +171,14 @@ tests check widths and positions). Each view and action is also a command
 in `internal/cli/sessions.go`. Try it by hand in a private tmux server
 with a fake home, never in the real one.
 
-Setups are beside the pipeline too. `internal/setups` works out what a
-profile made from a setup holds (`Resolve`), how a profile differs from
+Configs are beside the pipeline too. A config is what a new profile
+starts with and is checked against: an entry of `configs` in
+`config.json`, or one of the two built in. Mind the three names:
+`internal/config` reads `config.json` (`config.File`), a config is a
+`config.Template` there, and `internal/configs` works out what a
+profile made from a config holds (`Resolve`), how a profile differs from
 it (`Diff`) and writes the files and links (`ApplyFiles`); it runs no
-program. `internal/cli/setups.go` has `apply`, `doctor`'s check and the
+program. `internal/cli/configs.go` has `apply`, `doctor`'s check and the
 steps `new` shares with them, which ask Claude Code itself for MCP
 servers and plugins (`claude mcp add-json NAME -`, the definition on
 stdin; `claude plugin …`) with the calling session's variables removed.
@@ -254,7 +261,7 @@ source of a move), and refuses a session that is running.
   refusal) updates it in the same branch.
 - `docs/superpowers/specs/` holds the design documents (`claude-profile`,
   `claude-chrome`, `claude-profile migrate`, the picker with the
-  session commands, and setups); they are kept current as the design changes, not left
+  session commands, configs, and names and configs); they are kept current as the design changes, not left
   as history.
 - `docs/superpowers/plans/*-test-checklist.md` map each behaviour of
   claude-chrome (including each one inherited from the Python) to the test
