@@ -86,10 +86,8 @@ func TestLoadRejects(t *testing.T) {
 		"config name":          {`{"configs": {"claude-profile": {"profile": "default"}}}`, "invalid config name"},
 		"config claude":        {`{"configs": {"claude": {"profile": "default"}}}`, "never creates a `claude` symlink"},
 		"config no profile":    {`{"configs": {"c": {}}}`, "profile is required"},
-		"name_arg env":         {`{"configs": {"c": {"profile": "default", "name_arg": {"prefix": "x-"}}}}`, "name_arg.env is required"},
 		"env name":             {`{"configs": {"c": {"profile": "default", "env": {"A=B": "x"}}}}`, "invalid environment variable name"},
 		"env config dir":       {`{"configs": {"c": {"profile": "work", "env": {"CLAUDE_CONFIG_DIR": "/x"}}}}`, "CLAUDE_CONFIG_DIR cannot be set by a config"},
-		"name_arg config dir":  {`{"configs": {"c": {"profile": "work", "name_arg": {"env": "CLAUDE_CONFIG_DIR"}}}}`, "name_arg.env cannot be CLAUDE_CONFIG_DIR"},
 		"env_default profile":  {`{"configs": {"c": {"profile": "work", "env_default": {"CLAUDE_PROFILE": "default"}}}}`, "CLAUDE_PROFILE cannot be set by a config"},
 		"slice limit":          {`{"profiles": {"w": {"slice_limits": {"Nice": "5"}}}}`, `"Nice" is not one of`},
 		"bad json":             {`{`, "unexpected EOF"},
@@ -126,6 +124,50 @@ func TestLoadRejects(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			_, err := Load(writeConfig(t, tc.body), "/home/u")
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// name_arg was a key of a config. It is refused like any unknown key, but
+// with where it is and what to do, whatever its value and whatever else
+// is wrong with the file.
+func TestLoadRejectsRemovedNameArg(t *testing.T) {
+	const removed = ".name_arg: this key was removed: a launcher now passes every argument to Claude unchanged," +
+		" and no longer sets the key's env variable." +
+		" Delete the key, set that variable yourself if the session needs it," +
+		" and name a session as with claude: --name NAME"
+	for name, tc := range map[string]struct{ body, where string }{
+		"as it was written":             {`{"configs": {"claude-ac": {"profile": "work", "name_arg": {"env": "AC_SESSION", "prefix": "ac-"}}}}`, "configs.claude-ac"},
+		"null":                          {`{"configs": {"c": {"profile": "work", "name_arg": null}}}`, "configs.c"},
+		"not an object":                 {`{"configs": {"c": {"profile": "work", "name_arg": 5}}}`, "configs.c"},
+		"the first of two":              {`{"configs": {"b": {"profile": "work", "name_arg": {}}, "a": {"profile": "work", "name_arg": {}}}}`, "configs.a"},
+		"before an unknown key":         {`{"nonsense": 1, "configs": {"c": {"profile": "work", "name_arg": {}}}}`, "configs.c"},
+		"before a config that is wrong": {`{"configs": {"a": {}, "c": {"profile": "work", "name_arg": {}}}}`, "configs.c"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := writeConfig(t, tc.body)
+			_, err := Load(path, "/home/u")
+			if want := path + ": " + tc.where + removed; err == nil || err.Error() != want {
+				t.Fatalf("err:\n got %v\nwant %s", err, want)
+			}
+		})
+	}
+	// Only a config had the key: anywhere else it is an unknown key, or a
+	// value, as before.
+	for name, tc := range map[string]struct{ body, want string }{
+		"top level":       {`{"name_arg": {}}`, `unknown field "name_arg"`},
+		"in a profile":    {`{"profiles": {"w": {"name_arg": {}}}}`, `unknown field "name_arg"`},
+		"a config's name": {`{"configs": {"name_arg": {"profile": "work"}}}`, ""},
+		"a variable":      {`{"configs": {"c": {"profile": "work", "env": {"name_arg": "x"}}}}`, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load(writeConfig(t, tc.body), "/home/u")
+			switch {
+			case tc.want == "" && err != nil:
+				t.Fatalf("err = %v, want none", err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "removed")):
 				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
 			}
 		})

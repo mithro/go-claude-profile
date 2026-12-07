@@ -225,7 +225,7 @@ func TestInheritedReservedProfileIsNotTaken(t *testing.T) {
 			before := f.desktop()
 			// The first profile that is not reserved, then a new session
 			// in it. The picker says why it is asking.
-			_, p := f.pickerRun("1n", "", argv[0], argv[1:]...)
+			_, p := f.pickerRun("1n", argv[0], argv[1:]...)
 			if !strings.Contains(p.screen(), "The inherited CLAUDE_PROFILE=default is not used") {
 				t.Errorf("the picker does not say why it asks: %q", p.screen())
 			}
@@ -258,7 +258,7 @@ func TestThePickerStartsNothingInTheReservedProfile(t *testing.T) {
 			for _, argv := range [][]string{{"claude-profile"}, {"claude-profile", "run"}, {"claude-launch"}} {
 				f := setup(t)
 				before := f.desktop()
-				_, p := f.pickerRun(top+down+press+"q", "", argv[0], argv[1:]...)
+				_, p := f.pickerRun(top+down+press+"q", argv[0], argv[1:]...)
 				if !p.pickerShown() {
 					t.Errorf("%q, %s: the picker was not shown; stderr %s", argv, row, f.errb)
 				}
@@ -290,7 +290,7 @@ func TestThePickerStartsNothingInTheReservedProfile(t *testing.T) {
 			t.Fatal(err)
 		}
 		before := f.desktop()
-		f.pickerRun("\r\rq", "", "claude-profile")
+		f.pickerRun("\r\rq", "claude-profile")
 		if len(f.execs) != 1 || envOf(f.execs[0].env)["CLAUDE_PROFILE"] != "work" {
 			t.Errorf("last %s: execs %+v; stderr %s", last, f.execs, f.errb)
 		}
@@ -323,7 +323,7 @@ func TestResumeOfASessionInTheReservedProfile(t *testing.T) {
 			// nothing to ask.
 			f.d.Env["CLAUDE_PROFILE"] = "work"
 			before := f.desktop()
-			code, p := f.pickerRun("1n", "", argv[0], argv[1:]...)
+			code, p := f.pickerRun("1n", argv[0], argv[1:]...)
 			f.refused(name, code, before)
 			if p.pickerShown() {
 				t.Errorf("the picker was shown: %q", p.screen())

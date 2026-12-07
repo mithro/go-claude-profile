@@ -19,7 +19,7 @@ import (
 // expected, and nothing is typed.
 func (f *fixture) terminalRun(argv0 string, args ...string) int {
 	f.t.Helper()
-	code, p := f.pickerRun("", "", argv0, args...)
+	code, p := f.pickerRun("", argv0, args...)
 	if p.pickerShown() {
 		f.t.Errorf("%s %q: the picker was shown", argv0, args)
 	}
@@ -50,7 +50,7 @@ func TestALaunchFromATerminalIsRemembered(t *testing.T) {
 	}{
 		"run --profile":                     {[]string{"claude-profile", "run", "--profile", "work"}, "profile:work", "new"},
 		"run --config":                      {[]string{"claude-profile", "run", "--config", "claude-w"}, "config:claude-w", "new"},
-		"run --config with a NAME":          {[]string{"claude-profile", "run", "--config", "claude-ac", "issues"}, "config:claude-ac", "new"},
+		"run --config with a prompt":        {[]string{"claude-profile", "run", "--config", "claude-ac", "issues"}, "config:claude-ac", "new"},
 		"a launcher named a config":         {[]string{"claude-w"}, "config:claude-w", "new"},
 		"run --profile, --resume":           {[]string{"claude-profile", "run", "--profile", "work", "--", "--resume", sidPast}, "profile:work", "resume"},
 		"a launcher, --resume":              {[]string{"claude-w", "--resume", sidPast}, "config:claude-w", "resume"},
@@ -82,7 +82,7 @@ func TestALaunchFromATerminalIsRemembered(t *testing.T) {
 func TestEnterEnterRepeatsALaunchFromTheCommandLine(t *testing.T) {
 	f := rememberFixture(t)
 	f.terminalRun("claude-profile", "run", "--config", "claude-w")
-	f.pickerRun("\r\r", "", "claude-profile")
+	f.pickerRun("\r\r", "claude-profile")
 	if len(f.execs) != 2 {
 		t.Fatalf("execs = %+v; stderr %s", f.execs, f.errb)
 	}
@@ -266,7 +266,6 @@ func TestARefusedLaunchFromATerminalIsNotRemembered(t *testing.T) {
 		"the reserved profile":             {[]string{"claude-profile", "run", "--profile", "default"}, nil},
 		"a config of the reserved profile": {[]string{"claude-d"}, nil},
 		"require_env unset":                {[]string{"claude-bl"}, nil},
-		"no NAME":                          {[]string{"claude-profile", "run", "--config", "claude-ac"}, nil},
 		"a session of another profile":     {[]string{"claude-profile", "run", "--profile", "home", "--", "--resume", sidPast}, nil},
 		"--window new outside tmux":        {[]string{"claude-profile", "run", "--profile", "work", "--window", "new"}, nil},
 		"the temp directory check": {[]string{"claude-profile", "run", "--profile", "work"}, func(f *fixture) {

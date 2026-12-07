@@ -34,14 +34,6 @@ func DefaultSessionLimits() Limits {
 	return Limits{"MemoryHigh": "6G", "MemoryMax": "8G", "MemorySwapMax": "2G", "TasksMax": "4096"}
 }
 
-// NameArg reproduces `claude-ac NAME`: when Env is unset, the first argument
-// is taken as NAME, Env is set to Prefix+NAME and `--name Prefix+NAME` is
-// passed to Claude.
-type NameArg struct {
-	Env    string `json:"env"`
-	Prefix string `json:"prefix"`
-}
-
 // Profile is per-profile configuration.
 type Profile struct {
 	Account       string `json:"account"`
@@ -92,7 +84,6 @@ type Config struct {
 	EnvDefault    map[string]string `json:"env_default"`
 	PathPrepend   []string          `json:"path_prepend"`
 	RequireEnv    []string          `json:"require_env"`
-	NameArg       *NameArg          `json:"name_arg"`
 	SessionLimits Limits            `json:"session_limits"`
 }
 
@@ -227,6 +218,9 @@ func Load(path, home string) (*File, error) {
 	case err != nil:
 		return nil, err
 	default:
+		if err := removedNameArg(data); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
 		dec := json.NewDecoder(bytes.NewReader(data))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&f); err != nil {
@@ -238,6 +232,30 @@ func Load(path, home string) (*File, error) {
 	}
 	f.finish(home)
 	return &f, nil
+}
+
+// removedNameArg is the error for a config that still has name_arg, the
+// one key that was removed: which config, and what to do about both things
+// the key did (it took an argument as the session's name, and set its env
+// variable from it). Without it the key is an unknown field like any
+// other, and that error does not say where the key is. Anything else wrong
+// with data is left to Load.
+func removedNameArg(data []byte) error {
+	var f struct {
+		Configs map[string]map[string]json.RawMessage `json:"configs"`
+	}
+	if json.Unmarshal(data, &f) != nil {
+		return nil
+	}
+	for _, name := range slices.Sorted(maps.Keys(f.Configs)) {
+		if _, ok := f.Configs[name]["name_arg"]; ok {
+			return fmt.Errorf("configs.%s.name_arg: this key was removed: a launcher now passes every argument to Claude unchanged,"+
+				" and no longer sets the key's env variable."+
+				" Delete the key, set that variable yourself if the session needs it,"+
+				" and name a session as with claude: --name NAME", name)
+		}
+	}
+	return nil
 }
 
 func (f *File) validate() error {
@@ -300,12 +318,6 @@ func (f *File) validate() error {
 		}
 		if err := ValidProfileName(c.Profile); err != nil {
 			return fmt.Errorf("configs.%s: %w", name, err)
-		}
-		if c.NameArg != nil && c.NameArg.Env == "" {
-			return fmt.Errorf("configs.%s: name_arg.env is required", name)
-		}
-		if c.NameArg != nil && (c.NameArg.Env == "CLAUDE_CONFIG_DIR" || c.NameArg.Env == "CLAUDE_PROFILE") {
-			return fmt.Errorf("configs.%s: name_arg.env cannot be %s: it follows from the config's profile", name, c.NameArg.Env)
 		}
 		for _, m := range []map[string]string{c.Env, c.EnvDefault} {
 			for k := range m {

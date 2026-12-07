@@ -218,10 +218,7 @@ is still there: a hang-up is a read of no bytes (or `EIO` from a read
 that meets the hang-up half done, followed at once by a read of no
 bytes), and any other error from reading or waiting for the terminal,
 `EIO` that stays included, is printed as `the profile picker: …` and
-exits 1. The
-NAME asked in a line after the picker, for a config that needs one, is
-not the picker: leaving it empty prints `cancelled` and exits 1, as
-`migrate`'s questions do.
+exits 1.
 
 The bottom line lists the keys that do something where the cursor is,
 in the longest form that fits; `?` has all of them.

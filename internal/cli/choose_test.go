@@ -197,7 +197,7 @@ func TestTheNumberedMenuCannotBeAskedFor(t *testing.T) {
 	work := f.profile("work", "w@example.com")
 	f.d.Env["CLAUDE_PROFILE_MENU"] = "plain"
 	// The second profile, then a new session in it.
-	_, p := f.pickerRun("2n", "", "claude-profile")
+	_, p := f.pickerRun("2n", "claude-profile")
 	if !p.pickerShown() {
 		t.Errorf("the picker was not shown; stderr %s", f.errb)
 	}
@@ -245,7 +245,7 @@ func TestAnInheritedProfileThatDoesNotExistIsSaid(t *testing.T) {
 				work := f.profile("work", "w@example.com")
 				f.d.Env["CLAUDE_PROFILE"] = value
 				// The second profile, then a new session in it.
-				_, p := f.pickerRun("2n", "", argv[0], argv[1:]...)
+				_, p := f.pickerRun("2n", argv[0], argv[1:]...)
 				if !strings.Contains(p.screen(), note) {
 					t.Errorf("the picker does not say why it asks: %q", p.screen())
 				}

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -106,38 +107,42 @@ func TestBuildConfig(t *testing.T) {
 	}
 }
 
-func TestBuildNameArg(t *testing.T) {
-	cfg := &config.Config{Profile: "west-corp", NameArg: &config.NameArg{Env: "AC_SESSION", Prefix: "ac-"}}
-
-	r := base()
-	r.Config, r.ConfigName, r.Args = cfg, "claude-ac", []string{"issues", "--model", "opus"}
-	plan, err := Build(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tail := plan.Argv[len(plan.Argv)-5:]
-	if want := []string{"/usr/bin/claude", "--name", "ac-issues", "--model", "opus"}; !reflect.DeepEqual(tail, want) {
-		t.Errorf("argv = %q, want %q", tail, want)
-	}
-	if got := envOf(plan)["AC_SESSION"]; got != "ac-issues" {
-		t.Errorf("AC_SESSION = %q", got)
-	}
-
-	r = base()
-	r.Config, r.ConfigName, r.Args = cfg, "claude-ac", []string{"--resume", "abc"}
-	r.Env["AC_SESSION"] = "ac-already"
-	plan, err = Build(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if tail := plan.Argv[len(plan.Argv)-3:]; !reflect.DeepEqual(tail, []string{"/usr/bin/claude", "--resume", "abc"}) {
-		t.Errorf("argv with AC_SESSION set = %q", tail)
-	}
-
-	r = base()
-	r.Config, r.ConfigName, r.Args = cfg, "claude-ac", []string{"--model", "opus"}
-	if _, err := Build(r); !usage.Is(err) || !strings.Contains(err.Error(), "claude-ac needs a NAME") {
-		t.Errorf("missing NAME: err = %v", err)
+// The user's arguments reach Claude as given, after the config's: none is
+// taken as a name, whatever the environment holds.
+func TestBuildPassesArgsUnchanged(t *testing.T) {
+	cfg := &config.Config{Profile: "west-corp", Args: []string{"--model", "opus"}}
+	for _, args := range [][]string{
+		{"fix the bug"},
+		{"issues", "--model", "sonnet"},
+		{"--name", "x", "fix the bug"},
+		{"-n", "x"},
+		{"-p", "fix the bug"},
+		{"--resume", "abc"},
+		{"--", "fix the bug"},
+		{"", "x"},
+		nil,
+	} {
+		for name, c := range map[string]*config.Config{"config": cfg, "no config": nil} {
+			r := base()
+			r.Config, r.Args = c, args
+			want := []string{"/usr/bin/claude"}
+			if c != nil {
+				r.ConfigName = "claude-ac"
+				want = append(want, c.Args...)
+			}
+			want = append(want, args...)
+			plan, err := Build(r)
+			if err != nil {
+				t.Fatalf("%s, %q: %v", name, args, err)
+			}
+			i := slices.Index(plan.Argv, "--")
+			if got := plan.Argv[i+1:]; i < 0 || !slices.Equal(got, want) {
+				t.Errorf("%s, %q: claude argv = %q, want %q", name, args, got, want)
+			}
+			if !slices.Equal(r.Args, args) {
+				t.Errorf("%s: Build changed its Args: %q, were %q", name, r.Args, args)
+			}
+		}
 	}
 }
 
@@ -406,12 +411,11 @@ func TestStripInherited(t *testing.T) {
 		Env:         map[string]string{"FOO": "bar", "EDITOR": "vim"},
 		EnvDefault:  map[string]string{"MODEL": "sonnet", "KEPT": "default"},
 		PathPrepend: []string{"/w1", "/w2"},
-		NameArg:     &config.NameArg{Env: "AC_SESSION", Prefix: "ac-"},
 	}
 	parentReq := base()
 	parentReq.Env["KEPT"] = "users"
 	parentReq.Env["EDITOR"] = "vim" // already the config's value: not the config's doing
-	parentReq.Config, parentReq.ConfigName, parentReq.Args = cfg, "claude-ac", []string{"issues"}
+	parentReq.Config, parentReq.ConfigName, parentReq.Args = cfg, "claude-ac", nil
 	parent, err := Build(parentReq)
 	if err != nil {
 		t.Fatal(err)
@@ -445,7 +449,7 @@ func TestStripInherited(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, k := range []string{"FOO", "MODEL", "AC_SESSION", ConfigEnv, SetEnv} {
+		for _, k := range []string{"FOO", "MODEL", ConfigEnv, SetEnv} {
 			if v, ok := env[k]; ok {
 				t.Errorf("%s = %q inherited", k, v)
 			}
@@ -457,20 +461,13 @@ func TestStripInherited(t *testing.T) {
 			t.Errorf("StripInherited changed its argument")
 		}
 	})
-	t.Run("same config needs its own NAME", func(t *testing.T) {
-		env := strip(maps.Clone(penv))
-		if !NeedsName(env, cfg, nil) || NeedsName(env, cfg, []string{"x"}) || NeedsName(env, nil, nil) {
-			t.Errorf("NeedsName wrong")
-		}
-		if _, err := child(env, cfg, "claude-ac"); !usage.Is(err) || !strings.Contains(err.Error(), "needs a NAME") {
-			t.Errorf("err = %v, want the NAME usage error", err)
-		}
+	t.Run("same config again", func(t *testing.T) {
 		got, err := child(strip(maps.Clone(penv)), cfg, "claude-ac", "other")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got["AC_SESSION"] != "ac-other" || got["PATH"] != "/w1:/w2:/usr/bin" || got[ConfigEnv] != "claude-ac" {
-			t.Errorf("AC_SESSION = %q, PATH = %q, %s = %q", got["AC_SESSION"], got["PATH"], ConfigEnv, got[ConfigEnv])
+		if got["PATH"] != "/w1:/w2:/usr/bin" || got[ConfigEnv] != "claude-ac" || got[SetEnv] != penv[SetEnv] {
+			t.Errorf("PATH = %q, %s = %q, %s = %q, want the parent's %q", got["PATH"], ConfigEnv, got[ConfigEnv], SetEnv, got[SetEnv], penv[SetEnv])
 		}
 	})
 	t.Run("not stripped: inherited unchanged, markers kept", func(t *testing.T) {
@@ -478,21 +475,18 @@ func TestStripInherited(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, k := range []string{"FOO", "MODEL", "AC_SESSION", "PATH", ConfigEnv, SetEnv} {
+		for _, k := range []string{"FOO", "MODEL", "PATH", ConfigEnv, SetEnv} {
 			if got[k] != penv[k] {
 				t.Errorf("%s = %q, want the parent's %q", k, got[k], penv[k])
 			}
 		}
-		if NeedsName(penv, cfg, nil) {
-			t.Errorf("NeedsName with the parent's AC_SESSION")
-		}
 	})
 	t.Run("values changed since are kept", func(t *testing.T) {
 		env := maps.Clone(penv)
-		env["FOO"], env["AC_SESSION"], env["PATH"] = "mine", "ac-explicit", "/x:"+penv["PATH"]
+		env["FOO"], env["MODEL"], env["PATH"] = "mine", "opus", "/x:"+penv["PATH"]
 		got := strip(env)
-		if got["FOO"] != "mine" || got["AC_SESSION"] != "ac-explicit" || got["PATH"] != "/x:/w1:/w2:/usr/bin" {
-			t.Errorf("FOO = %q, AC_SESSION = %q, PATH = %q", got["FOO"], got["AC_SESSION"], got["PATH"])
+		if got["FOO"] != "mine" || got["MODEL"] != "opus" || got["PATH"] != "/x:/w1:/w2:/usr/bin" {
+			t.Errorf("FOO = %q, MODEL = %q, PATH = %q", got["FOO"], got["MODEL"], got["PATH"])
 		}
 	})
 	t.Run("PATH prefix is whole entries", func(t *testing.T) {

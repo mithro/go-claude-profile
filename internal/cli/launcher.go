@@ -120,7 +120,7 @@ func launchClaude(d Deps, o launchOpts) int {
 			return fail(d, fmt.Errorf("systemd-run: %w (set %s=1 to run without limits)", err, launch.NoCgroupEnv))
 		}
 	}
-	// Build first: usage errors (a missing NAME, an unset required variable)
+	// Build first: usage errors (an unset required variable)
 	// are reported before any side effect.
 	plan, err := launch.Build(launch.Request{
 		Env: env, Profile: p, ConfigName: cfgName, Config: c, Args: sel.args,
@@ -238,7 +238,8 @@ type selection struct {
 // named like the invoked name, the profile owning a --resume session, an
 // inherited CLAUDE_PROFILE, then the picker. Bare claude-profile goes
 // straight to the picker. stripped is the environment without the parent
-// session's config (launch.StripInherited), for the picker's NAME question.
+// session's config (launch.StripInherited), for the programs the picker
+// runs: its loaders, and Claude's login in a profile it creates.
 func selectProfile(d Deps, w *world, o launchOpts, stripped map[string]string) (selection, error) {
 	if o.bare {
 		return chooseInteractively(d, w, o, stripped, "")

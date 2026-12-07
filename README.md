@@ -124,7 +124,12 @@ make build      # ./claude-profile and ./claude-chrome
 | `claude-profile doctor [--setups=fail\|warn\|skip]` | Check that launching will work, that each profile matches its setup (see [Setups](#setups); `--setups=warn` reports a difference without failing, `skip` leaves the check out), that the config loads, that `setup install`'s files are there and current ("not set up" or "out of date"), that `claude` runs claude-profile (see [above](#make-claude-run-claude-profile)), and that each Chrome matches its profiles' accounts (with a warning for a Chrome whose account is neither in `accounts` nor logged in to any profile). |
 
 Invoked under any other name, the binary is a launcher and passes every
-argument to Claude. If the name is a config's name, that config is used.
+argument to Claude, unchanged and in the order given, after the config's
+`args` if the name is a config's name (that config is then used). It takes
+none for itself: `claude-w "fix the bug"` gives Claude the prompt, as
+`claude "fix the bug"` does, and `--name`, `-n`, `-p`, `--resume` and `--`
+are Claude's own. (`--resume` is also read, not changed, to find the
+session's profile: see below.)
 A config's name is letters, digits, `.`, `_`, `-` and `@`, starting with a
 letter or digit, so the launcher of the profile `me@example.com` can be
 called `claude-me@example.com`.
@@ -149,10 +154,8 @@ the launch stops with an error naming both.
 
 Bare `claude-profile` gives no flags, name or arguments for 1 to 3, and
 ignores 4 (an inherited `CLAUDE_PROFILE`): it always shows the picker.
-There, a config with `name_arg` asks for its NAME when the arguments give
-none and its variable is not set (a launch that does not go through the
-picker asks nothing: a missing NAME is a usage error), and a choice becomes
-the next default (Enter) only once its launch could be built.
+There, a choice becomes the next default (Enter) only once its launch
+could be built.
 
 ### The picker
 
@@ -812,7 +815,7 @@ the command wrote.
       "profile": "west-corp",
       "env_default": {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet"},
       "path_prepend": ["~/src/west/scratch/bin/ssh-wrappers"],
-      "name_arg": {"env": "AC_SESSION", "prefix": "ac-"}
+      "require_env": ["AC_SESSION"]
     }
   }
 }
@@ -839,7 +842,6 @@ the command wrote.
 | `configs.<name>.env` / `env_default` | Variables always set / set only when unset. Not `CLAUDE_CONFIG_DIR` or `CLAUDE_PROFILE`: those follow from the config's profile. | none |
 | `configs.<name>.path_prepend` | Directories put at the front of `PATH`. | none |
 | `configs.<name>.require_env` | Variables that must be set, or the launch fails. | none |
-| `configs.<name>.name_arg` | `{"env", "prefix"}`: when `env` is unset, the first argument is NAME, `env=prefix+NAME`, and `--name prefix+NAME` is added. | none |
 | `configs.<name>.session_limits` | Per-session overrides for this config. | none |
 | `chromes.<name>.account` | The Claude account the Chrome's extension is signed in to. | required |
 | `chromes.<name>.purpose` | Makes it a purpose Chrome (one per purpose); without it, it is an account Chrome. | none |
@@ -968,6 +970,28 @@ claude-profile does not read the variable.
   `@` in its name. `new` writes the profile's name there
   (`profiles.<name>.setup`), so a `config.json` shared between hosts needs
   the new package on all of them before the first such profile is made.
+- **Upgrading: `name_arg` is gone.** A config could have
+  `"name_arg": {"env": "AC_SESSION", "prefix": "ac-"}`: its launcher then
+  took its first argument as a NAME, set `AC_SESSION=ac-NAME` and added
+  `--name ac-NAME`, so `claude-ac "fix the bug"` named a session and gave
+  Claude no prompt. The key was removed: a launcher passes every argument
+  to Claude unchanged, and the picker no longer asks for a NAME. A
+  `config.json` that still has the key is refused by every
+  `claude-profile` command that reads it (exit 2; `doctor` reports it as
+  a failed check) and by every `claude-chrome` command that reads it
+  (exit 1), naming the config: `configs.claude-ac.name_arg: this key was
+  removed: a launcher now passes every argument to Claude unchanged, and
+  no longer sets the key's env variable. Delete the key, set that
+  variable yourself if the session needs it, and name a session as with
+  claude: --name NAME`. Write what it did yourself: `claude-ac issues`
+  becomes `AC_SESSION=ac-issues claude-ac --name ac-issues`. A config that
+  needs the variable can say so with `"require_env": ["AC_SESSION"]`; one
+  session name for every launch goes in `args` and `env`, as
+  `claude-ac-coordinator` above has it. `require_env` only checks: a
+  variable you set by hand is not in `CLAUDE_PROFILE_SET`, so a launcher
+  started inside that session inherits it, and choosing the config in the
+  picker with the variable unset is a usage error (nothing asks for a
+  value).
 - **Upgrading: `_comment`.** A `claude-profile` or `claude-chrome` older
   than the key rejects a file that has it (`unknown field "_comment"`),
   and every command that writes the file adds it. So a host must not go
@@ -1020,8 +1044,7 @@ claude-profile does not read the variable.
   recorded). A launch from inside that session that chooses its own profile
   or config (the picker, `run --profile`/`--config`, a launcher named after a
   config, or a resume lookup) takes those out first, so the new session
-  does not inherit the config's variables, its `name_arg` session name (a
-  `name_arg` config asks for a NAME again) or its `PATH` entries, and finds
+  does not inherit the config's variables or its `PATH` entries, and finds
   `claude` on the `PATH` the parent started from. A variable whose value
   changed since, or a `PATH` no longer starting with the recorded entries,
   is left alone. The login of a new profile (`new`, or the picker's "+ new
