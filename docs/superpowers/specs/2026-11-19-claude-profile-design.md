@@ -183,8 +183,14 @@ there overwrote its login and settings. So `default` is reserved:
 
 ## Tool config
 
-`~/.config/claude-profile/config.json` (respects `XDG_CONFIG_HOME`). A
-missing file means all defaults. Unknown keys are an error. The one key
+`~/.config/claude-profile/config.json` (respects `XDG_CONFIG_HOME`, as
+the slice units and the tmpfiles.d rule do). A relative path in an XDG
+variable is invalid by the XDG Base Directory specification and is
+ignored without a message (`internal/xdg`, the one place they are read
+through): the directory is then the one used when the variable is unset.
+The launcher changes to a session's directory before it writes the slice
+units, so a relative `XDG_CONFIG_HOME` would put unit files in a project.
+A missing file means all defaults. Unknown keys are an error. The one key
 that configures nothing is `_comment`, at the top level: the note on who
 writes the file, which every command that writes the file puts first
 (see the picker's design, "Writing config.json"). It must be a string and

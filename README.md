@@ -273,9 +273,9 @@ claude-profile: a profile must be named: the profile picker cannot open (stdin i
 #### What "used last" is
 
 `$XDG_STATE_HOME/claude-profile/last.json` (`~/.local/state/…` by
-default, and when `XDG_STATE_HOME` is not an absolute path: a relative
-one is ignored, as the XDG specification says) holds the profile or config used last, and for each one whether
-a new session was started or one was resumed. It is written by:
+default; see "XDG directories" below) holds the profile or config used
+last, and for each one whether a new session was started or one was
+resumed. It is written by:
 
 - a choice made in the picker;
 - a launch that names its profile, made from a terminal:
@@ -689,6 +689,35 @@ writes the second (and, with it, `_comment`).
 
 `~/.config/claude-profile/config.json` (or under `$XDG_CONFIG_HOME`). It is
 optional; unknown keys are an error.
+
+### XDG directories
+
+Both programs read the XDG base-directory variables the same way:
+
+| Variable | Without it | What is there |
+|---|---|---|
+| `XDG_CONFIG_HOME` | `~/.config` | `claude-profile/config.json`, the slice units (`systemd/user/`), the temp directory's rule (`user-tmpfiles.d/`); where `claude-chrome list` looks, and the user's own Chrome (`google-chrome/`) |
+| `XDG_STATE_HOME` | `~/.local/state` | `claude-profile/last.json` |
+| `XDG_DATA_HOME` | `~/.local/share` | claude-chrome's themes (`claude-chrome/themes/`) |
+| `XDG_CACHE_HOME` | `~/.cache` | the disk cache of a Chrome whose directory is under the config home |
+| `XDG_RUNTIME_DIR` | `~/.cache` for claude-chrome's records | claude-chrome's records (`nested-chrome/`, `nested-chrome-sessions/`, `claude-chrome/`); the session bus (`bus`) when `DBUS_SESSION_BUS_ADDRESS` is unset |
+
+A variable that is empty, or that does not hold an absolute path, is
+ignored, and the directory is the one in the second column. The XDG Base
+Directory specification says so ("If an implementation encounters a
+relative path in any of these variables it should consider the path
+invalid and ignore it"), and there is no message. A relative path would
+name a different directory each time the program changes directory:
+claude-profile changes to a session's directory before it writes the
+slice units and `last.json`, which would then land in the project the
+session is started in. With a relative `XDG_RUNTIME_DIR`, whatever
+needs one and has nothing to use instead says what it says without one
+(`there is no session bus …`).
+
+One place does not ignore a relative value: when `claude-chrome list`
+and `claude-profile list` work out which directory a *running* browser
+uses, they read that browser's own `XDG_CONFIG_HOME` as Chrome does,
+and Chrome uses a relative one as it is.
 
 Both you and claude-profile write the file. Every command that writes it
 (`chrome PROFILE CHROME`, the picker's `c`, `new`, the picker's "+ new"

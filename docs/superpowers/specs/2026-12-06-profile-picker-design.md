@@ -304,7 +304,7 @@ they move nothing.
 (per row: `new` or `resume`) and `window` (where the Tab switch stood).
 Older versions read and write only `last`. A relative `XDG_STATE_HOME` is
 invalid by the XDG Base Directory specification and is ignored
-(`menu.StatePath`): the file is then `~/.local/state/claude-profile/last.json`,
+(`menu.StatePath`, through `xdg.Dir`, as every XDG variable is): the file is then `~/.local/state/claude-profile/last.json`,
 for reading and writing alike. It is written after the launch has changed
 to the session's directory, so a path that depended on the directory
 would put the file in a project and out of the picker's sight. The cursor
