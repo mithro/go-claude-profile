@@ -63,6 +63,16 @@ Quoted; everything outside the quotes in this section is a reading.
 6. What `claude` does with the last-used profile: "Picker with the last
    choice already selected so it's just one enter to enter to continue."
 7. Where "last" is kept: "Per terminal, then global".
+8. Release file names (8 December 2026). Asked what the program should
+   be when run as `claude-profile-linux-amd64` without renaming: "It is
+   the tool". This extends decision 1's "When arg[0] is `claude-profile`":
+   a name that is `claude-profile` or starts with `claude-profile-` is
+   the tool.
+9. The word `profile` (8 December 2026): "Make `profile` a reserved word
+   that no config or profile is allowed to be called". *(the coordinating
+   session's reading)* The exact name `profile` names neither a profile
+   nor a config, because `claude-profile` is the tool; a name that only
+   starts with `profile-` stays allowed and gets no launcher link.
 
 ## Goals
 
@@ -99,7 +109,7 @@ Quoted; everything outside the quotes in this section is a reading.
 
 | Run as | Meaning |
 |---|---|
-| `claude-profile` | The tool: its own commands and flags. |
+| `claude-profile`, or a name starting `claude-profile-` (decision 8) | The tool: its own commands and flags. |
 | `claude-XXX` | The profile XXX. Every argument goes to Claude. |
 | anything else (`claude`, `cc`, …) | Works the profile out. Every argument goes to Claude. |
 
@@ -135,8 +145,12 @@ be terminals (`Deps.StdoutTTY`, `StderrTTY`): the login is done on them,
 and a captured stdout would get its address. A help or version request
 under `claude-XXX` with no profile XXX makes none, at a terminal too: it
 is the usage error. A name that starts `claude-profile-` (a release's
-file name) is a usage error that says to rename the file; whether such a
-name should be the tool itself is with the owner. A profile XXX that is
+file name) is the tool (decision 8), and calls itself `claude-profile`
+in what it prints; a name that starts `claude-chrome-` is refused as
+`claude-chrome` is. `profile` is a reserved word as `tmp` is (decision
+9), for profiles and configs, from one list (`config.reservedNames`); a
+directory `~/.claude-profile` is not a profile and is left as it is. A
+profile XXX that is
 not logged in and has no config recorded, with a config XXX there (what
 a failed login leaves), is launched after a warning that says how to
 finish it.
@@ -230,9 +244,13 @@ link to make or remove; `uninstall` removes what `install` makes and
 would remove. A link of its own that is named after a profile or a
 config and is not one it makes (`claude-clean`, `claude-default`) is
 kept, by the rule of step 1, which follows. The one exception: an own
-link named `claude-chrome` or `claude-tmp` is removed even when a
-profile has the rest of the name, because under those names the program
-only fails; the line that reports it says so.
+link named `claude-chrome`, `claude-chrome-…` or `claude-tmp` is removed
+even when a profile has the rest of the name, because under those names
+the program only fails; the line that reports it says so. A link named
+`claude-profile-…` is the tool (decision 8): none is made (a profile or
+config called `profile-…` is listed as `no link`, which is no failure),
+and one that is there is never taken for setup's own, so it is left
+alone and not listed.
 
 *(as built)* Step 1 made no links and applied the removal rule: a
 symlink in `link_dir` named `claude-<x>` (not `claude-profile`) that

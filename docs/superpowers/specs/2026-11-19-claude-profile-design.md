@@ -85,8 +85,10 @@ Out of scope, each a later spec:
   (`extra_profiles`: name to path) and hide discovered ones
   (`ignore_profiles`, for example `old`).
 - Profile names match `^[a-z0-9][a-z0-9-]*([.@][a-z0-9-]+)*$`, with one
-  `@` at most and a dot only in a name that has an `@`. `default` and `tmp`
-  are reserved. Decided for issue #39 (7 December 2026), so that a profile
+  `@` at most and a dot only in a name that has an `@`. `default`, `tmp`
+  and `profile` are reserved (`config.reservedNames` holds the last two,
+  each with its reason, and is where the next reserved word goes; a
+  config's name is refused by the same list). Decided for issue #39 (7 December 2026), so that a profile
   can be named after its account (`me@example.com`):
   - The first character stays a letter or a digit: a name is never a
     hidden file, `.`, `..` or an option, and never starts with `@`.
@@ -293,9 +295,15 @@ Claude).
 
 | Run as | Meaning |
 |---|---|
-| `claude-profile` | The tool: its own commands and flags. |
+| `claude-profile`, or a name starting `claude-profile-` | The tool: its own commands and flags (`launch.IsToolName`). |
 | `claude-XXX` | The profile XXX. Every argument goes to Claude. |
 | anything else (`claude`, `cc`) | The profile is worked out ("Selecting the profile"). Every argument goes to Claude. |
+
+The tool prints its name from a constant (`toolName`), never from
+`argv[0]`: under `claude-profile-linux-amd64` its messages and the
+commands they suggest still say `claude-profile`. `launch.IsClaudeProfile`
+follows the same rule, so a `claude` on `PATH` that leads to a release's
+file is not taken for Claude Code.
 
 Every argument is passed to Claude unchanged, with no exception: a launcher
 is `claude` with the profile chosen. The arguments Claude gets are
@@ -315,12 +323,11 @@ when a profile is named, and the resume lookup is not made
 report and not a usage error. What is remembered is what `run --profile`
 remembers (section 3 of the names design changes that).
 
-- A name that starts `claude-profile-` (a release's
-  `claude-profile-linux-amd64`) is a usage error that says to rename the
-  file to `claude-profile`.
 - XXX must pass `config.ValidProfileName`. `claude-tmp`, `claude-` and
   the like are usage errors (exit 2) that say the name names no profile;
-  `claude-chrome` is one that says it is another program. None of them is
+  `claude-chrome` and a name starting `claude-chrome-`
+  (`setup.IsChromeName`) are ones that say claude-chrome is another
+  program. None of them is
   treated as `claude`. The packages ship `claude-chrome` as its own binary
   (`cmd/claude-chrome`), so this is reached only through a link or copy
   made by hand.
@@ -583,19 +590,24 @@ any other way do not. It is idempotent and writes only per-user files:
   name in `ignore_profiles`, which such a launcher would only refuse; the
   built-in configs `default` and `clean`, which every machine has (a
   profile called `clean` gets its link as a profile); and anything whose
-  link would be named `claude-profile`, `claude-chrome` or `claude-tmp`
-  (`setup.LinkName`). `claude` itself is never made.
+  link would be named `claude-profile`, `claude-profile-…`,
+  `claude-chrome`, `claude-chrome-…` or `claude-tmp`
+  (`setup.LinkName`): a profile or config that gets no link for that
+  reason alone is listed as `no link` by `install` and `status`, which is
+  no failure. `claude` itself is never made.
 - A path under a link's name that is not a symlink resolving to this
   binary (a file, a link to another program or to another copy of this
   one) is never replaced: it is reported as `not managed`, the rest is
   done, and the exit status is 1, as for a unit file that is not ours.
 - It removes the links of its own that are named after nothing: a
-  symlink named `claude-<x>` (not `claude-profile`) that resolves to this
+  symlink named `claude-<x>` (not `claude-profile` or `claude-profile-…`:
+  such a link is the tool under another spelling, is never its own, and
+  is left alone and not listed) that resolves to this
   binary, where `<x>` is neither a discovered profile's name nor a
   config's, the built-in `default` and `clean` included. One where `<x>`
   is one of those and that `install` does not make (`claude-clean`,
   `claude-default`) is left as it is and reported as kept. An own link
-  named `claude-chrome` or `claude-tmp` is removed whatever profiles
+  named `claude-chrome`, `claude-chrome-…` or `claude-tmp` is removed whatever profiles
   there are, with a note on its line: such a launcher can only fail. `claude`, a
   regular file, a link to another program and a link under any other
   name are left alone.

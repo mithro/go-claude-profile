@@ -105,14 +105,19 @@ Two binaries from one module, sharing `internal/config` (one
   `systemd-run --user --scope … claude …`, or with `claude` directly when it
   already runs inside the profile's slice or `CLAUDE_PROFILE_NO_CGROUP=1`
   (`launch.WantScope`). It is a multi-call binary: `cli.RunMultiCall` looks
-  at the base name of `argv[0]`, and under any name other than
-  `claude-profile` it is a launcher that passes every argument to Claude:
+  at the base name of `argv[0]`. Under `claude-profile`, or a name that
+  starts `claude-profile-` (a release's file; `launch.IsToolName`), it is
+  the tool, and prints its name as `claude-profile` whatever it was run
+  as. Under any other name it is a launcher that passes every argument to
+  Claude:
   as `claude-XXX` in the profile XXX (`run --profile XXX` through the same
   `launchIn`, making a missing profile from the config XXX at a terminal),
   under any other name (`claude`, `cc`) in the profile it works out.
   `setup install` makes the `claude-XXX` links. So a test's `argv[0]`
   matters: use `claude` or `cc` for the generic launcher, never a made-up
-  `claude-something`.
+  `claude-something`. `tmp` and `profile` name nothing, neither a profile
+  nor a config (`config.reservedNames`: add the next reserved word
+  there).
 - **`claude-chrome`** (`cmd/claude-chrome` → `internal/chromecli`) finds,
   starts, validates and stops the Chromes that Claude Code drives through
   the Claude in Chrome extension, and is the Claude Code hook
