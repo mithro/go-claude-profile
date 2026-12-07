@@ -31,6 +31,12 @@ func TestExtensionIDResolvesLinks(t *testing.T) {
 	if a != IDForPath(r) {
 		t.Errorf("%s != %s", a, IDForPath(r))
 	}
+	if path, id, err := Resolve(link); err != nil || path != r || id != a {
+		t.Errorf("Resolve: %s %s %v", path, id, err)
+	}
+	if _, _, err := Resolve(filepath.Join(dir, "none")); err == nil {
+		t.Error("a directory that does not exist has an ID")
+	}
 }
 
 func TestManifest(t *testing.T) {
@@ -94,7 +100,18 @@ func TestWriteAndStatus(t *testing.T) {
 	if s, _ := Status(udd, id); s != Missing {
 		t.Errorf("seed theme: %s", s)
 	}
+	// Named as the theme in use, but not registered: Chrome shows its
+	// default colours (issue #30's spike).
 	write(map[string]any{"extensions": map[string]any{"theme": map[string]any{"id": id}}})
+	if s, _ := Status(udd, id); s != Missing {
+		t.Errorf("named but not registered: %s", s)
+	}
+	reg := map[string]any{id: map[string]any{"location": 4, "path": dir}}
+	write(map[string]any{"extensions": map[string]any{"settings": reg}})
+	if s, _ := Status(udd, id); s != Missing {
+		t.Errorf("registered but another theme in use: %s", s)
+	}
+	write(map[string]any{"extensions": map[string]any{"theme": map[string]any{"id": id}, "settings": reg}})
 	if s, _ := Status(udd, id); s != OK {
 		t.Errorf("installed: %s", s)
 	}

@@ -2,9 +2,10 @@
 // account's exact colour, works out the ID Chrome gives it when it is
 // loaded unpacked, and tells whether a profile uses it.
 //
-// Chrome ignores --load-extension, so the extension is installed once per
-// profile with "Load unpacked" in chrome://extensions; its ID then follows
-// from its directory.
+// Chrome ignores --load-extension. The extension is installed by
+// registering it, as loaded unpacked from its directory, in the profile's
+// Preferences while its Chrome is stopped (prep.EnsureTheme, at every
+// start); its ID follows from that directory.
 package theme
 
 import (
@@ -182,21 +183,28 @@ func dropPack(pack string) error {
 	return nil
 }
 
-// ExtensionID is the ID Chrome gives an extension loaded unpacked from dir:
-// the unpacked installer makes the path absolute with symlinks resolved
-// (base::MakeAbsoluteFilePath), then crx_file::id_util::GenerateIdForPath
-// hashes the path's bytes (on Linux, as they are: UTF-8) with SHA-256 and
-// writes the first 16 bytes as 32 hex digits mapped 0-f to a-p.
-func ExtensionID(dir string) (string, error) {
+// Resolve is the path Chrome knows an extension loaded unpacked from dir
+// by, and the ID it gives it: the unpacked installer makes the path
+// absolute with symlinks resolved (base::MakeAbsoluteFilePath), then
+// crx_file::id_util::GenerateIdForPath hashes the path's bytes (on Linux, as
+// they are: UTF-8) with SHA-256 and writes the first 16 bytes as 32 hex
+// digits mapped 0-f to a-p. dir must exist.
+func Resolve(dir string) (path, id string, err error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	real, err := filepath.EvalSymlinks(abs)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	return IDForPath(real), nil
+	return real, IDForPath(real), nil
+}
+
+// ExtensionID is Resolve's ID.
+func ExtensionID(dir string) (string, error) {
+	_, id, err := Resolve(dir)
+	return id, err
 }
 
 // IDForPath is GenerateIdForPath of an already absolute, resolved path.
@@ -221,8 +229,11 @@ const (
 	Missing = "missing"
 )
 
-// Status is OK when the profile in udd (its Default profile) uses the
-// theme with this ID, else Missing. It reads Preferences only.
+// Status is OK when the profile in udd (its Default profile) has the
+// extension with this ID registered and names it as the theme in use, else
+// Missing. Both are needed: Chrome shows its default colours for a theme
+// that is only named. It reads Preferences only, and does not look for the
+// extension's files.
 func Status(udd, id string) (string, error) {
 	data, err := os.ReadFile(filepath.Join(udd, "Default", "Preferences"))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -236,12 +247,13 @@ func Status(udd, id string) (string, error) {
 			Theme struct {
 				ID string `json:"id"`
 			} `json:"theme"`
+			Settings map[string]json.RawMessage `json:"settings"`
 		} `json:"extensions"`
 	}
 	if err := json.Unmarshal(data, &prefs); err != nil {
 		return "", fmt.Errorf("%s: %w", filepath.Join(udd, "Default", "Preferences"), err)
 	}
-	if prefs.Extensions.Theme.ID == id {
+	if _, registered := prefs.Extensions.Settings[id]; registered && prefs.Extensions.Theme.ID == id {
 		return OK, nil
 	}
 	return Missing, nil
