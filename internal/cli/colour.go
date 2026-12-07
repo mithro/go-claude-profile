@@ -182,8 +182,13 @@ func cmdColour(args []string, d Deps) int {
 	if err := c.Validate(); err != nil {
 		return fail(d, usage.Errorf("%v", err))
 	}
-	if c.CheckNotReserved() != nil {
-		return fail(d, usage.Errorf("%s: an account shown in it would look like one that has no colour. Choose another colour", reservedValues(c)))
+	if c.CheckNotNearReserved() != nil {
+		// A dark value the command made itself can be given instead.
+		or := ""
+		if !given["dark"] && colour.LooksReserved(c.Dark) && !colour.LooksReserved(c.Light) && c.Xterm != colour.ReservedXterm {
+			or = ", or give the value for dark backgrounds with --dark HEX"
+		}
+		return fail(d, usage.Errorf("%s: an account shown in it would look like one that has no colour. Choose another colour%s", reservedValues(c), or))
 	}
 	if acct.current != nil && *acct.current == c {
 		printColour(d, acct.email, "it already has this colour; nothing was changed", c)
@@ -365,7 +370,8 @@ func buildColour(value, light, dark, xterm string, given map[string]bool, curren
 
 // reservedValues says which of c's values are the reserved colour's, and
 // that they are reserved: every one of them, since one given value makes
-// the others.
+// the others. When none is, it says which of light and dark look like the
+// reserved colour (colour.LooksReserved) without being it.
 func reservedValues(c colour.Colour) string {
 	var which []string
 	if c.Xterm == colour.ReservedXterm {
@@ -377,11 +383,24 @@ func reservedValues(c colour.Colour) string {
 	if strings.EqualFold(c.Dark, colour.ReservedHex) {
 		which = append(which, "dark "+c.Dark)
 	}
-	verb := "is"
-	if len(which) > 1 {
-		verb = "are"
+	if len(which) > 0 {
+		verb := "is"
+		if len(which) > 1 {
+			verb = "are"
+		}
+		return strings.Join(which, " and ") + " " + verb + " reserved for accounts without a configured colour"
 	}
-	return strings.Join(which, " and ") + " " + verb + " reserved for accounts without a configured colour"
+	if colour.LooksReserved(c.Light) {
+		which = append(which, "light "+c.Light)
+	}
+	if colour.LooksReserved(c.Dark) {
+		which = append(which, "dark "+c.Dark)
+	}
+	verb := "looks"
+	if len(which) > 1 {
+		verb = "look"
+	}
+	return strings.Join(which, " and ") + " " + verb + " like " + colour.ReservedHex + ", the colour reserved for accounts without one"
 }
 
 // sameColour says which value two colours share ("xterm 166"), or "" when
