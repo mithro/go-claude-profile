@@ -169,8 +169,11 @@ func printHelp(w io.Writer) {
 }
 
 // fail prints err and returns the exit status for it.
+// fail prints err and returns the exit status for it. The message goes
+// through printableWriter, as warn's does: a session's ID, a tmux session's
+// name or a path in it comes from a file or from tmux.
 func fail(d Deps, err error) int {
-	fmt.Fprintf(d.Stderr, "%s: %v\n", toolName, err)
+	fmt.Fprintf(printableWriter{d.Stderr}, "%s: %v\n", toolName, err)
 	if usage.Is(err) {
 		return exitUsage
 	}
@@ -178,7 +181,7 @@ func fail(d Deps, err error) int {
 }
 
 func warn(d Deps, format string, a ...any) {
-	fmt.Fprintf(d.Stderr, "%s: warning: %s\n", toolName, fmt.Sprintf(format, a...))
+	fmt.Fprintf(printableWriter{d.Stderr}, "%s: warning: %s\n", toolName, fmt.Sprintf(format, a...))
 }
 
 // configError is a failure to read or validate config.json, as opposed to

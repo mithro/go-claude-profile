@@ -247,7 +247,9 @@ direction are dropped, before anything is drawn (`term.Printable`). In
 the text of `sessions` and `show` each value is made one line of plain
 text before it is put in its place, so a tab or a newline in a name is
 not a column or a row, and a writer below replaces any control character
-that is left. Widths come from
+that is left. Every error message and warning goes through the same
+writer: it may name a session's ID or a tmux session, which come from a
+registry file and from tmux. Widths come from
 Unicode's East_Asian_Width (W and F are two columns): a width that is
 wrong by one moves every row below it.
 
