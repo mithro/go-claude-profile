@@ -251,7 +251,10 @@ that is left. Every error message and warning goes through the same
 writer: it may name a session's ID or a tmux session, which come from a
 registry file and from tmux. Widths come from
 Unicode's East_Asian_Width (W and F are two columns): a width that is
-wrong by one moves every row below it.
+wrong by one moves every row below it. A frame is as many lines as the
+terminal has rows, each exactly the terminal's width by that measure, and
+is written over the one before with nothing erased after a line: an erase
+with the cursor on the last column may take that column's character.
 
 ### Narrow terminals
 

@@ -77,6 +77,10 @@ func Run(tty *os.File, m *Model, msgs <-chan any, stay func(Action)) (Action, er
 		restore()
 		return Action{}, err
 	}
+	// View's lines fill the screen: each is the terminal's width and there
+	// are as many as rows. So nothing is erased after one: an erase with
+	// the cursor on the last column, the wrap pending, may take that
+	// column's character.
 	draw := func() {
 		var b strings.Builder
 		b.WriteString("\x1b[H")
@@ -85,9 +89,7 @@ func Run(tty *os.File, m *Model, msgs <-chan any, stay func(Action)) (Action, er
 				b.WriteString("\r\n")
 			}
 			b.WriteString(l)
-			b.WriteString("\x1b[K")
 		}
-		b.WriteString("\x1b[J")
 		_, _ = tty.WriteString(b.String())
 	}
 	draw()

@@ -248,3 +248,31 @@ func TestRunReturnsAFailedReadAsAnError(t *testing.T) {
 	}
 	p.shown(leaveScreen)
 }
+
+// Every line Run writes fills its row, and there are as many lines as
+// rows, so nothing is erased after one: with the cursor on the last column
+// and the wrap pending, an erase to the end of the line or of the screen
+// may take that column's character with it.
+func TestRunErasesNothingAfterAFullLine(t *testing.T) {
+	p := openPty(t)
+	m := testModel("default")
+	load(m)
+	done := runOn(p, m, nil)
+	p.typed("\x12") // Ctrl-R: drawn once more
+	p.typed("q")
+	if r := p.ended(done); r.err != nil || r.act.Kind != ActQuit {
+		t.Fatalf("Run = %+v, %v; want quit", r.act, r.err)
+	}
+	p.shown(leaveScreen)
+	p.mu.Lock()
+	out := p.out.String()
+	p.mu.Unlock()
+	if !strings.Contains(out, "claude-profile") {
+		t.Fatalf("nothing was drawn: %q", out)
+	}
+	for _, erase := range []string{"\x1b[K", "\x1b[0K", "\x1b[J", "\x1b[0J"} {
+		if strings.Contains(out, erase) {
+			t.Errorf("%q is written after a line that fills its row", erase)
+		}
+	}
+}
