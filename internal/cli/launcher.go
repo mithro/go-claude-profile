@@ -77,7 +77,7 @@ func runLauncher(name string, args []string, d Deps) int {
 		return fail(d, err)
 	}
 	if _, ok := profile.Find(w.profiles, xxx); !ok {
-		if err := makeNamedProfile(d, w, name, xxx); err != nil {
+		if err := makeNamedProfile(d, w, name, xxx, args); err != nil {
 			return fail(d, err)
 		}
 	}
@@ -88,9 +88,10 @@ func runLauncher(name string, args []string, d Deps) int {
 // when there is none: from the config XXX, as claude-profile new XXX does
 // (createProfile, which logs it in), and only for someone at a terminal,
 // who is told first. Anywhere else, and when there is no config XXX
-// either, it is a usage error and nothing is made. After it w holds the
-// new profile.
-func makeNamedProfile(d Deps, w *world, launcher, name string) error {
+// either, it is a usage error and nothing is made; so it is for a launch
+// that only prints Claude's help or version (args), which is no reason to
+// log anyone in. After it w holds the new profile.
+func makeNamedProfile(d Deps, w *world, launcher, name string, args []string) error {
 	if slices.Contains(w.cfg.IgnoreProfiles, name) {
 		return usage.Errorf("run as %s: profile %q is in ignore_profiles in config.json", launcher, name)
 	}
@@ -107,6 +108,10 @@ func makeNamedProfile(d Deps, w *world, launcher, name string) error {
 	// directory that is in the way.
 	if err := checkNewProfile(w, name); err != nil {
 		return usage.Errorf("run as %s: no profile %s, and none can be made from the config %s: %v", launcher, name, name, err)
+	}
+	if asksHelpOrVersion(args) {
+		return usage.Errorf("run as %s: no profile %s, and a help or version request makes none: make it with %s new %s",
+			launcher, name, toolName, name)
 	}
 	// The picker's rule for someone being there to ask: the login that
 	// follows is theirs to do. And it is done on this program's own

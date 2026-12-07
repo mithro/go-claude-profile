@@ -346,6 +346,42 @@ func TestALauncherMakesNoProfileWhenItsOutputIsNotATerminal(t *testing.T) {
 	}
 }
 
+// A launch that only prints Claude's help or version makes no profile, at
+// a terminal either: it says there is none and what makes it.
+func TestAHelpOrVersionRequestMakesNoProfile(t *testing.T) {
+	for _, args := range [][]string{{"--version"}, {"-v"}, {"--help"}, {"-h"}, {"-p", "hi", "--version"}} {
+		for _, launcher := range []string{"claude-new", "claude-clean"} {
+			t.Run(launcher+" "+strings.Join(args, " "), func(t *testing.T) {
+				f, c, _ := configsFixture(t)
+				f.config(newConfigFile)
+				before := treeOf(t, f.home)
+				name := strings.TrimPrefix(launcher, "claude-")
+				want := "claude-profile: run as " + launcher + ": no profile " + name + ", and a help or version request makes none: make it with claude-profile new " + name + "\n"
+				for where, code := range map[string]int{"at a terminal": f.terminalRun(launcher, args...)} {
+					if code != exitUsage || len(f.execs) != 0 || f.errb.String() != want {
+						t.Errorf("%s: exit %d, execs %+v, stderr:\n got %q\nwant %q", where, code, f.execs, f.errb, want)
+					}
+				}
+				if code := f.run(launcher, args...); code != exitUsage || f.errb.String() != want {
+					t.Errorf("without a terminal: exit %d, stderr %q", code, f.errb)
+				}
+				if len(c.calls) != 0 || len(f.execs) != 0 {
+					t.Errorf("claude was run: %q, execs %+v", c.calls, f.execs)
+				}
+				if after := treeOf(t, f.home); !slices.Equal(before, after) {
+					t.Errorf("the home directory changed:\n was %q\n now %q", before, after)
+				}
+			})
+		}
+	}
+	// After --, --version is a prompt: the profile is made.
+	f, c, _ := configsFixture(t)
+	f.config(newConfigFile)
+	if f.terminalRun("claude-new", "--", "--version"); len(f.execs) != 1 || len(c.calls) == 0 {
+		t.Errorf("claude-new -- --version: %d execs, claude ran %q; stderr %s", len(f.execs), c.calls, f.errb)
+	}
+}
+
 // When the profile cannot be made the launch does not happen, and the exit
 // status is the one claude-profile new gives for the same failure.
 func TestALauncherStartsNothingWhenItsProfileIsNotMade(t *testing.T) {
