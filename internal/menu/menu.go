@@ -1,14 +1,12 @@
 // Package menu is the profiles grouped by account, as list prints them
-// and the pickers show them; a question asked in one line (Prompt); and
-// what the picker remembers between runs.
+// and the pickers show them, and what the profile picker remembers
+// between runs. It asks nothing and reads no terminal.
 package menu
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -87,10 +85,6 @@ func (g Group) Title() string {
 	return g.Style + g.Heading + "\x1b[0m"
 }
 
-// ErrCancelled is returned when the line Prompt asks for is left empty:
-// the NAME asked after the picker.
-var ErrCancelled = errors.New("cancelled")
-
 // Build groups the profiles by account: logged-in accounts (sorted), then
 // config.json's pinned accounts that have no profile, then "not logged in".
 func Build(profiles []profile.Profile, cfg *config.File) []Group {
@@ -154,18 +148,6 @@ func newEntry(account string) Entry {
 		label += " for " + account
 	}
 	return Entry{Label: label, Item: Item{Kind: KindNew, Account: account}}
-}
-
-// Prompt asks a question and returns the trimmed answer; an empty answer
-// cancels.
-func Prompt(br *bufio.Reader, w io.Writer, question string) (string, error) {
-	fmt.Fprint(w, question)
-	line, _ := br.ReadString('\n')
-	ans := strings.TrimSpace(line)
-	if ans == "" {
-		return "", ErrCancelled
-	}
-	return ans, nil
 }
 
 // StatePath is where the picker's last choice is remembered. A relative

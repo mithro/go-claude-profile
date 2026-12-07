@@ -1,9 +1,6 @@
 package menu
 
 import (
-	"bufio"
-	"bytes"
-	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -56,17 +53,6 @@ func TestBuild(t *testing.T) {
 	}
 	if label := groups[0].Entries[0].Label; !strings.Contains(label, "!! expected w@example.com") {
 		t.Errorf("mismatch label = %q", label)
-	}
-}
-
-func TestPrompt(t *testing.T) {
-	var out bytes.Buffer
-	got, err := Prompt(bufio.NewReader(strings.NewReader("  newname \n")), &out, "Name: ")
-	if err != nil || got != "newname" || out.String() != "Name: " {
-		t.Errorf("Prompt = %q, %v (printed %q)", got, err, out.String())
-	}
-	if _, err := Prompt(bufio.NewReader(strings.NewReader("\n")), &out, "Name: "); !errors.Is(err, ErrCancelled) {
-		t.Errorf("empty answer: err = %v", err)
 	}
 }
 
