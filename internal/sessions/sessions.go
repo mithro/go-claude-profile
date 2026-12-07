@@ -45,7 +45,11 @@ type Session struct {
 	// Label is the session's name, else Claude Code's title for it, else
 	// its last prompt; "" until its transcript has been read.
 	Label string `json:"label"`
-	Cwd   string `json:"cwd"`
+	// LabelKind is what kind of label that is: resume.KindSet for a name
+	// (/rename, --name, an agent's name), KindGenerated for Claude Code's
+	// title, KindPrompt, or KindNone; "" until Describe has said.
+	LabelKind string `json:"label_kind"`
+	Cwd       string `json:"cwd"`
 
 	// Running sessions only.
 	PID        int       `json:"pid,omitempty"`
@@ -185,6 +189,9 @@ func Live(profiles []profile.Profile, procRoot string, panes []tmux.Pane) []Sess
 			s := Session{Profile: p.Name, ID: e.SessionID, State: Running, Label: e.Name, Cwd: e.Cwd, PID: e.PID,
 				Status: e.Status, Version: e.Version, StartedAt: millis(e.StartedAt), Entrypoint: e.Entrypoint,
 				Remote: e.BridgeSessionID, TmuxRef: e.Tmux}
+			if e.Name != "" {
+				s.LabelKind = resume.KindSet
+			}
 			s.StatusAt = millis(e.StatusUpdatedAt)
 			if s.StatusAt.IsZero() {
 				s.StatusAt = millis(e.UpdatedAt)
@@ -420,15 +427,21 @@ func List(profiles []profile.Profile, name string, snap Snapshot) ([]Session, er
 	return out, nil
 }
 
-// Describe fills in what only the transcript says: the label (unless the
-// registry named the session) and the working directory.
+// Describe fills in what only the transcript says: the label and its kind
+// (unless the registry named the session) and the working directory.
 func Describe(s *Session) {
+	if s.Label != "" {
+		s.LabelKind = resume.KindSet
+	}
 	if s.Transcript == "" {
+		if s.Label == "" {
+			s.LabelKind = resume.KindNone
+		}
 		return
 	}
 	info := resume.DescribeDeep(s.Transcript)
 	if s.Label == "" {
-		s.Label = info.Label()
+		s.Label, s.LabelKind = info.Label(), info.Kind()
 	}
 	if s.Cwd == "" {
 		s.Cwd = info.Cwd
