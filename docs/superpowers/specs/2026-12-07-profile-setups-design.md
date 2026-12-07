@@ -71,7 +71,13 @@ Two setups are built in and cannot be redefined: `default`
 `apply` write it (through `internal/config/edit.go`, which changes
 that one key and keeps the rest of the file as it is). A profile without it is not
 checked by `doctor`: this is every profile that exists today, until
-`apply` or a hand edit gives it one. The `default` profile cannot have a
+`apply` or a hand edit gives it one. `doctor` reports each such profile
+in a `note` (never a failure, in any mode but `skip`): it compares the
+profile with `default`, `clean` and each of the config's setups, in that
+order, and names those it matches (with the `apply --setup` that records
+the first) or, when there is none, the one with the fewest differences
+(with the `apply --dry-run --setup` that shows them). A setup that does
+not resolve, or is made from the profile itself, is passed over. The `default` profile cannot have a
 setup (it is the base).
 
 ### What a base gives

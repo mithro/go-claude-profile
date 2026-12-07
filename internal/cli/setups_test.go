@@ -1139,3 +1139,68 @@ func TestNewWhenTheSetupCannotBeRecorded(t *testing.T) {
 		t.Errorf("exit %d, stderr %s", code, f.errb)
 	}
 }
+
+// A profile with no recorded setup is reported: the setup it matches, or
+// the nearest. That is a note, never a failure, and skip leaves it out.
+func TestDoctorReportsProfilesWithNoSetup(t *testing.T) {
+	f, _, _ := setupsFixture(t)
+	f.config(`{"setups": {"lean": {"from": "clean", "settings": {"model": "haiku"}}}}`)
+	for _, args := range [][]string{
+		{"new", "same"},                     // then forgotten: matches default
+		{"new", "--setup", "clean", "bare"}, // matches clean
+		{"new", "--setup", "lean", "odd"},   // changed below: matches none
+		{"new", "kept"},                     // keeps its record
+	} {
+		if code := f.run("claude-profile", args...); code != exitOK {
+			t.Fatalf("%v: exit %d: %s", args, code, f.errb)
+		}
+	}
+	f.write(filepath.Join(f.home, ".claude-odd", "settings.json"), `{"model": "sonnet", "statusLine": {"type": "command", "command": "other"}}`, 0o644)
+	f.config(`{"setups": {"lean": {"from": "clean", "settings": {"model": "haiku"}}}, "profiles": {"kept": {"setup": "default"}}}`)
+	before := f.desktop()
+	lines := func(args ...string) (out []string, code int) {
+		code = f.run("claude-profile", append([]string{"doctor"}, args...)...)
+		_ = code
+		for _, l := range strings.Split(f.out.String(), "\n") {
+			if strings.Contains(l, "has no setup recorded") {
+				out = append(out, l)
+			}
+		}
+		return out, code
+	}
+	want := []string{
+		"note  profile bare has no setup recorded, so it is not checked: it matches clean; record that with claude-profile apply --setup clean bare",
+		"note  profile odd has no setup recorded, so it is not checked: it matches none, and is nearest to clean (2 differences); claude-profile apply --dry-run --setup clean odd shows them",
+		"note  profile same has no setup recorded, so it is not checked: it matches default; record that with claude-profile apply --setup default same",
+	}
+	got, _ := lines()
+	if !slices.Equal(got, want) {
+		t.Errorf("doctor:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if strings.Contains(f.out.String(), "profile kept has no setup") {
+		t.Errorf("a profile with a recorded setup is reported:\n%s", f.out)
+	}
+	w, err := load(f.d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doctorSetups(f.d, w, "fail") {
+		t.Errorf("a profile with no setup is a failure")
+	}
+	if got, _ := lines("--setups=warn"); !slices.Equal(got, want) {
+		t.Errorf("--setups=warn: %q", got)
+	}
+	if got, _ := lines("--setups=skip"); len(got) != 0 {
+		t.Errorf("--setups=skip: %q", got)
+	}
+	if !maps.Equal(before, f.desktop()) {
+		t.Errorf("the default profile changed")
+	}
+	// The command it gives records the setup and changes nothing.
+	if code := f.run("claude-profile", "apply", "--setup", "clean", "bare"); code != exitOK || !strings.Contains(f.out.String(), "nothing to do") {
+		t.Errorf("apply: exit %d: %s%s", code, f.out, f.errb)
+	}
+	if got, _ := lines(); len(got) != 2 || strings.Contains(strings.Join(got, ""), "bare") {
+		t.Errorf("after apply: %q", got)
+	}
+}

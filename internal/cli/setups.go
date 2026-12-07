@@ -435,8 +435,9 @@ func ownDirs(dir, rel string) bool {
 	return true
 }
 
-// doctorSetups checks every profile with a recorded setup against it. mode
-// is fail, warn or skip; it returns whether a check failed.
+// doctorSetups checks every profile with a recorded setup against it, and
+// reports the profiles that have none. mode is fail, warn or skip; it
+// returns whether a check failed.
 func doctorSetups(d Deps, w *world, mode string) (failed bool) {
 	if mode == "skip" {
 		return false
@@ -500,7 +501,63 @@ func doctorSetups(d Deps, w *world, mode string) (failed bool) {
 			fmt.Fprintf(d.Stdout, "note  profile %s: %s\n", name, term.Printable(diff.Name()+" is "+diff.What))
 		}
 	}
+	doctorNoSetup(d, w)
 	return failed
+}
+
+// doctorNoSetup reports each profile that has no recorded setup (every one
+// made before setups, or by hand): the setup it already matches, which one
+// command then records with nothing changed, or else the nearest. These
+// are notes whatever the mode: nothing says what such a profile should
+// hold, so nothing is wrong with it.
+func doctorNoSetup(d Deps, w *world) {
+	names := []string{config.SetupDefault, config.SetupClean}
+	for _, name := range w.cfg.SetupNames() {
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	for _, p := range w.profiles {
+		if p.Reserved() || w.cfg.Profiles[p.Name].Setup != "" {
+			continue
+		}
+		var matches []string
+		nearest, fewest := "", 0
+		for _, name := range names {
+			e, err := w.resolveSetup(name)
+			if err != nil || ownBase(e, p) {
+				continue
+			}
+			diffs, err := setups.Diff(e, setupDir(w, p))
+			if err != nil {
+				continue
+			}
+			wrong := 0
+			for _, diff := range diffs {
+				if diff.Mismatch() {
+					wrong++
+				}
+			}
+			switch {
+			case wrong == 0:
+				matches = append(matches, name)
+			case nearest == "" || wrong < fewest:
+				nearest, fewest = name, wrong
+			}
+		}
+		var what string
+		switch {
+		case len(matches) > 0:
+			what = fmt.Sprintf("it matches %s; record that with %s apply --setup %s %s",
+				strings.Join(matches, " and "), toolName, matches[0], p.Name)
+		case nearest != "":
+			what = fmt.Sprintf("it matches none, and is nearest to %s (%s); %s apply --dry-run --setup %s %s shows them",
+				nearest, countOf(fewest, "difference"), toolName, nearest, p.Name)
+		default:
+			what = fmt.Sprintf("give it one with %s apply --setup NAME %s", toolName, p.Name)
+		}
+		fmt.Fprintf(d.Stdout, "note  profile %s has no setup recorded, so it is not checked: %s\n", p.Name, term.Printable(what))
+	}
 }
 
 // pickerSetups is what the picker offers a new profile: default first,

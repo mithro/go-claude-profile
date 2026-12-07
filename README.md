@@ -495,8 +495,17 @@ So a `/model` in either the base or the profile fails `doctor` until
 are compared by value (`1.0` is `1`). No `settings.json` is the same as
 an empty one. A server the
 profile has and the setup does not is a `note`, not a failure. A profile
-with no recorded setup (every profile made before setups) is not
-checked: `apply --setup NAME` gives it one.
+with no recorded setup (every profile made before setups, or by hand) is
+not checked, and `doctor` says so in a `note`, with the setup it already
+matches or, when it matches none, the nearest:
+
+```
+note  profile work has no setup recorded, so it is not checked: it matches default; record that with claude-profile apply --setup default work
+```
+
+`apply --setup NAME` gives it one; where the profile matches, that
+changes nothing but `config.json`. A note never fails `doctor`, and
+`--setups=skip` leaves these out too.
 
 **`apply` mends.** It replaces `settings.json` and `CLAUDE.md` (the old
 file is kept beside it as `<name>.before-apply`), corrects links, removes
