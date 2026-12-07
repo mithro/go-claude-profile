@@ -214,7 +214,7 @@ a full-screen picker:
 | `/` | Filter the sessions. |
 | Tab | Start sessions in this window, or in a new tmux window (remembered). |
 | Ctrl-R | Load everything again. |
-| `q`, Ctrl-C | Quit: nothing is started, nothing is printed, and the exit status is 1. |
+| `q`, Ctrl-C | Quit: no session is started, nothing is printed, and the exit status is 1. |
 
 The picker needs a terminal of at least 72×14; in a smaller one it says
 so and takes no key but `q`, Esc and Ctrl-C, which leave it. `NO_COLOR`
@@ -222,9 +222,12 @@ turns the colours off.
 
 Leaving the picker with `q`, Esc or Ctrl-C prints nothing and exits 1,
 and what was last chosen stays as it was. A non-zero status from the
-picker means that nothing was started: a script can rely on that. (Once
-Claude is started in this window it replaces `claude-profile`, and the
-status is Claude's own.)
+picker means that no Claude session was started in this window: a script
+can rely on that. It does not mean that nothing was done: `+` may have
+made a profile and logged it in, `s` edited a `settings.json`, or `c`
+changed a default Chrome before the picker ended. (Once Claude is
+started in this window it replaces `claude-profile`, and the status is
+Claude's own.)
 
 The picker is for someone at a terminal. It is shown only when stdin is a
 terminal, the process has a controlling terminal, and `TERM` is set and
