@@ -45,10 +45,20 @@ const (
 	toolName   = "claude-profile"
 )
 
-// LinkName is the name of the launcher link for a profile or a config.
-func LinkName(name string) string { return linkPrefix + name }
+// LinkName is the name of the launcher link for a profile or a config
+// called name, and whether there is one. There is none where the link
+// would have a program's name (claude-profile, claude-chrome) or the temp
+// directory's (claude-tmp, which is no profile's): a profile called
+// profile or chrome is started with run --profile.
+func LinkName(name string) (string, bool) {
+	link := linkPrefix + name
+	return link, !slices.Contains(neverLinked, link)
+}
 
-// SyncLinks makes dir/<name> a symlink to self for each name, and removes
+var neverLinked = []string{toolName, "claude-chrome", "claude-tmp"}
+
+// SyncLinks makes dir/<name> a symlink to self for each name, making dir
+// first when there is a link to make and no dir, and removes
 // the links of its own (ownLinks) that are neither among names nor among
 // keep: those named after nothing that exists any more. A link of its own
 // that is among keep stays as it is and is reported as Kept; a name of

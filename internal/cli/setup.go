@@ -2,10 +2,13 @@ package cli
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/mithro/go-claude-profile/internal/launch"
 	"github.com/mithro/go-claude-profile/internal/managed"
+	"github.com/mithro/go-claude-profile/internal/profile"
 	"github.com/mithro/go-claude-profile/internal/setup"
 	"github.com/mithro/go-claude-profile/internal/slice"
 	"github.com/mithro/go-claude-profile/internal/tmpdir"
@@ -39,11 +42,13 @@ func cmdSetup(args []string, d Deps) int {
 	return fail(d, usage.Errorf("usage: %s setup install|status|uninstall", toolName))
 }
 
-// setupApply installs (or, with dryRun, reports) the slice units and the
-// tmpfiles.d rule, and removes the launcher symlinks an earlier version
-// made in link_dir for launch presets that are named after nothing now
-// (keptLinks): this version makes none. With dryRun it fails if anything
-// would change; either way it fails if a path is not ours.
+// setupApply installs (or, with dryRun, reports) the slice units, the
+// tmpfiles.d rule and the launcher symlinks in link_dir: one claude-XXX
+// per profile and per config (launcherLinks), without those of its own
+// that are named after nothing now. With dryRun it fails if anything
+// would change; either way it fails if a path is not ours: a file or
+// another program's link where a launcher link belongs is reported and
+// left as it is.
 //
 // link_dir is looked at before anything is written. When it cannot be read
 // (it is a file, or not this user's to read) that is a warning and the
@@ -53,7 +58,8 @@ func setupApply(d Deps, w *world, dryRun bool) int {
 	if err := d.CheckTmp(w.cfg.TmpDir, d.UID); err != nil {
 		return fail(d, usage.Errorf("%v", err))
 	}
-	keep, linksRead := keptLinks(w), true
+	names, keep := launcherLinks(w)
+	linksRead := true
 	if _, err := setup.SyncLinks(w.cfg.LinkDir, d.Self, nil, keep, true); err != nil {
 		warnLinksNotRead(d, w, err)
 		linksRead = false
@@ -71,12 +77,12 @@ func setupApply(d Deps, w *world, dryRun bool) int {
 	if err != nil {
 		return fail(d, err)
 	}
-	// A link that cannot be removed is reported last: it stops nothing
-	// either.
+	// A link that cannot be made or removed is reported last: it stops
+	// nothing either.
 	var links setup.LinkResult
 	var linkErr error
 	if linksRead {
-		links, linkErr = setup.SyncLinks(w.cfg.LinkDir, d.Self, nil, keep, dryRun)
+		links, linkErr = setup.SyncLinks(w.cfg.LinkDir, d.Self, names, keep, dryRun)
 	}
 	written, linked, removed := "wrote", "linked", "removed"
 	if dryRun {
@@ -123,35 +129,58 @@ func setupApply(d Deps, w *world, dryRun bool) int {
 }
 
 // warnLinksNotRead says that link_dir could not be read, so no launcher
-// link in it was removed or reported.
+// link in it was made, removed or reported.
 func warnLinksNotRead(d Deps, w *world, err error) {
 	warn(d, "launcher links in %s were not looked at: %v", w.cfg.LinkDir, err)
 }
 
-// keptLinks names the launcher links setup install and uninstall leave in
-// link_dir although they look like setup's own (a symlink to this program
-// named claude-<x>): those where <x> is a profile or a config, the two
-// built-in configs included. They are what the next step of the names
-// design makes (claude-XXX is the profile XXX, one link per profile and
-// per config), so they are not taken away now to be made again then.
-func keptLinks(w *world) []string {
-	var keep []string
+// launcherLinks names the launcher links of link_dir. names are the ones
+// setup install makes and setup uninstall removes: claude-XXX for each
+// profile that can be started in, and for each config of config.json (the
+// link of a config with no profile yet is how its profile gets made).
+// There is none for what such a launcher would only refuse: the profile
+// reserved for Claude Desktop and one in ignore_profiles. There is none
+// for the two built-in configs either, unless a profile has the name:
+// every machine has them, and few want a profile called clean. And none
+// is ever named like a program (setup.LinkName).
+//
+// keep are the links that are left as they are when they look like
+// setup's own (a symlink to this program named claude-<x>) and are not
+// among names: those where <x> is any profile or any config, the built-in
+// ones included. Someone made them, and they are named after something.
+func launcherLinks(w *world) (names, keep []string) {
+	add := func(to *[]string, name string) {
+		if link, ok := setup.LinkName(name); ok && !slices.Contains(*to, link) {
+			*to = append(*to, link)
+		}
+	}
+	for _, p := range usableProfiles(w.profiles) {
+		add(&names, p.Name)
+	}
+	for _, n := range slices.Sorted(maps.Keys(w.cfg.Configs)) {
+		if p, ok := profile.Find(w.profiles, n); ok && p.Reserved() || slices.Contains(w.cfg.IgnoreProfiles, n) {
+			continue
+		}
+		add(&names, n)
+	}
 	for _, p := range w.profiles {
-		keep = append(keep, setup.LinkName(p.Name))
+		add(&keep, p.Name)
 	}
 	for _, n := range w.cfg.ConfigNames() {
-		keep = append(keep, setup.LinkName(n))
+		add(&keep, n)
 	}
-	return keep
+	keep = slices.DeleteFunc(keep, func(link string) bool { return slices.Contains(names, link) })
+	return names, keep
 }
 
 // setupUninstall removes the slice units, the tmpfiles.d rule and the
-// launcher links setup install would remove: a link named after a profile
-// or a config (keptLinks) was not made by an install that removes links,
-// and stays. link_dir is looked at first, and one that cannot be read is a
-// warning, as in setupApply.
+// launcher links: the ones setup install makes and the ones it would
+// remove. A link someone else made that is named after a profile or a
+// config (launcherLinks' keep) stays. link_dir is looked at first, and one
+// that cannot be read is a warning, as in setupApply.
 func setupUninstall(d Deps, w *world) int {
-	keep, linksRead := keptLinks(w), true
+	_, keep := launcherLinks(w)
+	linksRead := true
 	if _, err := setup.RemoveLinks(w.cfg.LinkDir, d.Self, keep, true); err != nil {
 		warnLinksNotRead(d, w, err)
 		linksRead = false

@@ -127,6 +127,41 @@ func TestLinks(t *testing.T) {
 	}
 }
 
+// A link is named claude-<name>, and there is none under a program's name
+// or the temp directory's.
+func TestLinkName(t *testing.T) {
+	for name, want := range map[string]string{"work": "claude-work", "me@example.com": "claude-me@example.com", "default": "claude-default", "clean": "claude-clean",
+		"profile": "", "chrome": "", "tmp": ""} {
+		if got, ok := LinkName(name); ok != (want != "") || ok && got != want {
+			t.Errorf("LinkName(%q) = %q, %v; want %q", name, got, ok, want)
+		}
+	}
+}
+
+// A link directory that is not there is made for the first link, and not
+// by a dry run.
+func TestLinksMakeTheDirectory(t *testing.T) {
+	root := t.TempDir()
+	self := filepath.Join(root, "claude-profile")
+	if err := os.WriteFile(self, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, "a", "bin")
+	want := LinkResult{Created: []string{filepath.Join(dir, "claude-work")}}
+	if res, err := SyncLinks(dir, self, []string{"claude-work"}, nil, true); err != nil || !reflect.DeepEqual(res, want) {
+		t.Errorf("dry SyncLinks = %+v, %v", res, err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, "a")); !os.IsNotExist(err) {
+		t.Errorf("the dry run made the directory: %v", err)
+	}
+	if res, err := SyncLinks(dir, self, []string{"claude-work"}, nil, false); err != nil || !reflect.DeepEqual(res, want) {
+		t.Errorf("SyncLinks = %+v, %v", res, err)
+	}
+	if target, err := os.Readlink(filepath.Join(dir, "claude-work")); err != nil || target != self {
+		t.Errorf("claude-work -> %q, %v", target, err)
+	}
+}
+
 // A link directory that does not exist holds no links, and is not made to
 // find that out.
 func TestLinksWithoutTheDirectory(t *testing.T) {

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -15,41 +16,58 @@ var (
 	timerActive = []string{"systemctl", "--user", "is-active", "--quiet", "systemd-tmpfiles-clean.timer"}
 )
 
+// setup install makes one claude-XXX link in link_dir for each profile that
+// can be started in and each config of config.json, and removes the links
+// of its own that are named after nothing; status says what install would
+// do and changes nothing; uninstall removes what install makes.
 func TestSetupInstallStatusUninstall(t *testing.T) {
 	f := newFixture(t)
 	f.profile("default", "me@example.com")
 	f.profile("work", "c@example.com")
-	f.config(`{"link_dir": "~/bin", "configs": {"proj": {"from": "clean"}}}`)
-	// What an earlier version's setup install left in link_dir for launch
-	// presets: claude-w names nothing now, the three after it name a
-	// profile, a config of config.json and a built-in config. Beside them
-	// is what is not its own: a claude made by hand, a link to another
-	// program, and a file.
+	f.profile("home", "h@example.com")
+	f.profile("me@example.com", "me@example.com")
+	f.config(`{"link_dir": "~/bin", "configs": {"proj": {"from": "clean"}, "work": {"from": "clean"}}}`)
+	// What is in link_dir already. Its own: claude-w, which names nothing
+	// now (an earlier version made it for a launch preset), claude-work
+	// and claude-clean, which someone made for the built-in config. Not
+	// its own: a claude made by hand, a link to another program, a file.
 	bin := filepath.Join(f.home, "bin")
 	f.write(filepath.Join(bin, "claude-mine"), "#!/bin/sh\n", 0o755)
 	for name, target := range map[string]string{
-		"claude-w": f.d.Self, "claude-work": f.d.Self, "claude-proj": f.d.Self, "claude-clean": f.d.Self,
+		"claude-w": f.d.Self, "claude-work": f.d.Self, "claude-clean": f.d.Self,
 		"claude": f.d.Self, "claude-other": filepath.Join(f.bin, "claude"),
 	} {
 		if err := os.Symlink(target, filepath.Join(bin, name)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	others := []string{"claude", "claude-clean", "claude-mine", "claude-other", "claude-proj", "claude-work"}
+	start := []string{"claude", "claude-clean", "claude-mine", "claude-other", "claude-w", "claude-work"}
+	installed := []string{"claude", "claude-clean", "claude-home", "claude-me@example.com", "claude-mine", "claude-other", "claude-proj", "claude-work"}
+	others := []string{"claude", "claude-clean", "claude-mine", "claude-other"}
+	lines := func(what string, want map[string][]string) {
+		t.Helper()
+		n := 0
+		for status, names := range want {
+			for _, name := range names {
+				n++
+				if line := fmt.Sprintf("%-12s %s\n", status, filepath.Join(bin, name)); !strings.Contains(f.out.String(), line) {
+					t.Errorf("%s lacks %q:\n%s", what, line, f.out)
+				}
+			}
+		}
+		if got := strings.Count(f.out.String(), bin+"/"); got != n {
+			t.Errorf("%s has %d lines about %s, want %d:\n%s", what, got, bin, n, f.out)
+		}
+	}
 
 	if code := f.run("claude-profile", "setup", "status"); code != exitFail {
 		t.Errorf("status before install: exit %d, want %d", code, exitFail)
 	}
-	if want := "would remove " + filepath.Join(bin, "claude-w") + "\n"; !strings.Contains(f.out.String(), want) {
-		t.Errorf("status before install lacks %q:\n%s", want, f.out)
-	}
-	if got, want := dirNames(t, bin), []string{"claude", "claude-clean", "claude-mine", "claude-other", "claude-proj", "claude-w", "claude-work"}; !slices.Equal(got, want) {
+	lines("status before install", map[string][]string{
+		"would link": {"claude-home", "claude-me@example.com", "claude-proj"}, "ok": {"claude-work"},
+		"kept": {"claude-clean"}, "would remove": {"claude-w"}})
+	if got := dirNames(t, bin); !slices.Equal(got, start) {
 		t.Errorf("status changed %s: %q", bin, got)
-	}
-	for _, n := range []string{"claude-clean", "claude-proj", "claude-work"} {
-		if want := "kept         " + filepath.Join(bin, n) + "\n"; !strings.Contains(f.out.String(), want) {
-			t.Errorf("status lacks %q:\n%s", want, f.out)
-		}
 	}
 	if code := f.run("claude-profile", "setup", "install"); code != exitOK {
 		t.Fatalf("install: exit %d: %s%s", code, f.out, f.errb)
@@ -63,13 +81,16 @@ func TestSetupInstallStatusUninstall(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(f.home, ".config", "user-tmpfiles.d", "claude-profile.conf")); err != nil {
 		t.Errorf("tmpfiles rule: %v", err)
 	}
-	// The link that names nothing is gone, no link is made, and the rest is
-	// as it was: the links that name a profile or a config too.
-	if want := "removed      " + filepath.Join(bin, "claude-w") + "\n"; !strings.Contains(f.out.String(), want) {
-		t.Errorf("install output lacks %q:\n%s", want, f.out)
+	lines("install", map[string][]string{
+		"linked": {"claude-home", "claude-me@example.com", "claude-proj"}, "ok": {"claude-work"},
+		"kept": {"claude-clean"}, "removed": {"claude-w"}})
+	if got := dirNames(t, bin); !slices.Equal(got, installed) {
+		t.Errorf("after install %s holds %q, want %q", bin, got, installed)
 	}
-	if got := dirNames(t, bin); !slices.Equal(got, others) {
-		t.Errorf("after install %s holds %q, want %q", bin, got, others)
+	for _, n := range []string{"claude-home", "claude-me@example.com", "claude-proj", "claude-work"} {
+		if target, err := os.Readlink(filepath.Join(bin, n)); err != nil || target != f.d.Self {
+			t.Errorf("%s -> %q, %v; want %s", n, target, err, f.d.Self)
+		}
 	}
 	if !slices.ContainsFunc(f.runs, func(a []string) bool { return slices.Equal(a, reload) }) {
 		t.Errorf("no daemon-reload in %q", f.runs)
@@ -83,6 +104,8 @@ func TestSetupInstallStatusUninstall(t *testing.T) {
 	if code := f.run("claude-profile", "setup", "install"); code != exitOK {
 		t.Errorf("second install: exit %d", code)
 	}
+	lines("second install", map[string][]string{
+		"ok": {"claude-home", "claude-me@example.com", "claude-proj", "claude-work"}, "kept": {"claude-clean"}})
 	if slices.ContainsFunc(f.runs, func(a []string) bool { return slices.Equal(a, reload) }) {
 		t.Errorf("second install repeated daemon-reload: %q", f.runs)
 	}
@@ -96,6 +119,23 @@ func TestSetupInstallStatusUninstall(t *testing.T) {
 	if code := f.run("claude-profile", "setup", "status"); code != exitOK {
 		t.Errorf("status after install: exit %d: %s", code, f.out)
 	}
+	// A link that is missing, and one that would be removed, are each a
+	// status of 1.
+	if err := os.Remove(filepath.Join(bin, "claude-home")); err != nil {
+		t.Fatal(err)
+	}
+	if code := f.run("claude-profile", "setup", "status"); code != exitFail || !strings.Contains(f.out.String(), "would link   "+filepath.Join(bin, "claude-home")+"\n") {
+		t.Errorf("status with a link missing: exit %d: %s", code, f.out)
+	}
+	if code := f.run("claude-profile", "setup", "install"); code != exitOK {
+		t.Errorf("install again: exit %d: %s%s", code, f.out, f.errb)
+	}
+	if err := os.Symlink(f.d.Self, filepath.Join(bin, "claude-stale")); err != nil {
+		t.Fatal(err)
+	}
+	if code := f.run("claude-profile", "setup", "status"); code != exitFail || !strings.Contains(f.out.String(), "would remove "+filepath.Join(bin, "claude-stale")+"\n") {
+		t.Errorf("status with a link to remove: exit %d: %s", code, f.out)
+	}
 
 	if code := f.run("claude-profile", "setup", "uninstall"); code != exitOK {
 		t.Fatalf("uninstall: exit %d: %s", code, f.errb)
@@ -106,15 +146,14 @@ func TestSetupInstallStatusUninstall(t *testing.T) {
 	if got := dirNames(t, bin); !slices.Equal(got, others) {
 		t.Errorf("after uninstall %s holds %q, want %q", bin, got, others)
 	}
-	if want := "kept         " + filepath.Join(bin, "claude-work") + "\n"; !strings.Contains(f.out.String(), want) {
-		t.Errorf("uninstall lacks %q:\n%s", want, f.out)
-	}
+	lines("uninstall", map[string][]string{
+		"removed": {"claude-home", "claude-me@example.com", "claude-proj", "claude-stale", "claude-work"}, "kept": {"claude-clean"}})
 }
 
-// setup uninstall removes the launcher links setup install would remove,
-// whether or not install ran first, and nothing else in link_dir: not a
-// link named after a profile or a config, which no version of install
-// that removes links made.
+// setup uninstall removes the launcher links setup install makes and the
+// ones it would remove, whether or not install ran first, and nothing else
+// in link_dir: not a link under a name install never gives one, and not a
+// link someone made that is named after the default profile.
 func TestSetupUninstallRemovesItsOwnLinks(t *testing.T) {
 	f := newFixture(t)
 	f.profile("default", "me@example.com")
@@ -129,11 +168,131 @@ func TestSetupUninstallRemovesItsOwnLinks(t *testing.T) {
 	if code := f.run("claude-profile", "setup", "uninstall"); code != exitOK {
 		t.Fatalf("uninstall: exit %d: %s", code, f.errb)
 	}
-	if want := "removed      " + filepath.Join(bin, "claude-w") + "\n"; !strings.Contains(f.out.String(), want) {
-		t.Errorf("uninstall output lacks %q:\n%s", want, f.out)
+	for _, n := range []string{"claude-w", "claude-work"} {
+		if want := "removed      " + filepath.Join(bin, n) + "\n"; !strings.Contains(f.out.String(), want) {
+			t.Errorf("uninstall output lacks %q:\n%s", want, f.out)
+		}
 	}
-	if got, want := dirNames(t, bin), []string{"cc", "claude", "claude-default", "claude-mine", "claude-work"}; !slices.Equal(got, want) {
+	if got, want := dirNames(t, bin), []string{"cc", "claude", "claude-default", "claude-mine"}; !slices.Equal(got, want) {
 		t.Errorf("after uninstall %s holds %q, want %q", bin, got, want)
+	}
+}
+
+// What is in link_dir under a launcher's name and is not setup's own link
+// is never replaced: a file, a link to another program, and a link to
+// another copy of this one. Each is reported, the rest is done, and the
+// status is 1 until it is out of the way.
+func TestSetupInstallLeavesWhatIsNotItsOwnLink(t *testing.T) {
+	f := newFixture(t)
+	for _, n := range []string{"afile", "other", "copy", "fine"} {
+		f.profile(n, n+"@example.com")
+	}
+	bin := filepath.Join(f.home, "bin")
+	copyOf := filepath.Join(f.root, "elsewhere", "claude-profile")
+	f.write(copyOf, "#!/bin/sh\nexit 0\n", 0o755)
+	f.write(filepath.Join(bin, "claude-afile"), "#!/bin/sh\necho mine\n", 0o755)
+	for name, target := range map[string]string{"claude-other": filepath.Join(f.bin, "claude"), "claude-copy": copyOf} {
+		if err := os.Symlink(target, filepath.Join(bin, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	foreign := func() []string {
+		var out []string
+		for _, line := range treeOf(t, bin) {
+			if !strings.Contains(line, "claude-fine") {
+				out = append(out, line)
+			}
+		}
+		return out
+	}
+	before := foreign()
+	check := func(what string, code int, fine string) {
+		t.Helper()
+		if code != exitFail {
+			t.Errorf("%s: exit %d, want %d: %s%s", what, code, exitFail, f.out, f.errb)
+		}
+		for _, n := range []string{"claude-afile", "claude-copy", "claude-other"} {
+			if want := "not managed  " + filepath.Join(bin, n) + "\n"; !strings.Contains(f.out.String(), want) {
+				t.Errorf("%s lacks %q:\n%s", what, want, f.out)
+			}
+		}
+		if want := fine + filepath.Join(bin, "claude-fine") + "\n"; !strings.Contains(f.out.String(), want) {
+			t.Errorf("%s lacks %q:\n%s", what, want, f.out)
+		}
+		if after := foreign(); !slices.Equal(before, after) {
+			t.Errorf("%s changed what is not its own:\n was %q\n now %q", what, before, after)
+		}
+	}
+	check("status", f.run("claude-profile", "setup", "status"), "would link   ")
+	check("install", f.run("claude-profile", "setup", "install"), "linked       ")
+	// The rest of install was done all the same.
+	if !slices.ContainsFunc(f.runs, func(a []string) bool { return slices.Equal(a, enableTimer) }) {
+		t.Errorf("no timer enable in %q", f.runs)
+	}
+	check("status after install", f.run("claude-profile", "setup", "status"), "ok           ")
+	if code := f.run("claude-profile", "setup", "uninstall"); code != exitOK {
+		t.Errorf("uninstall: exit %d: %s%s", code, f.out, f.errb)
+	}
+	if got, want := dirNames(t, bin), []string{"claude-afile", "claude-copy", "claude-other"}; !slices.Equal(got, want) || !slices.Equal(before, foreign()) {
+		t.Errorf("after uninstall %s holds %q, want %q unchanged", bin, got, want)
+	}
+}
+
+// No link is made for what a launcher of that name would only refuse (the
+// default profile, a profile in ignore_profiles), for the built-in configs,
+// or under a program's name. With nothing to link, link_dir is not made.
+func TestSetupInstallMakesNoLinkFor(t *testing.T) {
+	f := newFixture(t)
+	f.profile("default", "me@example.com")
+	f.profile("old", "o@example.com")
+	f.profile("chrome", "c@example.com")
+	f.profile("profile", "p@example.com")
+	// alias is another name for Claude Desktop's directory.
+	if err := os.Symlink(filepath.Join(f.home, ".claude"), filepath.Join(f.root, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	f.config(`{"link_dir": "~/sub/bin", "ignore_profiles": ["old"], "extra_profiles": {"alias": "` + filepath.Join(f.root, "alias") + `"},
+		"configs": {"old": {"from": "clean"}, "alias": {"from": "clean"}, "chrome": {"from": "clean"}}}`)
+	if code := f.run("claude-profile", "setup", "install"); code != exitOK {
+		t.Fatalf("install: exit %d: %s%s", code, f.out, f.errb)
+	}
+	if strings.Contains(f.out.String(), "linked") {
+		t.Errorf("install linked something:\n%s", f.out)
+	}
+	if _, err := os.Lstat(filepath.Join(f.home, "sub")); !os.IsNotExist(err) {
+		t.Errorf("link_dir was made for no link: %v", err)
+	}
+	if code := f.run("claude-profile", "setup", "status"); code != exitOK {
+		t.Errorf("status: exit %d: %s%s", code, f.out, f.errb)
+	}
+}
+
+// A link_dir that does not exist is made when there is a link to put in it
+// (not by status), a built-in config's name gets a link when a profile has
+// it, and the link is the launcher of its profile.
+func TestSetupInstallMakesLinkDirAndWorkingLinks(t *testing.T) {
+	f := newFixture(t)
+	f.profile("default", "me@example.com")
+	f.profile("work", "c@example.com")
+	f.profile("clean", "n@example.com")
+	f.config(`{"link_dir": "~/sub/bin"}`)
+	bin := filepath.Join(f.home, "sub", "bin")
+	if code := f.run("claude-profile", "setup", "status"); code != exitFail || !strings.Contains(f.out.String(), "would link   "+filepath.Join(bin, "claude-work")+"\n") {
+		t.Errorf("status: exit %d: %s%s", code, f.out, f.errb)
+	}
+	if _, err := os.Lstat(filepath.Join(f.home, "sub")); !os.IsNotExist(err) {
+		t.Errorf("status made link_dir: %v", err)
+	}
+	if code := f.run("claude-profile", "setup", "install"); code != exitOK {
+		t.Fatalf("install: exit %d: %s%s", code, f.out, f.errb)
+	}
+	if got, want := dirNames(t, bin), []string{"claude-clean", "claude-work"}; !slices.Equal(got, want) {
+		t.Fatalf("%s holds %q, want %q", bin, got, want)
+	}
+	f.d.Env["CLAUDE_PROFILE"] = "clean"
+	_, e, stderr := f.lastExec(filepath.Join(bin, "claude-work"), "hello")
+	if env := envOf(e.env); env["CLAUDE_PROFILE"] != "work" || !slices.Contains(e.argv, "hello") {
+		t.Errorf("the link started %q in %q; stderr %s", e.argv, env["CLAUDE_PROFILE"], stderr)
 	}
 }
 
@@ -160,6 +319,7 @@ func TestSetupWithALinkDirThatCannotBeRead(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
 			f.profile("default", "me@example.com")
+			f.profile("work", "c@example.com") // a link to make
 			bin := filepath.Join(f.home, "bin")
 			make(t, bin)
 			f.config(`{"link_dir": "~/bin"}`)
