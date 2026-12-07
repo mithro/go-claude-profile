@@ -412,10 +412,16 @@ removed, and that variable does nothing.
 - Nothing is asked on the terminal once the picker has given it back: a
   launch chosen there is built from the arguments given, as one that does
   not go through the picker is.
-- `migrate` with no session named asks its own numbered questions on
-  `/dev/tty` (`internal/cli/migrate_pick.go`, with `menu.Choose` and
-  `menu.List`). They are not part of choosing a launch's profile and this
-  decision did not change them.
+- `migrate` with no session named follows the same rule (the owner, 7
+  December 2026: "the numbered questions should no longer exist, it should
+  use the proper tui or require items provided on the command line if not
+  running in a terminal"). Its numbered questions on `/dev/tty` are
+  removed. Where `pickerTerminal` gives a terminal it shows a full-screen
+  picker of its own (`tui.Migrate`, from `internal/cli/migrate_pick.go`);
+  anywhere else it is a usage error (exit 2) that says what to give. Its
+  design is in `2026-12-05-session-migrate-design.md`, "Picking".
+- So claude-profile asks nothing in a typed line: every question it has
+  is a full-screen picker's.
 
 ## Launch
 
@@ -565,9 +571,9 @@ covered by tests, since later work in other repositories depends on it.
 - `internal/config`: load and validate `config.json`.
 - `internal/profile`: discovery, account detection, creation.
 - `internal/resume`: argument scanning and session lookup.
-- `internal/menu`: the groups (for `list` and the picker), `migrate`'s
-  numbered questions (with injected reader and writer), and the state the
-  picker remembers.
+- `internal/menu`: the groups (for `list` and the pickers), the one line
+  asked for after the picker (a config's NAME), and the state the picker
+  remembers.
 - `internal/tui`, `internal/term`, `internal/tmux`, `internal/sessions`,
   `internal/inventory`: the picker and what it reads (see its design).
 - `internal/launch`: environment, `systemd-run` argument list, exec.
@@ -599,10 +605,12 @@ touching the real home directory.
   directories, session registries, transcripts.
 - `internal/launch` tests assert the exact environment and `systemd-run`
   argument list through an injected exec function.
-- `migrate`'s questions are tested with a scripted reader. The picker's
-  choices are tested in `internal/cli` through the real picker on a
-  pseudo-terminal (`pickerRun`); whether stdin is a terminal comes from
-  `Deps.StdinTTY`.
+- The picker's choices, and those of `migrate`'s picker, are tested in
+  `internal/cli` through the real pickers on a pseudo-terminal
+  (`pickerRun`, and `pickerSteps` where each screen is read before it is
+  answered); whether stdin is a terminal comes from `Deps.StdinTTY`. The
+  runs where a picker cannot open need no pseudo-terminal and do not skip
+  with those that do.
 - `setup` tests run against a temporary home directory.
 - One opt-in test (build tag `systemdlive`) starts a real scope with a fake
   `claude` and reads back its cgroup limits.

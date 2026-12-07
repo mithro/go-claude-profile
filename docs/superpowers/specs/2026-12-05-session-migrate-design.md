@@ -19,10 +19,11 @@ claude-profile migrate [--move | --copy] [--to PROFILE] [--from PROFILE]
 - With a session named, exactly one of `--move` and `--copy` and `--to` are
   required. There is no default, so the mode that deletes is never chosen by
   omission.
-- With no session named, everything not given by a flag is picked from menus
-  on the terminal (see Picking).
+- With no session named, everything not given by a flag is chosen in a
+  full-screen picker, or, where that cannot open, the command is a usage
+  error that says what to give (see Picking).
 - `default` (`~/.claude`) is reserved for Claude Desktop: `--to default` is
-  refused and the menus do not offer it as a destination. `--from default`
+  refused and the picker does not offer it as a destination. `--from default`
   works in both modes; a move out is the one change this tool makes there
   (the owner's decision, 7 December 2026, issue #41). A destination whose
   `projects`, other copied-into directory or `history.jsonl` is a link
@@ -165,25 +166,63 @@ For the fork's identity:
 ## Picking
 
 Asked for on 5 December 2026: no session ID should have to be known or typed.
+Decided by the owner on 7 December 2026, after issue #27 took the numbered
+menu out of the launcher: "the numbered questions should no longer exist,
+it should use the proper tui or require items provided on the command line
+if not running in a terminal."
 
 - The steps, each skipped when its flag was given: source profile, session,
-  destination profile (the source is not offered), move or copy, then a
-  summary and `Proceed? [y/N]` (not for a dry run). Quitting or end of input
-  at any step changes nothing.
-- Profile menus are numbered lists of the profiles by account (the groups
-  `list` prints, without configs and "+ new profile"), each profile with
-  its number of sessions. They are `migrate`'s own: a launch has no
-  numbered menu (issue #27).
+  destination profile (the source and a reserved profile are not offered),
+  move or copy, then a summary and a yes or no (not for a dry run). A
+  destination given with `--to` is not offered as the source.
+- Each step is a full-screen list in the profile picker's style
+  (`tui.Migrate` beside `tui.Model`, shown by the same loop: raw mode, the
+  alternate screen, the signals and the hang-up are handled once, in
+  `tui.Run`'s code). Arrows or `j`/`k` move, Enter chooses, `←` or `h` goes
+  back a step. Nothing is typed as a number or as a line.
+- The go-ahead starts on `No`. `y`, or Enter on `Yes`, is the only way on;
+  no key is a default for yes.
+- Leaving (`q`, Esc, Ctrl-C, the terminal hanging up, SIGTERM, SIGHUP, `n`
+  or `No` at the go-ahead) changes nothing, prints nothing and exits 1, as
+  leaving the profile picker does. Esc first clears a filter that is set.
+- The picker is shown only where the profile picker would be: the one test
+  is `pickerTerminal` (stdin is a terminal, `TERM` is set and not `dumb`,
+  `/dev/tty` opens and is a terminal). Anywhere else nothing is asked and
+  `/dev/tty` is not read: it is a usage error (exit 2), before anything is
+  listed or changed, in the form of the launcher's. It says a session must
+  be named, what else is missing (`--move or --copy`, `--to PROFILE`), the
+  reason the picker cannot open, the command line that gives it all with
+  the flags that were given filled in, the profiles a session can be put
+  in, and the command that lists sessions.
+- Every question has its answer on the command line: `--from`, the session
+  argument, `--to`, `--move`/`--copy`. The go-ahead has no flag and needs
+  none: it is asked only in the picker, which is reached only with no
+  session named, and naming the session requires `--move` or `--copy` and
+  `--to` outright. So a destructive confirmation is never assumed: without
+  a terminal there is no path to a move that did not say `--move` and name
+  its session.
+- Checked before the picker is shown, as plain errors: `--from` and `--to`
+  naming the same profile (usage), a `--from` profile without sessions, no
+  session anywhere that could be taken, and no profile to put one in. In
+  the picker, a profile without sessions, or one whose sessions have
+  nowhere to go, cannot be chosen, and the bottom line says why.
 - A profile can hold a thousand sessions, so the session list is newest
-  first, 20 at a time, and typed text filters it by substring of the row.
+  first, scrolls (the borders say how many rows are out of sight), and `/`
+  filters it by substring of the label, directory, project directory, ID
+  and state.
   A row is: last written (local time, ISO), working directory (from the
-  transcript, `~`-shortened, else the project directory's name), label
-  (custom title, else agent name, else Claude Code's title, else the last
-  prompt), size, and `running (PID n)`. A running session's row cannot be
-  chosen.
-- A row's label needs the last 256 KiB of the transcript, so it is read when
-  the row is first shown; a filter reads them all. When that much names
-  nothing (one long turn can fill it), the last 8 MiB is read instead.
+  transcript, `~`-shortened, else the project directory's name; dropped
+  under 81 columns), label (custom title, else agent name, else Claude
+  Code's title after a `~`, else the last prompt), size, and `running`.
+  Every cell has a fixed width. A running session's row cannot be chosen:
+  Enter on it says so, with the PID.
+- A row's label needs the last 256 KiB of the transcript (the last 8 MiB
+  when that much names nothing: one long turn can fill it). They are read
+  while the picker is up, one goroutine a profile, newest first, and arrive
+  as `tui.MsgDescribed`; until then the cells show `·`, and the cursor
+  stays on its session when an arriving label brings another into a filter.
+- What the picker chose is checked again by the command as a named session
+  is: the same profile refused, the session running in any profile.
 
 ## Verification
 

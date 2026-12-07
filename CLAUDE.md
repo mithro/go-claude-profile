@@ -169,7 +169,9 @@ skills and MCP servers) and sends messages. Every cell it draws has a
 fixed width, so data arriving never moves what is drawn: keep it so (the
 tests check widths and positions). Each view and action is also a command
 in `internal/cli/sessions.go`. Try it by hand in a private tmux server
-with a fake home, never in the real one.
+with a fake home, never in the real one. `migrate` has a picker of its own
+in the same package (`tui.Migrate`, shown by the same loop), held to the
+same rules.
 
 Configs are beside the pipeline too. A config is what a new profile
 starts with and is checked against: an entry of `configs` in
@@ -201,7 +203,10 @@ reports the focus, every 15 minutes while it does not.
 `migrate` is beside the pipeline, not in it: it starts no Claude. It moves or
 forks one session's files between two profiles (`internal/migrate`: plan,
 apply with rollback, verify against the source, and only then remove the
-source of a move), and refuses a session that is running.
+source of a move), and refuses a session that is running. Named no
+session, it asks in its picker, and only where `pickerTerminal` gives a
+terminal: anywhere else it is a usage error. Nothing in claude-profile
+asks a numbered question.
 
 ### claude-chrome's layers
 
