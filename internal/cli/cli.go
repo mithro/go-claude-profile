@@ -54,6 +54,9 @@ type Deps struct {
 	LookPath func(name string) (string, error)
 	// OpenTTY opens the controlling terminal to read menu answers.
 	OpenTTY func() (io.ReadCloser, error)
+	// Chdir changes the working directory, for a session that must start
+	// in the directory it was first started in.
+	Chdir func(dir string) error
 	// CheckTmp validates the temp directory.
 	CheckTmp func(dir string, uid int) error
 }
@@ -83,7 +86,9 @@ func OSDeps() Deps {
 			return cmd.Run()
 		},
 		LookPath: exec.LookPath,
-		OpenTTY:  func() (io.ReadCloser, error) { return os.Open("/dev/tty") },
+		// Read and write: the picker draws on the terminal it reads.
+		OpenTTY:  func() (io.ReadCloser, error) { return os.OpenFile("/dev/tty", os.O_RDWR, 0) },
+		Chdir:    os.Chdir,
 		CheckTmp: tmpdir.Check,
 	}
 }

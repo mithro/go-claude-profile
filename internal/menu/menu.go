@@ -57,7 +57,31 @@ type Entry struct {
 // Group is the entries for one account.
 type Group struct {
 	Heading string
+	// Account is the account the group is for: "" for "not logged in".
+	Account string
 	Entries []Entry
+	// Style, if set, is the escape sequence the heading is printed in
+	// (see Colourise).
+	Style string
+}
+
+// Colourise gives each account's heading its colour: xterm is the
+// account's xterm-256 colour. Only for a terminal: Choose and the list
+// command print the sequence as it is.
+func Colourise(groups []Group, xterm func(account string) int) {
+	for i, g := range groups {
+		if n := xterm(g.Account); g.Account != "" && n > 0 {
+			groups[i].Style = fmt.Sprintf("\x1b[1;38;5;%dm", n)
+		}
+	}
+}
+
+// Title is the heading as printed: in its colour, if it has one.
+func (g Group) Title() string {
+	if g.Style == "" {
+		return g.Heading
+	}
+	return g.Style + g.Heading + "\x1b[0m"
 }
 
 // ErrCancelled is returned when the user quits the menu.
@@ -82,7 +106,7 @@ func Build(profiles []profile.Profile, cfg *config.File) []Group {
 	}
 	var groups []Group
 	for _, key := range slices.Sorted(maps.Keys(byAccount)) {
-		g := Group{Heading: display[key]}
+		g := Group{Heading: display[key], Account: display[key]}
 		for _, p := range byAccount[key] {
 			g.Entries = append(g.Entries, profileEntries(p, cfg)...)
 		}
@@ -96,7 +120,7 @@ func Build(profiles []profile.Profile, cfg *config.File) []Group {
 			continue
 		}
 		pinned[key] = true
-		groups = append(groups, Group{Heading: acct + "  (no profile yet)", Entries: []Entry{newEntry(acct)}})
+		groups = append(groups, Group{Heading: acct + "  (no profile yet)", Account: acct, Entries: []Entry{newEntry(acct)}})
 	}
 	g := Group{Heading: "not logged in"}
 	for _, p := range loggedOut {
@@ -140,7 +164,7 @@ func Choose(groups []Group, br *bufio.Reader, w io.Writer, note, def string) (It
 	var items []Item
 	defNum := 0
 	for _, g := range groups {
-		fmt.Fprintln(w, g.Heading)
+		fmt.Fprintln(w, g.Title())
 		for _, e := range g.Entries {
 			items = append(items, e.Item)
 			if e.Item.Key() == def {
@@ -199,31 +223,49 @@ func StatePath(env map[string]string, home string) string {
 	return filepath.Join(base, "claude-profile", "last.json")
 }
 
-type lastFile struct {
-	Last string `json:"last"`
+// State is what is remembered between runs: the last choice, what was done
+// in each choice (a new session or a resume), and where sessions were last
+// started (this window or a new tmux window). Older versions wrote and read
+// only Last, and ignore the rest.
+type State struct {
+	Last   string            `json:"last"`
+	Did    map[string]string `json:"did,omitempty"`
+	Window string            `json:"window,omitempty"`
 }
 
-// LoadLast returns the remembered choice's key, or "".
-func LoadLast(path string) string {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return ""
+// LoadState returns what is remembered; the zero State if nothing is.
+func LoadState(path string) State {
+	var st State
+	if data, err := os.ReadFile(path); err == nil {
+		if json.Unmarshal(data, &st) != nil {
+			st = State{}
+		}
 	}
-	var l lastFile
-	if json.Unmarshal(data, &l) != nil {
-		return ""
+	if st.Did == nil {
+		st.Did = map[string]string{}
 	}
-	return l.Last
+	return st
 }
 
-// SaveLast remembers a choice's key.
-func SaveLast(path, key string) error {
+// SaveState remembers st.
+func SaveState(path string, st State) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	data, err := json.Marshal(lastFile{Last: key})
+	data, err := json.Marshal(st)
 	if err != nil {
 		return err
 	}
 	return os.WriteFile(path, append(data, '\n'), 0o600)
+}
+
+// LoadLast returns the remembered choice's key, or "".
+func LoadLast(path string) string { return LoadState(path).Last }
+
+// SaveLast remembers a choice's key, keeping the rest of what is
+// remembered.
+func SaveLast(path, key string) error {
+	st := LoadState(path)
+	st.Last = key
+	return SaveState(path, st)
 }
