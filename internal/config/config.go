@@ -94,8 +94,22 @@ type Config struct {
 	SessionLimits Limits            `json:"session_limits"`
 }
 
+// managedComment is the "_comment" key, which only the top level has: the
+// warning the writer puts first in the file (ManagedComment). Its text is
+// not kept, so a config is the same with it and without it.
+type managedComment struct{}
+
+func (*managedComment) UnmarshalJSON(data []byte) error {
+	var s string
+	if string(data) == "null" || json.Unmarshal(data, &s) != nil {
+		return errors.New("_comment: must be a string")
+	}
+	return nil
+}
+
 // File is the whole configuration file.
 type File struct {
+	Comment        managedComment     `json:"_comment"`
 	Accounts       Accounts           `json:"accounts"`
 	ClaudePath     string             `json:"claude_path"`
 	TmpDir         string             `json:"tmp_dir"`

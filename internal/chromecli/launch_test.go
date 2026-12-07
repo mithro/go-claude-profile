@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -98,6 +99,24 @@ func TestCustomizeAndStatus(t *testing.T) {
 	}
 	if !strings.Contains(f.out.String(), "work stopped deviceId=- (not made yet)") {
 		t.Errorf("%s", f.out.String())
+	}
+}
+
+// claude-chrome reads the config.json claude-profile writes: the warning
+// at its top is accepted, and a _comment anywhere else is still an unknown
+// key.
+func TestConfigWithTheManagedComment(t *testing.T) {
+	f := newFixture(t)
+	f.launchDeps("")
+	path := filepath.Join(f.home, ".config", "claude-profile", "config.json")
+	f.write(path, `{"_comment": `+strconv.Quote(config.ManagedComment)+`, "chromes": {"work": {"account": "a@example.com"}}}`)
+	if code := Run([]string{"status"}, f.d); code != 0 || !strings.Contains(f.out.String(), "work stopped deviceId=- (not made yet)") {
+		t.Errorf("%d %s %s", code, f.out.String(), f.errb.String())
+	}
+	f.out.Reset()
+	f.write(path, `{"chromes": {"work": {"account": "a@example.com", "_comment": "x"}}}`)
+	if code := Run([]string{"status"}, f.d); code == 0 || !strings.Contains(f.errb.String(), `unknown field "_comment"`) {
+		t.Errorf("%d %s %s", code, f.out.String(), f.errb.String())
 	}
 }
 

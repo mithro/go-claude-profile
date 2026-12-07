@@ -242,7 +242,9 @@ claude-profile settings work                  # edit ~/.claude-work/settings.jso
   first, before replacing the file (by a rename, so a crash leaves the
   old file or the new one; a `config.json` that is a symlink stays one).
   A file with the same key twice in one object is refused: fix it by
-  hand. The layout is normalised (two-space indentation). Choosing the Chrome that
+  hand. The layout is normalised (two-space indentation), and the file's
+  first key becomes the `_comment` that says it is managed (see
+  [Configuration](#configuration)). Choosing the Chrome that
   is already the default changes nothing, and one logged in as another
   account than the profile gets a warning. Sessions already running
   keep the Chromes they were started with.
@@ -522,12 +524,39 @@ files stay. A `settings.json` keeps its mode.
 
 `setups` and `profiles.<name>.setup` are new keys: a claude-profile
 older than this rejects a config that holds them, and `new` always
-writes the second.
+writes the second (and, with it, `_comment`).
 
 ## Configuration
 
 `~/.config/claude-profile/config.json` (or under `$XDG_CONFIG_HOME`). It is
 optional; unknown keys are an error.
+
+The file is managed by claude-profile. Every command that writes it
+(`chrome PROFILE CHROME`, the picker's `c`, `new` and `apply`) makes this
+its first key, wherever a `_comment` was before and whatever it said:
+
+```
+{
+  "_comment": "This file is managed by claude-profile and should not be modified by hand. To change it, use the commands that claude-profile help lists.",
+  ...
+}
+```
+
+Every other key (the `...` above) keeps its place and its value. The one
+file this does not happen to is one with `_comment` twice in the same
+spelling: a key repeated in one object is refused by every write,
+`_comment` included, and the file is left as it was (`the key "_comment"
+is there twice in one object`); delete one of the two. Reading the file,
+`_comment` is accepted at the top level only, must be a string, and its
+text is ignored; it is in no command's output.
+
+**What still needs an edit by hand.** For now the commands write only
+`profiles.<name>.chromes` and `profiles.<name>.setup`. Every other key
+has no command yet and is set by editing the file, the comment
+notwithstanding: among them `chromes` (issue #10), an account's `color`
+(issue #40), `accounts`, `setups`, `configs` and the limits. A hand edit
+is safe: the commands keep what they find, and `claude-profile doctor`
+names a key or a value that does not load.
 
 ```json
 {
@@ -556,6 +585,7 @@ optional; unknown keys are an error.
 
 | Key | Meaning | Default |
 |---|---|---|
+| `_comment` | The warning that the file is managed. A string; its text is ignored. Top level only. Written first, with the text above, by every command that writes the file. | none |
 | `accounts` | Accounts the menu always shows, even with no profile. Each entry is an email, or `{"email", "color"}` (see below). | none |
 | `claude_path` | The real `claude` binary. | the first `claude` on `PATH`, else `~/.local/bin/claude` or `~/.claude/local/claude` (where Claude Code installs itself), that isn't claude-profile |
 | `tmp_dir` | Claude's temp directory (`CLAUDE_CODE_TMPDIR`, `TMPDIR`). Must be on disk, and `<tmp_dir>/claude-<uid>` at most 44 bytes. | `~/.claude-tmp` |
@@ -646,6 +676,13 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
   keys, so install the new package on a host before its config gains them.
   `claude-profile doctor` names a key it doesn't know: a newer
   claude-profile's key, or a typo.
+- **Upgrading: `_comment`.** A `claude-profile` or `claude-chrome` older
+  than the key rejects a file that has it (`unknown field "_comment"`),
+  and every command that writes the file adds it. So a host must not go
+  back to an older package once a newer one has written its config, and
+  a `config.json` shared between hosts (a dotfiles repository) needs the
+  new package on all of them first. To go back, delete the `_comment`
+  line.
 
 ## How it works
 

@@ -13,10 +13,23 @@ import (
 	"strings"
 )
 
-// The functions here change config.json for the user. The file is written
-// by hand, so a change keeps every key the file has, in the order the file
-// has them: only the value asked for is replaced. The layout is normalised
-// (two-space indentation, a list of plain values on one line).
+// The functions here change config.json for the user. The file may have
+// been written by hand (some settings have no command yet), so a change
+// keeps every key the file has, in the order the file has them: only the
+// value asked for is replaced. The one exception is the warning that the
+// file is managed, "_comment": every write puts it first, with
+// ManagedComment as its text, wherever it was and whatever it said. The
+// layout is normalised (two-space indentation, a list of plain values on
+// one line).
+
+// ManagedComment is the value of the "_comment" key that every write puts
+// first in the file. JSON has no comments, so the warning is a key: Load
+// accepts it and ignores what it says.
+const ManagedComment = "This file is managed by claude-profile and should not be modified by hand. " +
+	"To change it, use the commands that claude-profile help lists."
+
+// commentKey is the key the warning is written under.
+const commentKey = "_comment"
 
 // member is one key of an object, in the file's order.
 type member struct {
@@ -58,6 +71,18 @@ func (o object) field(name string) string {
 		}
 	}
 	return name
+}
+
+// setFirst makes key the first key, with val, and removes every other
+// spelling of it (Load reads a field's name whatever its case).
+func (o *object) setFirst(key string, val any) {
+	out := object{{key, val}}
+	for _, m := range *o {
+		if !strings.EqualFold(m.key, key) {
+			out = append(out, m)
+		}
+	}
+	*o = out
 }
 
 // child returns the object at key, making it if the key is absent.
@@ -286,6 +311,7 @@ func edit(path, home string, change func(root *object, f *File) error, check fun
 	if err := change(root, f); err != nil {
 		return err
 	}
+	root.setFirst(commentKey, ManagedComment)
 	var b strings.Builder
 	writeOrdered(&b, root, "")
 	b.WriteByte('\n')

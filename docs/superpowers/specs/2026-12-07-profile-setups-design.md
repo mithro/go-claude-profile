@@ -219,7 +219,9 @@ Order, so that a failure leaves the least behind:
    stderr, one line per item.
 5. Record `profiles.<name>.setup` in `config.json`. In the code this
    comes before step 4, so that `doctor` reports whatever of step 4
-   fails, an error that stops it included.
+   fails, an error that stops it included. Like every write of the
+   file, this puts the `_comment` warning first in it, also in the
+   file it makes when there was none.
 
 `--setup` with no value is a usage error; `new --setup clean NAME` and
 `new --setup work NAME` pick another.
