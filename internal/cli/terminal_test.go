@@ -1,0 +1,192 @@
+package cli
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+	"unsafe"
+)
+
+// The picker's own escape sequences for taking and giving back the screen
+// (internal/tui): what the tests wait for before they type.
+const (
+	pickerUp   = "\x1b[?1049h"
+	pickerGone = "\x1b[?1049l"
+)
+
+// terminal is a pseudo-terminal: the program gets the terminal's side, and
+// the test types on and reads from the other.
+type terminal struct {
+	t      *testing.T
+	master *os.File
+	tty    *os.File
+	mu     sync.Mutex
+	out    bytes.Buffer
+}
+
+func ptyIoctl(fd uintptr, req uintptr, arg unsafe.Pointer) error {
+	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, fd, req, uintptr(arg)); e != 0 {
+		return e
+	}
+	return nil
+}
+
+// openTerminal makes a pseudo-terminal of 100 columns by 30 rows. The test
+// is skipped where there is none to be had: only a test that cannot do
+// without one may call it (see tryTerminal).
+func openTerminal(t *testing.T) *terminal {
+	t.Helper()
+	p, err := tryTerminal(t)
+	if err != nil {
+		t.Skipf("%v", err)
+	}
+	return p
+}
+
+// tryTerminal is openTerminal for a test that has something to check
+// without a pseudo-terminal too: where there is none it says why, and the
+// test goes on.
+func tryTerminal(t *testing.T) (*terminal, error) {
+	t.Helper()
+	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		return nil, fmt.Errorf("no pseudo-terminal here: %v", err)
+	}
+	var unlock, n int32
+	if err := ptyIoctl(master.Fd(), syscall.TIOCSPTLCK, unsafe.Pointer(&unlock)); err != nil {
+		master.Close()
+		return nil, fmt.Errorf("cannot unlock the pseudo-terminal: %v", err)
+	}
+	if err := ptyIoctl(master.Fd(), syscall.TIOCGPTN, unsafe.Pointer(&n)); err != nil {
+		master.Close()
+		return nil, fmt.Errorf("cannot name the pseudo-terminal: %v", err)
+	}
+	tty, err := os.OpenFile(fmt.Sprintf("/dev/pts/%d", n), os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		master.Close()
+		return nil, fmt.Errorf("cannot open the pseudo-terminal: %v", err)
+	}
+	size := struct{ Row, Col, Xpixel, Ypixel uint16 }{Row: 30, Col: 100}
+	if err := ptyIoctl(master.Fd(), syscall.TIOCSWINSZ, unsafe.Pointer(&size)); err != nil {
+		tty.Close()
+		master.Close()
+		return nil, fmt.Errorf("cannot size the pseudo-terminal: %v", err)
+	}
+	p := &terminal{t: t, master: master, tty: tty}
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, err := master.Read(buf)
+			p.mu.Lock()
+			p.out.Write(buf[:n])
+			p.mu.Unlock()
+			if err != nil {
+				return
+			}
+		}
+	}()
+	t.Cleanup(func() { tty.Close(); master.Close() })
+	return p, nil
+}
+
+// shown waits until the terminal has been sent want, and reports whether
+// it was. It gives up when stop is closed.
+func (p *terminal) shown(want string, stop <-chan struct{}) bool {
+	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(2 * time.Millisecond) {
+		if strings.Contains(p.screen(), want) {
+			return true
+		}
+		select {
+		case <-stop:
+			return strings.Contains(p.screen(), want)
+		default:
+		}
+	}
+	return false
+}
+
+// screen is everything the terminal has been sent.
+func (p *terminal) screen() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.out.String()
+}
+
+// open is Deps.OpenTTY for this terminal: each call opens it again, as
+// opening /dev/tty does, because the program closes what it is given.
+func (p *terminal) open() (io.ReadCloser, error) {
+	fd, err := syscall.Dup(int(p.tty.Fd()))
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(fd), p.tty.Name()), nil
+}
+
+// pickerRun runs the program on a terminal of its own, with stdin a
+// terminal too, and types on it: keys once the full-screen picker is up,
+// then answer (if not "") once the picker has given the screen back, for
+// the question asked after it. What the terminal was sent is in the
+// terminal returned.
+//
+// The picker's loaders may outlive the run, so the run gets a copy of the
+// environment: the test may go on changing f.d.Env.
+func (f *fixture) pickerRun(keys, answer string, argv0 string, args ...string) (int, *terminal) {
+	f.t.Helper()
+	if keys == "" && answer != "" {
+		// The answer is typed once the picker has gone, and with no key
+		// it does not go: nothing would be typed at all.
+		f.t.Fatalf("pickerRun: the answer %q with no keys for the picker would never be typed", answer)
+	}
+	p := openTerminal(f.t)
+	// Set for the runs after this one too: a test may compare what this
+	// one starts with what they start.
+	if _, ok := f.d.Env["TERM"]; !ok {
+		f.d.Env["TERM"] = "xterm-256color"
+	}
+	if _, ok := f.d.Env["TMUX_TMPDIR"]; !ok {
+		f.d.Env["TMUX_TMPDIR"] = f.root // no tmux server of the machine the tests run on
+	}
+	d := f.d
+	d.Env = maps.Clone(f.d.Env)
+	d.StdinTTY = func() bool { return true }
+	d.OpenTTY = p.open
+	ended, typed := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(typed)
+		for _, step := range []struct{ after, text string }{{pickerUp, keys}, {pickerGone, answer}} {
+			if step.text == "" {
+				return
+			}
+			if !p.shown(step.after, ended) {
+				select {
+				case <-ended: // the program ended without asking
+				default:
+					// Hanging up ends whatever is reading the terminal.
+					f.t.Errorf("the terminal was never sent %q: %q was not typed", step.after, step.text)
+					p.master.Close()
+				}
+				return
+			}
+			if _, err := p.master.WriteString(step.text); err != nil {
+				f.t.Errorf("typing %q: %v", step.text, err)
+				return
+			}
+		}
+	}()
+	f.out.Reset()
+	f.errb.Reset()
+	code := RunMultiCall(argv0, args, d)
+	close(ended)
+	<-typed
+	return code, p
+}
+
+// pickerShown reports whether the full-screen picker was put on p.
+func (p *terminal) pickerShown() bool { return strings.Contains(p.screen(), pickerUp) }

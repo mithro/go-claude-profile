@@ -170,8 +170,10 @@ Asked for on 5 December 2026: no session ID should have to be known or typed.
   destination profile (the source is not offered), move or copy, then a
   summary and `Proceed? [y/N]` (not for a dry run). Quitting or end of input
   at any step changes nothing.
-- Profile menus are `run`'s menu without configs and "+ new profile", each
-  profile with its number of sessions.
+- Profile menus are numbered lists of the profiles by account (the groups
+  `list` prints, without configs and "+ new profile"), each profile with
+  its number of sessions. They are `migrate`'s own: a launch has no
+  numbered menu (issue #27).
 - A profile can hold a thousand sessions, so the session list is newest
   first, 20 at a time, and typed text filters it by substring of the row.
   A row is: last written (local time, ISO), working directory (from the

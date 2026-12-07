@@ -33,7 +33,7 @@ its temp files at disk.
 ## Scope
 
 In scope: the launcher, profile and account discovery, resume lookup, the
-interactive menu, cgroup placement, temp directory, `setup`, the query
+interactive choice of a profile, cgroup placement, temp directory, `setup`, the query
 interfaces other tools need, the repository, Debian packaging and CI.
 
 Out of scope, each a later spec:
@@ -41,7 +41,7 @@ Out of scope, each a later spec:
 1. Changing `go-tmux-saver`, `claude-sessions-backup.py`, `claude-teleport`
    and the scratch-repo launchers to use this tool.
 2. Remote-control sessions bound to a dedicated Chrome profile and extension.
-3. Showing usage from `claude-usage` in the menu.
+3. Showing usage from `claude-usage` in the picker.
 4. A hard block on writing to `/tmp` (needs a privileged component; see
    "Temp directory").
 5. Seeding a new profile's plugins and settings (what
@@ -91,7 +91,7 @@ there overwrote its login and settings. So `default` is reserved:
 
 - Nothing is started, resumed or continued in it, whatever chose it:
   `run --profile`, a config, `resume`, an inherited `CLAUDE_PROFILE`
-  (ignored, so the picker asks), the picker or the menu. The refusal is
+  (ignored, so the picker asks) or the picker. The refusal is
   made once, where every launch passes (`launchClaude`), and earlier
   where a clearer message can be given.
 - Nothing under `~/.claude`, and not `~/.claude.json`, is written:
@@ -137,7 +137,7 @@ there overwrote its login and settings. So `default` is reserved:
   `.claude.json` (the file chosen by the rule above). The file is read on
   every invocation. A missing file or field means "not logged in".
 - A profile may declare an expected account in the tool config. When the
-  detected account differs, the menu marks the profile and every launch
+  detected account differs, the picker and `list` mark the profile and every launch
   prints a warning on stderr. The launch still proceeds.
 
 ### Creating a profile
@@ -204,8 +204,8 @@ its text is ignored.
 }
 ```
 
-- `accounts`: accounts the menu always shows, even with no profile logged
-  into them.
+- `accounts`: accounts the picker and `list` always show, even with no
+  profile logged into them.
 - `session_limits`, `slice_limits`: systemd resource-control properties,
   passed through by name. Only names in a fixed allow-list are accepted:
   `MemoryHigh`, `MemoryMax`, `MemorySwapMax`, `TasksMax`, `CPUQuota`,
@@ -230,9 +230,10 @@ The binary dispatches on the name it was invoked as.
 ### Invoked as `claude-profile`: management
 
 With no arguments, it shows the picker (always, even with
-`CLAUDE_PROFILE` inherited; see "Picker and menu") and launches a session
-in the choice exactly as `run --profile`/`--config` would.
-Without a terminal it stops with the usage error listing the profiles. Any
+`CLAUDE_PROFILE` inherited; see "The picker, or an error") and launches a
+session in the choice exactly as `run --profile`/`--config` would.
+Where the picker cannot open it stops with the usage error that says how
+to name a profile. Any
 other first argument must be a command: an unknown one is a usage error and
 is never passed to Claude, so a typo starts nothing. Bare `claude-profile`
 or `claude-profile run` launches Claude.
@@ -272,15 +273,17 @@ First match wins:
 3. Resume lookup, when the arguments name a session.
 4. `CLAUDE_PROFILE` inherited from the environment (a launch from inside a
    wrapped session).
-5. The interactive menu.
+5. The picker, where it can open; otherwise a usage error (see "The
+   picker, or an error").
 
 Bare `claude-profile` gives no flags, name or arguments for 1 to 3, and
-ignores 4 (an inherited `CLAUDE_PROFILE`): it always shows the menu.
+ignores 4 (an inherited `CLAUDE_PROFILE`): it always shows the picker.
 
 If 1 or 2 selected a profile and the resume lookup finds the session only in
 a different profile, the launch stops with a usage error naming both
-profiles. If nothing selects a profile and there is no terminal, the launch
-stops with a usage error listing the profiles.
+profiles. If nothing selects a profile and the picker cannot open, the
+launch stops with a usage error that says how to name one and lists the
+profiles.
 
 ### Resume lookup
 
@@ -301,40 +304,83 @@ stops with a usage error listing the profiles.
   `/rename`d session on Claude Code 2.1.327). Only the last 256 KiB of each
   transcript is read, to keep a lookup across thousands of transcripts fast;
   a session whose newest name record is further back than that is not found
-  by name, and the launch falls to the menu.
-- One owning profile: use it. None, or more than one: fall to the menu and
-  list the candidates above it. With no terminal, stop with a usage error.
+  by name, and the launch falls to the picker.
+- One owning profile: use it. None, or more than one: fall to the picker,
+  which says so in its title. Where the picker cannot open, stop with the
+  usage error, which says so first.
 
-### Picker and menu
+### The picker, or an error
 
-On a real terminal the choice is made in the full-screen picker, which
-also shows each profile's sessions and resumes them: its design is
-`2026-12-06-profile-picker-design.md`. Without a real terminal (the
-reader is not a tty), with `TERM=dumb`, or with
-`CLAUDE_PROFILE_MENU=plain`, the numbered menu described here is shown
-instead. Both use the same groups, remember the choice in the same file,
-and hand the same selection to the launch.
+Decided by the owner on 7 December 2026 (issue #27): "Drop the numbered
+menu functionality. It should error, exit 2 if it would need to open the
+TUI because the correct information is not provided", and "An interactive
+menu should not be opening when stdin is not a terminal."
 
-- Plain numbered list on the terminal, standard library only, written to
-  stderr and read from `/dev/tty`. On a terminal the account headings are
-  in the account's colour.
-- Grouped by account: detected accounts, then pinned accounts with no
-  profile, then "not logged in". Within a group: each profile, each config
-  under its profile, and "new profile under this account".
-- The entry used last time is the default (stored in
+When nothing selects a profile, the choice is made in the full-screen
+picker, which also shows each profile's sessions and resumes them: its
+design is `2026-12-06-profile-picker-design.md`. There is no other
+chooser. The numbered menu that used to stand in for the picker (without
+a real terminal, with `TERM=dumb`, or with `CLAUDE_PROFILE_MENU=plain`) is
+removed, and that variable does nothing.
+
+- The picker opens only when all of these hold, checked in this order
+  (`pickerTerminal`): stdin is a terminal (`Deps.StdinTTY`); `TERM` is set
+  and is not `dumb`; `/dev/tty` opens (`Deps.OpenTTY`) and is a terminal.
+  The first is the owner's rule: `claude-profile </dev/null` and `echo 2 |
+  claude-profile` have a controlling terminal, and still must not be
+  given a full-screen program.
+- Otherwise nothing is asked, nothing is started and nothing is
+  remembered. It is a usage error (exit 2):
+  `a profile must be named: the profile picker cannot open (<reason>).
+  Use claude-profile run --profile NAME, or set CLAUDE_PROFILE=NAME
+  (profiles: <names>)`.
+  - `<reason>` is `stdin is not a terminal`, `TERM is not set`, `TERM is
+    dumb` or `there is no terminal`.
+  - For bare `claude-profile`, which ignores an inherited
+    `CLAUDE_PROFILE`, the second way is written `CLAUDE_PROFILE=NAME
+    claude-profile run`.
+  - For arguments that name a session to resume, which an inherited
+    `CLAUDE_PROFILE` is not read for either (step 4 of the choice), the
+    variable is not offered at all: `Use claude-profile run --profile
+    NAME -- --resume <session> (profiles: <names>)`. `<session>` is as
+    given, or a quoted Go string when it has anything in it but letters,
+    digits, `-`, `.` and `_`.
+  - `<names>` never includes the reserved `default`; with no other
+    profile it is `none yet: make one with claude-profile new NAME`.
+  - What the launch found on the way is put in front: that no profile has
+    the session to resume, that several have it, or that the inherited
+    `CLAUDE_PROFILE` is not used, because it is `default` or because it
+    names no profile (`The inherited CLAUDE_PROFILE=<value> is not used:
+    there is no such profile.`, the value with its control characters
+    made spaces, `term.Printable`). The picker, where it opens, shows the
+    same sentence.
+- A failure of the picker itself, once it has its terminal (the terminal
+  cannot be put in raw mode, a write fails), is not the caller's mistake:
+  exit 1, `the profile picker: <error>`.
+- The groups the picker shows (`internal/menu.Build`): detected accounts,
+  then pinned accounts with no profile, then "not logged in". Within a
+  group: each profile, each config under its profile, and "new profile
+  under this account". `list` prints the same groups.
+- The row used last time is where the picker starts (stored in
   `$XDG_STATE_HOME/claude-profile/last.json`). A choice is stored only once
   its launch is built, so one that cannot launch (a `require_env` variable
-  unset, a NAME not given) does not become the default.
-- Choosing a config with `name_arg`, when the arguments give no NAME and
-  its variable is not set (after taking out a parent session's record, see
-  "Launch"), asks for the NAME; an empty answer cancels.
-- Choosing "new profile" asks for a name and runs the `new` flow, then
-  launches in it.
+  unset, a NAME not given) is not where it starts next.
+- Choosing a config with `name_arg` in the picker, when the arguments give
+  no NAME and its variable is not set (after taking out a parent session's
+  record, see "Launch"), asks for the NAME on the terminal once the picker
+  has given it back; an empty answer cancels. Nothing else asks for a
+  NAME: a launch that does not go through the picker and lacks one is the
+  usage error `<config> needs a NAME as its first argument (or set
+  <VAR>)`.
+- `migrate` with no session named asks its own numbered questions on
+  `/dev/tty` (`internal/cli/migrate_pick.go`, with `menu.Choose` and
+  `menu.List`). They are not part of choosing a launch's profile and this
+  decision did not change them.
 
 ## Launch
 
 0. Choose the starting environment. A launch that selects its own profile
-   or config (1 to 3 of "Selecting the profile", or the menu) first takes
+   or config (1 to 3 of "Selecting the profile", or the picker) first takes
    out what the parent session's config put there, as recorded in
    `CLAUDE_PROFILE_SET` (below), so it does not inherit that config's
    variables, `name_arg` session name or `PATH` entries. A launch that
@@ -343,9 +389,9 @@ and hand the same selection to the launch.
    environment unchanged, the records included, so a later chosen launch
    can still take them out. Everything below (the `PATH` searched for
    Claude, the scope decision, the environment built) uses this
-   environment, and the menu uses the stripped one to decide whether a
+   environment, and the picker uses the stripped one to decide whether a
    `name_arg` config still needs its NAME. A new profile's login (`new`, or
-   the menu's "new profile") also runs in the stripped environment: it is
+   the picker's "new profile") also runs in the stripped environment: it is
    not a continuation of the session it is started from.
 1. Resolve the real Claude binary: `claude_path` if set, otherwise the first
    `claude` on `PATH`, then `~/.local/bin/claude`, then `~/.claude/local/claude`
@@ -475,8 +521,9 @@ covered by tests, since later work in other repositories depends on it.
 - `internal/config`: load and validate `config.json`.
 - `internal/profile`: discovery, account detection, creation.
 - `internal/resume`: argument scanning and session lookup.
-- `internal/menu`: the groups, the numbered menu's rendering and choice
-  parsing (with injected reader and writer), and the remembered state.
+- `internal/menu`: the groups (for `list` and the picker), `migrate`'s
+  numbered questions (with injected reader and writer), and the state the
+  picker remembers.
 - `internal/tui`, `internal/term`, `internal/tmux`, `internal/sessions`,
   `internal/inventory`: the picker and what it reads (see its design).
 - `internal/launch`: environment, `systemd-run` argument list, exec.
@@ -506,7 +553,10 @@ touching the real home directory.
   directories, session registries, transcripts.
 - `internal/launch` tests assert the exact environment and `systemd-run`
   argument list through an injected exec function.
-- Menu tests drive a scripted reader.
+- `migrate`'s questions are tested with a scripted reader. The picker's
+  choices are tested in `internal/cli` through the real picker on a
+  pseudo-terminal (`pickerRun`); whether stdin is a terminal comes from
+  `Deps.StdinTTY`.
 - `setup` tests run against a temporary home directory.
 - One opt-in test (build tag `systemdlive`) starts a real scope with a fake
   `claude` and reads back its cgroup limits.

@@ -1,5 +1,6 @@
-// Package menu is the interactive profile chooser: a numbered list on the
-// terminal, grouped by account.
+// Package menu is the profiles and configs grouped by account, as list
+// prints them and the picker shows them; the numbered questions migrate
+// asks on the terminal; and what the picker remembers between runs.
 package menu
 
 import (
@@ -69,8 +70,8 @@ type Group struct {
 }
 
 // Colourise gives each account's heading its colour: xterm is the
-// account's xterm-256 colour. Only for a terminal: Choose and the list
-// command print the sequence as it is.
+// account's xterm-256 colour. Only for a terminal: the list command prints
+// the sequence as it is.
 func Colourise(groups []Group, xterm func(account string) int) {
 	for i, g := range groups {
 		if n := xterm(g.Account); g.Account != "" && n > 0 {
@@ -87,7 +88,8 @@ func (g Group) Title() string {
 	return g.Style + g.Heading + "\x1b[0m"
 }
 
-// ErrCancelled is returned when the user quits the menu.
+// ErrCancelled is returned when the user quits: the picker, or one of
+// migrate's questions.
 var ErrCancelled = errors.New("cancelled")
 
 // Build groups the profiles by account: logged-in accounts (sorted), then
@@ -161,15 +163,14 @@ func newEntry(account string) Entry {
 	return Entry{Label: label, Item: Item{Kind: KindNew, Account: account}}
 }
 
-// Choose prints the menu to w and reads a choice from br. def is the key of
-// the item Enter chooses. note, if any, is printed above the menu. A
-// reserved entry is printed without a number and cannot be chosen.
-func Choose(groups []Group, br *bufio.Reader, w io.Writer, note, def string) (Item, error) {
+// Choose prints the groups to w, each entry with a number, and reads a
+// choice from br. note, if any, is printed above them. A reserved entry is
+// printed without a number and cannot be chosen.
+func Choose(groups []Group, br *bufio.Reader, w io.Writer, note string) (Item, error) {
 	if note != "" {
 		fmt.Fprintln(w, note)
 	}
 	var items []Item
-	defNum := 0
 	for _, g := range groups {
 		fmt.Fprintln(w, g.Title())
 		for _, e := range g.Entries {
@@ -178,30 +179,15 @@ func Choose(groups []Group, br *bufio.Reader, w io.Writer, note, def string) (It
 				continue
 			}
 			items = append(items, e.Item)
-			if e.Item.Key() == def {
-				defNum = len(items)
-			}
 			fmt.Fprintf(w, "  %3d) %s\n", len(items), e.Label)
 		}
 	}
 	for {
-		if defNum > 0 {
-			fmt.Fprintf(w, "Choose 1-%d [%d], q to quit: ", len(items), defNum)
-		} else {
-			fmt.Fprintf(w, "Choose 1-%d, q to quit: ", len(items))
-		}
+		fmt.Fprintf(w, "Choose 1-%d, q to quit: ", len(items))
 		line, err := br.ReadString('\n')
 		ans := strings.TrimSpace(line)
-		if err != nil && ans == "" {
-			return Item{}, ErrCancelled // EOF or a read error is not a choice, not even the default
-		}
-		switch {
-		case ans == "q":
-			return Item{}, ErrCancelled
-		case ans == "" && defNum > 0:
-			return items[defNum-1], nil
-		case ans == "":
-			return Item{}, ErrCancelled
+		if ans == "" || ans == "q" {
+			return Item{}, ErrCancelled // EOF or a read error is not a choice either
 		}
 		if n, convErr := strconv.Atoi(ans); convErr == nil && n >= 1 && n <= len(items) {
 			return items[n-1], nil
@@ -225,7 +211,7 @@ func Prompt(br *bufio.Reader, w io.Writer, question string) (string, error) {
 	return ans, nil
 }
 
-// StatePath is where the last choice is remembered.
+// StatePath is where the picker's last choice is remembered.
 func StatePath(env map[string]string, home string) string {
 	base := env["XDG_STATE_HOME"]
 	if base == "" {
@@ -268,15 +254,4 @@ func SaveState(path string, st State) error {
 		return err
 	}
 	return os.WriteFile(path, append(data, '\n'), 0o600)
-}
-
-// LoadLast returns the remembered choice's key, or "".
-func LoadLast(path string) string { return LoadState(path).Last }
-
-// SaveLast remembers a choice's key, keeping the rest of what is
-// remembered.
-func SaveLast(path, key string) error {
-	st := LoadState(path)
-	st.Last = key
-	return SaveState(path, st)
 }

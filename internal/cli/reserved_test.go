@@ -182,7 +182,8 @@ func TestConfigOfTheReservedProfileIsRefused(t *testing.T) {
 }
 
 // CLAUDE_PROFILE=default inherited (a session a bare claude started) chooses
-// nothing: without a terminal that is an error, with one the menu asks.
+// nothing: where the picker cannot open that is an error, with a terminal
+// the picker asks.
 func TestInheritedReservedProfileIsNotTaken(t *testing.T) {
 	launches := map[string][]string{
 		"a launcher": {"claude-launch"},
@@ -202,7 +203,8 @@ func TestInheritedReservedProfileIsNotTaken(t *testing.T) {
 			}
 			// The profiles to use instead do not include the default.
 			// And it says why the inherited profile was not used.
-			if want := "claude-profile: The inherited CLAUDE_PROFILE=default is not used: that profile is reserved for Claude Desktop. no profile selected and no terminal for the menu; use claude-profile run --profile NAME (profiles: work)\n"; f.errb.String() != want {
+			if want := "claude-profile: The inherited CLAUDE_PROFILE=default is not used: that profile is reserved for Claude Desktop. " +
+				mustName("stdin is not a terminal", "work", false); f.errb.String() != want {
 				t.Errorf("stderr:\n got %q\nwant %q", f.errb.String(), want)
 			}
 			if after := f.desktop(); !maps.Equal(before, after) {
@@ -221,11 +223,11 @@ func TestInheritedReservedProfileIsNotTaken(t *testing.T) {
 			work := f.profile("work", "w@example.com")
 			f.d.Env["CLAUDE_PROFILE"] = "default"
 			before := f.desktop()
-			// default has no number: 1 new for me@, 2 work, 3 new for w@, 4 new.
-			f.tty = "2\n"
-			f.run(argv[0], argv[1:]...)
-			if !strings.Contains(f.errb.String(), "Choose 1-4, q to quit: ") {
-				t.Errorf("no menu: %s", f.errb)
+			// The first profile that is not reserved, then a new session
+			// in it. The picker says why it is asking.
+			_, p := f.pickerRun("1n", "", argv[0], argv[1:]...)
+			if !strings.Contains(p.screen(), "The inherited CLAUDE_PROFILE=default is not used") {
+				t.Errorf("the picker does not say why it asks: %q", p.screen())
 			}
 			if len(f.execs) != 1 || envOf(f.execs[0].env)["CLAUDE_CONFIG_DIR"] != work || envOf(f.execs[0].env)["CLAUDE_PROFILE"] != "work" {
 				t.Errorf("execs %+v; stderr %s", f.execs, f.errb)
@@ -237,83 +239,63 @@ func TestInheritedReservedProfileIsNotTaken(t *testing.T) {
 	}
 }
 
-// The numbered menu shows the default profile and a config of it without a
-// number; no number, and no remembered choice, starts anything in it.
-func TestNumberedMenuDoesNotOfferTheReservedProfile(t *testing.T) {
+// The picker starts nothing in the default profile or a config of it,
+// whatever is pressed on their rows and whatever choice was remembered.
+func TestThePickerStartsNothingInTheReservedProfile(t *testing.T) {
 	setup := func(t *testing.T) *fixture {
 		f, _ := reservedFixture(t)
 		f.profile("work", "w@example.com")
 		f.config(`{"configs": {"claude-d": {"profile": "default"}, "claude-w": {"profile": "work"}}}`)
 		return f
 	}
-	f := setup(t)
-	f.tty = "q\n"
-	f.run("claude-profile")
-	want := fmt.Sprintf(`me@example.com
-       default          %[1]s/.claude  (reserved for Claude Desktop)
-         claude-d  (config)
-    1) + new profile for me@example.com
-w@example.com
-    2) work             %[1]s/.claude-work
-    3)   claude-w  (config)
-    4) + new profile for w@example.com
-not logged in
-    5) + new profile
-Choose 1-5, q to quit: `, f.home)
-	if !strings.HasPrefix(f.errb.String(), want) {
-		t.Errorf("menu:\n got %q\nwant %q", f.errb.String(), want)
-	}
-	// Each number, and what comes after the last: nothing is started in
-	// the default profile, and the numbers of the profile and the config
-	// start them.
+	// The rows: default, claude-d, new for me@, work, claude-w, new for
+	// w@, new. top goes to the first of them from wherever it starts.
+	const top = "hkkkkkkk"
 	started := map[string]string{}
-	for n := 0; n <= 6; n++ {
-		for _, argv := range [][]string{{"claude-profile"}, {"claude-profile", "run"}, {"claude-launch"}} {
-			f := setup(t)
-			before := f.desktop()
-			// A new profile's name is asked for: no answer cancels it.
-			f.tty = fmt.Sprintf("%d\n", n)
-			f.run(argv[0], argv[1:]...)
-			for _, e := range f.execs {
-				env := envOf(e.env)
-				dir, ok := env["CLAUDE_CONFIG_DIR"]
-				if !ok || dir == filepath.Join(f.home, ".claude") || env["CLAUDE_PROFILE"] == "default" {
-					t.Errorf("%q, %d: started in the default profile: %q", argv, n, e.env)
+	for row, down := range map[string]string{"default": "", "claude-d": "j", "work": "jjj", "claude-w": "jjjj"} {
+		// A new session here, one in a new window, and Enter twice.
+		for _, press := range []string{"n", "N", "\r\r"} {
+			for _, argv := range [][]string{{"claude-profile"}, {"claude-profile", "run"}, {"claude-launch"}} {
+				f := setup(t)
+				before := f.desktop()
+				_, p := f.pickerRun(top+down+press+"q", "", argv[0], argv[1:]...)
+				if !p.pickerShown() {
+					t.Errorf("%q, %s: the picker was not shown; stderr %s", argv, row, f.errb)
 				}
-				started[fmt.Sprint(n)] = env["CLAUDE_PROFILE"] + "/" + env["CLAUDE_PROFILE_CONFIG"]
-			}
-			if after := f.desktop(); !maps.Equal(before, after) {
-				t.Errorf("%q, %d: the default profile changed: %q", argv, n, after)
+				for _, e := range f.execs {
+					env := envOf(e.env)
+					dir, ok := env["CLAUDE_CONFIG_DIR"]
+					if !ok || dir == filepath.Join(f.home, ".claude") || env["CLAUDE_PROFILE"] == "default" {
+						t.Errorf("%q, %s, %q: started in the default profile: %q", argv, row, press, e.env)
+					}
+					started[row] = env["CLAUDE_PROFILE"] + "/" + env["CLAUDE_PROFILE_CONFIG"]
+				}
+				if after := f.desktop(); !maps.Equal(before, after) {
+					t.Errorf("%q, %s, %q: the default profile changed: %q", argv, row, press, after)
+				}
 			}
 		}
 	}
-	if want := map[string]string{"2": "work/", "3": "work/claude-w"}; !maps.Equal(started, want) {
-		t.Errorf("started by number: %v, want %v", started, want)
+	// The same keys on the other rows start them: it is the reserved
+	// profile that made the difference.
+	if want := map[string]string{"work": "work/", "claude-w": "work/claude-w"}; !maps.Equal(started, want) {
+		t.Errorf("started by row: %v, want %v", started, want)
 	}
 
-	// A default remembered from before it was reserved, or a config of it:
-	// Enter chooses nothing.
+	// A default remembered from before it was reserved, or a config of it,
+	// is not where the picker starts: Enter, Enter starts nothing there.
 	for _, last := range []string{"profile:default", "config:claude-d"} {
 		f := setup(t)
-		if err := menu.SaveLast(menu.StatePath(f.d.Env, f.home), last); err != nil {
+		if err := menu.SaveState(menu.StatePath(f.d.Env, f.home), menu.State{Last: last}); err != nil {
 			t.Fatal(err)
 		}
 		before := f.desktop()
-		f.tty = "\n"
-		code := f.run("claude-profile")
-		if code == exitOK || len(f.execs) != 0 || !strings.Contains(f.errb.String(), "Choose 1-5, q to quit: ") {
-			t.Errorf("last %s: exit %d, execs %+v; stderr %s", last, code, f.execs, f.errb)
+		f.pickerRun("\r\rq", "", "claude-profile")
+		if len(f.execs) != 1 || envOf(f.execs[0].env)["CLAUDE_PROFILE"] != "work" {
+			t.Errorf("last %s: execs %+v; stderr %s", last, f.execs, f.errb)
 		}
 		if after := f.desktop(); !maps.Equal(before, after) {
 			t.Errorf("last %s: the default profile changed: %q", last, after)
-		}
-		// A remembered choice that is not reserved is what Enter chooses.
-		if err := menu.SaveLast(menu.StatePath(f.d.Env, f.home), "profile:work"); err != nil {
-			t.Fatal(err)
-		}
-		f.run("claude-profile")
-		if len(f.execs) != 1 || !strings.Contains(f.errb.String(), "Choose 1-5 [2], q to quit: ") {
-			t.Errorf("last profile:work: execs %+v; stderr %s", f.execs, f.errb)
 		}
 	}
 }
@@ -339,11 +321,13 @@ func TestResumeOfASessionInTheReservedProfile(t *testing.T) {
 			f.d.Env["TMUX_TMPDIR"] = f.root
 			// Even with a terminal, and with a profile inherited: there is
 			// nothing to ask.
-			f.tty = "2\n"
 			f.d.Env["CLAUDE_PROFILE"] = "work"
 			before := f.desktop()
-			code := f.run(argv[0], argv[1:]...)
+			code, p := f.pickerRun("1n", "", argv[0], argv[1:]...)
 			f.refused(name, code, before)
+			if p.pickerShown() {
+				t.Errorf("the picker was shown: %q", p.screen())
+			}
 			if want := "claude-profile: session " + sid + " is in profile default (~/.claude), which is reserved for Claude Desktop: " +
 				"claude-profile resumes nothing there (move it out with claude-profile migrate --move --to PROFILE " + sid + ")\n"; f.errb.String() != want {
 				t.Errorf("stderr:\n got %q\nwant %q", f.errb.String(), want)
@@ -844,8 +828,8 @@ func TestAProfileInsideTheReservedDirectoryIsReserved(t *testing.T) {
 	}
 }
 
-// With no profile but the reserved one and no terminal, the message says
-// how to make one.
+// With no profile but the reserved one and no picker, the message says how
+// to make one.
 func TestOnlyTheReservedProfileAndNoTerminal(t *testing.T) {
 	f, _ := reservedFixture(t)
 	before := f.desktop()

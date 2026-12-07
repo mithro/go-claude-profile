@@ -519,29 +519,6 @@ func TestPickerRowsAndColours(t *testing.T) {
 	}
 }
 
-func TestThePlainMenuStaysWithoutATerminal(t *testing.T) {
-	f := newFixture(t)
-	f.profile("work", "a@example.com")
-	f.tty = "1\n"
-	f.run("claude-profile")
-	if len(f.execs) != 1 {
-		t.Fatalf("the numbered menu did not launch: %s", f.errb)
-	}
-	if out := f.errb.String(); !strings.Contains(out, "Choose 1-") || strings.Contains(out, "\x1b") {
-		t.Errorf("not the plain numbered menu, or coloured for something that is not a terminal:\n%q", out)
-	}
-	// A real file that is not a terminal is not given the picker either.
-	null, err := os.Open(os.DevNull)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer null.Close()
-	f.d.Env["TERM"] = "xterm-256color"
-	if wantPicker(f.d, null) {
-		t.Error("the picker would be shown on /dev/null")
-	}
-}
-
 func TestStateKeepsWhatWasDone(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state", "last.json")
 	st := menu.LoadState(path)
@@ -550,12 +527,8 @@ func TestStateKeepsWhatWasDone(t *testing.T) {
 	if err := menu.SaveState(path, st); err != nil {
 		t.Fatal(err)
 	}
-	// The numbered menu's SaveLast changes the choice and nothing else.
-	if err := menu.SaveLast(path, "profile:b"); err != nil {
-		t.Fatal(err)
-	}
 	got := menu.LoadState(path)
-	if got.Last != "profile:b" || got.Did["profile:a"] != "resume" || got.Window != "new" {
+	if got.Last != "profile:a" || got.Did["profile:a"] != "resume" || got.Window != "new" {
 		t.Errorf("state: %+v", got)
 	}
 	// What an older version wrote still loads.
@@ -564,9 +537,6 @@ func TestStateKeepsWhatWasDone(t *testing.T) {
 	}
 	if got := menu.LoadState(path); got.Last != "profile:c" || got.Did == nil {
 		t.Errorf("old state: %+v", got)
-	}
-	if menu.LoadLast(path) != "profile:c" {
-		t.Error("LoadLast")
 	}
 }
 
@@ -847,14 +817,13 @@ func TestStartWindow(t *testing.T) {
 	}
 }
 
-// A menu choice that starts in a new tmux window is written to last.json:
-// the whole path, from the choice to the file.
-func TestAMenuChoiceInANewWindowIsRemembered(t *testing.T) {
+// A choice in the picker that starts in a new tmux window is written to
+// last.json: the whole path, from the choice to the file.
+func TestAPickersChoiceInANewWindowIsRemembered(t *testing.T) {
 	f, _ := sessionWorld(t)
-	// default (reserved for Claude Desktop) has no number: 1 new for a@,
-	// 2 work.
-	f.tty = "2\n"
-	f.run("claude-profile", "run", "--window", "new")
+	// default is reserved for Claude Desktop: work is the first profile
+	// to choose. A new session in it.
+	f.pickerRun("1n", "", "claude-profile", "run", "--window", "new")
 	if len(f.execs) != 1 || f.execs[0].argv[3] != "new-window" {
 		t.Fatalf("no new window: %+v\n%s", f.execs, f.errb)
 	}

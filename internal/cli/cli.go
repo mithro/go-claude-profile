@@ -19,6 +19,7 @@ import (
 
 	"github.com/mithro/go-claude-profile/internal/config"
 	"github.com/mithro/go-claude-profile/internal/profile"
+	"github.com/mithro/go-claude-profile/internal/term"
 	"github.com/mithro/go-claude-profile/internal/tmpdir"
 	"github.com/mithro/go-claude-profile/internal/usage"
 )
@@ -53,7 +54,10 @@ type Deps struct {
 	Run func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error
 	// LookPath finds a program on the process's PATH.
 	LookPath func(name string) (string, error)
-	// OpenTTY opens the controlling terminal to read menu answers.
+	// StdinTTY reports whether standard input is a terminal.
+	StdinTTY func() bool
+	// OpenTTY opens the controlling terminal: for the picker, and to read
+	// the answers to migrate's questions.
 	OpenTTY func() (io.ReadCloser, error)
 	// Chdir changes the working directory, for a session that must start
 	// in the directory it was first started in.
@@ -87,6 +91,7 @@ func OSDeps() Deps {
 			return cmd.Run()
 		},
 		LookPath: exec.LookPath,
+		StdinTTY: func() bool { return term.IsTerminal(int(os.Stdin.Fd())) },
 		// Read and write: the picker draws on the terminal it reads.
 		OpenTTY:  func() (io.ReadCloser, error) { return os.OpenFile("/dev/tty", os.O_RDWR, 0) },
 		Chdir:    os.Chdir,
@@ -128,7 +133,7 @@ func runManagement(args []string, d Deps) int {
 	if len(args) == 0 {
 		// Only no arguments at all: an unknown word or flag stays an
 		// error, so a typo starts nothing.
-		return launchClaude(d, launchOpts{invoked: toolName, menu: true})
+		return launchClaude(d, launchOpts{invoked: toolName, bare: true})
 	}
 	switch args[0] {
 	case "version", "--version", "-v":
@@ -149,8 +154,9 @@ func runManagement(args []string, d Deps) int {
 func printHelp(w io.Writer) {
 	fmt.Fprintf(w, "usage: %s [<command> [args]]\n\n", toolName)
 	fmt.Fprint(w, "Launches Claude Code in a chosen profile (config directory), inside a\n"+
-		"resource-limited cgroup. With no command, it shows the profile menu\n"+
-		"(even inside a session) and starts a new session in the choice.\n"+
+		"resource-limited cgroup. With no command, it shows the profile picker\n"+
+		"(even inside a session), which needs a terminal, and starts what is\n"+
+		"chosen there.\n"+
 		"Invoked under another name (a symlink), it is a launcher: that name\n"+
 		"selects a config, and every argument goes to Claude.\n\n"+
 		"commands:\n")

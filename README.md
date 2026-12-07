@@ -90,7 +90,7 @@ Appending, as above, does that, unless such a line is added later.
 - A hard link to claude-profile works too; a copy is not recognised as
   claude-profile.
 - Without the symlink, start sessions with bare `claude-profile` (the
-  profile menu), `claude-profile run`, or a config's command instead.
+  profile picker), `claude-profile run`, or a config's command instead.
 
 `doctor`'s "claude command" line says what `claude` runs. When it is not
 claude-profile that is a warning, and a failure if `config.json` sets
@@ -106,7 +106,7 @@ make build      # ./claude-profile and ./claude-chrome
 
 | Command | What it does |
 |---|---|
-| `claude-profile` | Show [the picker](#the-picker), even inside a session (where `CLAUDE_PROFILE` is set): start or resume a session in the choice, as `run --profile`/`--config` would, or go to one that is running. Without a terminal, a usage error (exit 2) listing the profiles. Any other first word that is not a command is a usage error: it is not passed to Claude. |
+| `claude-profile` | Show [the picker](#the-picker), even inside a session (where `CLAUDE_PROFILE` is set): start or resume a session in the choice, as `run --profile`/`--config` would, or go to one that is running. Where the picker cannot open (stdin is not a terminal, or there is no terminal), a usage error (exit 2) that says how to name a profile and lists them. Any other first word that is not a command is a usage error: it is not passed to Claude. |
 | `claude-profile run [--profile P \| --config C] [--window here \| new] [--] [claude args]` | Launch Claude; with `--window new`, in a new tmux window. When the picker is shown, `--window` is where it starts sessions until Tab says otherwise. |
 | `claude-profile sessions [--profile P] [--state S] [--limit N] [--json]` | The sessions of every profile (or one): running, suspended and past. `--state` is `active` (running and suspended, the default), `running`, `suspended`, `past` or `all`; `--limit` is how many past ones per profile (10; 0 for all). |
 | `claude-profile show [--json] PROFILE` | One profile: its account, sessions, Chromes, remote control, settings file, plugins, skills and MCP servers. |
@@ -134,8 +134,11 @@ argument to Claude. If the name is a config's name, that config is used.
 4. `CLAUDE_PROFILE` inherited from the environment (a launch from inside a
    wrapped session), used only when no profile or config was chosen by 1 or
    2 and the arguments do not name a session to resume (3).
-5. [The picker](#the-picker). Without a terminal, the launch stops with an
-   error listing the profiles.
+5. [The picker](#the-picker), when stdin is a terminal and there is a
+   terminal to show it on. Otherwise nothing is asked and nothing is
+   started: the launch stops with a usage error (exit 2) that says to name
+   the profile (`claude-profile run --profile NAME`, or `CLAUDE_PROFILE`)
+   and lists the profiles.
 
 If 1 or 2 picked a profile but the resumed session belongs to another one,
 the launch stops with an error naming both.
@@ -143,8 +146,9 @@ the launch stops with an error naming both.
 Bare `claude-profile` gives no flags, name or arguments for 1 to 3, and
 ignores 4 (an inherited `CLAUDE_PROFILE`): it always shows the picker.
 There, a config with `name_arg` asks for its NAME when the arguments give
-none and its variable is not set, and a choice becomes the next default
-(Enter) only once its launch could be built.
+none and its variable is not set (a launch that does not go through the
+picker asks nothing: a missing NAME is a usage error), and a choice becomes
+the next default (Enter) only once its launch could be built.
 
 ### The picker
 
@@ -213,10 +217,38 @@ a full-screen picker:
 | `q`, Ctrl-C | Quit. |
 
 The picker needs a terminal of at least 72×14; in a smaller one it says
-so and takes no key but `q`, Esc and Ctrl-C, which leave it. Where there is no real
-terminal, with `TERM=dumb`, or with `CLAUDE_PROFILE_MENU=plain`, a
-numbered menu is shown instead (it starts new sessions and creates
-profiles only). `NO_COLOR` turns the colours off.
+so and takes no key but `q`, Esc and Ctrl-C, which leave it. `NO_COLOR`
+turns the colours off.
+
+The picker is for someone at a terminal. It is shown only when stdin is a
+terminal, the process has a controlling terminal, and `TERM` is set and
+not `dumb`. Anywhere else (`claude-profile </dev/null`, `echo 2 |
+claude-profile`, a hook, cron, a script) a launch that has to ask which
+profile asks nothing and starts nothing. It is a usage error (exit 2) that
+gives the reason, how to name a profile, and the profiles there are
+(without `default`):
+
+```
+claude-profile: a profile must be named: the profile picker cannot open (stdin is not a terminal). Use claude-profile run --profile NAME, or set CLAUDE_PROFILE=NAME (profiles: personal, work)
+```
+
+- The reason is one of `stdin is not a terminal`, `TERM is not set`,
+  `TERM is dumb` and `there is no terminal`.
+- For bare `claude-profile`, which an inherited `CLAUDE_PROFILE` does not
+  choose for, the second way is `CLAUDE_PROFILE=NAME claude-profile run`.
+- For a launch that resumes a session (`claude --resume ID`), which does
+  not read `CLAUDE_PROFILE` either, there is one way, with the session in
+  its place: `Use claude-profile run --profile NAME -- --resume ID
+  (profiles: personal, work)`.
+- What the launch found on the way comes first: that no profile has the
+  session to resume, that several have it, or that the inherited
+  `CLAUDE_PROFILE` is not used: it is `default`, or names no profile
+  (`The inherited CLAUDE_PROFILE=nosuch is not used: there is no such
+  profile.`). With a terminal, the picker shows the same sentence.
+- **Upgrading.** There used to be a numbered menu in these places, and
+  with `CLAUDE_PROFILE_MENU=plain`. It is gone: the variable does nothing
+  now, and a script that answered the menu (`echo 2 | claude-profile`)
+  names the profile instead (`claude-profile run --profile work`).
 
 Everything the picker shows and does is a command too:
 
@@ -382,12 +414,12 @@ reserved: it reports on it, and starts and changes nothing in it.
   session only `default` holds; `migrate --to default`; `chrome default
   CHROME`; `settings default`.
 - **Ignored:** an inherited `CLAUDE_PROFILE=default` (a session Claude
-  Desktop or a bare `claude` started). The picker asks instead.
+  Desktop or a bare `claude` started). The picker asks instead, or,
+  where it cannot open, the launch is a usage error that says so.
 - **Not offered:** the picker shows `default` without a number, and on it
   `n`, `N`, `r`, `s`, `c` and Enter on a past session only say that it is
   reserved. Its sessions and its plugins can still be looked at, and
-  Enter on a running one goes to its tmux window. The numbered menu
-  prints it without a number.
+  Enter on a running one goes to its tmux window.
 - **Still reported:** `list`, `sessions`, `show`, `which` and `doctor`
   show it, its account and its sessions; `chrome default` and `settings
   --path default` print what is set. The JSON of `list`, `which` and
@@ -586,7 +618,7 @@ names a key or a value that does not load.
 | Key | Meaning | Default |
 |---|---|---|
 | `_comment` | The warning that the file is managed. A string; its text is ignored. Top level only. Written first, with the text above, by every command that writes the file. | none |
-| `accounts` | Accounts the menu always shows, even with no profile. Each entry is an email, or `{"email", "color"}` (see below). | none |
+| `accounts` | Accounts the picker and `list` always show, even with no profile. Each entry is an email, or `{"email", "color"}` (see below). | none |
 | `claude_path` | The real `claude` binary. | the first `claude` on `PATH`, else `~/.local/bin/claude` or `~/.claude/local/claude` (where Claude Code installs itself), that isn't claude-profile |
 | `tmp_dir` | Claude's temp directory (`CLAUDE_CODE_TMPDIR`, `TMPDIR`). Must be on disk, and `<tmp_dir>/claude-<uid>` at most 44 bytes. | `~/.claude-tmp` |
 | `link_dir` | Where `setup install` puts one symlink per config. | `~/bin` |
@@ -711,7 +743,7 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
   (`custom-title` and `agent-name` records, repeated every turn). The lookup
   reads the registry of running sessions, then the last 256 KiB of each
   transcript; a session whose newest name record is further back is not
-  found by name, and the menu is shown instead.
+  found by name, and the picker is shown instead.
 
 ## For other tools
 
@@ -724,13 +756,13 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
   environment (`{"env": {VAR: value}, "path": "<dirs put in front of
   PATH>"}`; an `env` variable that already had the config's value is not
   recorded). A launch from inside that session that chooses its own profile
-  or config (the menu, `run --profile`/`--config`, a launcher named after a
+  or config (the picker, `run --profile`/`--config`, a launcher named after a
   config, or a resume lookup) takes those out first, so the new session
   does not inherit the config's variables, its `name_arg` session name (a
   `name_arg` config asks for a NAME again) or its `PATH` entries, and finds
   `claude` on the `PATH` the parent started from. A variable whose value
   changed since, or a `PATH` no longer starting with the recorded entries,
-  is left alone. The login of a new profile (`new`, or the menu's "+ new
+  is left alone. The login of a new profile (`new`, or the picker's "+ new
   profile") also runs without them. A launch that takes the inherited
   `CLAUDE_PROFILE` (a plain
   `claude -p` from a hook, `run` with nothing chosen) inherits everything
