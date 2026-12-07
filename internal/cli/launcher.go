@@ -137,13 +137,18 @@ func launchClaude(d Deps, o launchOpts) int {
 	// out before the directory is changed.
 	window, dir := cmp.Or(sel.window, o.window), cmp.Or(sel.dir, o.dir)
 	statePath := menu.StatePath(d.Env, w.home)
+	// Launchers started together (a script opening tmux windows) each
+	// add to what the others wrote: UpdateState.
+	record := func(change func(st *menu.State)) {
+		if err := menu.UpdateState(statePath, change); err != nil {
+			warn(d, "could not remember the choice: %v", err)
+		}
+	}
 	remember := func() {
 		if sel.remember == "" || (sel.typed && !atTerminal(d)) {
 			return
 		}
-		// Launchers started together (a script opening tmux windows)
-		// each add to what the others wrote: UpdateState.
-		err := menu.UpdateState(statePath, func(st *menu.State) {
+		record(func(st *menu.State) {
 			st.Last = sel.remember
 			if sel.did != "" {
 				st.Did[sel.remember] = sel.did
@@ -152,14 +157,20 @@ func launchClaude(d Deps, o launchOpts) int {
 				st.Window = sel.windowChoice
 			}
 		})
-		if err != nil {
-			warn(d, "could not remember the choice: %v", err)
-		}
 	}
 	if window == windowNew {
 		// The launch above was built only to check it: the new window
-		// builds its own, from tmux's environment.
-		return launchInWindow(d, p.Name, cfgName, dir, sel.args, remember)
+		// builds its own, from tmux's environment, and can still refuse
+		// it (the directory, the temp directory, the slice units). So
+		// the launch is not remembered here: the run in the window is at
+		// a terminal and remembers it after its own checks. Where the
+		// picker's Tab switch stood is not that run's to know: it is
+		// recorded here.
+		var before func()
+		if sel.windowChoice != "" {
+			before = func() { record(func(st *menu.State) { st.Window = sel.windowChoice }) }
+		}
+		return launchInWindow(d, p.Name, cfgName, dir, sel.args, before)
 	}
 	if dir != "" {
 		if err := d.Chdir(dir); err != nil {

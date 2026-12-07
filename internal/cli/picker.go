@@ -437,8 +437,10 @@ func pick(d Deps, w *world, o launchOpts, stripped map[string]string, note strin
 // the same profile, config and arguments. The window starts from tmux's
 // own environment, so the new session inherits nothing from the session
 // the request came from.
-// before, unless nil, runs once nothing is left that can refuse the launch,
-// just before tmux replaces this process: there is no after to do it in.
+// before, unless nil, runs once nothing is left here that can refuse the
+// window, just before tmux replaces this process: there is no after to do
+// it in. The launch itself can still be refused in the window, and is
+// remembered there (launchClaude).
 func launchInWindow(d Deps, profileName, cfgName, dir string, args []string, before func()) int {
 	socket, _, ok := tmux.Current(d.Env)
 	if !ok {

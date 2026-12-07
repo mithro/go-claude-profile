@@ -115,21 +115,73 @@ func TestALaunchFromATerminalKeepsTheRestOfTheState(t *testing.T) {
 	}
 }
 
-// --window new from the command line: the launch is remembered when tmux
-// is started, and where the picker's Tab switch stood is not changed.
-func TestALaunchFromATerminalInANewWindowIsRemembered(t *testing.T) {
+// inNewWindow runs what tmux was last asked to run in a new window, as tmux
+// does: in a terminal. It is this program again.
+func (f *fixture) inNewWindow() int {
+	f.t.Helper()
+	if len(f.execs) == 0 || len(f.execs[len(f.execs)-1].argv) < 4 || f.execs[len(f.execs)-1].argv[3] != "new-window" {
+		f.t.Fatalf("no new window: %+v\n%s", f.execs, f.errb)
+	}
+	argv := f.execs[len(f.execs)-1].argv
+	cmd := argv[slices.Index(argv, "--")+1:]
+	if cmd[0] != f.d.Self {
+		f.t.Fatalf("the new window runs %q", cmd)
+	}
+	f.execs = nil
+	return f.terminalRun("claude-profile", cmd[1:]...)
+}
+
+// --window new from the command line: the program that asks tmux for the
+// window records nothing, because the launch can still be refused in the
+// window. The run that tmux starts there has a terminal and records it,
+// after its own checks. Where the picker's Tab switch stood is not changed.
+func TestALaunchFromATerminalInANewWindowIsRememberedByTheWindow(t *testing.T) {
 	f := rememberFixture(t)
 	f.terminalRun("claude-profile", "run", "--profile", "work", "--window", "new")
 	if len(f.execs) != 0 || f.lastChoice() != "" {
 		t.Fatalf("outside tmux: execs %+v, last %q", f.execs, f.lastChoice())
 	}
 	f.d.Env["TMUX"] = "/sock,1,0"
-	f.terminalRun("claude-profile", "run", "--profile", "work", "--window", "new")
+	f.terminalRun("claude-profile", "run", "--profile", "work", "--window", "new", "--", "--resume", sidPast)
 	if len(f.execs) != 1 || f.execs[0].argv[3] != "new-window" {
 		t.Fatalf("no new window: %+v\n%s", f.execs, f.errb)
 	}
-	if st := f.state(); st.Last != "profile:work" || st.Window != "" {
+	if st := f.state(); st.Last != "" || len(st.Did) != 0 || st.Window != "" {
+		t.Errorf("recorded before the window ran anything: %+v", st)
+	}
+	f.inNewWindow()
+	if len(f.execs) != 1 {
+		t.Fatalf("the window started nothing: %+v\n%s", f.execs, f.errb)
+	}
+	if st := f.state(); st.Last != "profile:work" || st.Did["profile:work"] != "resume" || st.Window != "" {
 		t.Errorf("last.json = %+v", st)
+	}
+}
+
+// A launch that the new window refuses is not remembered: here the temp
+// directory cannot be made, which only the run in the window finds.
+func TestALaunchTheNewWindowRefusesIsNotRemembered(t *testing.T) {
+	f := rememberFixture(t)
+	f.terminalRun("claude-profile", "run", "--config", "claude-w")
+	before := f.state()
+	if before.Last != "config:claude-w" {
+		t.Fatalf("setup: %+v; stderr %s", before, f.errb)
+	}
+	if err := os.RemoveAll(filepath.Join(f.home, ".claude-tmp")); err != nil {
+		t.Fatal(err)
+	}
+	f.write(filepath.Join(f.home, ".claude-tmp"), "in the way\n", 0o644)
+	f.d.Env["TMUX"] = "/sock,1,0"
+	f.execs = nil
+	f.terminalRun("claude-profile", "run", "--profile", "work", "--window", "new")
+	if st := f.state(); st.Last != before.Last || !maps.Equal(st.Did, before.Did) {
+		t.Errorf("last.json = %+v when the window was asked for, was %+v", st, before)
+	}
+	if code := f.inNewWindow(); code == exitOK || len(f.execs) != 0 {
+		t.Errorf("the window: exit %d, execs %+v", code, f.execs)
+	}
+	if st := f.state(); st.Last != before.Last || !maps.Equal(st.Did, before.Did) {
+		t.Errorf("last.json = %+v after the window refused, was %+v; stderr %s", st, before, f.errb)
 	}
 }
 

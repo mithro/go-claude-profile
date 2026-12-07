@@ -285,9 +285,12 @@ and is not `dumb`. A script, a cron job, or a program that runs
 `claude -p` has no such terminal, so automation does not change what
 Enter, Enter does for you. Two consequences of the one rule: `claude-w -p
 "…"` typed at a terminal is remembered, and `echo … | claude-w -p` is
-not (its stdin is a pipe). A session started with `--window new` runs in
-the new tmux window, which is a terminal: it is remembered, whatever
-asked for the window.
+not (its stdin is a pipe). A session started with `--window new`, or in
+a new window from the picker, is recorded by the `claude-profile run`
+that tmux starts in the new window, which is a terminal: so it is
+remembered whatever asked for the window, and only once it has passed
+the checks made there. The program that asked for the window records
+nothing of the launch (the picker records where its Tab switch stood).
 
 Not remembered:
 
@@ -296,7 +299,8 @@ Not remembered:
 - a launch that is refused or fails before anything is started (no such
   profile, the profile reserved for Claude Desktop, a variable in
   `require_env` unset, the temp directory, a directory that cannot be
-  entered, `--window new` outside tmux);
+  entered, `--window new` outside tmux), in this window or in the new
+  one;
 - where sessions start: `--window` on the command line does not move the
   picker's Tab switch.
 

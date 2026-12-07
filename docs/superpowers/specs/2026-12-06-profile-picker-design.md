@@ -300,10 +300,22 @@ What is remembered is the last use, wherever it was made (issue #26):
 
 It is written only once nothing is left that can refuse the launch: after
 the launch is built, the directory changed, the temp directory made and
-the slice units brought up to date, just before the exec (for a new tmux
-window, just before tmux is started; the `run` that tmux starts in the
-new window has a terminal and writes the same again). A file that cannot
-be written is a warning, never a failed launch.
+the slice units brought up to date, just before the exec. A file that
+cannot be written is a warning, never a failed launch.
+
+A launch in a new tmux window (`--window new`, or the picker's Tab switch
+on "new window") is two programs. The first builds the launch only to
+check it and asks tmux for the window; the directory, the temp directory
+and the slice units are checked by the `claude-profile run` that tmux
+starts there, which can still refuse. So the first records nothing of the
+launch, whether it was typed or chosen in the picker: the `run` in the
+window names its profile or config and is at a terminal, and writes
+`last` and `did` (the same keys the picker's row has) just before its own
+exec. The one thing the first program records is the picker's `window`,
+just before tmux is started: where the Tab switch stood is a fact about
+the picker, and the `run` in the window does not know it. A choice the
+new window refuses therefore leaves `last` and `did` as they were, and
+the Tab switch remembered.
 
 Several launchers can be started at once (a script, or tmux-resurrect,
 opening windows that each run one), so the file has two rules, both in

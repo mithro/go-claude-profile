@@ -646,8 +646,9 @@ func TestSplitCommand(t *testing.T) {
 	}
 }
 
-// A choice that starts in a new tmux window is remembered just before
-// tmux takes over, and not when the window cannot be opened.
+// What is recorded for a new tmux window (the picker's Tab switch) is
+// recorded just before tmux takes over, and not when the window cannot be
+// opened.
 func TestNewWindowLaunchRemembersOnlyWhenTmuxIsStarted(t *testing.T) {
 	f := newFixture(t)
 	f.profile("work", "a@example.com")
@@ -817,8 +818,11 @@ func TestStartWindow(t *testing.T) {
 	}
 }
 
-// A choice in the picker that starts in a new tmux window is written to
-// last.json: the whole path, from the choice to the file.
+// A choice in the picker that starts in a new tmux window: the picker's
+// program records where its Tab switch stood, and only that, before tmux
+// takes over. The choice itself is recorded by the run in the new window,
+// once nothing there can refuse it: the whole path, from the choice to
+// the file.
 func TestAPickersChoiceInANewWindowIsRemembered(t *testing.T) {
 	f, _ := sessionWorld(t)
 	// default is reserved for Claude Desktop: work is the first profile
@@ -828,8 +832,34 @@ func TestAPickersChoiceInANewWindowIsRemembered(t *testing.T) {
 		t.Fatalf("no new window: %+v\n%s", f.execs, f.errb)
 	}
 	st := menu.LoadState(menu.StatePath(f.d.Env, f.home))
-	if st.Last != "profile:work" {
+	if st.Window != windowNew || st.Last != "" || len(st.Did) != 0 {
+		t.Errorf("before the window ran anything: %+v, want only the window", st)
+	}
+	f.inNewWindow()
+	if len(f.execs) != 1 {
+		t.Fatalf("the window started nothing: %+v\n%s", f.execs, f.errb)
+	}
+	st = menu.LoadState(menu.StatePath(f.d.Env, f.home))
+	if st.Last != "profile:work" || st.Did["profile:work"] != "new" || st.Window != windowNew {
 		t.Errorf("the choice was not remembered: %+v", st)
+	}
+}
+
+// A choice in the picker that the new window refuses is not where the
+// picker starts next; the Tab switch is still remembered.
+func TestAPickersChoiceTheNewWindowRefusesIsNotRemembered(t *testing.T) {
+	f, _ := sessionWorld(t)
+	if err := os.RemoveAll(filepath.Join(f.home, ".claude-tmp")); err != nil {
+		t.Fatal(err)
+	}
+	f.write(filepath.Join(f.home, ".claude-tmp"), "in the way\n", 0o644)
+	f.pickerRun("1n", "", "claude-profile", "run", "--window", "new")
+	if code := f.inNewWindow(); code == exitOK || len(f.execs) != 0 {
+		t.Errorf("the window: exit %d, execs %+v", code, f.execs)
+	}
+	st := menu.LoadState(menu.StatePath(f.d.Env, f.home))
+	if st.Last != "" || len(st.Did) != 0 || st.Window != windowNew {
+		t.Errorf("last.json = %+v, want only the window", st)
 	}
 }
 
