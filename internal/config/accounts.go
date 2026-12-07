@@ -87,6 +87,11 @@ func (f *File) validateAccounts() error {
 			if err := a.Color.Validate(); err != nil {
 				return fmt.Errorf("accounts[%d].color: %w", i, err)
 			}
+			// The reserved colour is how an account without a colour is
+			// shown: a configured account in it would look unconfigured.
+			if err := a.Color.CheckNotReserved(); err != nil {
+				return fmt.Errorf("accounts[%d].color (%s): %w; choose another colour, or remove \"color\" to leave the account without one", i, a.Email, err)
+			}
 		}
 	}
 	return nil

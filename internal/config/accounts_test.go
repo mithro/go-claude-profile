@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/mithro/go-claude-profile/internal/colour"
@@ -57,10 +58,6 @@ func TestLoadAccountsTrimmed(t *testing.T) {
 	if _, src := f.ColourFor(" Claude@Example.com\n"); src != ColourFromConfig {
 		t.Errorf("ColourFor with spaces: source %q", src)
 	}
-	a, _ := f.ColourFor("me@example.com")
-	if b, _ := f.ColourFor("  ME@example.com "); a != b {
-		t.Errorf("fallback differs with spaces: %v vs %v", a, b)
-	}
 }
 
 func TestUnknownField(t *testing.T) {
@@ -70,5 +67,33 @@ func TestUnknownField(t *testing.T) {
 	}
 	if key, ok := UnknownField(errors.New("x")); ok || key != "" {
 		t.Errorf("UnknownField(x) = %q, %v", key, ok)
+	}
+}
+
+// An account may not be given the colour reserved for accounts without one,
+// in any of its three fields; the error names the account.
+func TestLoadRefusesTheReservedColour(t *testing.T) {
+	for name, tc := range map[string]struct {
+		color, want string
+	}{
+		"the reserved colour": {`{"light": "#767676", "dark": "#767676", "xterm": 243}`, "xterm: 243"},
+		"only the xterm":      {`{"light": "#eb6834", "dark": "#f07a4a", "xterm": 243}`, "xterm: 243"},
+		"only light":          {`{"light": "#767676", "dark": "#f07a4a", "xterm": 208}`, "light: #767676"},
+		"only dark":           {`{"light": "#eb6834", "dark": "#767676", "xterm": 208}`, "dark: #767676"},
+	} {
+		_, err := Load(writeConfig(t, `{"accounts": ["me@example.com", {"email": " Claude@Example.com", "color": `+tc.color+`}]}`), "/home/u")
+		if err == nil {
+			t.Errorf("%s: loaded", name)
+			continue
+		}
+		for _, want := range []string{"accounts[1].color (Claude@Example.com)", tc.want, "reserved for accounts without a configured colour"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: error %q does not contain %q", name, err, want)
+			}
+		}
+	}
+	// The neighbouring grey is an ordinary colour.
+	if _, err := Load(writeConfig(t, `{"accounts": [{"email": "a@example.com", "color": {"light": "#6c6c6c", "dark": "#808080", "xterm": 244}}]}`), "/home/u"); err != nil {
+		t.Errorf("xterm 244: %v", err)
 	}
 }

@@ -124,8 +124,18 @@ so `display` is a host setting.
 - `color.light` and `color.dark` are `#rrggbb`.
 - `color.xterm` is an xterm-256 index from 16 to 255.
 - All three are required when `color` is present.
-- An account without a colour gets a fallback chosen by hashing its email.
-  The fallback palette shares no colour with any configured one.
+- Every account without a colour has the same reserved colour: xterm 243,
+  `#767676` as both `light` and `dark` (`colour.Reserved`). It is a neutral
+  grey that reads on black and on white (4.6:1 and 4.5:1), so such accounts
+  look alike and "not set up yet", and two of them cannot be mistaken for
+  two configured ones. Nothing is derived from the email.
+- No account may be given the reserved colour: a `color` whose `xterm` is
+  243, or whose `light` or `dark` is `#767676`, is an error naming the
+  account (index and email), for `claude-profile` and `claude-chrome`
+  alike. A purpose Chrome's own `color` is not checked against it.
+- Before this (issue #28), the fallback was one of six colours chosen by a
+  hash of the email, stepping past configured ones: an unconfigured account
+  looked configured, and adding a colour could move another account's.
 
 ### Profile names
 
@@ -202,7 +212,7 @@ so `display` is a host setting.
 - `accounts` stays a list of strings, because existing readers depend on it.
 - A new `account_details` list holds
   `{email, color: {light, dark, xterm}, color_source: "config" | "fallback"}`
-  for every account.
+  for every account; with `fallback`, `color` is the reserved colour.
 - Each profile gains `chromes`.
 - A new top-level `chromes` lists each Chrome with:
   - kind;
@@ -487,7 +497,9 @@ to replace `nested_chrome.py --cdp/--port` and `cdp_eval.py`.
 
 - One source: `claude-profile list --json` → `account_details[].color`.
 - Consumers, each with a built-in fallback when claude-profile is missing or
-  fails:
+  fails; for an account without a configured colour that fallback must be
+  the reserved colour (xterm 243, `#767676`), the answer `list --json`
+  gives:
   - the terminal status line (`statusline-email.py`), using `xterm`;
   - the usage page, using `light`/`dark`;
   - the usage tracker's own Chromes;
@@ -550,8 +562,8 @@ to replace `nested_chrome.py --cdp/--port` and `cdp_eval.py`.
   Go test or is marked obsolete, with the reason.
 - **Unit tests,** table-driven:
   - config parsing, including old string-only `accounts` and unknown keys;
-  - colour handling: hex parsing, xterm range, fallback palette disjointness,
-    the theme manifest;
+  - colour handling: hex parsing, xterm range, the reserved colour and its
+    refusal in `accounts`, the theme manifest;
   - display choice, with faked environment, sessions and sockets;
   - guard decisions, from recorded hook JSON fixtures;
   - copy scrubbing, purpose rules, `adopt` refusals, host-limit arguments.
