@@ -41,7 +41,8 @@ func cmdSetup(args []string, d Deps) int {
 
 // setupApply installs (or, with dryRun, reports) the slice units and the
 // tmpfiles.d rule, and removes the launcher symlinks an earlier version
-// made in link_dir for launch presets: this version makes none. With dryRun it fails if anything
+// made in link_dir for launch presets that are named after nothing now
+// (keptLinks): this version makes none. With dryRun it fails if anything
 // would change; either way it fails if a path is not ours.
 func setupApply(d Deps, w *world, dryRun bool) int {
 	if err := d.CheckTmp(w.cfg.TmpDir, d.UID); err != nil {
@@ -60,7 +61,7 @@ func setupApply(d Deps, w *world, dryRun bool) int {
 	if err != nil {
 		return fail(d, err)
 	}
-	links, err := setup.SyncLinks(w.cfg.LinkDir, d.Self, nil, dryRun)
+	links, err := setup.SyncLinks(w.cfg.LinkDir, d.Self, nil, keptLinks(w), dryRun)
 	if err != nil {
 		return fail(d, err)
 	}
@@ -81,6 +82,7 @@ func setupApply(d Deps, w *world, dryRun bool) int {
 	report(linked, links.Created)
 	report("ok", links.Unchanged)
 	report("not managed", links.Foreign)
+	report("kept", links.Kept)
 	report(removed, links.Removed)
 
 	if !dryRun && units.Changed() {
@@ -104,6 +106,27 @@ func setupApply(d Deps, w *world, dryRun bool) int {
 	return exitOK
 }
 
+// keptLinks names the launcher links setup install and uninstall leave in
+// link_dir although they look like setup's own (a symlink to this program
+// named claude-<x>): those where <x> is a profile or a config, the two
+// built-in configs included. They are what the next step of the names
+// design makes (claude-XXX is the profile XXX, one link per profile and
+// per config), so they are not taken away now to be made again then.
+func keptLinks(w *world) []string {
+	var keep []string
+	for _, p := range w.profiles {
+		keep = append(keep, setup.LinkName(p.Name))
+	}
+	for _, n := range w.cfg.ConfigNames() {
+		keep = append(keep, setup.LinkName(n))
+	}
+	return keep
+}
+
+// setupUninstall removes the slice units, the tmpfiles.d rule and the
+// launcher links setup install would remove: a link named after a profile
+// or a config (keptLinks) was not made by an install that removes links,
+// and stays.
 func setupUninstall(d Deps, w *world) int {
 	units, err := managed.Remove(slice.UnitDir(d.Env, w.home), "claude*.slice")
 	if err != nil {
@@ -113,14 +136,17 @@ func setupUninstall(d Deps, w *world) int {
 	if err != nil {
 		return fail(d, err)
 	}
-	links, err := setup.RemoveLinks(w.cfg.LinkDir, d.Self)
+	links, err := setup.RemoveLinks(w.cfg.LinkDir, d.Self, keptLinks(w), false)
 	if err != nil {
 		return fail(d, err)
 	}
-	for _, group := range [][]string{units, rules, links} {
+	for _, group := range [][]string{units, rules, links.Removed} {
 		for _, p := range group {
 			fmt.Fprintf(d.Stdout, "%-12s %s\n", "removed", p)
 		}
+	}
+	for _, p := range links.Kept {
+		fmt.Fprintf(d.Stdout, "%-12s %s\n", "kept", p)
 	}
 	fmt.Fprintf(d.Stdout, "The temp directory %s is left in place.\n", w.cfg.TmpDir)
 	if len(units) > 0 {

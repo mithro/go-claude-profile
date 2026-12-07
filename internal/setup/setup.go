@@ -30,9 +30,11 @@ func TmpfilesContent(tmpDir string) string {
 	return managed.Marker + "\nd " + tmpDir + " 0700 - - 14d\n"
 }
 
-// LinkResult reports what SyncLinks did, or would do, to each path.
+// LinkResult reports what SyncLinks or RemoveLinks did, or would do, to
+// each path. Kept are the links of its own that are named after something
+// that exists, and are neither made nor removed.
 type LinkResult struct {
-	Created, Unchanged, Foreign, Removed []string
+	Created, Unchanged, Foreign, Kept, Removed []string
 }
 
 // linkPrefix starts the name of every link SyncLinks makes. A link under
@@ -43,13 +45,23 @@ const (
 	toolName   = "claude-profile"
 )
 
+// LinkName is the name of the launcher link for a profile or a config.
+func LinkName(name string) string { return linkPrefix + name }
+
 // SyncLinks makes dir/<name> a symlink to self for each name, and removes
-// the links of its own that are not among names: those it made for
-// something config.json no longer has. A path that exists and is not a
-// symlink to self is reported as Foreign and left alone. Nothing is made
-// when there is nothing to link.
-func SyncLinks(dir, self string, names []string, dryRun bool) (LinkResult, error) {
+// the links of its own (ownLinks) that are neither among names nor among
+// keep: those named after nothing that exists any more. A link of its own
+// that is among keep stays as it is and is reported as Kept; a name of
+// keep with no such link is not made. A path of names that exists and is
+// not a symlink to self is reported as Foreign and left alone. Nothing is
+// made when there is nothing to link. With dryRun nothing is changed. An
+// error from reading dir comes before anything is made or removed.
+func SyncLinks(dir, self string, names, keep []string, dryRun bool) (LinkResult, error) {
 	var r LinkResult
+	own, err := ownLinks(dir, self)
+	if err != nil {
+		return r, err
+	}
 	for _, n := range names {
 		path := filepath.Join(dir, n)
 		fi, err := os.Lstat(path)
@@ -72,40 +84,29 @@ func SyncLinks(dir, self string, names []string, dryRun bool) (LinkResult, error
 			r.Foreign = append(r.Foreign, path)
 		}
 	}
-	own, err := ownLinks(dir, self)
-	if err != nil {
-		return r, err
-	}
 	for _, n := range own {
-		if slices.Contains(names, n) {
-			continue
-		}
 		path := filepath.Join(dir, n)
-		if !dryRun {
-			if err := os.Remove(path); err != nil {
-				return r, err
+		switch {
+		case slices.Contains(names, n):
+		case slices.Contains(keep, n):
+			r.Kept = append(r.Kept, path)
+		default:
+			if !dryRun {
+				if err := os.Remove(path); err != nil {
+					return r, err
+				}
 			}
+			r.Removed = append(r.Removed, path)
 		}
-		r.Removed = append(r.Removed, path)
 	}
 	return r, nil
 }
 
-// RemoveLinks removes every link of its own in dir (ownLinks).
-func RemoveLinks(dir, self string) ([]string, error) {
-	own, err := ownLinks(dir, self)
-	if err != nil {
-		return nil, err
-	}
-	var removed []string
-	for _, n := range own {
-		path := filepath.Join(dir, n)
-		if err := os.Remove(path); err != nil {
-			return removed, err
-		}
-		removed = append(removed, path)
-	}
-	return removed, nil
+// RemoveLinks removes the links of its own in dir (ownLinks) that are not
+// among keep, which stay and are reported as Kept: it is SyncLinks with
+// nothing to link.
+func RemoveLinks(dir, self string, keep []string, dryRun bool) (LinkResult, error) {
+	return SyncLinks(dir, self, nil, keep, dryRun)
 }
 
 // ownLinks names, sorted, the links in dir that are SyncLinks' own: a
