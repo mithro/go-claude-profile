@@ -88,7 +88,9 @@ func newFixture(t *testing.T) *fixture {
 		},
 		LookPath: func(name string) (string, error) { return "/usr/bin/" + name, nil },
 		// Stdin is not a terminal, as under go test: see pickerRun.
-		StdinTTY: func() bool { return false },
+		StdinTTY:  func() bool { return false },
+		StdoutTTY: func() bool { return false },
+		StderrTTY: func() bool { return false },
 		OpenTTY: func() (io.ReadCloser, error) {
 			if f.tty == "" {
 				return nil, errors.New("no terminal")

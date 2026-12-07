@@ -285,7 +285,11 @@ func (f *fixture) pickerDeps(p *terminal) Deps {
 	}
 	d := f.d
 	d.Env = maps.Clone(f.d.Env)
+	// Someone at a terminal: its output is the terminal too (the tests
+	// read it from the fixture's buffers all the same).
 	d.StdinTTY = func() bool { return true }
+	d.StdoutTTY = func() bool { return true }
+	d.StderrTTY = func() bool { return true }
 	d.OpenTTY = p.open
 	return d
 }

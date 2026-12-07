@@ -54,8 +54,11 @@ type Deps struct {
 	Run func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error
 	// LookPath finds a program on the process's PATH.
 	LookPath func(name string) (string, error)
-	// StdinTTY reports whether standard input is a terminal.
-	StdinTTY func() bool
+	// StdinTTY reports whether standard input is a terminal; StdoutTTY and
+	// StderrTTY the same of standard output and standard error.
+	StdinTTY  func() bool
+	StdoutTTY func() bool
+	StderrTTY func() bool
 	// OpenTTY opens the controlling terminal: for the picker, and to read
 	// the answers to migrate's questions.
 	OpenTTY func() (io.ReadCloser, error)
@@ -90,8 +93,10 @@ func OSDeps() Deps {
 			cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
 			return cmd.Run()
 		},
-		LookPath: exec.LookPath,
-		StdinTTY: func() bool { return term.IsTerminal(int(os.Stdin.Fd())) },
+		LookPath:  exec.LookPath,
+		StdinTTY:  func() bool { return term.IsTerminal(int(os.Stdin.Fd())) },
+		StdoutTTY: func() bool { return term.IsTerminal(int(os.Stdout.Fd())) },
+		StderrTTY: func() bool { return term.IsTerminal(int(os.Stderr.Fd())) },
 		// Read and write: the picker draws on the terminal it reads.
 		OpenTTY:  func() (io.ReadCloser, error) { return os.OpenFile("/dev/tty", os.O_RDWR, 0) },
 		Chdir:    os.Chdir,

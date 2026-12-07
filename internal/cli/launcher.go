@@ -103,13 +103,24 @@ func makeNamedProfile(d Deps, w *world, launcher, name string) error {
 		return usage.Errorf("run as %s: no profile %s, and none can be made from the config %s: %v", launcher, name, name, err)
 	}
 	// The picker's rule for someone being there to ask: the login that
-	// follows is theirs to do.
+	// follows is theirs to do. And it is done on this program's own
+	// output: where that is a pipe or a file ($(claude-XXX -p …)), the
+	// login's address would go into what was meant to hold Claude's
+	// answer.
 	tty, why := pickerTerminal(d)
-	if tty == nil {
+	if tty != nil {
+		tty.Close()
+		switch {
+		case !d.StdoutTTY():
+			why = "stdout is not a terminal"
+		case !d.StderrTTY():
+			why = "stderr is not a terminal"
+		}
+	}
+	if why != "" {
 		return usage.Errorf("run as %s: no profile %s. It is made from the config %s only at a terminal (%s): make it with %s new %s",
 			launcher, name, name, why, toolName, name)
 	}
-	tty.Close()
 	fmt.Fprintf(d.Stderr, "%s: no profile %s: making it from the config %s, as %s new %s does\n", toolName, name, name, toolName, name)
 	return createProfile(d, w, name, "", "")
 }

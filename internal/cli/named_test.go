@@ -293,6 +293,58 @@ func TestALauncherMakesNoProfileWithoutATerminal(t *testing.T) {
 	}
 }
 
+// terminalRunWith is terminalRun with one thing about the terminal changed.
+func (f *fixture) terminalRunWith(change func(d *Deps), argv0 string, args ...string) int {
+	f.t.Helper()
+	p := openTerminal(f.t)
+	d := f.pickerDeps(p)
+	change(&d)
+	f.out.Reset()
+	f.errb.Reset()
+	code := RunMultiCall(argv0, args, d)
+	if p.pickerShown() {
+		f.t.Errorf("%s %q: the picker was shown", argv0, args)
+	}
+	return code
+}
+
+// The login is done on the launcher's own output. With someone at the
+// terminal and that output captured (x=$(claude-new -p hi), claude-new -p
+// hi | jq, 2>log), nothing is made: the login's address would go where
+// Claude's answer was wanted.
+func TestALauncherMakesNoProfileWhenItsOutputIsNotATerminal(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(d *Deps)
+		why    string
+	}{
+		"stdout is a pipe": {func(d *Deps) { d.StdoutTTY = func() bool { return false } }, "stdout is not a terminal"},
+		"stderr is a pipe": {func(d *Deps) { d.StderrTTY = func() bool { return false } }, "stderr is not a terminal"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, c, _ := configsFixture(t)
+			f.config(newConfigFile)
+			before := treeOf(t, f.home)
+			code := f.terminalRunWith(tc.change, "claude-new", "-p", "hi")
+			want := "claude-profile: run as claude-new: no profile new. It is made from the config new only at a terminal (" + tc.why + "): make it with claude-profile new new\n"
+			if code != exitUsage || len(f.execs) != 0 || f.errb.String() != want {
+				t.Errorf("exit %d, execs %+v, stderr:\n got %q\nwant %q", code, f.execs, f.errb, want)
+			}
+			if len(c.calls) != 0 {
+				t.Errorf("claude was run: %q", c.calls)
+			}
+			if after := treeOf(t, f.home); !slices.Equal(before, after) {
+				t.Errorf("the home directory changed:\n was %q\n now %q", before, after)
+			}
+			// The profile that is there is started all the same: only
+			// making one needs the terminal.
+			f.profile("new", "new@example.com")
+			if f.terminalRunWith(tc.change, "claude-new", "-p", "hi"); len(f.execs) != 1 {
+				t.Errorf("with the profile there: %d execs; stderr %s", len(f.execs), f.errb)
+			}
+		})
+	}
+}
+
 // When the profile cannot be made the launch does not happen, and the exit
 // status is the one claude-profile new gives for the same failure.
 func TestALauncherStartsNothingWhenItsProfileIsNotMade(t *testing.T) {
