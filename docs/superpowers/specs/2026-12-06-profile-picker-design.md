@@ -367,22 +367,34 @@ however its profile was chosen. `remembers` in
   `claude -p` is not remembered; `claude -p` typed at a terminal is, and
   with stdin piped it is not.
 
-Commands that start no Claude write nothing, even those that read a
-profile (`apply`, `migrate`, `settings`, `show`, `chrome`, `new`): *(the
-builder's call)* the owner's "anything which does read/change behaviour
-based on the settings should update" is read as the launches, since what
-is remembered is where the next `claude` lands. Nothing is ever
-remembered for the reserved profile: nothing starts there.
+Three commands that start no Claude record the profile they name
+(`recordProfile`), at a terminal, under the same two records: `new X`
+once X is made and logged in with its whole config (`did` `new`, as the
+picker's `+ new`), `apply X` once it ends with status 0 (not
+`--dry-run`), and `settings X` just before the editor replaces it (not
+`--path`). `apply` and `settings` leave `did` as it was: a missing `did`
+is a new session (`enterProfile`), so a `last` without its `did` is
+safe, and they change no session. The picker's own `s` records nothing:
+the picker goes on, and records its launch. The other commands record
+nothing, those that read a profile too (`show`, `chrome`, `migrate`).
+This is the coordinating session's call on the owner's "What ever makes
+the most sense" (names design, decision 11). Nothing is ever remembered
+for the reserved profile: nothing starts there.
 
 **The terminal** (`terminalPlace`, `internal/cli/place.go`) is a key and
 a guard (`menu.Place`):
 
-- inside tmux (`TMUX` and `TMUX_PANE` set): `tmux:<socket>:<pane>`,
-  guarded by the tmux server, `<pid>:<start time>` (the pid from `TMUX`,
-  the start time from `/proc/<pid>/stat`). Pane ids are not reused while
-  a server runs; a new server on the same socket numbers from `%0` again
-  and has another guard;
-- else the device of stdin, `tty:<readlink /proc/self/fd/0>`, guarded by
+- inside tmux (`TMUX` and `TMUX_PANE` set, and the leader of this
+  process's session a child of the tmux server, as a pane's shell is):
+  `tmux:<socket>:<pane>`, guarded by the tmux server, `<pid>:<start
+  time>` (the pid from `TMUX`, read from the right so a socket path with
+  a comma is whole, the start time from `/proc/<pid>/stat`). Pane ids are
+  not reused while a server runs; a new server on the same socket numbers
+  from `%0` again and has another guard. A terminal started from a pane
+  (an xterm, an IDE) inherits both variables, but its shell is not the
+  server's child: it takes the next key;
+- else the device of stdin, `tty:<readlink /proc/self/fd/0>`, only a
+  pseudo-terminal (`/dev/pts/N`) or a virtual console (`/dev/ttyN`), guarded by
   the leader of this process's session (the terminal's shell),
   `<sid>:<start time>`. *(the builder's call)* The names design suggested
   the device node's inode and creation time; on devpts the inode is the
@@ -412,7 +424,8 @@ launch, whether it was typed or chosen in the picker: the `run` in the
 window names its profile and is at a terminal, and writes
 `last` and `did` (the same keys the picker's row has) just before its own
 exec, for the machine and for the new window's pane (its own
-`TMUX_PANE`). The one thing the first program records is the picker's `window`,
+`TMUX_PANE`), and not for the pane it was asked for from (the owner, 8
+December 2026: "No, only the new window"). The one thing the first program records is the picker's `window`,
 just before tmux is started, for the machine and for the picker's
 terminal: where the Tab switch stood is a fact about the picker, and the
 `run` in the window does not know it. A choice the

@@ -501,7 +501,8 @@ removed, and that variable does nothing.
   never for `claude-XXX` (the picker's design, "Enter, Enter", has the
   rule and the terminal's identity), and only once nothing can refuse the
   launch any more, so one that cannot launch (a temp directory that
-  cannot be made) is not where it starts next.
+  cannot be made) is not where it starts next. `new X`, `apply X` and
+  `settings X` typed at a terminal store X too, once they have done it.
 - Nothing is asked on the terminal once the picker has given it back: a
   launch chosen there is built from the arguments given, as one that does
   not go through the picker is.

@@ -168,7 +168,8 @@ directory set, and nothing else) → `slice` + `managed` (the systemd slice unit
 exists is rewritten only when its first line is the "Managed by
 claude-profile" marker) → exec. Just before the exec, a launch typed at a
 terminal through `claude` or `claude-profile` (never `claude-XXX`, never
-a help or version request: `remembers`) records what was used last in
+a help or version request: `remembers`), and `new`, `apply` and
+`settings` once done (`recordProfile`), record what was used last in
 `last.json`, for the machine and for this terminal (`terminalPlace`: the
 tmux pane, else the tty with its session's leader; `menu.State`), and
 the picker reads this terminal's record first. `setup` installs the per-user files;

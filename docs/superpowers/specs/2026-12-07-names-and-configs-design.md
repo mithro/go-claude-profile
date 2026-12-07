@@ -75,6 +75,17 @@ Quoted; everything outside the quotes in this section is a reading.
    with `claude-profile` is the tool (`claude-profileXXXXX`,
    `claude-profile.new`, `claude-profile_1.2`), not only
    `claude-profile-…`; so no launcher name can clash with the tool's.
+10. A new tmux window (8 December 2026). Asked whether launching a
+    profile from pane A's picker into a new tmux window should also count
+    as pane A's choice: "No, only the new window".
+11. Commands besides launches (8 December 2026). Asked whether `new`,
+    `settings`, `apply`, `show`, `chrome` or `migrate` should record the
+    profile they name: "What ever makes the most sense". *(the
+    coordinating session's call, with decision 5's "anything which does
+    read/change behaviour based on the settings should update the session
+    used")* `new X`, `settings X` and `apply X` record X: each creates or
+    changes that profile, and `new` logs it in. `show`, `chrome`,
+    `migrate`, `list`, `doctor` and the rest do not.
 
 ## Goals
 
@@ -316,6 +327,59 @@ number does not inherit a choice. Records live in one file under
 `XDG_STATE_HOME` beside `last.json`, under the same lock; entries whose
 terminal is gone are dropped when the file is next written.
 
+*(as built)* Step 3:
+
+- **Who records** (`remembers`): a launch not run as `claude-XXX`, typed
+  at a terminal (`atTerminal`, the picker's rule: stdin a terminal, a
+  controlling terminal, `TERM` set and not `dumb`), that is not a help
+  or version request (`asksHelpOrVersion`, also when its profile was
+  named: `run --profile P -- --version` records nothing), just before
+  the exec. The picker, `run --profile`, `resume`, a `--resume` that
+  finds its profile and an inherited `CLAUDE_PROFILE` all count; before
+  step 3 the last did not, and `claude-XXX` did.
+- **Commands that start no Claude** (decision 11, `recordProfile`): `new
+  X` records X once it is made and logged in with its whole config, with
+  `did` `new`, as the picker's "+ new" does; `apply X` once it ends with
+  status 0 (not `--dry-run`, not with a step failed); `settings X` just
+  before the editor replaces it (not `settings --path`). All only at a
+  terminal (`atTerminal`), under this terminal and the machine's record.
+  `apply` and `settings` leave `did` as it was: they change no session,
+  so Enter, Enter goes on doing what was last done in X (a missing `did`
+  is a new session, so a `last` without its `did` is safe). `apply` takes
+  one profile; there is no form over several. The picker's own `s`
+  (settings) records nothing: the picker goes on, and records its
+  launch. `show`, `chrome`, `migrate`, `list`, `doctor`, `which`,
+  `sessions` and the rest record nothing.
+- **The terminal** (`terminalPlace`): in tmux, the key
+  `tmux:<socket>:<pane>` with the server's pid and start time as its
+  guard, but only where the leader of this process's session (the pane's
+  shell) is the tmux server's child: a terminal started from a pane (an
+  xterm, an IDE) inherits `TMUX` and `TMUX_PANE` and is a terminal of its
+  own. `TMUX` is read from the right, so a socket path with a comma is
+  whole. Else `tty:<device of stdin>`, only a pseudo-terminal
+  (`/dev/pts/N`) or a virtual console (`/dev/ttyN`), with the pid and
+  start time of the session's leader (the terminal's shell) as its
+  guard. *(my call)* Not the device node's inode and ctime: on devpts the
+  inode is the pty's number, reused with it, and the ctime moves on
+  `mesg`; the session's leader changes exactly when the device goes to
+  another terminal. Without either, only the machine's record is used.
+- **Where** *(my call)*: in `last.json` itself, a key `terminals` beside
+  the machine's `last`, `did` and `window`, so both records are written
+  in one rename under the one lock. An older binary reads the machine's
+  record and drops `terminals` when it writes. A record whose guard is
+  not the terminal's is not read and is replaced by the next write there.
+- **Pruning** *(my call)*: each write drops the records whose guard's
+  process is gone, then keeps the 64 written last (a pane closed while
+  its server runs is only dropped that way).
+- **Reading**: each value (`last`, `window`, each row's `did`) from this
+  terminal's record when it has it, else from the machine's
+  (`menu.State.At`), for the picker, Enter, Enter, the Tab switch and
+  `profileForHelp`.
+- **A new tmux window** (decision 10, "No, only the new window"): the
+  `run` there records under its own pane; the program that asked for it
+  records only the Tab switch, under its own terminal, and not the
+  launch.
+
 ## Approaches considered
 
 1. **Rename setups to configs and delete launch presets (chosen).** One
@@ -329,45 +393,6 @@ terminal is gone are dropped when the file is next written.
    Keeps `args` and `path_prepend` working, but then a profile behaves
    differently depending on which name started it, which is the thing
    being removed.
-
-*(as built)* Step 3:
-
-- **Who records** (`remembers`): a launch not run as `claude-XXX`, typed
-  at a terminal (`atTerminal`, the picker's rule: stdin a terminal, a
-  controlling terminal, `TERM` set and not `dumb`), that is not a help
-  or version request (`asksHelpOrVersion`, also when its profile was
-  named: `run --profile P -- --version` records nothing), just before
-  the exec. The picker, `run --profile`, `resume`, a `--resume` that
-  finds its profile and an inherited `CLAUDE_PROFILE` all count; before
-  step 3 the last did not, and `claude-XXX` did. *(my call)* Commands
-  that start no Claude record nothing, those that read a profile too
-  (`apply`, `migrate`, `settings`, `show`, `chrome`, `new`): decision 5's
-  "anything which does read/change behaviour based on the settings" is
-  read as the launches, since what is remembered is where the next
-  `claude` lands, and the design's own rule speaks only of launches.
-- **The terminal** (`terminalPlace`): in tmux, the key
-  `tmux:<socket>:<pane>` with the server's pid and start time as its
-  guard; else `tty:<device of stdin>` with the pid and start time of the
-  session's leader (the terminal's shell) as its guard. *(my call)* Not
-  the device node's inode and ctime: on devpts the inode is the pty's
-  number, reused with it, and the ctime moves on `mesg`; the session's
-  leader changes exactly when the device goes to another terminal.
-  Without either, only the machine's record is used.
-- **Where** *(my call)*: in `last.json` itself, a key `terminals` beside
-  the machine's `last`, `did` and `window`, so both records are written
-  in one rename under the one lock. An older binary reads the machine's
-  record and drops `terminals` when it writes. A record whose guard is
-  not the terminal's is not read and is replaced by the next write there.
-- **Pruning** *(my call)*: each write drops the records whose guard's
-  process is gone, then keeps the 64 written last (a pane closed while
-  its server runs is only dropped that way).
-- **Reading**: each value (`last`, `window`, each row's `did`) from this
-  terminal's record when it has it, else from the machine's
-  (`menu.State.At`), for the picker, Enter, Enter, the Tab switch and
-  `profileForHelp`.
-- **A new tmux window**: the `run` there records under its own pane; the
-  program that asked for it records only the Tab switch, under its own
-  terminal.
 
 For "used last": per directory was offered and not chosen; global only is
 what exists; per terminal then global is decision 7.

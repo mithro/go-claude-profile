@@ -436,14 +436,27 @@ How the profile was chosen does not matter: the picker, `run --profile
 P`, `claude-profile resume ID`, a `--resume ID` that finds the profile
 the session is in, and an inherited `CLAUDE_PROFILE` all count. A launch
 whose arguments name a session to resume (`--resume ID`, `-r ID`) counts
-as a resume, any other as a new session. Commands that start no Claude
-(`list`, `show`, `sessions`, `doctor`, `apply`, `migrate`, `settings`,
-`new` on its own, …) write nothing, even when they name a profile.
+as a resume, any other as a new session.
 
-**A terminal** is the tmux pane when `TMUX` and `TMUX_PANE` are set (the
-server's socket and the pane's id; a tmux server started again on the
-same socket is another terminal), else the terminal device of standard
-input (`/dev/pts/N`) together with the shell that leads its session: a
+Three commands that start no Claude write both records too, typed at a
+terminal, because each makes or changes the profile it names:
+`claude-profile new X` once X is made and logged in with its whole config
+(as a new session, as the picker's `+ new profile` is), `claude-profile
+apply X` once it ends with status 0 (not `--dry-run`), and
+`claude-profile settings X` as it opens the editor (not `--path`).
+`apply` and `settings` leave what was last done in X (a new session or a
+resume) as it was. The other commands (`list`, `show`, `sessions`,
+`which`, `doctor`, `chrome`, `migrate`, `colour`, `setup`, …) write
+nothing, even when they name a profile.
+
+**A terminal** is the tmux pane when `TMUX` and `TMUX_PANE` are set and
+the shell that leads this session is the tmux server's own child, as a
+pane's shell is (the server's socket and the pane's id; a tmux server
+started again on the same socket is another terminal). A terminal
+started from a pane, such as an xterm or an IDE, inherits both
+variables but is a terminal of its own. Otherwise it is the terminal
+device of standard input, a pseudo-terminal (`/dev/pts/N`) or a virtual
+console (`/dev/ttyN`), together with the shell that leads its session: a
 terminal opened later that is given the same device has another shell,
 and does not inherit the choice. Where neither can be read, only the
 machine's record is written and read. The records of terminals that are
@@ -462,9 +475,11 @@ not (its stdin is a pipe). A session started with `--window new`, or in
 a new window from the picker, is recorded by the `claude-profile run`
 that tmux starts in the new window, under that window's pane: so it is
 remembered whatever asked for the window, and only once it has passed
-the checks made there. The program that asked for the window records
-nothing of the launch (the picker records where its Tab switch stood, for
-its own terminal). `--window` on the command line does not move the Tab
+the checks made there. It is the new window's choice only, not the
+choice of the pane it was asked for from (the owner: "No, only the new
+window"): the program that asked for the window records nothing of the
+launch (the picker records where its Tab switch stood, for its own
+terminal). `--window` on the command line does not move the Tab
 switch.
 
 What an older version wrote there about a launch preset (a key that
