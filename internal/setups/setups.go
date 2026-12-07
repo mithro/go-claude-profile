@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"math/big"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -75,6 +76,8 @@ type Expected struct {
 	Plugins []Plugin
 	// Notes say what was left out, and why.
 	Notes []string
+	// Base is the directory the setup is made from; "" for a clean one.
+	Base string
 }
 
 // Resolve works out what the setup named name gives a profile now: bases
@@ -121,7 +124,7 @@ func Resolve(cfg *config.File, home string, lookup Lookup, name string) (*Expect
 		case !fi.IsDir():
 			return nil, fmt.Errorf("setup %s: %s is not a directory", name, base.Path)
 		}
-		known = base.Path
+		known, e.Base = base.Path, base.Path
 		if err := e.fromBase(base); err != nil {
 			return nil, fmt.Errorf("setup %s: %w", name, err)
 		}
@@ -236,9 +239,17 @@ func (e *Expected) finish(s config.Setup, known string) error {
 	for link, target := range s.Links {
 		e.Links[link] = target
 	}
-	for _, link := range slices.Sorted(maps.Keys(e.Links)) {
+	links := slices.Sorted(maps.Keys(e.Links))
+	for _, link := range links {
 		if _, err := os.Stat(e.Links[link]); err != nil {
 			return fmt.Errorf("setup %s: the link %s would lead nowhere: %w", e.Setup, link, err)
+		}
+		// A link inside a link would be made in what the outer one leads
+		// to: in the base, for a link to one of the base's directories.
+		for _, other := range links {
+			if strings.HasPrefix(link, other+"/") {
+				return fmt.Errorf("setup %s: the link %s is inside the link %s (the base gives one, the setup's links the other)", e.Setup, link, other)
+			}
 		}
 	}
 	return e.plugins(known)
@@ -297,6 +308,11 @@ func (e *Expected) plugins(known string) error {
 func sourceArg(source any) string {
 	s, _ := source.(map[string]any)
 	str := func(key string) string { v, _ := s[key].(string); return v }
+	// A branch, tag or subdirectory cannot be said in that one argument:
+	// adding the marketplace without it would add another one.
+	if s["ref"] != nil || (s["path"] != nil && str("source") != "directory" && str("source") != "file") {
+		return ""
+	}
 	switch str("source") {
 	case "github":
 		return str("repo")
@@ -326,6 +342,107 @@ func readObject(path string) (map[string]any, error) {
 // errNotObject is what readObject gives for a file that holds something
 // other than one JSON object.
 var errNotObject = errors.New("not a JSON object")
+
+// Equal compares two decoded JSON values. Numbers are compared by value:
+// Claude Code rewrites 1.0 as 1, and that is no difference.
+func Equal(a, b any) bool {
+	switch a := a.(type) {
+	case map[string]any:
+		b, ok := b.(map[string]any)
+		if !ok || len(a) != len(b) {
+			return false
+		}
+		for k, v := range a {
+			if w, ok := b[k]; !ok || !Equal(v, w) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		b, ok := b.([]any)
+		if !ok || len(a) != len(b) {
+			return false
+		}
+		for i := range a {
+			if !Equal(a[i], b[i]) {
+				return false
+			}
+		}
+		return true
+	case json.Number:
+		b, ok := b.(json.Number)
+		if !ok {
+			return false
+		}
+		if a == b {
+			return true
+		}
+		x, ok1 := new(big.Float).SetPrec(512).SetString(a.String())
+		y, ok2 := new(big.Float).SetPrec(512).SetString(b.String())
+		return ok1 && ok2 && x.Cmp(y) == 0
+	}
+	return reflect.DeepEqual(a, b)
+}
+
+// sameSettings reports whether two settings.json objects hold the same,
+// as Diff compares them: entry by entry for the plugins and marketplaces,
+// where an empty object is the same as none.
+func sameSettings(have, want map[string]any) bool {
+	strip := func(m map[string]any) map[string]any {
+		m = maps.Clone(orEmpty(m))
+		for _, key := range []string{keyPlugins, keyMarketplaces} {
+			if entries, ok := m[key].(map[string]any); ok && len(entries) == 0 {
+				delete(m, key)
+			}
+		}
+		return m
+	}
+	return Equal(strip(have), strip(want))
+}
+
+// secretKeys are the keys of settings.json whose values are not shown in a
+// diff: they can hold tokens.
+var secretKeys = []string{"env"}
+
+// shown is settings as they are put in a diff: without the values that
+// can hold tokens.
+func shown(settings map[string]any) map[string]any {
+	out := maps.Clone(settings)
+	for _, key := range secretKeys {
+		if vars, ok := out[key].(map[string]any); ok {
+			hidden := map[string]any{}
+			for name := range vars {
+				hidden[name] = "(not shown)"
+			}
+			out[key] = hidden
+		}
+	}
+	return out
+}
+
+// plainParents reports whether every directory between the profile's and
+// link is a real directory, or is not there yet. Through one that is a
+// link, a link made "in the profile" would be made somewhere else: in the
+// base, if the profile shares a directory with it.
+func plainParents(dir, link string) (through string, ok bool) {
+	at := dir
+	parts := strings.Split(filepath.Dir(link), "/")
+	for _, part := range parts {
+		if part == "." {
+			break
+		}
+		at = filepath.Join(at, part)
+		fi, err := os.Lstat(at)
+		if err != nil {
+			return "", true // not there yet: made as a real directory
+		}
+		if !fi.IsDir() {
+			rel, _ := filepath.Rel(dir, at)
+			return rel, false
+		}
+	}
+	return "", true
+}
 
 // SettingsJSON is the expected settings.json as it is written: indented,
 // keys sorted.
@@ -400,8 +517,8 @@ func Diff(e *Expected, dir Dir) ([]Difference, error) {
 	switch {
 	case errors.Is(err, errNotObject):
 		// Not something to compare key by key: apply replaces it.
-		raw, _ := os.ReadFile(settingsPath)
-		return append(out, Difference{Kind: KindSettings, Key: "(the file)", What: err.Error(), Have: raw, Want: e.SettingsJSON()}), nil
+		// Its text is not shown: there is no telling what is in it.
+		return append(out, Difference{Kind: KindSettings, Key: "(the file)", What: err.Error()}), nil
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		return nil, err
 	}
@@ -441,6 +558,10 @@ func Diff(e *Expected, dir Dir) ([]Difference, error) {
 		}
 		if d, differs := valueDiff(h, hok, w, wok); differs {
 			d.Kind, d.Key = KindSettings, key
+			if slices.Contains(secretKeys, key) {
+				// Not shown: its values can be tokens.
+				d.Have, d.Want = nil, nil
+			}
 			out = append(out, d)
 		}
 	}
@@ -459,6 +580,8 @@ func Diff(e *Expected, dir Dir) ([]Difference, error) {
 	case fi.Mode()&fs.ModeSymlink != 0:
 		target, _ := os.Readlink(path)
 		out = append(out, Difference{Kind: KindClaudeMD, What: "a link to " + target + ", not a copy", Have: data, Want: e.ClaudeMD})
+	case !fi.Mode().IsRegular():
+		out = append(out, Difference{Kind: KindClaudeMD, What: "not a file"})
 	case rerr != nil:
 		return nil, rerr
 	case !bytes.Equal(data, e.ClaudeMD):
@@ -468,6 +591,10 @@ func Diff(e *Expected, dir Dir) ([]Difference, error) {
 	for _, link := range slices.Sorted(maps.Keys(e.Links)) {
 		want := e.Links[link]
 		path := filepath.Join(dir.Path, link)
+		if through, ok := plainParents(dir.Path, link); !ok {
+			out = append(out, Difference{Kind: KindLink, Key: link, What: through + " is not a directory of the profile's own, so no link can be put in it"})
+			continue
+		}
 		fi, err := os.Lstat(path)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
@@ -522,7 +649,7 @@ func Diff(e *Expected, dir Dir) ([]Difference, error) {
 			out = append(out, Difference{Kind: KindExtraMCP, Key: name, What: "not in the setup"})
 		case !hok:
 			out = append(out, Difference{Kind: KindMCP, Key: name, What: "missing"})
-		case !reflect.DeepEqual(h, w):
+		case !Equal(h, w):
 			// The definitions are not shown: one may hold a token.
 			out = append(out, Difference{Kind: KindMCP, Key: name, What: "differs from the setup's"})
 		}
@@ -533,7 +660,7 @@ func Diff(e *Expected, dir Dir) ([]Difference, error) {
 // valueDiff compares one value of settings.json with the expected one.
 func valueDiff(h any, hok bool, w any, wok bool) (Difference, bool) {
 	switch {
-	case hok && wok && reflect.DeepEqual(h, w):
+	case hok && wok && Equal(h, w):
 		return Difference{}, false
 	case !hok && !wok:
 		return Difference{}, false
@@ -551,6 +678,11 @@ func valueDiff(h any, hok bool, w any, wok bool) (Difference, bool) {
 func staleLinks(e *Expected, dir string) ([]string, error) {
 	var out []string
 	for _, sub := range LinkDirs {
+		// A directory that is itself a link is somewhere else (the base's,
+		// if the profile shares it): what is in it is not the profile's.
+		if fi, err := os.Lstat(filepath.Join(dir, sub)); err != nil || !fi.IsDir() {
+			continue
+		}
 		entries, err := os.ReadDir(filepath.Join(dir, sub))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -632,8 +764,19 @@ var ErrInTheWay = errors.New("a file or directory is where a link belongs")
 // ApplyFiles makes the profile's settings.json, CLAUDE.md and links what
 // the setup expects, and returns what it changed. With dryRun it changes
 // nothing and returns what it would change. A file that is replaced or
-// removed is kept beside itself as <name>.before-apply.
+// removed is kept beside itself as <name>.before-apply. Nothing is made,
+// changed or removed through a directory of the profile that is a link.
 func ApplyFiles(e *Expected, dir string, dryRun bool) ([]Change, error) {
+	return applyFiles(e, dir, dryRun, true)
+}
+
+// Reapply is ApplyFiles for a second pass in one run: what it replaces is
+// not kept, so that the file kept by the first pass stays the user's own.
+func Reapply(e *Expected, dir string) ([]Change, error) {
+	return applyFiles(e, dir, false, false)
+}
+
+func applyFiles(e *Expected, dir string, dryRun, keep bool) ([]Change, error) {
 	var out []Change
 	var inTheWay []string
 
@@ -646,24 +789,26 @@ func ApplyFiles(e *Expected, dir string, dryRun bool) ([]Change, error) {
 	}
 	fi, lerr := os.Lstat(path)
 	isLink := lerr == nil && fi.Mode()&fs.ModeSymlink != 0
-	if lerr != nil || isLink || broken || !reflect.DeepEqual(orEmpty(have), e.Settings) {
+	if lerr != nil || isLink || broken || !sameSettings(have, e.Settings) {
 		what := "written"
 		switch {
 		case isLink:
 			what = "a copy in place of the link"
-		case lerr == nil:
+		case lerr == nil && keep:
 			what = "replaced (the old one is settings.json.before-apply)"
+		case lerr == nil:
+			what = "replaced"
 		}
-		c := Change{Path: "settings.json", What: what, Want: e.SettingsJSON()}
+		c := Change{Path: "settings.json", What: what, Want: pretty(shown(e.Settings))}
 		switch {
 		case broken:
-			c.Have, _ = os.ReadFile(path)
+			c.Have = []byte("(not a JSON object)\n")
 		case lerr == nil:
-			c.Have = pretty(have)
+			c.Have = pretty(shown(have))
 		}
 		out = append(out, c)
 		if !dryRun {
-			if err := replace(path, e.SettingsJSON(), lerr == nil && !isLink); err != nil {
+			if err := replace(path, e.SettingsJSON(), keep && lerr == nil && !isLink); err != nil {
 				return out, err
 			}
 		}
@@ -676,6 +821,9 @@ func ApplyFiles(e *Expected, dir string, dryRun bool) ([]Change, error) {
 	switch {
 	case lerr != nil && !errors.Is(lerr, fs.ErrNotExist):
 		return out, lerr
+	case lerr == nil && !isLink && !fi.Mode().IsRegular():
+		// A directory, say: not something to replace or move away.
+		inTheWay = append(inTheWay, "CLAUDE.md")
 	case e.HasClaudeMD && (lerr != nil || isLink || !bytes.Equal(old, e.ClaudeMD)):
 		what := "written"
 		switch {
@@ -686,7 +834,7 @@ func ApplyFiles(e *Expected, dir string, dryRun bool) ([]Change, error) {
 		}
 		out = append(out, Change{Path: "CLAUDE.md", What: what, Have: old, Want: e.ClaudeMD})
 		if !dryRun {
-			if err := replace(path, e.ClaudeMD, lerr == nil && !isLink); err != nil {
+			if err := replace(path, e.ClaudeMD, keep && lerr == nil && !isLink); err != nil {
 				return out, err
 			}
 		}
@@ -711,6 +859,10 @@ func ApplyFiles(e *Expected, dir string, dryRun bool) ([]Change, error) {
 	for _, link := range slices.Sorted(maps.Keys(e.Links)) {
 		want := e.Links[link]
 		path := filepath.Join(dir, link)
+		if _, ok := plainParents(dir, link); !ok {
+			inTheWay = append(inTheWay, link)
+			continue
+		}
 		fi, err := os.Lstat(path)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
@@ -778,7 +930,17 @@ func replace(path string, data []byte, keep bool) error {
 		tmp.Close()
 		return err
 	}
-	if err := tmp.Chmod(0o644); err != nil {
+	// A regular file keeps its mode (0600, where it holds tokens); a new
+	// one is 0644, as Claude Code writes its own.
+	mode := fs.FileMode(0o644)
+	if fi, err := os.Lstat(path); err == nil && fi.Mode().IsRegular() {
+		mode = fi.Mode().Perm()
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
 		tmp.Close()
 		return err
 	}
@@ -786,14 +948,12 @@ func replace(path string, data []byte, keep bool) error {
 		return err
 	}
 	if keep {
-		if err := os.Rename(path, path+".before-apply"); err != nil {
-			return err
-		}
-	} else if fi, err := os.Lstat(path); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
-		// The link goes; what it led to is not touched.
-		if err := os.Remove(path); err != nil {
+		// A second name for the old file, so that path is never missing.
+		os.Remove(path + ".before-apply")
+		if err := os.Link(path, path+".before-apply"); err != nil {
 			return err
 		}
 	}
+	// The rename replaces a link itself; what it led to is not touched.
 	return os.Rename(tmp.Name(), path)
 }

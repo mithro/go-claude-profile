@@ -200,11 +200,13 @@ Order, so that a failure leaves the least behind:
 3. Run the login, as today. If it fails, remove exactly what step 2
    wrote and then the directory if empty; otherwise say what is left.
    A login that ends without the profile being logged in stops here
-   too, with the directory left for another try.
+   too, with the directory left, and the message gives the login
+   command and the `apply --setup` that finish it.
 4. Add MCP servers, then marketplaces and plugins. Progress goes to
    stderr, one line per item.
-5. Record `profiles.<name>.setup` in `config.json`. This is done even
-   when step 4 had failures, so `doctor` then reports them.
+5. Record `profiles.<name>.setup` in `config.json`. In the code this
+   comes before step 4, so that `doctor` reports whatever of step 4
+   fails, an error that stops it included.
 
 `--setup` with no value is a usage error; `new --setup clean NAME` and
 `new --setup work NAME` pick another.
@@ -244,7 +246,26 @@ this exists gets a setup, and the repair for a failed `doctor`.
   differs.
 - After Claude Code's commands have run, the files are compared once
   more and put right if a command wrote anything the setup does not
-  expect.
+  expect. That second pass keeps no file: `.before-apply` stays what
+  was there before the run.
+- **Nothing through a link.** A directory of the profile that is a link
+  (to the base's `skills/`, say) is not the profile's own: no link is
+  made, replaced or removed through it, stale links are not looked for
+  in it, and `apply` exits 1 naming it. One link may not be inside
+  another (config validation, and again when a base's entries meet the
+  setup's `links`). Found by review: without this, `apply` rewrote and
+  removed links inside `~/.claude`.
+- A `.claude.json` that is a link is not changed: MCP steps for that
+  profile are failures.
+- A setup made from the profile it is applied to is a usage error.
+- What `claude` prints when an `mcp` command fails is not repeated, and
+  the values under `env` in `settings.json` are not shown in any diff.
+- Numbers are compared by value; an empty `enabledPlugins` or
+  `extraKnownMarketplaces` is the same as none, for `doctor` and `apply`
+  alike.
+- A marketplace source with a `ref`, or a `path` into a repository, is
+  not added (the one argument `marketplace add` takes cannot say it):
+  its plugins are left out with a note.
 
 ### `doctor`
 
@@ -262,7 +283,9 @@ For each profile with a recorded setup, one check `profile NAME setup
 - plugins: enabled in the expected settings and installable, but not
   installed.
 - MCP servers: missing or different. Extra servers are a `note`.
-- the setup or its base no longer exists.
+- the setup's base no longer exists, or the setup is made from the
+  profile itself. (A recorded setup that `config.json` no longer defines
+  is a config error: the file does not load.)
 
 **The diff is shown when it is short** (asked for by the owner, 7
 December 2026). For a settings key the two values are pretty-printed as

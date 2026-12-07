@@ -21,6 +21,7 @@ import (
 	"github.com/mithro/go-claude-profile/internal/resume"
 	"github.com/mithro/go-claude-profile/internal/setups"
 	"github.com/mithro/go-claude-profile/internal/slice"
+	"github.com/mithro/go-claude-profile/internal/term"
 	"github.com/mithro/go-claude-profile/internal/tmpdir"
 	"github.com/mithro/go-claude-profile/internal/usage"
 )
@@ -519,21 +520,27 @@ func createProfile(d Deps, w *world, env map[string]string, name, account, setup
 	got, note := profile.ReadAccount(filepath.Join(dir, ".claude.json"))
 	switch {
 	case got == "":
-		return fmt.Errorf("profile %s is still not logged in after the login %s", name, note)
+		if note != "" {
+			note = " (" + note + ")"
+		}
+		return fmt.Errorf("profile %s is still not logged in after the login%s; %s is left as it is: log it in with CLAUDE_CONFIG_DIR=%s claude auth login, then finish its setup with %s apply --setup %s %s",
+			name, note, dir, dir, toolName, setup, name)
 	case account != "" && !strings.EqualFold(got, account):
 		warn(d, "profile %s logged in as %s, not %s", name, got, account)
 	default:
 		fmt.Fprintf(d.Stderr, "Profile %s is logged in as %s.\n", name, got)
 	}
+	// Recorded before the rest, so that doctor reports whatever of it
+	// fails.
+	path := config.Path(d.Env, w.home)
+	if err := config.SetProfileSetup(path, w.home, name, setup); err != nil {
+		return fmt.Errorf("profile %s is made and logged in, but its setup %s could not be recorded: %w", name, setup, err)
+	}
 	fmt.Fprintf(d.Stderr, "Giving profile %s the setup %s:\n", name, setup)
 	res, err := applySetup(d, w, setups.Dir{Path: dir, GlobalJSON: filepath.Join(dir, ".claude.json")}, e, false)
 	if err != nil {
-		return fmt.Errorf("profile %s is made and logged in, but its setup %s is not finished: %w", name, setup, err)
-	}
-	// Recorded even with failures, so that doctor reports them.
-	path := config.Path(d.Env, w.home)
-	if err := config.SetProfileSetup(path, w.home, name, setup); err != nil {
-		return fmt.Errorf("profile %s is made, but its setup %s could not be recorded: %w", name, setup, err)
+		return fmt.Errorf("%w: profile %s is made and logged in, but its setup %s is not finished: %v; when the cause is mended, run: %s apply %s",
+			errSetupIncomplete, name, setup, err, toolName, name)
 	}
 	if w.cfg, err = config.Load(path, w.home); err != nil {
 		return err
@@ -543,7 +550,7 @@ func createProfile(d Deps, w *world, env map[string]string, name, account, setup
 	}
 	if len(res.failures) > 0 {
 		for _, f := range res.failures {
-			fmt.Fprintf(d.Stderr, "  FAILED: %s\n", f)
+			fmt.Fprintf(d.Stderr, "  FAILED: %s\n", term.Printable(f))
 		}
 		return fmt.Errorf("%w: profile %s is made and logged in, but %s of its setup %s failed; when the cause is mended, run: %s apply %s",
 			errSetupIncomplete, name, countOf(len(res.failures), "step"), setup, toolName, name)

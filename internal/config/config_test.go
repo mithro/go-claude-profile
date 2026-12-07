@@ -418,3 +418,28 @@ func TestLoadRejectsALinkThatIsTheProfile(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// Review fixes: a link inside another link, names that are Claude Code's
+// own, control characters, and a plugin ID that would read as an option.
+func TestLoadRejectsMoreSetupMistakes(t *testing.T) {
+	for name, tc := range map[string]struct{ setup, want string }{
+		"a link inside a link":  {`{"from": "clean", "links": {"a": "/t", "a/b": "/u"}}`, `"a/b" is inside the link "a"`},
+		"history":               {`{"from": "clean", "links": {"history.jsonl": "/t"}}`, "cannot be a link"},
+		"local settings":        {`{"from": "clean", "links": {"settings.local.json": "/t"}}`, "cannot be a link"},
+		"a backup of the login": {`{"from": "clean", "links": {".claude.json.backup": "/t"}}`, "cannot be a link"},
+		"synced skills":         {`{"from": "clean", "links": {"skills/synced": "/t"}}`, "cannot be a link"},
+		"todos":                 {`{"from": "clean", "links": {"todos/x": "/t"}}`, "cannot be a link"},
+		"an escape in a link":   {`{"from": "clean", "links": {"skills/a\u001b[31m": "/t"}}`, "is not a path inside the profile"},
+		"a plugin like a flag":  {`{"from": "clean", "plugins": ["--x@y"]}`, "is not NAME@MARKETPLACE"},
+		"an escape in a plugin": {`{"from": "clean", "plugins": ["a\u001b@y"]}`, "is not NAME@MARKETPLACE"},
+	} {
+		home := t.TempDir()
+		path := filepath.Join(home, "config.json")
+		if err := os.WriteFile(path, []byte(`{"setups": {"s": `+tc.setup+`}}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(path, home); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want %q", name, err, tc.want)
+		}
+	}
+}

@@ -10,7 +10,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 
@@ -95,12 +94,14 @@ func applySetup(d Deps, w *world, dir setups.Dir, e *setups.Expected, dryRun boo
 	}
 	switch {
 	case errors.Is(err, setups.ErrInTheWay):
-		res.failures = append(res.failures, err.Error())
+		res.failures = append(res.failures, err.Error()+" (nothing is made or replaced there: move it away, or make the directory the profile's own)")
 	case err != nil:
 		return res, err
 	}
 
-	claude, err := launch.ResolveClaude(w.cfg.ClaudePath, d.Env["PATH"], w.home, d.Self)
+	// The same claude, found the same way, as the login's.
+	stripped, _ := launch.StripInherited(d.Env)
+	claude, err := launch.ResolveClaude(w.cfg.ClaudePath, stripped["PATH"], w.home, d.Self)
 	if err != nil {
 		return res, err
 	}
@@ -108,6 +109,14 @@ func applySetup(d Deps, w *world, dir setups.Dir, e *setups.Expected, dryRun boo
 	// run reports what is being done, does it, and records a failure.
 	run := func(what string, stdin io.Reader, args ...string) bool {
 		res.changes++
+		// A name from a file is an argument here: one that starts with a
+		// dash would be read as an option.
+		for _, arg := range args[2:] {
+			if arg != "-" && arg != "--scope" && strings.HasPrefix(arg, "-") {
+				res.failures = append(res.failures, fmt.Sprintf("%s: %q cannot be given to claude: it starts with a dash", what, arg))
+				return false
+			}
+		}
 		if dryRun {
 			say("%s (would run: claude %s)", what, strings.Join(args, " "))
 			return true
@@ -119,7 +128,12 @@ func applySetup(d Deps, w *world, dir setups.Dir, e *setups.Expected, dryRun boo
 			if i := strings.LastIndexByte(msg, '\n'); i >= 0 {
 				msg = msg[i+1:]
 			}
-			res.failures = append(res.failures, term.Printable(fmt.Sprintf("%s: %v: %s", what, err, msg)))
+			if args[0] == "mcp" {
+				// What claude says about a definition may repeat it,
+				// token and all.
+				msg = "run it by hand to see why: CLAUDE_CONFIG_DIR=" + dir.Path + " claude " + strings.Join(args[:4], " ") + " …"
+			}
+			res.failures = append(res.failures, fmt.Sprintf("%s: %v: %s", what, err, msg))
 			return false
 		}
 		return true
@@ -129,9 +143,20 @@ func applySetup(d Deps, w *world, dir setups.Dir, e *setups.Expected, dryRun boo
 	if err != nil {
 		return res, err
 	}
+	// A .claude.json that is a link is another profile's too (Claude
+	// Desktop's, if it leads to ~/.claude.json): not changed through here.
+	shared := false
+	if fi, err := os.Lstat(dir.GlobalJSON); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		shared = true
+	}
 	for _, name := range slices.Sorted(maps.Keys(e.MCP)) {
 		got, ok := have[name]
-		if ok && reflect.DeepEqual(got, e.MCP[name]) {
+		if ok && setups.Equal(got, e.MCP[name]) {
+			continue
+		}
+		if shared {
+			res.changes++
+			res.failures = append(res.failures, fmt.Sprintf("MCP server %s: not changed, %s is a link to a file other profiles use", name, dir.GlobalJSON))
 			continue
 		}
 		if ok && !run("MCP server "+name+": removed, to be added again", nil, "mcp", "remove", "--scope", "user", name) {
@@ -178,7 +203,9 @@ func applySetup(d Deps, w *world, dir setups.Dir, e *setups.Expected, dryRun boo
 	// Claude Code's commands write settings.json themselves. What they
 	// write is what the setup expects (the marketplace and the plugin's
 	// entry); if one wrote anything else, the file is put right again.
-	again, err := setups.ApplyFiles(e, dir.Path, false)
+	// Nothing is kept of what this pass replaces: the file the first pass
+	// kept is the user's own.
+	again, err := setups.Reapply(e, dir.Path)
 	for _, c := range again {
 		say("%s: %s, after Claude Code changed it", c.Path, c.What)
 	}
@@ -241,6 +268,9 @@ func cmdApply(args []string, d Deps) int {
 	if err != nil {
 		return fail(d, err)
 	}
+	if ownBase(e, p) {
+		return fail(d, usage.Errorf("setup %s is made from profile %s itself: a profile cannot be brought to its own state", name, p.Name))
+	}
 	verb := "Bringing"
 	if *dryRun {
 		verb = "What would bring"
@@ -256,7 +286,7 @@ func cmdApply(args []string, d Deps) int {
 			return exitOK
 		}
 		for _, f := range res.failures {
-			fmt.Fprintf(d.Stderr, "  cannot be done: %s\n", f)
+			fmt.Fprintf(d.Stderr, "  cannot be done: %s\n", term.Printable(f))
 		}
 		fmt.Fprintf(d.Stdout, "profile %s does not match setup %s: %s (nothing was changed)\n", p.Name, name, countOf(res.changes, "change"))
 		return exitFail
@@ -274,7 +304,7 @@ func cmdApply(args []string, d Deps) int {
 func reportApplied(d Deps, name, setup string, res applied) int {
 	if len(res.failures) > 0 {
 		for _, f := range res.failures {
-			fmt.Fprintf(d.Stderr, "  FAILED: %s\n", f)
+			fmt.Fprintf(d.Stderr, "  FAILED: %s\n", term.Printable(f))
 		}
 		fmt.Fprintf(d.Stderr, "%s: profile %s does not match setup %s yet (%s); when the cause is mended, run: %s apply %s\n",
 			toolName, name, setup, countOf(len(res.failures), "failure"), toolName, name)
@@ -286,6 +316,17 @@ func reportApplied(d Deps, name, setup string, res applied) int {
 		fmt.Fprintf(d.Stdout, "profile %s now matches setup %s (%s)\n", name, setup, countOf(res.changes, "change"))
 	}
 	return exitOK
+}
+
+// ownBase reports whether the setup is made from the profile's own
+// directory.
+func ownBase(e *setups.Expected, p profile.Profile) bool {
+	if e.Base == "" {
+		return false
+	}
+	base, err1 := filepath.EvalSymlinks(e.Base)
+	dir, err2 := filepath.EvalSymlinks(p.Dir)
+	return err1 == nil && err2 == nil && base == dir
 }
 
 func countOf(n int, word string) string {
@@ -303,6 +344,11 @@ func removeApplied(dir string, e *setups.Expected) {
 	os.Remove(filepath.Join(dir, "CLAUDE.md"))
 	links := slices.Sorted(maps.Keys(e.Links))
 	for _, link := range links {
+		// Only in directories that are the profile's own, as ApplyFiles
+		// made them.
+		if !ownDirs(dir, filepath.Dir(link)) {
+			continue
+		}
 		if fi, err := os.Lstat(filepath.Join(dir, link)); err == nil && fi.Mode()&os.ModeSymlink != 0 {
 			os.Remove(filepath.Join(dir, link))
 		}
@@ -320,6 +366,21 @@ func removeApplied(dir string, e *setups.Expected) {
 	for _, sub := range slices.Compact(dirs) {
 		os.Remove(filepath.Join(dir, sub))
 	}
+}
+
+// ownDirs reports whether rel, under dir, is real directories all the way.
+func ownDirs(dir, rel string) bool {
+	if rel == "." {
+		return true
+	}
+	at := dir
+	for _, part := range strings.Split(rel, "/") {
+		at = filepath.Join(at, part)
+		if fi, err := os.Lstat(at); err != nil || !fi.IsDir() {
+			return false
+		}
+	}
+	return true
 }
 
 // doctorSetups checks every profile with a recorded setup against it. mode
@@ -354,6 +415,10 @@ func doctorSetups(d Deps, w *world, mode string) (failed bool) {
 		e, err := w.resolveSetup(setup)
 		if err != nil {
 			bad("%v", err)
+			continue
+		}
+		if ownBase(e, p) {
+			bad("the setup is made from this profile itself; give it another with %s apply --setup NAME %s", toolName, name)
 			continue
 		}
 		diffs, err := setups.Diff(e, setupDir(w, p))

@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // Limits are systemd resource-control properties, by name.
@@ -272,6 +273,9 @@ func (f *File) validate() error {
 	return nil
 }
 
+// notPlain is a character that cannot be in a plugin's ID.
+func notPlain(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }
+
 func validateSetup(name string, s Setup) error {
 	where := "setups." + name
 	if !profileNameRE.MatchString(name) {
@@ -301,7 +305,7 @@ func validateSetup(name string, s Setup) error {
 		}
 	}
 	for _, id := range s.Plugins {
-		if n, m, ok := strings.Cut(id, "@"); !ok || n == "" || m == "" || strings.ContainsAny(id, " \t\n") {
+		if n, m, ok := strings.Cut(id, "@"); !ok || n == "" || m == "" || strings.HasPrefix(id, "-") || strings.ContainsFunc(id, notPlain) {
 			return fmt.Errorf("%s.plugins: %q is not NAME@MARKETPLACE", where, id)
 		}
 	}
@@ -309,12 +313,22 @@ func validateSetup(name string, s Setup) error {
 		return fmt.Errorf("%s.claude_md: %q must be absolute, or start with ~/", where, s.ClaudeMD)
 	}
 	for link, target := range s.Links {
-		if link == "" || link == "." || strings.HasPrefix(link, "~") || filepath.IsAbs(link) || !filepath.IsLocal(link) || filepath.Clean(link) != link {
+		if link == "" || link == "." || strings.HasPrefix(link, "~") || filepath.IsAbs(link) || !filepath.IsLocal(link) || filepath.Clean(link) != link || strings.ContainsFunc(link, unicode.IsControl) {
 			return fmt.Errorf("%s.links: %q is not a path inside the profile", where, link)
 		}
 		switch strings.Split(link, "/")[0] {
-		case "settings.json", "CLAUDE.md", ".claude.json", ".credentials.json", "plugins", "projects", "sessions":
+		case "settings.json", "settings.local.json", "CLAUDE.md", ".claude.json", ".credentials.json", "history.jsonl",
+			"plugins", "projects", "sessions", "todos", "tasks", "file-history", "session-env", "uploads", "backups":
 			return fmt.Errorf("%s.links: %q cannot be a link: Claude Code or the setup keeps it", where, link)
+		}
+		if link == "skills/synced" || strings.HasPrefix(link, ".claude.json") {
+			return fmt.Errorf("%s.links: %q cannot be a link: Claude Code or the setup keeps it", where, link)
+		}
+		// A link inside a link would be made in what the outer one leads to.
+		for other := range s.Links {
+			if strings.HasPrefix(link, other+"/") {
+				return fmt.Errorf("%s.links: %q is inside the link %q", where, link, other)
+			}
 		}
 		if !filepath.IsAbs(target) && !strings.HasPrefix(target, "~/") {
 			return fmt.Errorf("%s.links.%s: %q must be absolute, or start with ~/", where, link, target)

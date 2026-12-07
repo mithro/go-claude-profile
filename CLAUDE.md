@@ -170,7 +170,10 @@ program. `internal/cli/setups.go` has `apply`, `doctor`'s check and the
 steps `new` shares with them, which ask Claude Code itself for MCP
 servers and plugins (`claude mcp add-json NAME -`, the definition on
 stdin; `claude plugin …`) with the calling session's variables removed.
-The base (`~/.claude` by default) is only ever read.
+The base (`~/.claude` by default) is only ever read: `ApplyFiles` makes
+and removes nothing through a directory of the profile that is a link
+(`plainParents`), because a hand-made profile may link `skills/` to the
+base's. Keep the tests that compare the base before and after.
 
 `migrate` is beside the pipeline, not in it: it starts no Claude. It moves or
 forks one session's files between two profiles (`internal/migrate`: plan,

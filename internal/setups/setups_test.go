@@ -1022,9 +1022,19 @@ func TestDiffSettings(t *testing.T) {
 	})
 	t.Run("a key is extra", func(t *testing.T) {
 		f := newFixture(t)
-		f.editSettings(t, func(s map[string]any) { s["env"] = map[string]any{"B": "2", "A": "<1>"} })
-		expect(t, f.diff(t), Difference{Kind: KindSettings, Key: "env", What: "not in the setup",
+		f.editSettings(t, func(s map[string]any) { s["extra"] = map[string]any{"B": "2", "A": "<1>"} })
+		expect(t, f.diff(t), Difference{Kind: KindSettings, Key: "extra", What: "not in the setup",
 			Have: []byte("{\n  \"A\": \"<1>\",\n  \"B\": \"2\"\n}\n")})
+	})
+	t.Run("env differs, and its values are not shown", func(t *testing.T) {
+		f := newFixture(t)
+		f.editSettings(t, func(s map[string]any) { s["env"] = map[string]any{"TOKEN": "sekrit"} })
+		expect(t, f.diff(t), Difference{Kind: KindSettings, Key: "env", What: "not in the setup"})
+		changes, err := ApplyFiles(f.e, f.dir.Path, true)
+		if err != nil || len(changes) != 1 || strings.Contains(string(changes[0].Have)+string(changes[0].Want), "sekrit") ||
+			!strings.Contains(string(changes[0].Have), `"TOKEN": "(not shown)"`) {
+			t.Errorf("ApplyFiles = %+v, %v", changes, err)
+		}
 	})
 	t.Run("a nested value differs", func(t *testing.T) {
 		f := newFixture(t)
@@ -1131,7 +1141,7 @@ func TestDiffSettings(t *testing.T) {
 		write(t, f.path("settings.json"), `{"model": `)
 		// One difference, which apply mends: not an error that stops doctor.
 		diffs, err := Diff(f.e, f.dir)
-		if err != nil || len(diffs) != 1 || diffs[0].Kind != KindSettings || !strings.Contains(diffs[0].What, "not a JSON object") || string(diffs[0].Have) != `{"model": ` {
+		if err != nil || len(diffs) != 1 || diffs[0].Kind != KindSettings || !strings.Contains(diffs[0].What, "not a JSON object") || len(diffs[0].Have) != 0 {
 			t.Fatalf("Diff = %s, %v, want one settings difference", show(diffs), err)
 		}
 		changes, err := ApplyFiles(f.e, f.dir.Path, false)
