@@ -139,7 +139,7 @@ environment.
    + new profile                  │   ● busy      1m 1         2.1.337     ⇄ ~/src/project-1    fix-the-build
                                   │   ◐ idle      6m 2         2.1.337       ~/src/project-2    write-the-docs
                                   │   ◐ idle      1d 3         2.1.332   ▲   ~/src/project-3    forgotten-session
-                                  │   ‖ susp     20h 5                       ~/src/project-5    A suspended refactor
+                                  │   ‖ susp     20h 5                       ~/src/project-5    ~ A suspended refactor
                                   │   ○           3h                         ~/src/untitled     "A session with no title…
 ──────────────────────────────────┴──────────────────────────────────────────────────────────────────────────
  ↑↓ move  Enter open  1-9 profile  n new session  + new profile  Tab window  ? keys and symbols  q quit
@@ -152,7 +152,9 @@ environment.
   than the installed one (`▲`).
 - **Right.** The highlighted profile: four actions, the remote-control
   line, and one list of its sessions: running (busy first, then by last
-  activity), suspended, past (newest first).
+  activity), suspended, past (newest first). A title Claude Code
+  generated has `~ ` before it, inside the label's cell (the cell is as
+  wide as it was); a name has nothing, a last prompt its quotes.
 - **Symbols** are single-column characters. True emoji are two columns in
   some terminals and one in others, which breaks the columns in tmux.
 - **Colours.** An account's is `38;5;<xterm>` with the index
@@ -393,6 +395,36 @@ fixed text before and after each kind of data arrives.
 
 `sessions --json` and `show --json` are interfaces (README, "For other
 tools").
+
+### Generated titles
+
+The list shows a session with no name under the title Claude Code
+generated (the transcript's `ai-title` record), and what the list shows
+is what a person types (issue #24). So:
+
+- **The kind of label is recorded.** `sessions.Session.LabelKind` is
+  `set` (a `custom-title` or `agent-name` record, or the registry's
+  `name`), `generated`, `prompt` or `none`. `sessions --json` has it as
+  `label_kind`, a new key: `label` is unchanged. The text of `sessions`
+  and the picker put `~ ` before a generated title, because such a title
+  changes as the session goes on and may stop matching.
+- **`resume NAME` and `goto NAME` try names first**, exactly as before:
+  any session with that name, in a registry or a transcript, and titles
+  are not looked at. A UUID is never tried as a title.
+- **Then titles** (`resume.Generated`, `resume.MatchTitle`): of the
+  sessions listed under a generated title (no name in the last 256 KiB
+  of the transcript, none in a registry), those whose title is NAME,
+  else those whose title starts with it. Case is ignored and each run of
+  white space is one space. `goto` tries only the running and suspended
+  sessions' titles, so a past session with a like title is not in the
+  way.
+- **More than one is refused** as a usage error (exit 2) that lists each
+  match's ID, profile and title, each made one line of plain text
+  (`printable`). Two exact matches are more than one.
+- **The reserved profile.** A match only the `default` profile holds is
+  refused as by ID. The same session held by another profile too is
+  resumed there. Another session in `default` with a matching title is a
+  second match: it is listed, not passed over.
 
 ### Writing config.json
 

@@ -308,6 +308,10 @@ profiles.
 - One owning profile: use it. None, or more than one: fall to the picker,
   which says so in its title. Where the picker cannot open, stop with the
   usage error, which says so first.
+- The `resume` and `goto` commands (not `run -- --resume`, `which` or
+  `migrate`, where the value goes on to Claude Code or names what is
+  moved) also take the title Claude Code generated for a session: see
+  "Generated titles" in the picker's design.
 
 ### The picker, or an error
 

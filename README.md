@@ -108,10 +108,10 @@ make build      # ./claude-profile and ./claude-chrome
 |---|---|
 | `claude-profile` | Show [the picker](#the-picker), even inside a session (where `CLAUDE_PROFILE` is set): start or resume a session in the choice, as `run --profile`/`--config` would, or go to one that is running. Where the picker cannot open (stdin is not a terminal, or there is no terminal), a usage error (exit 2) that says how to name a profile and lists them. Any other first word that is not a command is a usage error: it is not passed to Claude. |
 | `claude-profile run [--profile P \| --config C] [--window here \| new] [--] [claude args]` | Launch Claude; with `--window new`, in a new tmux window. When the picker is shown, `--window` is where it starts sessions until Tab says otherwise. |
-| `claude-profile sessions [--profile P] [--state S] [--limit N] [--json]` | The sessions of every profile (or one): running, suspended and past. `--state` is `active` (running and suspended, the default), `running`, `suspended`, `past` or `all`; `--limit` is how many past ones per profile (10; 0 for all). |
+| `claude-profile sessions [--profile P] [--state S] [--limit N] [--json]` | The sessions of every profile (or one): running, suspended and past. `--state` is `active` (running and suspended, the default), `running`, `suspended`, `past` or `all`; `--limit` is how many past ones per profile (10; 0 for all). In the last column, `~` is before a title Claude Code generated: the session has no name of its own. |
 | `claude-profile show [--json] PROFILE` | One profile: its account, sessions, Chromes, remote control, settings file, plugins, skills and MCP servers. |
-| `claude-profile resume [--window here \| new] <session-uuid \| session-name>` | Resume a session in the profile that owns it, from the directory it was started in. A session that is running is refused, with where it runs. |
-| `claude-profile goto <session-uuid \| session-name \| pid>` | Go to the tmux window a running or suspended session is in. A name is one given with `/rename` or `--name`, as for `resume`. |
+| `claude-profile resume [--window here \| new] <session-uuid \| session-name>` | Resume a session in the profile that owns it, from the directory it was started in. A session that is running is refused, with where it runs. A name is one given with `/rename` or `--name`; when no session has that name, it is tried against the titles Claude Code generated (see [below](#names-and-generated-titles)). |
+| `claude-profile goto <session-uuid \| session-name \| pid>` | Go to the tmux window a running or suspended session is in. A name is one given with `/rename` or `--name`, else a generated title, as for `resume`; only the running and suspended sessions' titles are tried. |
 | `claude-profile chrome PROFILE [CHROME]` | Show a profile's Chromes, or make CHROME its default (edits `config.json`). |
 | `claude-profile settings [--path] PROFILE` | Open the profile's `settings.json` in `$VISUAL` or `$EDITOR` (split into words as a shell would, so a path with a space may be quoted; no shell is run); `--path` prints where it is. |
 | `claude-profile list [--json]` | Accounts, profiles, config directories, configs. Warns on stderr when limits set in `config.json` cannot take effect (the slice units are not set up, or `claude` is not claude-profile); the output and exit status are unchanged. |
@@ -170,7 +170,7 @@ a full-screen picker:
    + new profile                  │   ● busy      1m 1         2.1.337     ⇄ ~/src/project-1    fix-the-build
                                   │   ◐ idle      6m 2         2.1.337       ~/src/project-2    write-the-docs
                                   │   ◐ idle      1d 3         2.1.332   ▲   ~/src/project-3    forgotten-session
-                                  │   ‖ susp     20h 5                       ~/src/project-5    A suspended refactor
+                                  │   ‖ susp     20h 5                       ~/src/project-5    ~ A suspended refactor
                                   │   ○           3h                         ~/src/untitled     "A session with no title…
 ──────────────────────────────────┴──────────────────────────────────────────────────────────────────────────
  ↑↓ move  Enter open  1-9 profile  n new session  + new profile  Tab window  ? keys and symbols  q quit
@@ -189,7 +189,10 @@ a full-screen picker:
   in another tmux session), `⇄` a remote-control session attached. A
   narrow terminal drops columns (the version, the state's word, then the
   directory) rather than the session's name; the borders say how many
-  rows are out of sight.
+  rows are out of sight. A session is listed under the name it was given
+  (`/rename`, `--name`); one without a name under the title Claude Code
+  generated for it, after a `~`; one without either under its last prompt,
+  in quotes.
 - **Enter, Enter repeats the last use.** The cursor starts on the profile
   used last; Enter goes into it, onto what was done there last (New
   session, or the newest session that can be resumed); Enter again does
@@ -322,6 +325,7 @@ claude-profile sessions --profile work --state past --limit 20
 claude-profile show work                      # Chrome, remote control, plugins, skills, MCP servers
 claude-profile resume ac-issues               # in its profile, from its directory
 claude-profile resume --window new 0b1f…-…    # in a new tmux window
+claude-profile resume "fix the login"         # no session has that name: the one whose generated title starts so
 claude-profile goto ac-issues                 # go to a running or suspended session's tmux window
 claude-profile run --profile work --window new
 claude-profile chrome work                    # which Chrome work uses
@@ -332,6 +336,29 @@ claude-profile settings work                  # edit ~/.claude-work/settings.jso
 - `resume` refuses a session that is running (it says where) or that the
   name finds more than once. A name is one given with `/rename` or
   `--name`, as for `claude --resume`.
+- <a id="names-and-generated-titles"></a>**Names and generated titles.**
+  `sessions` and the picker list a session that has no name under the
+  title Claude Code generated for it, marked `~ `. `resume` and `goto`
+  take such a title too, when no session has what was typed as its name:
+  first the sessions whose title is exactly that, then those whose title
+  starts with it; upper and lower case are the same, and so is any run
+  of spaces and one space. The `~ ` is not part of the title. One match
+  is used. More than one is a usage error (exit 2) that lists each
+  session's ID, profile and title, for the ID to be given instead:
+
+  ```
+  $ claude-profile resume fix
+  claude-profile: "fix" matches the generated titles of 2 sessions: give the session ID
+    0b1f…-…  work  Fix the login bug
+    7c2e…-…  work  Fix the login bug again
+  ```
+
+  A name always wins, and is matched whole and exactly as before. A
+  session that has a name is not found by the title behind it, and a
+  last prompt (the label in quotes) is no title. A generated title
+  changes as the session goes on, so what matched yesterday may not
+  today: give a session a name to keep one. `which`, `migrate` and
+  `run -- --resume` take a name or an ID only.
 - `chrome PROFILE CHROME` edits `config.json`: it puts the Chrome first in
   `profiles.<profile>.chromes`, keeps every other key in the file's own
   order, and checks that the result loads, and loads with that Chrome
@@ -807,7 +834,8 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
   (`custom-title` and `agent-name` records, repeated every turn). The lookup
   reads the registry of running sessions, then the last 256 KiB of each
   transcript; a session whose newest name record is further back is not
-  found by name, and the picker is shown instead.
+  found by name, and the picker is shown instead. `resume` and `goto` read a
+  generated title (the `ai-title` record) from the same 256 KiB.
 
 ## For other tools
 
@@ -869,7 +897,10 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
   has `profile` (`""` for a suspended session whose transcript no profile
   holds), `session_id`, `state` (`running`, `suspended` or `past`),
   `label` (its name, else Claude Code's title, else its last prompt in
-  quotes), `cwd`, `fresh` (running, and busy or its status changed in the
+  quotes), `label_kind` (what `label` is: `set` for a name given with
+  `/rename` or `--name` or an agent's name, `generated` for Claude Code's
+  title, `prompt` for the last prompt, `none` when there is nothing to
+  call it by; `label` itself never carries the `~ ` mark), `cwd`, `fresh` (running, and busy or its status changed in the
   last 15 minutes) and `outdated` (running on another version than
   `installed_version`) always. When known it also has: `pid`, `status`
   (Claude Code's own word: `busy`, `idle`, …), `version`, `started_at`,
