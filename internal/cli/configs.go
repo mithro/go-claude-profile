@@ -274,7 +274,7 @@ func cmdApply(args []string, d Deps) int {
 	p, ok := profile.Find(w.profiles, fs.Arg(0))
 	switch {
 	case !ok:
-		return fail(d, usage.Errorf("no profile named %q (see %s list)", fs.Arg(0), toolName))
+		return fail(d, noProfile(fs.Arg(0)))
 	case p.Reserved():
 		return fail(d, w.reserved(p, "changes nothing"))
 	case p.Account == "":

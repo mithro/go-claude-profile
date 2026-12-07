@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/mithro/go-claude-profile/internal/launch"
 	"github.com/mithro/go-claude-profile/internal/managed"
 	"github.com/mithro/go-claude-profile/internal/xdg"
 )
@@ -39,16 +40,30 @@ type LinkResult struct {
 
 // linkPrefix starts the name of every link SyncLinks makes. A link under
 // another name (claude itself, which shadows the real program, or cc) is
-// made by hand and is never its own; nor is one named like the tool.
-const (
-	linkPrefix = "claude-"
-	toolName   = "claude-profile"
-)
+// made by hand and is never its own; nor is one named like the tool
+// (launch.IsToolName), under which the program is the tool.
+const linkPrefix = "claude-"
 
-// LinkName is the name of the launcher link for a profile or a config.
-func LinkName(name string) string { return linkPrefix + name }
+// LinkName is the name of the launcher link for a profile or a config
+// called name, and whether there is one. There is none where the link
+// would have a program's name, under which this program is no launcher
+// (every name that starts with claude-profile, which is the tool;
+// claude-chrome and claude-chrome-…, which only fail), or the temp
+// directory's (claude-tmp, which is no profile's): a profile called chrome
+// is started with run --profile.
+func LinkName(name string) (string, bool) {
+	link := linkPrefix + name
+	return link, !launch.IsToolName(link) && !IsChromeName(link) && link != "claude-tmp"
+}
 
-// SyncLinks makes dir/<name> a symlink to self for each name, and removes
+// IsChromeName says whether a file called name has claude-chrome's name,
+// or a release's name for it (claude-chrome-linux-amd64).
+func IsChromeName(name string) bool {
+	return name == "claude-chrome" || strings.HasPrefix(name, "claude-chrome-")
+}
+
+// SyncLinks makes dir/<name> a symlink to self for each name, making dir
+// first when there is a link to make and no dir, and removes
 // the links of its own (ownLinks) that are neither among names nor among
 // keep: those named after nothing that exists any more. A link of its own
 // that is among keep stays as it is and is reported as Kept; a name of
@@ -111,7 +126,8 @@ func RemoveLinks(dir, self string, keep []string, dryRun bool) (LinkResult, erro
 
 // ownLinks names, sorted, the links in dir that are SyncLinks' own: a
 // symlink that leads to self and is named claude-<something>, other than
-// the tool's own name. No record is kept of the links made, so this is the
+// the tool's own names (every name that starts with claude-profile: such
+// a link is a working spelling of the tool, and someone's). No record is kept of the links made, so this is the
 // whole rule: a file, a link to another program, and a link under any
 // other name are someone else's. A dir that does not exist has none.
 func ownLinks(dir, self string) ([]string, error) {
@@ -125,7 +141,7 @@ func ownLinks(dir, self string) ([]string, error) {
 	var own []string
 	for _, e := range entries { // ReadDir sorts by name
 		n := e.Name()
-		if e.Type()&fs.ModeSymlink == 0 || !strings.HasPrefix(n, linkPrefix) || n == toolName {
+		if e.Type()&fs.ModeSymlink == 0 || !strings.HasPrefix(n, linkPrefix) || launch.IsToolName(n) {
 			continue
 		}
 		if pointsAt(filepath.Join(dir, n), self) {

@@ -522,17 +522,17 @@ func (f *fixture) parentSession() map[string]string {
 }
 
 // A launch that takes the inherited CLAUDE_PROFILE (a plain claude from a
-// hook, a launcher under any name, or run with nothing chosen) starts in
-// that profile, with the session's environment unchanged.
+// hook, a launcher under a name that names no profile, or run with nothing
+// chosen) starts in that profile, with the session's environment
+// unchanged.
 func TestInheritedProfileKeepsTheEnvironment(t *testing.T) {
 	for name, argv := range map[string][]string{
 		"claude -p":          {"claude", "-p", "hi"},
-		"a launcher's name":  {"claude-ac", "-p", "hi"},
-		"a profile's name":   {"claude-home", "-p", "hi"},
+		"a link's name":      {"cc", "-p", "hi"},
+		"its own profile":    {"claude-work", "-p", "hi"},
 		"run":                {"claude-profile", "run"},
 		"run -- -p":          {"claude-profile", "run", "--", "-p", "hi"},
-		"an absolute argv0":  {"/home/u/bin/claude-anything"},
-		"a name with an at":  {"claude-me@example.com"},
+		"an absolute argv0":  {"/home/u/bin/claude"},
 		"the name of a link": {"cc"},
 	} {
 		t.Run(name, func(t *testing.T) {

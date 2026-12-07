@@ -37,7 +37,7 @@ func TestAProfileThatMustBeChosenWithoutThePickerIsAUsageError(t *testing.T) {
 		"bare":       {"claude-profile"},
 		"run":        {"claude-profile", "run"},
 		"run -- -p":  {"claude-profile", "run", "--", "-p", "hi"},
-		"a launcher": {"claude-launch"},
+		"a launcher": {"claude"},
 		"claude -p":  {"claude", "-p", "hi"},
 	}
 	// Each reason is the only thing in the way: everything else the picker
@@ -211,7 +211,7 @@ func TestTheNumberedMenuCannotBeAskedFor(t *testing.T) {
 // picker where it can. What the variable held is made safe to print.
 func TestAnInheritedProfileThatDoesNotExistIsSaid(t *testing.T) {
 	launches := map[string][]string{
-		"a launcher": {"claude-launch"},
+		"a launcher": {"claude"},
 		"claude -p":  {"claude", "-p", "hi"},
 		"run":        {"claude-profile", "run"},
 		"run -- -p":  {"claude-profile", "run", "--", "-p", "hi"},

@@ -53,7 +53,11 @@ func TestALaunchFromATerminalIsRemembered(t *testing.T) {
 		"run --profile, --resume":           {[]string{"claude-profile", "run", "--profile", "work", "--", "--resume", sidPast}, "profile:work", "resume"},
 		"resume":                            {[]string{"claude-profile", "resume", sidPast}, "profile:work", "resume"},
 		"resume by name":                    {[]string{"claude-profile", "resume", "past-one"}, "profile:work", "resume"},
-		"a launcher, the session's profile": {[]string{"claude-launch", "--resume", sidPast}, "profile:work", "resume"},
+		"a launcher, the session's profile": {[]string{"claude", "--resume", sidPast}, "profile:work", "resume"},
+		// A launcher named after its profile is run --profile under
+		// another name, and remembered as it is.
+		"claude-work":          {[]string{"claude-work"}, "profile:work", "new"},
+		"claude-work --resume": {[]string{"claude-work", "--resume", sidPast}, "profile:work", "resume"},
 		// Someone at the terminal typed it: -p is theirs too.
 		"run --profile, -p": {[]string{"claude-profile", "run", "--profile", "work", "--", "-p", "hello"}, "profile:work", "new"},
 	} {
@@ -190,7 +194,8 @@ func TestALaunchWithoutATerminalIsNotRemembered(t *testing.T) {
 		{"claude-profile", "run", "--profile", "work"},
 		{"claude-profile", "run", "--profile", "work", "--", "-p", "hello"},
 		{"claude-profile", "resume", sidPast},
-		{"claude-launch", "--resume", sidPast},
+		{"claude", "--resume", sidPast},
+		{"claude-work"},
 	}
 	for name, where := range map[string]func(f *fixture, p *terminal){
 		"no terminal at all": func(f *fixture, p *terminal) {},
@@ -236,7 +241,7 @@ func TestALaunchWithoutATerminalIsNotRemembered(t *testing.T) {
 // A launch that takes the profile of the session it is run from names no
 // profile: it is not remembered, at a terminal either.
 func TestAnInheritedProfileIsNotRemembered(t *testing.T) {
-	for _, argv := range [][]string{{"claude-launch"}, {"claude-profile", "run"}, {"claude-launch", "-p", "hello"}} {
+	for _, argv := range [][]string{{"claude"}, {"claude-profile", "run"}, {"claude", "-p", "hello"}} {
 		f := rememberFixture(t)
 		f.d.Env["CLAUDE_PROFILE"] = "work"
 		f.terminalRun(argv[0], argv[1:]...)

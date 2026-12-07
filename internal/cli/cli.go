@@ -18,6 +18,7 @@ import (
 	"syscall"
 
 	"github.com/mithro/go-claude-profile/internal/config"
+	"github.com/mithro/go-claude-profile/internal/launch"
 	"github.com/mithro/go-claude-profile/internal/profile"
 	"github.com/mithro/go-claude-profile/internal/term"
 	"github.com/mithro/go-claude-profile/internal/tmpdir"
@@ -54,8 +55,11 @@ type Deps struct {
 	Run func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error
 	// LookPath finds a program on the process's PATH.
 	LookPath func(name string) (string, error)
-	// StdinTTY reports whether standard input is a terminal.
-	StdinTTY func() bool
+	// StdinTTY reports whether standard input is a terminal; StdoutTTY and
+	// StderrTTY the same of standard output and standard error.
+	StdinTTY  func() bool
+	StdoutTTY func() bool
+	StderrTTY func() bool
 	// OpenTTY opens the controlling terminal: for the picker, and to read
 	// the answers to migrate's questions.
 	OpenTTY func() (io.ReadCloser, error)
@@ -90,8 +94,10 @@ func OSDeps() Deps {
 			cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
 			return cmd.Run()
 		},
-		LookPath: exec.LookPath,
-		StdinTTY: func() bool { return term.IsTerminal(int(os.Stdin.Fd())) },
+		LookPath:  exec.LookPath,
+		StdinTTY:  func() bool { return term.IsTerminal(int(os.Stdin.Fd())) },
+		StdoutTTY: func() bool { return term.IsTerminal(int(os.Stdout.Fd())) },
+		StderrTTY: func() bool { return term.IsTerminal(int(os.Stderr.Fd())) },
 		// Read and write: the picker draws on the terminal it reads.
 		OpenTTY:  func() (io.ReadCloser, error) { return os.OpenFile("/dev/tty", os.O_RDWR, 0) },
 		Chdir:    os.Chdir,
@@ -109,10 +115,14 @@ func envMap(environ []string) map[string]string {
 	return m
 }
 
-// RunMultiCall runs the program as invoked under argv0. Under its own name it
-// is the management command; under any other name it is a launcher.
+// RunMultiCall runs the program as invoked under argv0, by its base name.
+// Under any name that starts with claude-profile (its own, a release's
+// claude-profile-linux-amd64), it is the management command, and calls
+// itself claude-profile in what it prints. Under any other name it is a
+// launcher: of the profile XXX as claude-XXX, and of the profile it works
+// out under any other name (claude, cc).
 func RunMultiCall(argv0 string, args []string, d Deps) int {
-	if name := filepath.Base(argv0); name != toolName {
+	if name := filepath.Base(argv0); !launch.IsToolName(name) {
 		return runLauncher(name, args, d)
 	}
 	return runManagement(args, d)
@@ -159,7 +169,8 @@ func printHelp(w io.Writer) {
 		"(even inside a session), which needs a terminal, and starts what is\n"+
 		"chosen there.\n"+
 		"Invoked under another name (a symlink), it is a launcher: every\n"+
-		"argument goes to Claude, in the profile of the session --resume\n"+
+		"argument goes to Claude. As claude-XXX the profile is XXX. Under\n"+
+		"any other name (claude) it is the profile of the session --resume\n"+
 		"names, else CLAUDE_PROFILE's, else the one chosen in the picker.\n\n"+
 		"commands:\n")
 	cs := append([]command(nil), commands...)
@@ -190,7 +201,10 @@ func warn(d Deps, format string, a ...any) {
 
 // configError is a failure to read or validate config.json, as opposed to
 // the other ways load can fail. It is still a usage error.
-type configError struct{ err error }
+type configError struct {
+	err   error // the usage error printed
+	cause error // config.Load's, for what doctor says of it
+}
 
 func (e configError) Error() string { return e.err.Error() }
 func (e configError) Unwrap() error { return e.err }
@@ -209,13 +223,24 @@ func load(d Deps) (*world, error) {
 	}
 	cfg, err := config.Load(config.Path(d.Env, home), home)
 	if err != nil {
-		return nil, configError{usage.Errorf("%v", err)}
+		return nil, configError{usage.Errorf("%v", err), err}
 	}
 	ps, err := profile.Discover(home, cfg)
 	if err != nil {
 		return nil, err
 	}
 	return &world{home: home, cfg: cfg, profiles: ps}, nil
+}
+
+// noProfile is the refusal of a profile name that names none. A name no
+// profile may have says why: a directory ~/.claude-profile-x that was a
+// profile before such names were reserved is not one now.
+func noProfile(name string) error {
+	msg := fmt.Sprintf("no profile named %q (see %s list)", name, toolName)
+	if err := config.ValidProfileName(name); err != nil {
+		msg += ": " + err.Error()
+	}
+	return usage.Errorf("%s", msg)
 }
 
 // reserved is the refusal to do what on p, the profile reserved for Claude

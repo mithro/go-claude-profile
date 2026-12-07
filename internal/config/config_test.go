@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -76,7 +77,11 @@ func TestLoadRejects(t *testing.T) {
 		"limit name":           {`{"session_limits": {"MemoryLimit": "1G"}}`, `"MemoryLimit" is not one of`},
 		"limit value":          {`{"session_limits": {"MemoryMax": "1 G"}}`, "invalid value"},
 		"profile name":         {`{"profiles": {"Work": {}}}`, `invalid profile name "Work"`},
-		"reserved name":        {`{"profiles": {"tmp": {}}}`, `"tmp" is reserved`},
+		"reserved name":        {`{"profiles": {"tmp": {}}}`, `profiles: profile name "tmp" is reserved: ~/.claude-tmp is the temp directory`},
+		"the program's name":   {`{"profiles": {"profile": {}}}`, `profiles: profile name "profile" is reserved: names that start with "profile" belong to the claude-profile program`},
+		"the program's prefix": {`{"profiles": {"profile-x": {}}}`, `profiles: profile name "profile-x" is reserved: names that start with "profile"`},
+		"extra tmp":            {`{"extra_profiles": {"tmp": "/x"}}`, `extra_profiles: profile name "tmp" is reserved`},
+		"extra profile":        {`{"extra_profiles": {"profiles": "/x"}}`, `extra_profiles: profile name "profiles" is reserved: names that start with "profile" belong to the claude-profile program`},
 		"extra default":        {`{"extra_profiles": {"default": "/x"}}`, "cannot be redefined"},
 		"slice limit":          {`{"profiles": {"w": {"slice_limits": {"Nice": "5"}}}}`, `"Nice" is not one of`},
 		"bad json":             {`{`, "unexpected EOF"},
@@ -297,7 +302,12 @@ func TestLoadRejectsConfigs(t *testing.T) {
 		"config name with a slash":     {`{"configs": {"a/b": {"from": "clean"}}}`, `configs: invalid config name "a/b"`},
 		"config name empty":            {`{"configs": {"": {"from": "clean"}}}`, `configs: invalid config name ""`},
 		"config name two @":            {`{"configs": {"a@b@c": {"from": "clean"}}}`, `configs: invalid config name "a@b@c"`},
-		"config name tmp":              {`{"configs": {"tmp": {"from": "clean"}}}`, `configs: invalid config name "tmp"`},
+		"config name tmp":              {`{"configs": {"tmp": {"from": "clean"}}}`, `configs: config name "tmp" is reserved: ~/.claude-tmp is the temp directory`},
+		"config name profile":          {`{"configs": {"profile": {"from": "clean"}}}`, `configs: config name "profile" is reserved: names that start with "profile" belong to the claude-profile program`},
+		"config name profile-x":        {`{"configs": {"profile-x": {"from": "clean"}}}`, `configs: config name "profile-x" is reserved: names that start with "profile"`},
+		"config name profile@":         {`{"configs": {"profile@example.com": {"from": "clean"}}}`, `configs: config name "profile@example.com" is reserved`},
+		"from the program's name":      {entry(`{"from": "profile"}`), `configs.w.from: "profile" is not clean`},
+		"a profile's config profile":   {`{"profiles": {"w": {"config": "profile"}}}`, `profiles.w.config: no config named "profile"`},
 		"account without @":            {entry(`{"from": "clean", "account": "me"}`), `configs.w.account: "me" is not an email address`},
 		"account without a domain":     {entry(`{"from": "clean", "account": "me@"}`), `configs.w.account: "me@" is not an email address`},
 		"account with a space":         {entry(`{"from": "clean", "account": "me @example.com"}`), `configs.w.account: "me @example.com" is not an email address`},
@@ -617,7 +627,17 @@ func TestValidProfileName(t *testing.T) {
 		"example.com": "a dot is only allowed in an email address",
 		"a.b":         "a dot is only allowed in an email address",
 		// Reserved.
-		"tmp": "is reserved",
+		"tmp":                 "is reserved: ~/.claude-tmp is the temp directory",
+		"profile":             `is reserved: names that start with "profile" belong to the claude-profile program`,
+		"profile-x":           "is reserved: names that start",
+		"profiles":            "is reserved: names that start",
+		"profile2":            "is reserved: names that start",
+		"profile@example.com": "is reserved: names that start",
+		// Only at the start, and tmp only as the whole name.
+		"my-profile":         "",
+		"me@profile.example": "",
+		"pro":                "",
+		"tmp-x":              "",
 		// The slice's unit name, claude-<escaped name>.slice, is at most
 		// 255 bytes; a dash and an @ are four bytes each when escaped.
 		long:                              "",
@@ -702,5 +722,27 @@ func TestConfigAccountAndNames(t *testing.T) {
 		if c, ok := f.ConfigNamed(name); !ok || c.Account != "" {
 			t.Errorf("%s: %+v, %v", name, c, ok)
 		}
+	}
+}
+
+// A refusal of a reserved name is a ReservedError through the loader's
+// wrapping, which says whether the name is reserved by a prefix (a rule
+// newer than the exact words: doctor points at Upgrading for it).
+func TestReservedError(t *testing.T) {
+	for body, prefix := range map[string]bool{
+		`{"profiles": {"profile-x": {}}}`:                   true,
+		`{"configs": {"profiles": {"from": "clean"}}}`:      true,
+		`{"extra_profiles": {"profile@example.com": "/x"}}`: true,
+		`{"profiles": {"tmp": {}}}`:                         false,
+		`{"configs": {"tmp": {"from": "clean"}}}`:           false,
+	} {
+		_, err := Load(writeConfig(t, body), "/home/u")
+		var r *ReservedError
+		if !errors.As(err, &r) || r.Prefix != prefix {
+			t.Errorf("%s: %v, %+v; want a ReservedError with Prefix %v", body, err, r, prefix)
+		}
+	}
+	if _, err := Load(writeConfig(t, `{"profiles": {"Work": {}}}`), "/home/u"); errors.As(err, new(*ReservedError)) {
+		t.Errorf("an invalid name is a ReservedError: %v", err)
 	}
 }

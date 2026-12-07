@@ -261,6 +261,21 @@ func TestResolveClaudeRejectsConfiguredSelf(t *testing.T) {
 	}
 }
 
+// A claude_path whose name is the tool's (any name that starts
+// claude-profile) is refused as claude-profile itself is, and the refusal
+// says that a name like it counts.
+func TestResolveClaudeRejectsAConfiguredToolName(t *testing.T) {
+	root := t.TempDir()
+	other := filepath.Join(root, "claude-profile-old")
+	if err := os.WriteFile(other, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, err := ResolveClaude(other, "", "", filepath.Join(root, "claude-profile"))
+	if want := "claude_path " + other + " is claude-profile itself, or a file named like it"; !usage.Is(err) || err == nil || err.Error() != want {
+		t.Errorf("ResolveClaude(%s) err = %v, want %q", other, err, want)
+	}
+}
+
 func TestBuildChromes(t *testing.T) {
 	cases := map[string]struct {
 		chromes   []string

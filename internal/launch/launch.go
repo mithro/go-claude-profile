@@ -111,7 +111,7 @@ func ResolveClaude(configured, pathEnv, home, self string) (string, error) {
 			return "", usage.Errorf("claude_path %s is not an executable file", configured)
 		}
 		if r, err := filepath.EvalSymlinks(configured); err == nil && IsSelf(self)(r) {
-			return "", usage.Errorf("claude_path %s is claude-profile itself", configured)
+			return "", usage.Errorf("claude_path %s is claude-profile itself, or a file named like it", configured)
 		}
 		return configured, nil
 	}
@@ -132,7 +132,8 @@ func ResolveClaude(configured, pathEnv, home, self string) (string, error) {
 
 // IsSelf says whether a path, symlinks resolved, is claude-profile: self
 // (this program, resolved), a hard link to it under any name, or any file
-// named claude-profile. A copy under another name is not recognised: it
+// whose name starts with claude-profile (IsToolName). A copy under another
+// name is not recognised: it
 // would take comparing contents, and nothing installs one.
 func IsSelf(self string) func(r string) bool {
 	selfInfo, selfErr := os.Stat(self)
@@ -194,7 +195,14 @@ func FindClaude(pathEnv, home string, isExec, skip func(string) bool) (string, e
 
 // IsClaudeProfile says whether path (symlinks resolved) is claude-profile,
 // which a claude on PATH may be a link to but is not Claude Code.
-func IsClaudeProfile(path string) bool { return filepath.Base(path) == "claude-profile" }
+func IsClaudeProfile(path string) bool { return IsToolName(filepath.Base(path)) }
+
+// IsToolName says whether a file called name is claude-profile the tool
+// when it is run: any name that starts claude-profile (a release's
+// claude-profile-linux-amd64 as it was downloaded, claude-profile.new,
+// claude-profile_1.2). Under such a name the program is never a launcher,
+// and no profile's name starts with profile (config.ValidProfileName).
+func IsToolName(name string) bool { return strings.HasPrefix(name, "claude-profile") }
 
 // EnvList turns an environment map into sorted K=V strings.
 func EnvList(m map[string]string) []string {

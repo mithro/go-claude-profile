@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -123,6 +124,41 @@ func Discover(home string, cfg *config.File) ([]Profile, error) {
 		}
 		return out[i].Name < out[j].Name
 	})
+	return out, nil
+}
+
+// Former is a directory ~/.claude-<name> that holds .claude.json or
+// .credentials.json under a name reserved by a prefix (profile…): a
+// profile before that rule, and not one under that name now.
+type Former struct {
+	Dir    string
+	Reason *config.ReservedError
+}
+
+// Formers lists the Formers in home, by name. One that a profile of ps has
+// as its directory (extra_profiles names it under another name) is a
+// profile, and one that ignore_profiles names is meant to be passed over:
+// neither is listed.
+func Formers(home string, cfg *config.File, ps []Profile) ([]Former, error) {
+	matches, err := filepath.Glob(filepath.Join(home, ".claude-*"))
+	if err != nil {
+		return nil, err
+	}
+	var out []Former
+	for _, dir := range matches {
+		name := strings.TrimPrefix(filepath.Base(dir), ".claude-")
+		var r *config.ReservedError
+		if !errors.As(config.ValidProfileName(name), &r) || !r.Prefix || slices.Contains(cfg.IgnoreProfiles, name) || !isDir(dir) {
+			continue
+		}
+		if !exists(filepath.Join(dir, ".claude.json")) && !exists(filepath.Join(dir, ".credentials.json")) {
+			continue
+		}
+		if slices.ContainsFunc(ps, func(p Profile) bool { return realPath(p.Dir) == realPath(dir) }) {
+			continue
+		}
+		out = append(out, Former{Dir: dir, Reason: r})
+	}
 	return out, nil
 }
 

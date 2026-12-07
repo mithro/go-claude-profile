@@ -20,6 +20,7 @@ import (
 	"github.com/mithro/go-claude-profile/internal/menu"
 	"github.com/mithro/go-claude-profile/internal/profile"
 	"github.com/mithro/go-claude-profile/internal/resume"
+	"github.com/mithro/go-claude-profile/internal/setup"
 	"github.com/mithro/go-claude-profile/internal/slice"
 	"github.com/mithro/go-claude-profile/internal/term"
 	"github.com/mithro/go-claude-profile/internal/tmpdir"
@@ -33,18 +34,120 @@ func init() {
 }
 
 type launchOpts struct {
-	profile string // run --profile
-	bare    bool   // claude-profile with no command: always ask, ignoring CLAUDE_PROFILE
-	window  string // run --window: "", here or new
-	dir     string // the directory to start in; "" for the current one
-	args    []string
+	profile string // run --profile, or the XXX of a launcher named claude-XXX
+	// named: the profile is the launcher's own name (claude-XXX). The
+	// arguments are then Claude's alone: a session they resume is not
+	// looked for in the profiles.
+	named  bool
+	bare   bool   // claude-profile with no command: always ask, ignoring CLAUDE_PROFILE
+	window string // run --window: "", here or new
+	dir    string // the directory to start in; "" for the current one
+	args   []string
 }
 
-// runLauncher is the program under any name but its own. The name chooses
-// nothing yet: claude-XXX meaning the profile XXX is step 2 of the names
-// design, which is where name gets its use.
+// launcherPrefix starts the name of a launcher that names its profile:
+// claude-XXX is the profile XXX.
+const launcherPrefix = "claude-"
+
+// runLauncher is the program under any name but its own. Every argument is
+// Claude's. Under claude-XXX the profile is XXX, made first from the config
+// XXX when there is no such profile (makeNamedProfile); under any other
+// name (claude, cc) it is worked out: selectProfile.
 func runLauncher(name string, args []string, d Deps) int {
-	return launchClaude(d, launchOpts{args: args})
+	xxx, named := strings.CutPrefix(name, launcherPrefix)
+	if !named {
+		return launchClaude(d, launchOpts{args: args})
+	}
+	// claude-chrome is the other program of this package, and a release's
+	// file of it is claude-chrome-linux-amd64: this one under such a name
+	// (a link or a copy made by hand) is not it, and a profile called
+	// chrome or chrome-… is not what whoever typed it meant.
+	if setup.IsChromeName(name) {
+		msg := fmt.Sprintf("this is %s run as %s: claude-chrome is another program, and a name of its is not a launcher's", toolName, term.Printable(name))
+		// run --profile is suggested only for a name a profile can have
+		// (not chrome-, nor chrome.x).
+		if config.ValidProfileName(xxx) == nil {
+			msg += fmt.Sprintf(". For a profile called %s use %s run --profile %s", xxx, toolName, xxx)
+		}
+		return fail(d, usage.Errorf("%s", msg))
+	}
+	if err := config.ValidProfileName(xxx); err != nil {
+		return fail(d, usage.Errorf("run as %s, which names no profile: %v (a launcher is named claude-PROFILE; under a name that does not start with %s the profile is worked out)", term.Printable(name), err, launcherPrefix))
+	}
+	w, err := load(d)
+	if err != nil {
+		return fail(d, err)
+	}
+	p, ok := profile.Find(w.profiles, xxx)
+	if !ok {
+		if err := makeNamedProfile(d, w, name, xxx, args); err != nil {
+			return fail(d, err)
+		}
+	} else if _, isConfig := w.cfg.ConfigNamed(xxx); isConfig && !p.Reserved() && p.Account == "" && p.Note == "" && w.cfg.Profiles[xxx].Config == "" {
+		// What making it leaves when the login fails after Claude wrote
+		// its own files: a profile nobody is logged in to, with the
+		// config's files and no config recorded. It is started all the
+		// same, and whoever started it is told what new told them. A
+		// .claude.json that cannot be read (Note) says nothing of a
+		// login either way: doctor says why. Only oauthAccount is read,
+		// so a profile that authenticates another way (an API key) looks
+		// the same: recording its config stops the warning.
+		warn(d, "profile %s looks unfinished (it is not logged in, and no config is recorded for it): %s (which records profiles.%s.config in config.json; recording it there by hand also stops this warning)",
+			xxx, howToFinish(p.Dir, xxx, xxx), xxx)
+	}
+	return launchIn(d, w, launchOpts{profile: xxx, named: true, args: args})
+}
+
+// makeNamedProfile makes the profile a launcher named claude-XXX is for,
+// when there is none: from the config XXX, as claude-profile new XXX does
+// (createProfile, which logs it in), and only for someone at a terminal,
+// who is told first. Anywhere else, and when there is no config XXX
+// either, it is a usage error and nothing is made; so it is for a launch
+// that only prints Claude's help or version (args), which is no reason to
+// log anyone in. After it w holds the new profile.
+func makeNamedProfile(d Deps, w *world, launcher, name string, args []string) error {
+	if slices.Contains(w.cfg.IgnoreProfiles, name) {
+		return usage.Errorf("run as %s: profile %q is in ignore_profiles in config.json", launcher, name)
+	}
+	if _, ok := w.cfg.ConfigNamed(name); !ok {
+		names := strings.Join(profileNames(usableProfiles(w.profiles)), ", ")
+		if names == "" {
+			names = "none yet"
+		}
+		return usage.Errorf("run as %s: no profile %s and no config %s (profiles: %s; configs: %s). Make the profile with %s new %s",
+			launcher, name, name, names, strings.Join(w.cfg.ConfigNames(), ", "), toolName, name)
+	}
+	// What new would refuse is refused before anyone is told that a
+	// profile is being made: default, which names ~/.claude, and a
+	// directory that is in the way.
+	if err := checkNewProfile(w, name); err != nil {
+		return usage.Errorf("run as %s: no profile %s, and none can be made from the config %s: %v", launcher, name, name, err)
+	}
+	if asksHelpOrVersion(args) {
+		return usage.Errorf("run as %s: no profile %s, and a help or version request makes none: make it with %s new %s",
+			launcher, name, toolName, name)
+	}
+	// The picker's rule for someone being there to ask: the login that
+	// follows is theirs to do. And it is done on this program's own
+	// output: where that is a pipe or a file ($(claude-XXX -p …)), the
+	// login's address would go into what was meant to hold Claude's
+	// answer.
+	tty, why := pickerTerminal(d)
+	if tty != nil {
+		tty.Close()
+		switch {
+		case !d.StdoutTTY():
+			why = "stdout is not a terminal"
+		case !d.StderrTTY():
+			why = "stderr is not a terminal"
+		}
+	}
+	if why != "" {
+		return usage.Errorf("run as %s: no profile %s. It is made from the config %s only at a terminal (%s): make it with %s new %s",
+			launcher, name, name, why, toolName, name)
+	}
+	fmt.Fprintf(d.Stderr, "%s: no profile %s: making it from the config %s, as %s new %s does\n", toolName, name, name, toolName, name)
+	return createProfile(d, w, name, "", "")
 }
 
 func cmdRun(args []string, d Deps) int {
@@ -66,6 +169,12 @@ func launchClaude(d Deps, o launchOpts) int {
 	if err != nil {
 		return fail(d, err)
 	}
+	return launchIn(d, w, o)
+}
+
+// launchIn is the launch itself, in the world w: every launch comes
+// through here.
+func launchIn(d Deps, w *world, o launchOpts) int {
 	sel, err := selectProfile(d, w, o)
 	if errors.Is(err, errPickerQuit) {
 		return exitFail // said by the status alone: quitting is no error to print
@@ -81,7 +190,7 @@ func launchClaude(d Deps, o launchOpts) int {
 	env := d.Env
 	p, ok := profile.Find(w.profiles, sel.profile)
 	if !ok {
-		return fail(d, usage.Errorf("no profile named %q (see %s list)", sel.profile, toolName))
+		return fail(d, noProfile(sel.profile))
 	}
 	// Every launch comes through here: whatever chose the profile, nothing
 	// is started in Claude Desktop's.
@@ -213,10 +322,11 @@ type selection struct {
 	instead func() int
 }
 
-// selectProfile applies the spec's order: run --profile, the profile
-// owning a --resume session, an inherited CLAUDE_PROFILE, then the picker.
-// The name a launcher was run as chooses nothing. Bare claude-profile goes
-// straight to the picker.
+// selectProfile applies the spec's order: run --profile or the profile a
+// launcher is named after (claude-XXX), the profile owning a --resume
+// session, an inherited CLAUDE_PROFILE, then the picker. Bare
+// claude-profile goes straight to the picker. A launch that only prints
+// Claude's help or version asks nothing: profileForHelp.
 func selectProfile(d Deps, w *world, o launchOpts) (selection, error) {
 	if o.bare {
 		return chooseInteractively(d, w, o, "")
@@ -225,7 +335,49 @@ func selectProfile(d Deps, w *world, o launchOpts) (selection, error) {
 	if err != nil || sel.profile != "" {
 		return sel, err
 	}
+	if asksHelpOrVersion(o.args) {
+		if p, ok := profileForHelp(d, w); ok {
+			// Nothing to remember: no profile was chosen.
+			return selection{profile: p, args: o.args}, nil
+		}
+	}
 	return chooseInteractively(d, w, o, note)
+}
+
+// asksHelpOrVersion reports whether the arguments make Claude print its
+// help or its version and stop: --help, -h, --version or -v (Claude Code's
+// own spellings) before any --. Such a launch does not read the profile.
+// One of them given as another option's value is taken for a request too.
+func asksHelpOrVersion(args []string) bool {
+	for _, a := range args {
+		switch a {
+		case "--":
+			return false
+		case "--help", "-h", "--version", "-v":
+			return true
+		}
+	}
+	return false
+}
+
+// profileForHelp is the profile a help or version request runs in when
+// nothing says which: the answer is the same in every profile, so nobody
+// is asked. It is the profile used last, when there is one that can still
+// be started in, else the first that can: the default profile is Claude
+// Desktop's, and nothing is started there. What was used last is read
+// and not changed.
+func profileForHelp(d Deps, w *world) (string, bool) {
+	usable := usableProfiles(w.profiles)
+	if len(usable) == 0 {
+		return "", false
+	}
+	last := menu.LoadState(menu.StatePath(d.Env, w.home)).Last
+	for _, p := range usable {
+		if (menu.Item{Kind: menu.KindProfile, Profile: p.Name}).Key() == last {
+			return p.Name, true
+		}
+	}
+	return usable[0].Name, true
 }
 
 // selectNonInteractive is selectProfile without the picker: a selection, or
@@ -245,13 +397,18 @@ func selectNonInteractive(d Deps, w *world, o launchOpts) (_ selection, note str
 	if profName != "" {
 		p, ok := profile.Find(w.profiles, profName)
 		if !ok {
-			return selection{}, "", usage.Errorf("no profile named %q (see %s list)", profName, toolName)
+			return selection{}, "", noProfile(profName)
 		}
 		if p.Reserved() {
 			return selection{}, "", w.reserved(p, "starts nothing")
 		}
 	}
 	v, resuming := resume.Value(o.args)
+	if o.named {
+		// claude-XXX is the profile XXX whatever the arguments say: a
+		// session that another profile holds is Claude's to report.
+		return chosen(profName)
+	}
 	if !resuming {
 		if profName != "" {
 			return chosen(profName)
@@ -265,8 +422,17 @@ func selectNonInteractive(d Deps, w *world, o launchOpts) (_ selection, note str
 			case ok:
 				return selection{}, fmt.Sprintf("The inherited CLAUDE_PROFILE=%s is not used: that profile is %s.", inherited, profile.ReservedNote), nil
 			default:
-				// The value is whatever the environment held.
-				return selection{}, fmt.Sprintf("The inherited CLAUDE_PROFILE=%s is not used: there is no such profile.", term.Printable(inherited)), nil
+				// The value is whatever the environment held. A reserved
+				// name says why, as noProfile does: it may be a profile's
+				// from before the name was reserved. Any other invalid
+				// value is only said to be none: the picker shows this
+				// note on one line.
+				why := ""
+				var r *config.ReservedError
+				if errors.As(config.ValidProfileName(inherited), &r) {
+					why = " (" + r.Error() + ")"
+				}
+				return selection{}, fmt.Sprintf("The inherited CLAUDE_PROFILE=%s is not used: there is no such profile%s.", term.Printable(inherited), why), nil
 			}
 		}
 		return selection{}, "", nil
@@ -438,8 +604,14 @@ func checkNewProfile(w *world, name string) error {
 	if slices.Contains(w.cfg.IgnoreProfiles, name) {
 		return usage.Errorf("profile %q is in ignore_profiles in config.json", name)
 	}
-	if _, err := os.Lstat(filepath.Join(w.home, ".claude-"+name)); err == nil {
-		return usage.Errorf("%s already exists", filepath.Join(w.home, ".claude-"+name))
+	dir := filepath.Join(w.home, ".claude-"+name)
+	if _, err := os.Lstat(dir); err == nil {
+		// Not a profile, or it would have been found: it has neither
+		// .claude.json nor .credentials.json. A new that was interrupted
+		// during the login (Ctrl-C) leaves one, holding only the config's
+		// files. Nothing takes it over.
+		return usage.Errorf("%s already exists and is not a profile (a %s new that was interrupted during the login leaves such a directory): remove it if nothing in it is to be kept, then run %s new %s",
+			dir, toolName, toolName, name)
 	}
 	return nil
 }
@@ -493,7 +665,7 @@ func createProfile(d Deps, w *world, name, account, configName string) error {
 	if err != nil {
 		return err
 	}
-	finish := fmt.Sprintf("log it in with CLAUDE_CONFIG_DIR=%s claude auth login, then finish its config with %s apply --config %s %s", dir, toolName, configName, name)
+	finish := howToFinish(dir, configName, name)
 	// takeBack removes what was made, and says what is left. When Claude
 	// has put files of its own there, everything stays, the config's files
 	// too: the profile is then one login and one apply from finished.
@@ -558,6 +730,13 @@ func createProfile(d Deps, w *world, name, account, configName string) error {
 			errConfigIncomplete, name, countOf(len(res.failures), "step"), configName, toolName, name)
 	}
 	return nil
+}
+
+// howToFinish says what finishes a profile that was made in dir and not
+// logged in: new says it of the profile it leaves, and a launcher named
+// after that profile says it again.
+func howToFinish(dir, configName, name string) string {
+	return fmt.Sprintf("log it in with CLAUDE_CONFIG_DIR=%s claude auth login, then finish its config with %s apply --config %s %s", dir, toolName, configName, name)
 }
 
 // errConfigIncomplete marks a profile that was made, with part of its config
