@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"maps"
@@ -24,8 +25,17 @@ func init() {
 }
 
 func cmdDoctor(args []string, d Deps) int {
-	if len(args) != 0 {
-		return fail(d, usage.Errorf("doctor takes no arguments"))
+	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
+	fs.SetOutput(d.Stderr)
+	setupsMode := fs.String("setups", "fail", "a profile that differs from its setup: fail, warn or skip")
+	if code, ok := parseFlags(fs, args); !ok {
+		return code
+	}
+	if fs.NArg() != 0 {
+		return fail(d, usage.Errorf("usage: %s doctor [--setups=fail|warn|skip]", toolName))
+	}
+	if !slices.Contains([]string{"fail", "warn", "skip"}, *setupsMode) {
+		return fail(d, usage.Errorf("--setups is fail, warn or skip, not %q", *setupsMode))
 	}
 	w, err := load(d)
 	var cerr configError
@@ -80,6 +90,9 @@ func cmdDoctor(args []string, d Deps) int {
 		default:
 			check("profile "+p.Name+" ("+p.Account+")", nil)
 		}
+	}
+	if doctorSetups(d, w, *setupsMode) {
+		failed = true
 	}
 	for _, name := range w.cfg.ConfigNames() {
 		var err error

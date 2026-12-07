@@ -1,0 +1,386 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+
+	"github.com/mithro/go-claude-profile/internal/config"
+	"github.com/mithro/go-claude-profile/internal/launch"
+	"github.com/mithro/go-claude-profile/internal/profile"
+	"github.com/mithro/go-claude-profile/internal/setups"
+	"github.com/mithro/go-claude-profile/internal/term"
+	"github.com/mithro/go-claude-profile/internal/usage"
+)
+
+func init() {
+	register(command{"apply", "make a profile match its setup", cmdApply})
+}
+
+const applyUsage = "apply [--setup NAME] [--dry-run] PROFILE"
+
+// shortDiff is the longest diff doctor prints whole.
+const shortDiff = 20
+
+// resolveSetup works out what the setup named name gives a profile now. An
+// unknown name is the caller's mistake.
+func (w *world) resolveSetup(name string) (*setups.Expected, error) {
+	if _, ok := w.cfg.SetupNamed(name); !ok {
+		return nil, usage.Errorf("no setup named %q (setups: %s)", name, strings.Join(w.cfg.SetupNames(), ", "))
+	}
+	lookup := func(name string) (setups.Dir, bool) {
+		p, ok := profile.Find(w.profiles, name)
+		return setups.Dir{Path: p.Dir, GlobalJSON: p.GlobalJSON(w.home)}, ok
+	}
+	return setups.Resolve(w.cfg, w.home, lookup, name)
+}
+
+func setupDir(w *world, p profile.Profile) setups.Dir {
+	return setups.Dir{Path: p.Dir, GlobalJSON: p.GlobalJSON(w.home)}
+}
+
+// toolEnv is the environment Claude Code's own commands (plugin, mcp) are
+// run in for the profile in dir: not a continuation of the session this is
+// run from. `claude mcp add-json NAME -` refuses to read a definition from
+// stdin inside a session, so the session's own variables go too.
+func toolEnv(env map[string]string, dir string) []string {
+	env, _ = launch.StripInherited(env)
+	env = maps.Clone(env)
+	for k := range env {
+		if k == "CLAUDECODE" || strings.HasPrefix(k, "CLAUDE_CODE_") {
+			delete(env, k)
+		}
+	}
+	env["CLAUDE_CONFIG_DIR"] = dir
+	return launch.EnvList(env)
+}
+
+// applied is what bringing a profile to a setup did.
+type applied struct {
+	// changes counts what was changed, or with dryRun would be.
+	changes int
+	// failures are the steps that did not work, each a line to print.
+	failures []string
+}
+
+// applySetup makes the profile in dir what e expects: the files and links
+// first, then the MCP servers, marketplaces and plugins through Claude
+// Code's own commands. Each change is a line on d.Stderr. With dryRun
+// nothing is changed, and each file's diff is printed whole.
+func applySetup(d Deps, w *world, dir setups.Dir, e *setups.Expected, dryRun bool) (applied, error) {
+	var res applied
+	say := func(format string, a ...any) {
+		fmt.Fprintf(d.Stderr, "  %s\n", term.Printable(fmt.Sprintf(format, a...)))
+	}
+	for _, note := range e.Notes {
+		say("note: %s", note)
+	}
+	changes, err := setups.ApplyFiles(e, dir.Path, dryRun)
+	for _, c := range changes {
+		res.changes++
+		say("%s: %s", c.Path, c.What)
+		if dryRun {
+			printDiff(d.Stderr, "    ", c.Have, c.Want, -1)
+		}
+	}
+	switch {
+	case errors.Is(err, setups.ErrInTheWay):
+		res.failures = append(res.failures, err.Error())
+	case err != nil:
+		return res, err
+	}
+
+	claude, err := launch.ResolveClaude(w.cfg.ClaudePath, d.Env["PATH"], w.home, d.Self)
+	if err != nil {
+		return res, err
+	}
+	env := toolEnv(d.Env, dir.Path)
+	// run reports what is being done, does it, and records a failure.
+	run := func(what string, stdin io.Reader, args ...string) bool {
+		res.changes++
+		if dryRun {
+			say("%s (would run: claude %s)", what, strings.Join(args, " "))
+			return true
+		}
+		say("%s", what)
+		var out bytes.Buffer
+		if err := d.Run(append([]string{claude}, args...), env, stdin, &out, &out); err != nil {
+			msg := strings.TrimSpace(out.String())
+			if i := strings.LastIndexByte(msg, '\n'); i >= 0 {
+				msg = msg[i+1:]
+			}
+			res.failures = append(res.failures, term.Printable(fmt.Sprintf("%s: %v: %s", what, err, msg)))
+			return false
+		}
+		return true
+	}
+
+	have, err := setups.MCPServers(dir.GlobalJSON)
+	if err != nil {
+		return res, err
+	}
+	for _, name := range slices.Sorted(maps.Keys(e.MCP)) {
+		got, ok := have[name]
+		if ok && reflect.DeepEqual(got, e.MCP[name]) {
+			continue
+		}
+		if ok && !run("MCP server "+name+": removed, to be added again", nil, "mcp", "remove", "--scope", "user", name) {
+			continue
+		}
+		// On stdin, never the command line: a definition can hold a token.
+		def, err := json.Marshal(e.MCP[name])
+		if err != nil {
+			return res, err
+		}
+		run("MCP server "+name+": added", bytes.NewReader(def), "mcp", "add-json", "--scope", "user", name, "-")
+	}
+
+	installed, err := setups.Installed(dir.Path)
+	if err != nil {
+		return res, err
+	}
+	known, err := setups.Marketplaces(dir.Path)
+	if err != nil {
+		return res, err
+	}
+	failed := map[string]bool{}
+	for _, p := range e.Plugins {
+		if p.Source == "" || installed[p.ID] {
+			continue
+		}
+		if !known[p.Marketplace] && !failed[p.Marketplace] {
+			if run("marketplace "+p.Marketplace+": added from "+p.Source, nil, "plugin", "marketplace", "add", p.Source) {
+				known[p.Marketplace] = true
+			} else {
+				failed[p.Marketplace] = true
+			}
+		}
+		if failed[p.Marketplace] {
+			res.changes++
+			res.failures = append(res.failures, "plugin "+p.ID+": not installed, its marketplace could not be added")
+			continue
+		}
+		run("plugin "+p.ID+": installed", nil, "plugin", "install", p.ID, "--scope", "user")
+	}
+	if dryRun {
+		return res, nil
+	}
+	// Claude Code's commands write settings.json themselves. What they
+	// write is what the setup expects (the marketplace and the plugin's
+	// entry); if one wrote anything else, the file is put right again.
+	again, err := setups.ApplyFiles(e, dir.Path, false)
+	for _, c := range again {
+		say("%s: %s, after Claude Code changed it", c.Path, c.What)
+	}
+	if err != nil && !errors.Is(err, setups.ErrInTheWay) {
+		return res, err
+	}
+	return res, nil
+}
+
+// printDiff prints the line diff of have against want, each line after
+// indent. A diff of more than limit lines is replaced by its counts; a
+// negative limit prints any diff whole. Nothing is printed when there is
+// nothing to compare.
+func printDiff(w io.Writer, indent string, have, want []byte, limit int) {
+	if len(have) == 0 && len(want) == 0 {
+		return
+	}
+	diff := setups.Unified(have, want, 3)
+	if diff.Lines == nil || (limit >= 0 && len(diff.Lines) > limit) {
+		fmt.Fprintf(w, "%s%s\n", indent, diff.Summary())
+		return
+	}
+	for _, line := range diff.Lines {
+		fmt.Fprintf(w, "%s%s\n", indent, term.Printable(line))
+	}
+}
+
+func cmdApply(args []string, d Deps) int {
+	fs := flag.NewFlagSet("apply", flag.ContinueOnError)
+	fs.SetOutput(d.Stderr)
+	setup := fs.String("setup", "", "the setup to bring the profile to, and record for it")
+	dryRun := fs.Bool("dry-run", false, "print what would change, and change nothing")
+	if code, ok := parseFlags(fs, args); !ok {
+		return code
+	}
+	if fs.NArg() != 1 {
+		return fail(d, usage.Errorf("usage: %s %s", toolName, applyUsage))
+	}
+	w, err := load(d)
+	if err != nil {
+		return fail(d, err)
+	}
+	p, ok := profile.Find(w.profiles, fs.Arg(0))
+	switch {
+	case !ok:
+		return fail(d, usage.Errorf("no profile named %q (see %s list)", fs.Arg(0), toolName))
+	case p.Reserved():
+		return fail(d, w.reserved(p, "changes nothing"))
+	case p.Account == "":
+		return fail(d, usage.Errorf("profile %s is not logged in: log it in first (CLAUDE_CONFIG_DIR=%s claude auth login)", p.Name, p.Dir))
+	}
+	name := *setup
+	if name == "" {
+		name = w.cfg.Profiles[p.Name].Setup
+	}
+	if name == "" {
+		return fail(d, usage.Errorf("profile %s has no setup recorded: name one with --setup (setups: %s)", p.Name, strings.Join(w.cfg.SetupNames(), ", ")))
+	}
+	e, err := w.resolveSetup(name)
+	if err != nil {
+		return fail(d, err)
+	}
+	verb := "Bringing"
+	if *dryRun {
+		verb = "What would bring"
+	}
+	fmt.Fprintf(d.Stderr, "%s profile %s to setup %s:\n", verb, p.Name, name)
+	res, err := applySetup(d, w, setupDir(w, p), e, *dryRun)
+	if err != nil {
+		return fail(d, err)
+	}
+	if *dryRun {
+		if res.changes == 0 && len(res.failures) == 0 {
+			fmt.Fprintf(d.Stdout, "profile %s matches setup %s: nothing to do\n", p.Name, name)
+			return exitOK
+		}
+		for _, f := range res.failures {
+			fmt.Fprintf(d.Stderr, "  cannot be done: %s\n", f)
+		}
+		fmt.Fprintf(d.Stdout, "profile %s does not match setup %s: %s (nothing was changed)\n", p.Name, name, countOf(res.changes, "change"))
+		return exitFail
+	}
+	if w.cfg.Profiles[p.Name].Setup != name {
+		if err := config.SetProfileSetup(config.Path(d.Env, w.home), w.home, p.Name, name); err != nil {
+			return fail(d, fmt.Errorf("profile %s was changed, but its setup could not be recorded: %w", p.Name, err))
+		}
+	}
+	return reportApplied(d, p.Name, name, res)
+}
+
+// reportApplied prints how bringing a profile to a setup went, and gives
+// the exit status.
+func reportApplied(d Deps, name, setup string, res applied) int {
+	if len(res.failures) > 0 {
+		for _, f := range res.failures {
+			fmt.Fprintf(d.Stderr, "  FAILED: %s\n", f)
+		}
+		fmt.Fprintf(d.Stderr, "%s: profile %s does not match setup %s yet (%s); when the cause is mended, run: %s apply %s\n",
+			toolName, name, setup, countOf(len(res.failures), "failure"), toolName, name)
+		return exitFail
+	}
+	if res.changes == 0 {
+		fmt.Fprintf(d.Stdout, "profile %s matches setup %s: nothing to do\n", name, setup)
+	} else {
+		fmt.Fprintf(d.Stdout, "profile %s now matches setup %s (%s)\n", name, setup, countOf(res.changes, "change"))
+	}
+	return exitOK
+}
+
+func countOf(n int, word string) string {
+	if n == 1 {
+		return "1 " + word
+	}
+	return fmt.Sprintf("%d %ss", n, word)
+}
+
+// removeApplied takes away again what applying a setup's files to a new,
+// empty profile directory made, so that a login that failed leaves nothing
+// behind. Only what a setup makes is removed: anything else stays.
+func removeApplied(dir string, e *setups.Expected) {
+	os.Remove(filepath.Join(dir, "settings.json"))
+	os.Remove(filepath.Join(dir, "CLAUDE.md"))
+	links := slices.Sorted(maps.Keys(e.Links))
+	for _, link := range links {
+		if fi, err := os.Lstat(filepath.Join(dir, link)); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+			os.Remove(filepath.Join(dir, link))
+		}
+	}
+	// The directories made to hold them, deepest first; one that is not
+	// empty stays.
+	var dirs []string
+	for _, link := range links {
+		for sub := filepath.Dir(link); sub != "."; sub = filepath.Dir(sub) {
+			dirs = append(dirs, sub)
+		}
+	}
+	dirs = append(dirs, setups.LinkDirs...)
+	slices.SortFunc(dirs, func(a, b string) int { return len(b) - len(a) })
+	for _, sub := range slices.Compact(dirs) {
+		os.Remove(filepath.Join(dir, sub))
+	}
+}
+
+// doctorSetups checks every profile with a recorded setup against it. mode
+// is fail, warn or skip; it returns whether a check failed.
+func doctorSetups(d Deps, w *world, mode string) (failed bool) {
+	if mode == "skip" {
+		return false
+	}
+	label := "FAIL"
+	if mode == "warn" {
+		label = "warn"
+	}
+	for _, name := range slices.Sorted(maps.Keys(w.cfg.Profiles)) {
+		setup := w.cfg.Profiles[name].Setup
+		if setup == "" {
+			continue
+		}
+		check := fmt.Sprintf("profile %s setup (%s)", name, setup)
+		bad := func(format string, a ...any) {
+			failed = failed || mode == "fail"
+			fmt.Fprintf(d.Stdout, "%s  %s: %s\n", label, check, term.Printable(fmt.Sprintf(format, a...)))
+		}
+		p, ok := profile.Find(w.profiles, name)
+		switch {
+		case !ok:
+			bad("the profile does not exist")
+			continue
+		case p.Reserved():
+			bad("the profile is %s, and has no setup", profile.ReservedNote)
+			continue
+		}
+		e, err := w.resolveSetup(setup)
+		if err != nil {
+			bad("%v", err)
+			continue
+		}
+		diffs, err := setups.Diff(e, setupDir(w, p))
+		if err != nil {
+			bad("%v", err)
+			continue
+		}
+		var wrong, extra []setups.Difference
+		for _, diff := range diffs {
+			if diff.Mismatch() {
+				wrong = append(wrong, diff)
+			} else {
+				extra = append(extra, diff)
+			}
+		}
+		if len(wrong) == 0 {
+			fmt.Fprintf(d.Stdout, "ok    %s\n", check)
+		} else {
+			bad("%s; to mend, run %s apply %s (%s apply --dry-run %s shows what it would do)",
+				countOf(len(wrong), "difference"), toolName, name, toolName, name)
+			for _, diff := range wrong {
+				fmt.Fprintf(d.Stdout, "      %s\n", term.Printable(diff.Name()+": "+diff.What))
+				printDiff(d.Stdout, "        ", diff.Have, diff.Want, shortDiff)
+			}
+		}
+		for _, diff := range extra {
+			fmt.Fprintf(d.Stdout, "note  profile %s: %s\n", name, term.Printable(diff.Name()+" is "+diff.What))
+		}
+	}
+	return failed
+}

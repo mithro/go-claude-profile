@@ -367,19 +367,20 @@ func cmdNew(args []string, d Deps) int {
 	fs := flag.NewFlagSet("new", flag.ContinueOnError)
 	fs.SetOutput(d.Stderr)
 	account := fs.String("account", "", "the account (email) to log in as")
+	setup := fs.String("setup", config.SetupDefault, "what the profile starts with: default, clean, or a setup in config.json")
 	if code, ok := parseFlags(fs, args); !ok {
 		return code
 	}
 	rest := fs.Args()
 	if len(rest) < 1 {
-		return fail(d, usage.Errorf("usage: %s new [--account EMAIL] NAME", toolName))
+		return fail(d, usage.Errorf("usage: %s new [--account EMAIL] [--setup NAME] NAME", toolName))
 	}
 	name := rest[0]
 	if code, ok := parseFlags(fs, rest[1:]); !ok {
 		return code
 	}
 	if fs.NArg() != 0 {
-		return fail(d, usage.Errorf("usage: %s new [--account EMAIL] NAME", toolName))
+		return fail(d, usage.Errorf("usage: %s new [--account EMAIL] [--setup NAME] NAME", toolName))
 	}
 	w, err := load(d)
 	if err != nil {
@@ -393,7 +394,7 @@ func cmdNew(args []string, d Deps) int {
 	if err := checkAccount(*account); err != nil {
 		return fail(d, err)
 	}
-	if err := createProfile(d, w, env, name, *account); err != nil {
+	if err := createProfile(d, w, env, name, *account, *setup); err != nil {
 		return fail(d, err)
 	}
 	return exitOK
@@ -439,8 +440,17 @@ func checkAccount(account string) error {
 	return nil
 }
 
-func createProfile(d Deps, w *world, env map[string]string, name, account string) error {
+// It gives the profile the setup named setup: the files and links before
+// the login, so that a failure leaves the least behind, and the MCP servers
+// and plugins after it. errSetupIncomplete in the error means the profile
+// was made and logged in, and part of its setup failed: `apply` retries it.
+func createProfile(d Deps, w *world, env map[string]string, name, account, setup string) error {
 	if err := checkNewProfile(w, name); err != nil {
+		return err
+	}
+	// The whole setup is worked out before anything is made.
+	e, err := w.resolveSetup(setup)
+	if err != nil {
 		return err
 	}
 	claude, err := launch.ResolveClaude(w.cfg.ClaudePath, env["PATH"], w.home, d.Self)
@@ -451,6 +461,17 @@ func createProfile(d Deps, w *world, env map[string]string, name, account string
 	if err != nil {
 		return err
 	}
+	// takeBack removes what was made, and says what could not be.
+	takeBack := func() string {
+		removeApplied(dir, e)
+		if os.Remove(dir) == nil {
+			return "removed " + dir
+		}
+		return fmt.Sprintf("%s is left as it is; retry with CLAUDE_CONFIG_DIR=%s claude auth login", dir, dir)
+	}
+	if _, err := setups.ApplyFiles(e, dir, false); err != nil {
+		return fmt.Errorf("setup %s for profile %s: %w (%s)", setup, name, err, takeBack())
+	}
 	argv := []string{claude, "auth", "login", "--claudeai"}
 	if account != "" {
 		argv = append(argv, "--email", account)
@@ -459,10 +480,7 @@ func createProfile(d Deps, w *world, env map[string]string, name, account string
 	env["CLAUDE_CONFIG_DIR"] = dir
 	fmt.Fprintf(d.Stderr, "Logging in profile %s (%s)...\n", name, dir)
 	if err := d.Run(argv, launch.EnvList(env), d.Stdin, d.Stdout, d.Stderr); err != nil {
-		if os.Remove(dir) == nil {
-			return fmt.Errorf("login for profile %s failed: %w (removed the empty %s)", name, err, dir)
-		}
-		return fmt.Errorf("login for profile %s failed: %w (%s is left as it is; retry with CLAUDE_CONFIG_DIR=%s claude auth login)", name, err, dir, dir)
+		return fmt.Errorf("login for profile %s failed: %w (%s)", name, err, takeBack())
 	}
 	got, note := profile.ReadAccount(filepath.Join(dir, ".claude.json"))
 	switch {
@@ -473,6 +491,32 @@ func createProfile(d Deps, w *world, env map[string]string, name, account string
 	default:
 		fmt.Fprintf(d.Stderr, "Profile %s is logged in as %s.\n", name, got)
 	}
-	w.profiles, err = profile.Discover(w.home, w.cfg)
-	return err
+	fmt.Fprintf(d.Stderr, "Giving profile %s the setup %s:\n", name, setup)
+	res, err := applySetup(d, w, setups.Dir{Path: dir, GlobalJSON: filepath.Join(dir, ".claude.json")}, e, false)
+	if err != nil {
+		return fmt.Errorf("profile %s is made and logged in, but its setup %s is not finished: %w", name, setup, err)
+	}
+	// Recorded even with failures, so that doctor reports them.
+	path := config.Path(d.Env, w.home)
+	if err := config.SetProfileSetup(path, w.home, name, setup); err != nil {
+		return fmt.Errorf("profile %s is made, but its setup %s could not be recorded: %w", name, setup, err)
+	}
+	if w.cfg, err = config.Load(path, w.home); err != nil {
+		return err
+	}
+	if w.profiles, err = profile.Discover(w.home, w.cfg); err != nil {
+		return err
+	}
+	if len(res.failures) > 0 {
+		for _, f := range res.failures {
+			fmt.Fprintf(d.Stderr, "  FAILED: %s\n", f)
+		}
+		return fmt.Errorf("%w: profile %s is made and logged in, but %s of its setup %s failed; when the cause is mended, run: %s apply %s",
+			errSetupIncomplete, name, countOf(len(res.failures), "step"), setup, toolName, name)
+	}
+	return nil
 }
+
+// errSetupIncomplete marks a profile that was made, with part of its setup
+// failed.
+var errSetupIncomplete = errors.New("setup not finished")
