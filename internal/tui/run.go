@@ -200,7 +200,18 @@ func runScreen(tty *os.File, m Screen, msgs <-chan any, stay func(Action), enter
 		restore()
 		return Action{}, err
 	}
-	draw := func() { _, _ = tty.WriteString(frame(m.View())) }
+	// A screen with a title of its own (the monitor's figures) has it in
+	// the terminal's title bar, written when it changes.
+	title := ""
+	draw := func() {
+		if t, ok := m.(interface{ Title() string }); ok {
+			if now := t.Title(); now != title {
+				title = now
+				_, _ = tty.WriteString("\x1b]2;" + term.Printable(now) + "\x07")
+			}
+		}
+		_, _ = tty.WriteString(frame(m.View()))
+	}
 	draw()
 	if guarded {
 		open()
