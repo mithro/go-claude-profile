@@ -476,6 +476,7 @@ func (w *world) colourFollows(d Deps, email string) {
 	if len(chromes) > 0 {
 		of = " (this account's: " + strings.Join(chromes, ", ") + ")"
 	}
-	fmt.Fprintf(printableWriter{d.Stderr}, "The picker, list and the status line show it from now on. A Chrome%s takes it at its next start: "+
-		"one that is running keeps its theme until it is stopped and started again (claude-chrome stop NAME, then claude-chrome start NAME).\n", of)
+	fmt.Fprintf(printableWriter{d.Stderr}, "The picker, list and the status line show it from now on.\n"+
+		"A Chrome%s takes it at its next start: one that is running keeps its theme until it is\n"+
+		"stopped and started again (claude-chrome stop NAME, then claude-chrome start NAME).\n", of)
 }
