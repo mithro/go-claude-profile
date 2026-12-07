@@ -487,29 +487,88 @@ func TestRunLeavesASignalIgnoredAtTheStartIgnored(t *testing.T) {
 	}
 }
 
+// How long asked waits for a question that does not come. The picker
+// draws a question and opens it for input within the same turn of its
+// loop as the key that brought it up, so a terminal that has been sent
+// nothing for askQuiet is not about to be sent the mark; askLimit is for
+// a picker that keeps drawing without ever opening.
+const (
+	askQuiet = 3 * time.Second
+	askLimit = 20 * time.Second
+)
+
 // asked waits until the terminal has been sent the question and, after
 // it, the mark that the answer may be typed (inputOpen). It reads on from
 // the mark the call before it stopped at, so a question that was on the
 // screen once already is waited for again.
+//
+// A picker that does not ask fails the test, with what it showed
+// instead. That is known at once where there is something to see: the
+// next mark opens another screen (keys typed ahead were taken), or the
+// picker has left. Only a picker that neither opens nor leaves is waited
+// for, and then for askQuiet of silence, not for a fixed time: a loaded
+// machine that is still drawing is not failed for being slow.
 func (p *pty) asked(question string) {
 	p.t.Helper()
-	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(2 * time.Millisecond) {
+	if why := p.awaitAsked(question); why != "" {
+		p.t.Fatalf("the terminal was never asked %q: %s", question, why)
+	}
+}
+
+func (p *pty) awaitAsked(question string) (why string) {
+	start := time.Now()
+	last, size := start, -1
+	for ; ; time.Sleep(2 * time.Millisecond) {
 		p.mu.Lock()
-		out := p.out.String()[p.read:]
+		all := p.out.String()
 		p.mu.Unlock()
+		if len(all) != size {
+			last, size = time.Now(), len(all)
+		}
+		out := all[p.read:]
 		for {
 			drawn, rest, ok := strings.Cut(out, inputOpen)
 			if !ok {
 				break
 			}
 			p.read += len(out) - len(rest)
-			if strings.Contains(drawn, question) {
-				return
-			}
 			out = rest
+			if strings.HasSuffix(drawn, "\x1b[?1049h") {
+				continue // enterScreen hides the cursor too: not the mark
+			}
+			if strings.Contains(drawn, question) {
+				return ""
+			}
+			return "it opened this for input instead:\n" + lastFrame(drawn)
+		}
+		switch {
+		case strings.Contains(out, leaveScreen):
+			return "the picker left first, having shown:\n" + lastFrame(out)
+		case time.Since(last) > askQuiet:
+			return fmt.Sprintf("nothing was opened for input, and the terminal was sent nothing more for %v. It shows:\n%s", askQuiet, lastFrame(out))
+		case time.Since(start) > askLimit:
+			return fmt.Sprintf("nothing was opened for input in %v. It shows:\n%s", askLimit, lastFrame(out))
 		}
 	}
-	p.t.Fatalf("the terminal was never asked %q", question)
+}
+
+// lastFrame is the text of the last frame in what the terminal was sent,
+// without its escape sequences and its empty lines: what a person would
+// see there.
+func lastFrame(out string) string {
+	if i := strings.LastIndex(out, "\x1b[H"); i >= 0 {
+		out = out[i:]
+	}
+	var lines []string
+	for _, l := range strings.Split(ansiRE.ReplaceAllString(out, ""), "\r\n") {
+		if l = strings.TrimRight(l, " "); l != "" {
+			lines = append(lines, "\t"+l)
+		}
+	}
+	if len(lines) == 0 {
+		return "\t(nothing)"
+	}
+	return strings.Join(lines, "\n")
 }
 
 func runMigrateOn(p *pty, m *Migrate) <-chan ran {
