@@ -1,0 +1,226 @@
+package cli
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// monitorWorld is one profile with a session running in a scope of its
+// own, and no tmux server.
+func monitorWorld(t *testing.T) *fixture {
+	f := newFixture(t)
+	f.profile("default", "a@example.com")
+	work := f.profile("work", "b@example.com")
+	f.d.Env["TMUX_TMPDIR"] = f.root
+	src := filepath.Join(f.root, "src")
+	path := f.transcript(work, sidRun, src, "running-one", time.Minute)
+	f.write(path, `{"type":"user","cwd":"`+src+`"}`+"\n"+
+		`{"type":"assistant","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":3,"output_tokens":1500,"cache_read_input_tokens":90000,"cache_creation_input_tokens":0}}}`+"\n"+
+		`{"type":"custom-title","customTitle":"running-one"}`+"\n", 0o644)
+	f.process(500, 1, "4242", "claude")
+	scope := "/user.slice/user-1000.slice/user@1000.service/claude.slice/claude-work.slice/run-p500-i1.scope"
+	f.write(filepath.Join(f.d.ProcRoot, "500", "cgroup"), "0::"+scope+"\n", 0o644)
+	for name, body := range map[string]string{"cpu.stat": "usage_usec 1000000", "memory.current": "1073741824", "memory.peak": "2147483648",
+		"memory.max": "8589934592", "memory.high": "max", "pids.current": "12", "pids.max": "4096", "cgroup.procs": "500"} {
+		f.write(filepath.Join(f.d.CgroupRoot, scope, name), body+"\n", 0o644)
+	}
+	f.write(filepath.Join(f.d.CgroupRoot, filepath.Dir(scope), "memory.current"), "3221225472\n", 0o644)
+	f.write(filepath.Join(work, "sessions", "500.json"), `{"pid":500,"sessionId":"`+sidRun+`","cwd":"`+src+`","procStart":"4242","version":"2.1.300","status":"busy"}`, 0o644)
+	slept := time.Duration(0)
+	old := monitorSleep
+	monitorSleep = func(d time.Duration) { slept += d }
+	t.Cleanup(func() { monitorSleep = old })
+	return f
+}
+
+func TestMonitorJSON(t *testing.T) {
+	f := monitorWorld(t)
+	if code := f.run("claude-profile", "monitor", "--json"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	var out struct {
+		TakenAt  string           `json:"taken_at"`
+		SampleMS int64            `json:"sample_ms"`
+		Profiles []map[string]any `json:"profiles"`
+		Sessions []map[string]any `json:"sessions"`
+	}
+	if err := json.Unmarshal(f.out.Bytes(), &out); err != nil {
+		t.Fatalf("%v\n%s", err, f.out)
+	}
+	if out.TakenAt == "" || out.SampleMS != 1000 || len(out.Profiles) != 2 || len(out.Sessions) != 1 {
+		t.Fatalf("output: %s", f.out)
+	}
+	s := out.Sessions[0]
+	// Every key is there whatever the session: a reader need not ask.
+	for _, key := range []string{"profile", "session_id", "state", "label", "cwd", "account", "scope", "limited", "scope_shared_with", "usage_from",
+		"cpu_usec", "cpu_percent", "memory_bytes", "memory_peak_bytes", "swap_bytes", "tasks", "procs", "oom_kills", "limits", "model", "tokens", "subagents"} {
+		if _, ok := s[key]; !ok {
+			t.Errorf("a session has no %q:\n%s", key, f.out)
+		}
+	}
+	for key, want := range map[string]any{"profile": "work", "account": "b@example.com", "label": "running-one", "scope": "run-p500-i1.scope",
+		"limited": true, "usage_from": "scope", "memory_bytes": float64(1 << 30), "tasks": float64(12), "model": "claude-opus-5-5", "cpu_percent": float64(0)} {
+		if s[key] != want {
+			t.Errorf("%s = %v, want %v", key, s[key], want)
+		}
+	}
+	limits := s["limits"].(map[string]any)
+	if limits["memory_max_bytes"] != float64(8<<30) || limits["memory_high_bytes"] != nil || limits["tasks_max"] != float64(4096) {
+		t.Errorf("limits: %v", limits)
+	}
+	if tokens := s["tokens"].(map[string]any); tokens["output"] != float64(1500) || tokens["context"] != float64(90003) {
+		t.Errorf("tokens: %v", tokens)
+	}
+	for _, p := range out.Profiles {
+		for _, key := range []string{"profile", "account", "unit", "present", "sessions", "cpu_usec", "cpu_percent", "memory_bytes", "tasks", "limits"} {
+			if _, ok := p[key]; !ok {
+				t.Errorf("a profile has no %q", key)
+			}
+		}
+		if p["profile"] == "work" && (p["present"] != true || p["sessions"] != float64(1) || p["memory_bytes"] != float64(3<<30)) {
+			t.Errorf("work: %v", p)
+		}
+		if p["profile"] == "default" && p["present"] != false {
+			t.Errorf("default: %v", p)
+		}
+	}
+	// One reading: no rate.
+	if code := f.run("claude-profile", "monitor", "--json", "--sample", "0"); code != exitOK || !strings.Contains(f.out.String(), `"cpu_percent": null`) ||
+		!strings.Contains(f.out.String(), `"sample_ms": 0`) {
+		t.Errorf("--sample 0: exit %d\n%s", code, f.out)
+	}
+}
+
+func TestMonitorOnce(t *testing.T) {
+	f := monitorWorld(t)
+	if code := f.run("claude-profile", "monitor", "--once"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	lines := strings.Split(strings.TrimRight(f.out.String(), "\n"), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("the table:\n%s", f.out)
+	}
+	for i, want := range [][]string{{"CPU", "MEM/MAX", "TASKS/MAX", "MODEL", "WHERE"}, {"b@example.com"}, {" work  (slice, 1 running)", "3.0G/-"},
+		{"● busy", "running-one", "0%", "1.0G/8.0G", "2.0G", "12/4096", "opus-5-5", "1.5k", "90k"}} {
+		for _, w := range want {
+			if !strings.Contains(lines[i], w) {
+				t.Errorf("line %d has no %q: %q", i, w, lines[i])
+			}
+		}
+	}
+	// default has nothing running and no slice: it is not listed.
+	if strings.Contains(f.out.String(), "a@example.com") {
+		t.Errorf("an account with nothing running is listed:\n%s", f.out)
+	}
+}
+
+func TestMonitorUsage(t *testing.T) {
+	f := monitorWorld(t)
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"monitor", "work"}, "monitor takes no arguments"},
+		{[]string{"monitor", "--json", "--once"}, "give one"},
+		{[]string{"monitor", "--once", "--sample", "-1s"}, "--sample must not be negative"},
+		// Stdin is not a terminal, as under go test.
+		{[]string{"monitor"}, "the monitor's screen cannot open (stdin is not a terminal): use claude-profile monitor --once"},
+	} {
+		if code := f.run("claude-profile", tc.args...); code != exitUsage || !strings.Contains(f.errb.String(), tc.want) {
+			t.Errorf("%v: exit %d, stderr %q", tc.args, code, f.errb)
+		}
+	}
+}
+
+// The screen comes up on a terminal, asks it to report its focus, shows a
+// reading, and on q takes the request back and leaves the terminal as it
+// was.
+func TestMonitorScreen(t *testing.T) {
+	f := monitorWorld(t)
+	p := openTerminal(t)
+	d := f.pickerDeps(p)
+	done := make(chan int, 1)
+	go func() { done <- RunMultiCall("claude-profile", []string{"monitor"}, d) }()
+	stop := make(chan struct{})
+	defer close(stop)
+	// The reading with the transcript read: its model is shown.
+	if !p.shown("opus-5-5", stop) {
+		t.Fatalf("no full reading was shown:\n%q", p.screen())
+	}
+	if _, err := p.master.WriteString("q"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case code := <-done:
+		if code != exitOK {
+			t.Fatalf("exit %d: %s", code, f.errb)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("q did not end the monitor")
+	}
+	// What the program wrote last is read by the test's terminal a moment
+	// after the program has ended.
+	if !p.shown(pickerGone, stop) {
+		t.Fatalf("the screen was not given back")
+	}
+	screen := p.screen()
+	on, off := strings.Index(screen, "\x1b[?1004h"), strings.LastIndex(screen, "\x1b[?1004l")
+	if on < 0 || off < on || off > strings.LastIndex(screen, pickerGone) {
+		t.Errorf("focus reports are asked for at %d and given up at %d", on, off)
+	}
+	for _, want := range []string{"claude-profile monitor", "MEM/MAX", "running-one", "1.0G/8.0G"} {
+		if !strings.Contains(screen, want) {
+			t.Errorf("the screen never showed %q", want)
+		}
+	}
+}
+
+// A terminal that gets the focus back is read again at once, not when the
+// long wait is over.
+func TestMonitorReadsAgainOnFocus(t *testing.T) {
+	f := monitorWorld(t)
+	oldFast, oldSlow := monitorFast, monitorSlow
+	monitorFast, monitorSlow = time.Hour, time.Hour
+	t.Cleanup(func() { monitorFast, monitorSlow = oldFast, oldSlow })
+	p := openTerminal(t)
+	d := f.pickerDeps(p)
+	done := make(chan int, 1)
+	go func() { done <- RunMultiCall("claude-profile", []string{"monitor"}, d) }()
+	stop := make(chan struct{})
+	defer close(stop)
+	if !p.shown("running-one", stop) {
+		t.Fatalf("the first reading never came:\n%q", p.screen())
+	}
+	// The session's status changes; nothing reads it for an hour.
+	work := filepath.Join(f.home, ".claude-work")
+	f.write(filepath.Join(work, "sessions", "500.json"), `{"pid":500,"sessionId":"`+sidRun+`","procStart":"4242","status":"waiting"}`, 0o644)
+	if _, err := p.master.WriteString("\x1b[O"); err != nil {
+		t.Fatal(err)
+	}
+	if !p.shown("not viewed", stop) {
+		t.Fatalf("losing the focus was not shown")
+	}
+	if strings.Contains(p.screen(), "waiting") {
+		t.Fatalf("a reading was made on losing the focus")
+	}
+	if _, err := p.master.WriteString("\x1b[I"); err != nil {
+		t.Fatal(err)
+	}
+	if !p.shown("waiting", stop) {
+		t.Errorf("getting the focus back made no reading")
+	}
+	if _, err := p.master.WriteString("q"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case code := <-done:
+		if code != exitOK {
+			t.Errorf("exit %d: %s", code, f.errb)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("q did not end the monitor")
+	}
+}
