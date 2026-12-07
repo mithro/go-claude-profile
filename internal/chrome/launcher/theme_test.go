@@ -1,0 +1,274 @@
+package launcher
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mithro/go-claude-profile/internal/chrome/state"
+	"github.com/mithro/go-claude-profile/internal/chrome/theme"
+	"github.com/mithro/go-claude-profile/internal/colour"
+	"github.com/mithro/go-claude-profile/internal/config"
+)
+
+type themePrefs struct {
+	Extensions struct {
+		Settings map[string]map[string]any `json:"settings"`
+		Theme    map[string]any            `json:"theme"`
+	} `json:"extensions"`
+	Browser struct {
+		Theme map[string]any `json:"theme"`
+	} `json:"browser"`
+}
+
+func (w *world) themePrefs(name string) themePrefs {
+	w.t.Helper()
+	var p themePrefs
+	data, err := os.ReadFile(filepath.Join(w.chrome(name).Dest, "Default", "Preferences"))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &p); err != nil {
+		w.t.Fatal(err)
+	}
+	return p
+}
+
+// installed checks that name's profile has the theme in dir registered as
+// loaded unpacked, and names it as the theme in use.
+func (w *world) installed(name, dir string) {
+	w.t.Helper()
+	path, id, err := theme.Resolve(dir)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if !exists(filepath.Join(dir, "manifest.json")) {
+		w.t.Errorf("no manifest in %s", dir)
+	}
+	p := w.themePrefs(name)
+	if e := p.Extensions.Settings[id]; e["location"] != float64(4) || e["path"] != path {
+		w.t.Errorf("%s: registration %v, want location 4 and path %s", name, e, path)
+	}
+	if p.Extensions.Theme["id"] != id {
+		w.t.Errorf("%s: theme in use %v, want %s", name, p.Extensions.Theme, id)
+	}
+}
+
+func (w *world) accountTheme() string {
+	return filepath.Join(w.l.Paths.ThemesDir(), "a-example-com")
+}
+
+func (w *world) status(name string) string {
+	w.out.Reset()
+	if err := w.l.Status(name); err != nil {
+		w.t.Fatal(err)
+	}
+	return w.out.String()
+}
+
+// userProfile gives the user's own Chrome a profile of the session's
+// account, which names a Web Store theme.
+func (w *world) userProfile() {
+	chrome := w.l.Paths.UserChromeDir()
+	os.MkdirAll(filepath.Join(chrome, "Default"), 0o700)
+	os.WriteFile(filepath.Join(chrome, "Local State"), []byte(`{"profile":{"info_cache":{"Default":{"name":"P","user_name":"a@example.com"}}}}`), 0o600)
+	os.WriteFile(filepath.Join(chrome, "Default", "Preferences"), []byte(`{"account_info":[{"account_id":"1","email":"a@example.com"}],`+
+		`"google":{"services":{"account_id":"1"}},"extensions":{"theme":{"id":"cngkcldnnppckgbmndaccoffaikjbemc","pack":"/x/3_0"},`+
+		`"settings":{"cngkcldnnppckgbmndaccoffaikjbemc":{"location":1,"path":"cngkcldnnppckgbmndaccoffaikjbemc/3_0"}}}}`), 0o600)
+}
+
+// start installs the theme in every profile it prepares: nothing is left
+// to do by hand in chrome://extensions.
+func TestStartInstallsTheTheme(t *testing.T) {
+	t.Run("an account Chrome made empty", func(t *testing.T) {
+		w := newWorld(t)
+		w.loggedIn["work"] = true
+		if err := w.start("work", CreateOptions{Fresh: true}); err != nil {
+			t.Fatal(err)
+		}
+		w.installed("work", w.accountTheme())
+		if !strings.Contains(w.out.String(), "theme: ok") || strings.Contains(w.err.String(), "theme") {
+			t.Errorf("out %s\nerr %s", w.out.String(), w.err.String())
+		}
+	})
+	t.Run("an account Chrome copied from the user's profile, which used another theme", func(t *testing.T) {
+		w := newWorld(t)
+		w.userProfile()
+		w.loggedIn["work"] = true
+		if err := w.start("work", CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if m, _ := state.LoadMeta(w.chrome("work").Dest); m["profile"] != "Default" {
+			t.Fatalf("not a copy: %v", m)
+		}
+		w.installed("work", w.accountTheme())
+		p := w.themePrefs("work")
+		if _, ok := p.Extensions.Theme["pack"]; ok || len(p.Extensions.Settings) != 1 {
+			t.Errorf("the other theme is left: %v %v", p.Extensions.Theme, p.Extensions.Settings)
+		}
+		if !strings.Contains(w.out.String(), "theme: ok") {
+			t.Errorf("%s", w.out.String())
+		}
+	})
+	t.Run("a purpose Chrome has its account's theme", func(t *testing.T) {
+		w := newWorld(t)
+		w.working("chat")
+		w.installed("chat", w.accountTheme())
+	})
+	t.Run("a purpose Chrome with a colour of its own has its own theme", func(t *testing.T) {
+		w := newWorld(t)
+		c := w.l.Cfg.Chromes["chat"]
+		c.Color = &colour.Colour{Light: "#5865f2", Dark: "#7983f5", Xterm: 63}
+		w.l.Cfg.Chromes["chat"] = c
+		w.working("chat")
+		w.installed("chat", filepath.Join(w.l.Paths.ThemesDir(), "purpose-chat"))
+		if !strings.Contains(w.out.String(), "theme: ok") {
+			t.Errorf("%s", w.out.String())
+		}
+	})
+	t.Run("a Chrome moved in with adopt, at its first start", func(t *testing.T) {
+		w := newWorld(t)
+		src := filepath.Join(w.root, "mine")
+		os.MkdirAll(filepath.Join(src, "Default"), 0o700)
+		os.WriteFile(filepath.Join(src, "Default", "Preferences"), []byte(`{"extensions":{"theme":{"id":"user_color_theme_id"}},"kept":1}`), 0o600)
+		os.MkdirAll(filepath.Dir(w.chrome("chat").Dest), 0o700)
+		if err := w.l.Adopt(src, "chat", "dev-chat"); err != nil {
+			t.Fatal(err)
+		}
+		w.working("chat")
+		w.installed("chat", w.accountTheme())
+		data, _ := os.ReadFile(filepath.Join(w.chrome("chat").Dest, "Default", "Preferences"))
+		if !strings.Contains(string(data), `"kept":1`) {
+			t.Errorf("its preferences were not kept: %s", data)
+		}
+	})
+	t.Run("a profile made before themes were installed, at its next start; and again changes nothing", func(t *testing.T) {
+		w := newWorld(t)
+		w.working("work")
+		if err := w.l.Stop("work"); err != nil {
+			t.Fatal(err)
+		}
+		prefs := filepath.Join(w.chrome("work").Dest, "Default", "Preferences")
+		os.WriteFile(prefs, []byte(`{}`), 0o600)
+		if s := w.status("work"); !strings.Contains(s, "theme: missing") {
+			t.Errorf("%s", s)
+		}
+		if err := w.start("work", CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		w.installed("work", w.accountTheme())
+		first, _ := os.ReadFile(prefs)
+		w.l.Stop("work")
+		if err := w.start("work", CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if second, _ := os.ReadFile(prefs); string(first) != string(second) {
+			t.Errorf("the second start changed Preferences:\n%s\n%s", first, second)
+		}
+	})
+}
+
+// Chrome keeps the colours it built in the theme's directory; they go when
+// the account's colour changes, and only then.
+func TestThemeColourChange(t *testing.T) {
+	w := newWorld(t)
+	w.working("work")
+	pak := filepath.Join(w.accountTheme(), theme.CachedPack)
+	os.WriteFile(pak, []byte("pak"), 0o600) // Chrome's, built after the manifest
+	w.l.Stop("work")
+	if err := w.start("work", CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(pak) {
+		t.Error("the same colour: Chrome's cache was removed")
+	}
+	w.l.Stop("work")
+	w.l.Cfg.Accounts = append(w.l.Cfg.Accounts, config.Account{Email: "a@example.com",
+		Color: &colour.Colour{Light: "#112233", Dark: "#445566", Xterm: 17}})
+	if err := w.start("work", CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if exists(pak) {
+		t.Error("another colour: Chrome's cache of the old one is left")
+	}
+	data, _ := os.ReadFile(filepath.Join(w.accountTheme(), "manifest.json"))
+	if !strings.Contains(strings.Join(strings.Fields(string(data)), ""), `"frame":[17,34,51]`) {
+		t.Errorf("manifest %s", data)
+	}
+	w.installed("work", w.accountTheme())
+}
+
+// theme: ok is said only of a theme Chrome can load.
+func TestThemeStatus(t *testing.T) {
+	t.Run("the theme's files are gone", func(t *testing.T) {
+		w := newWorld(t)
+		w.working("work")
+		if s := w.status("work"); !strings.Contains(s, "theme: ok") {
+			t.Fatalf("%s", s)
+		}
+		os.Remove(filepath.Join(w.accountTheme(), "manifest.json"))
+		if s := w.status("work"); !strings.Contains(s, "theme: missing") {
+			t.Errorf("without its manifest: %s", s)
+		}
+		os.RemoveAll(w.accountTheme())
+		if s := w.status("work"); !strings.Contains(s, "theme: missing") {
+			t.Errorf("without its directory: %s", s)
+		}
+	})
+	t.Run("a running Chrome that was started without it is told how to get it", func(t *testing.T) {
+		w := newWorld(t)
+		w.working("work")
+		os.WriteFile(filepath.Join(w.chrome("work").Dest, "Default", "Preferences"), []byte(`{}`), 0o600)
+		if err := w.start("work", CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(w.out.String(), "theme: missing") {
+			t.Errorf("%s", w.out.String())
+		}
+		if e := w.err.String(); !strings.Contains(e, "claude-chrome stop work") || strings.Contains(e, "Load unpacked") {
+			t.Errorf("%s", e)
+		}
+	})
+	t.Run("theme files that cannot be written are a warning, not a failure", func(t *testing.T) {
+		w := newWorld(t)
+		os.MkdirAll(filepath.Dir(w.l.Paths.ThemesDir()), 0o700)
+		os.WriteFile(w.l.Paths.ThemesDir(), []byte("in the way"), 0o600)
+		w.working("work")
+		if !strings.Contains(w.out.String(), "theme: missing") || !strings.Contains(w.err.String(), "could not write the theme extension") {
+			t.Errorf("out %s\nerr %s", w.out.String(), w.err.String())
+		}
+	})
+}
+
+// --seed-colour is the fallback: Chrome's own colour instead of the
+// extension, which is then not registered (Chrome would use it and drop
+// the seed colour).
+func TestSeedColourInsteadOfTheTheme(t *testing.T) {
+	w := newWorld(t)
+	w.working("work")
+	w.installed("work", w.accountTheme())
+	w.l.Stop("work")
+	w.l.SeedColour = true
+	if err := w.start("work", CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	p := w.themePrefs("work")
+	if p.Browser.Theme["user_color2"] == nil || p.Extensions.Theme["id"] != "user_color_theme_id" {
+		t.Errorf("no seed colour: %v %v", p.Browser.Theme, p.Extensions.Theme)
+	}
+	if len(p.Extensions.Settings) != 0 {
+		t.Errorf("the theme extension is still registered: %v", p.Extensions.Settings)
+	}
+	if !strings.Contains(w.out.String(), "theme: missing") || strings.Contains(w.err.String(), "theme") {
+		t.Errorf("out %s\nerr %s", w.out.String(), w.err.String())
+	}
+	// Without the flag the extension is back.
+	w.l.Stop("work")
+	w.l.SeedColour = false
+	if err := w.start("work", CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	w.installed("work", w.accountTheme())
+}

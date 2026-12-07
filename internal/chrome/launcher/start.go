@@ -287,20 +287,24 @@ func (l *Launcher) report(c Chrome, st *state.State, dev string) error {
 	}
 	th := l.themeStatus(c)
 	l.say("%s: DISPLAY=:%d theme: %s", c.Name, st.Display, th)
-	if th == theme.Missing {
-		dir, _, _ := l.themeDir(c)
-		l.warn("%s does not have its colour theme yet: in chrome://extensions turn on Developer mode, click "+
-			"Load unpacked, click Home in the folder chooser's sidebar (a typed path is ignored in its Recent view), "+
-			"press Ctrl+L, type %s and click Open", c.Name, dir)
+	if th == theme.Missing && !l.SeedColour {
+		// start installs the theme only while the Chrome is stopped: this
+		// one was started before that (by an older claude-chrome), lost
+		// the theme's files, or had another theme picked in it.
+		l.warn("%s does not have its colour theme; `claude-chrome start` installs it when it starts the Chrome, so "+
+			"`claude-chrome stop %s` and start it again (ask the user first: other sessions may be using it)",
+			c.Name, c.Name)
 	}
 	l.say("deviceId=%s", dev)
 	return nil
 }
 
-// themeStatus is whether c's profile uses its theme extension.
+// themeStatus is whether c's profile uses its theme extension, and the
+// extension's files are there for Chrome to load: without them Chrome
+// starts in its default colours, with the profile still naming the theme.
 func (l *Launcher) themeStatus(c Chrome) string {
 	dir, _, _ := l.themeDir(c)
-	if !exists(dir) {
+	if !exists(filepath.Join(dir, "manifest.json")) {
 		return theme.Missing
 	}
 	id, err := theme.ExtensionID(dir)

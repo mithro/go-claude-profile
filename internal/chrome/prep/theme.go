@@ -57,6 +57,27 @@ func EnsureTheme(build, path, id string) error {
 	return writeJSON(file, prefs)
 }
 
+// RemoveTheme takes the theme extension id out of the profile in
+// build/Default: its registration with its hashes, and its being the theme
+// in use. Another theme in use, Chrome's seed colour among them, stays.
+func RemoveTheme(build, id string) error {
+	file := filepath.Join(build, "Default", "Preferences")
+	prefs, ok, err := readJSON(file)
+	if err != nil || !ok {
+		return err
+	}
+	delete(get(prefs, "extensions", "settings"), id)
+	macs := get(prefs, "protection", "macs", "extensions")
+	for _, k := range []string{"settings", "settings_encrypted_hash"} {
+		delete(get(macs, k), id)
+	}
+	if theme := get(prefs, "extensions", "theme"); str(theme, "id") == id {
+		delete(theme, "id")
+		delete(theme, "pack")
+	}
+	return writeJSON(file, prefs)
+}
+
 // turnedOff is whether an extension's registration has a disable reason:
 // a list of them, or the bit mask older Chromes wrote.
 func turnedOff(entry Obj) bool {

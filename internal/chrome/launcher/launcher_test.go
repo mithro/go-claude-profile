@@ -391,11 +391,11 @@ func TestStartIdentifiesValidatesAndGrants(t *testing.T) {
 	if err := w.start("work", CreateOptions{}); err != nil {
 		t.Fatalf("%v\n%s\n%s", err, w.out.String(), w.err.String())
 	}
-	if !strings.Contains(w.out.String(), "deviceId=dev-work") || !strings.Contains(w.out.String(), "theme: missing") {
+	if !strings.Contains(w.out.String(), "deviceId=dev-work") || !strings.Contains(w.out.String(), "theme: ok") {
 		t.Errorf("%s", w.out.String())
 	}
-	if !strings.Contains(w.err.String(), "Load unpacked") {
-		t.Errorf("no theme hint: %s", w.err.String())
+	if strings.Contains(w.err.String(), "theme") {
+		t.Errorf("a theme hint, with the theme installed: %s", w.err.String())
 	}
 	c := w.chrome("work")
 	if m, _ := state.LoadMeta(c.Dest); m.Device() != "dev-work" {
@@ -696,7 +696,7 @@ func TestStatus(t *testing.T) {
 	w.out.Reset()
 	w.l.Status("")
 	out := w.out.String()
-	for _, want := range []string{"display :70 running, clipboard bridge running", "deviceId=dev-chat theme: missing only chat.example.org granted",
+	for _, want := range []string{"display :70 running, clipboard bridge running", "deviceId=dev-chat theme: ok only chat.example.org granted",
 		"other stopped deviceId=- (not made yet)"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in\n%s", want, out)

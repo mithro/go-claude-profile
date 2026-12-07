@@ -235,7 +235,7 @@ func init() {
 		func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
 			fresh := fs.Bool("fresh", false, "make a missing account Chrome empty instead of copying your Chrome's profile")
 			profile := fs.String("profile", "", "the profile of your Chrome to copy (a directory name, e.g. \"Profile 2\")")
-			seed := fs.Bool("seed-colour", false, "also write Chrome's own colour theme, for profiles that cannot take the theme extension")
+			seed := fs.Bool("seed-colour", false, "use Chrome's own (muted) colour theme instead of the theme extension, for a profile that cannot take it")
 			timeout := fs.Int("timeout", 90, "seconds to wait for the Claude extension to connect")
 			return func(l *launcher.Launcher, pos []string) error {
 				if *fresh && *profile != "" {

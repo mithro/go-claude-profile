@@ -145,8 +145,9 @@ func (l *Launcher) themeDir(c Chrome) (string, string, colour.Colour) {
 	return filepath.Join(l.Paths.ThemesDir(), theme.Slug(c.C.Account)), c.C.Account, col
 }
 
-// writeTheme writes c's theme extension and returns its directory and ID.
-func (l *Launcher) writeTheme(c Chrome) (dir, id string, err error) {
+// writeTheme writes c's theme extension and returns the path Chrome knows
+// its directory by, and its ID.
+func (l *Launcher) writeTheme(c Chrome) (path, id string, err error) {
 	dir, label, col := l.themeDir(c)
 	m, err := theme.NewManifest(label, col)
 	if err != nil {
@@ -155,8 +156,24 @@ func (l *Launcher) writeTheme(c Chrome) (dir, id string, err error) {
 	if _, err := theme.Write(dir, m); err != nil {
 		return "", "", err
 	}
-	id, err = theme.ExtensionID(dir)
-	return dir, id, err
+	return theme.Resolve(dir)
+}
+
+// installTheme writes c's theme extension and registers it in c's profile,
+// so that Chrome loads it at its next start with nothing done by hand. With
+// SeedColour the extension is taken out of the profile instead: Chrome
+// would use it, and drop the seed colour. Theme files that cannot be
+// written are a warning: the Chrome works, in Chrome's own colours.
+func (l *Launcher) installTheme(c Chrome) error {
+	path, id, err := l.writeTheme(c)
+	if err != nil {
+		l.warn("could not write the theme extension, so %s keeps Chrome's own colours: %v", c.Name, err)
+		return nil
+	}
+	if l.SeedColour {
+		return prep.RemoveTheme(c.Dest, id)
+	}
+	return prep.EnsureTheme(c.Dest, path, id)
 }
 
 // prepare writes, while c's Chrome is stopped, everything a start needs.
@@ -185,10 +202,7 @@ func (l *Launcher) prepare(c Chrome) error {
 	for _, w := range warnings {
 		l.warn("%s", w)
 	}
-	if _, _, err := l.writeTheme(c); err != nil {
-		l.warn("could not write the theme extension: %v", err)
-	}
-	return nil
+	return l.installTheme(c)
 }
 
 // sessionBus is the session bus the filtered proxy connects to.

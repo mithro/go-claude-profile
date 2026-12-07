@@ -123,3 +123,40 @@ func TestEnsureTheme(t *testing.T) {
 		}
 	})
 }
+
+func TestRemoveTheme(t *testing.T) {
+	build := t.TempDir()
+	path := filepath.Join(build, "Default", "Preferences")
+	if err := RemoveTheme(build, themeID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err == nil {
+		t.Error("made Preferences for a profile that has none")
+	}
+	writeJSONT(t, path, Obj{
+		"extensions": Obj{"settings": Obj{themeID: Obj{"location": 4, "path": themePath}, "other": Obj{"path": "x"}},
+			"theme": Obj{"id": "user_color_theme_id"}},
+		"protection": Obj{"macs": Obj{"extensions": Obj{"settings": Obj{themeID: "m", "other": "o"}}}}})
+	if err := RemoveTheme(build, themeID); err != nil {
+		t.Fatal(err)
+	}
+	p := readJSONT(t, path)
+	if s := get(p, "extensions", "settings"); !reflect.DeepEqual(s, Obj{"other": Obj{"path": "x"}}) {
+		t.Errorf("settings %v", s)
+	}
+	if m := get(p, "protection", "macs", "extensions", "settings"); !reflect.DeepEqual(m, Obj{"other": "o"}) {
+		t.Errorf("macs %v", m)
+	}
+	if th := get(p, "extensions", "theme"); str(th, "id") != "user_color_theme_id" {
+		t.Errorf("another theme in use was touched: %v", th)
+	}
+	// Still named as the theme in use, it is not left named without a
+	// registration.
+	writeJSONT(t, path, Obj{"extensions": Obj{"theme": Obj{"id": themeID, "pack": themePath, "system_theme": 0}}})
+	if err := RemoveTheme(build, themeID); err != nil {
+		t.Fatal(err)
+	}
+	if th := get(readJSONT(t, path), "extensions", "theme"); !reflect.DeepEqual(th, Obj{"system_theme": jsonNumber("0")}) {
+		t.Errorf("theme %v", th)
+	}
+}

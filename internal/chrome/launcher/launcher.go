@@ -134,8 +134,8 @@ type Launcher struct {
 	GuardPrefix string
 	// Width and Height are a new nested display's size.
 	Width, Height int
-	// SeedColour writes Chrome's seed-colour theme instead of relying on
-	// the theme extension, for profiles that cannot take it.
+	// SeedColour writes Chrome's seed-colour theme and takes the theme
+	// extension out of the profile, for profiles that cannot take it.
 	SeedColour bool
 }
 
