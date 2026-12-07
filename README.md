@@ -353,12 +353,13 @@ claude-profile settings work                  # edit ~/.claude-work/settings.jso
     7c2e…-…  work  Fix the login bug again
   ```
 
-  A name always wins, and is matched whole and exactly as before. A
-  session that has a name is not found by the title behind it, and a
-  last prompt (the label in quotes) is no title. A generated title
-  changes as the session goes on, so what matched yesterday may not
-  today: give a session a name to keep one. `which`, `migrate` and
-  `run -- --resume` take a name or an ID only.
+  A name always wins, and is matched whole and exactly as before: also
+  the name of a session that is running and has written nothing yet,
+  which `resume` refuses as running. A session that has a name is not
+  found by the title behind it, and a last prompt (the label in quotes)
+  is no title. A generated title changes as the session goes on, so what
+  matched yesterday may not today: give a session a name to keep one.
+  `which`, `migrate` and `run -- --resume` take a name or an ID only.
 - `chrome PROFILE CHROME` edits `config.json`: it puts the Chrome first in
   `profiles.<profile>.chromes`, keeps every other key in the file's own
   order, and checks that the result loads, and loads with that Chrome

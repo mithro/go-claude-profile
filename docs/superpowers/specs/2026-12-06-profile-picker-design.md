@@ -409,8 +409,13 @@ is what a person types (issue #24). So:
   and the picker put `~ ` before a generated title, because such a title
   changes as the session goes on and may stop matching.
 - **`resume NAME` and `goto NAME` try names first**, exactly as before:
-  any session with that name, in a registry or a transcript, and titles
-  are not looked at. A UUID is never tried as a title.
+  any session with that name, in a transcript or in the registry of a
+  running session, and titles are not looked at. For `resume` that
+  includes a running session that has no transcript yet (started with
+  `--name`, nothing written): it is refused as running, and no other
+  session is resumed by a title that starts with its name. A name left
+  in the registry file of a process that is gone names nothing, so
+  titles are tried. A UUID is never tried as a title.
 - **Then titles** (`resume.Generated`, `resume.MatchTitle`): of the
   sessions listed under a generated title (the transcript read as the
   list reads it, `resume.DescribeDeep`: the last 256 KiB, and the last

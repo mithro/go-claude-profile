@@ -407,3 +407,25 @@ func TestATitleFarBackIsFoundAsItIsListed(t *testing.T) {
 		t.Errorf("goto selected %v: %s", got, f.errb)
 	}
 }
+
+// A name that was set wins over a title also when its session is running
+// and has written no transcript yet: it is said to be running, and the
+// session whose title starts with the name is not resumed in its place.
+func TestANameOfARunningSessionWithoutATranscriptWinsOverATitle(t *testing.T) {
+	f, work := sessionWorld(t)
+	fresh := "99999999-0000-4000-8000-000000000099"
+	f.generated(work, sidFix, filepath.Join(f.root, "src", "fix"), "Deploy fixes", time.Hour)
+	f.process(700, 1, "7", "claude")
+	f.write(filepath.Join(work, "sessions", "700.json"), `{"pid":700,"sessionId":"`+fresh+`","procStart":"7","status":"idle","name":"deploy"}`, 0o644)
+	if got := f.listed(fresh); got != "deploy" {
+		t.Fatalf("listed as %q", got)
+	}
+	got := f.resumes("deploy")
+	if got != "" || !strings.Contains(f.errb.String(), "session "+fresh+" is already running (PID 700)") {
+		t.Errorf("resume deploy started %q: %s", got, f.errb)
+	}
+	// The title is still found by what only it starts with.
+	if got := f.resumes("deploy f"); got != sidFix {
+		t.Errorf("resume %q started %q: %s", "deploy f", got, f.errb)
+	}
+}

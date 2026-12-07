@@ -518,9 +518,12 @@ func cmdResume(args []string, d Deps) int {
 	if slices.ContainsFunc(hits, func(h resume.Hit) bool { return !inReserved(h) }) {
 		hits = slices.DeleteFunc(hits, inReserved)
 	}
-	if len(hits) == 0 && !resume.IsUUID(arg) {
-		// No session has that name: the title Claude Code generated for
-		// one, whole or its start.
+	// A running session the argument names, by the name in its registry or
+	// by its PID: one that has written no transcript yet is among them.
+	live := findActive(sessions.Snapshot{Live: snap.Live}, arg)
+	if len(hits) == 0 && len(live) == 0 && !resume.IsUUID(arg) {
+		// No session has that name, past or running: the title Claude
+		// Code generated for one, whole or its start.
 		titled, err := resume.Generated(w.profiles)
 		if err != nil {
 			return fail(d, err)
@@ -545,7 +548,7 @@ func cmdResume(args []string, d Deps) int {
 	}
 	switch owners := hitOwners(hits); {
 	case len(hits) == 0:
-		if live := findActive(sessions.Snapshot{Live: snap.Live}, arg); len(live) == 1 && live[0].ID != "" {
+		if len(live) == 1 && live[0].ID != "" {
 			return refuse(live[0])
 		}
 		return fail(d, fmt.Errorf("no session %q in any profile (see %s sessions --state all)", arg, toolName))
