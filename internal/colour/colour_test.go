@@ -126,3 +126,74 @@ func TestCheckNotReserved(t *testing.T) {
 		}
 	}
 }
+
+// A light or dark value that only looks like the reserved one is refused
+// by CheckNotNearReserved, which a command's writes go through, and not by
+// CheckNotReserved, which a file written by hand goes through.
+func TestCheckNotNearReserved(t *testing.T) {
+	for name, c := range map[string]Colour{
+		"an ordinary colour":        {Light: "#eb6834", Dark: "#f07a4a", Xterm: 208},
+		"the next grey up":          {Light: "#808080", Dark: "#939393", Xterm: 244},
+		"the next grey down":        {Light: "#6c6c6c", Dark: "#808080", Xterm: 242},
+		"a grey seen to be another": {Light: "#7e7e7e", Dark: "#6e6e6e", Xterm: 244},
+	} {
+		if err := c.CheckNotNearReserved(); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, tc := range map[string]struct {
+		c    Colour
+		want string
+	}{
+		"the reserved colour": {Reserved, "xterm: 243 is reserved for accounts without a configured colour"},
+		"only light":          {Colour{Light: "#767676", Dark: "#f07a4a", Xterm: 208}, "light: #767676 is reserved"},
+		"light one off":       {Colour{Light: "#777777", Dark: "#f07a4a", Xterm: 100}, "light: #777777 looks like #767676, the colour reserved for accounts without one"},
+		"dark one off":        {Colour{Light: "#eb6834", Dark: "#757676", Xterm: 208}, "dark: #757676 looks like #767676, the colour reserved for accounts without one"},
+		"in capitals":         {Colour{Light: "#7A7A7A", Dark: "#f07a4a", Xterm: 208}, "light: #7A7A7A looks like"},
+		"tinted":              {Colour{Light: "#eb6834", Dark: "#76767a", Xterm: 208}, "dark: #76767a looks like"},
+		"the last grey up":    {Colour{Light: "#7d7d7d", Dark: "#f07a4a", Xterm: 208}, "light: #7d7d7d looks like"},
+		"the last grey down":  {Colour{Light: "#eb6834", Dark: "#6f6f6f", Xterm: 208}, "dark: #6f6f6f looks like"},
+	} {
+		err := tc.c.CheckNotNearReserved()
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: CheckNotNearReserved = %v, want it to contain %q", name, err, tc.want)
+		}
+	}
+	// Each of these is refused by the one check only.
+	for _, c := range []Colour{{Light: "#777777", Dark: "#f07a4a", Xterm: 100}, {Light: "#eb6834", Dark: "#757676", Xterm: 208}} {
+		if err := c.CheckNotReserved(); err != nil {
+			t.Errorf("CheckNotReserved(%+v) = %v: a file written by hand may have it", c, err)
+		}
+	}
+	if LooksReserved("nope") || LooksReserved("") || !LooksReserved(ReservedHex) || !LooksReserved("#777777") || LooksReserved("#808080") {
+		t.Error("LooksReserved")
+	}
+}
+
+// ReservedNear is over the least difference that is seen, and under the
+// distance of every value an allowed xterm index has of its own: no index
+// but the reserved one gives a light value that is refused.
+func TestReservedNear(t *testing.T) {
+	if ReservedNear <= 2 {
+		t.Errorf("ReservedNear is %v: a difference of 2 is about the least that is seen", ReservedNear)
+	}
+	nearest, at := 0, 1000.0
+	for n := 16; n <= 255; n++ {
+		if n == ReservedXterm {
+			continue
+		}
+		hex, err := XtermHex(n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d, _ := Distance(hex, ReservedHex); d < at {
+			nearest, at = n, d
+		}
+		if LooksReserved(hex) {
+			t.Errorf("xterm %d's own value %s looks reserved", n, hex)
+		}
+	}
+	if nearest != 244 || at < 3.9 || at > 4 || ReservedNear >= at {
+		t.Errorf("the nearest xterm colour to the reserved one is %d, at %.2f; ReservedNear is %v", nearest, at, ReservedNear)
+	}
+}

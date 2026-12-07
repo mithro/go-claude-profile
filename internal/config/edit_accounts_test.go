@@ -181,7 +181,8 @@ func TestSetAccountColourAddsTheAccount(t *testing.T) {
 }
 
 // What Load would refuse is refused before anything is written, and so is
-// the colour reserved for accounts without one.
+// the colour reserved for accounts without one, and a light or dark value
+// that looks like it.
 func TestSetAccountColourRefusals(t *testing.T) {
 	path, home := editConfig(t, editBefore)
 	before := readFile(t, path)
@@ -194,6 +195,8 @@ func TestSetAccountColourRefusals(t *testing.T) {
 		"reserved xterm": {"w@example.com", colour.Colour{Light: "#d75f00", Dark: "#dd7726", Xterm: 243}, "reserved"},
 		"reserved light": {"w@example.com", colour.Colour{Light: "#767676", Dark: "#dd7726", Xterm: 166}, "reserved"},
 		"reserved dark":  {"w@example.com", colour.Colour{Light: "#d75f00", Dark: "#767676", Xterm: 166}, "reserved"},
+		"near light":     {"w@example.com", colour.Colour{Light: "#777777", Dark: "#dd7726", Xterm: 100}, "light: #777777 looks like #767676, the colour reserved for accounts without one"},
+		"near dark":      {"w@example.com", colour.Colour{Light: "#d75f00", Dark: "#747474", Xterm: 166}, "dark: #747474 looks like #767676"},
 		"xterm 7":        {"w@example.com", colour.Colour{Light: "#d75f00", Dark: "#dd7726", Xterm: 7}, "xterm"},
 		"bad light":      {"w@example.com", colour.Colour{Light: "d75f00", Dark: "#dd7726", Xterm: 166}, "light"},
 		"no dark":        {"new@example.com", colour.Colour{Light: "#d75f00", Xterm: 166}, "dark"},
@@ -242,5 +245,22 @@ func TestSetAccountColourWritesThroughASymlink(t *testing.T) {
 	}
 	if got := readFile(t, real); !strings.Contains(got, `"xterm": 166`) {
 		t.Errorf("the file the link leads to:\n%s", got)
+	}
+}
+
+// A file written by hand may hold a light or dark value that looks like
+// the reserved one: Load takes it, as it did before the command refused
+// to write one, and the account's other values can still be changed.
+func TestLoadAcceptsANearReservedColourWrittenByHand(t *testing.T) {
+	path, home := editConfig(t, `{"accounts": [{"email": "a@example.com", "color": {"light": "#777777", "dark": "#747474", "xterm": 100}}]}`)
+	f, err := Load(path, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, src := f.ColourFor("a@example.com"); c != (colour.Colour{Light: "#777777", Dark: "#747474", Xterm: 100}) || src != ColourFromConfig {
+		t.Errorf("%+v (%s)", c, src)
+	}
+	if err := ClearAccountColour(path, home, "a@example.com"); err != nil {
+		t.Errorf("clearing it: %v", err)
 	}
 }

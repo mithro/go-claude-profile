@@ -92,3 +92,42 @@ func (c Colour) CheckNotReserved() error {
 	}
 	return nil
 }
+
+// ReservedNear is the Distance from ReservedHex under which a light or dark
+// value looks like the reserved colour, and is refused when a command sets
+// it (CheckNotNearReserved). It is above 2, about the least difference that
+// is seen, which is also about where the greys beside it stop having the
+// reserved index as their nearest xterm colour (#717171 and #7a7a7a still
+// do); and it is under 3.9, the distance of the nearest xterm-256 colours'
+// own values (244, #808080, at 3.95; 242, #6c6c6c, at 4.01): those indices
+// are allowed, so the values made from them must be. The tests hold it to
+// both.
+const ReservedNear = 3.0
+
+// LooksReserved reports whether a "#rrggbb" value is the reserved hex
+// value or within ReservedNear of it. A value that is not a colour does
+// not.
+func LooksReserved(hex string) bool {
+	d, err := Distance(hex, ReservedHex)
+	return err == nil && d < ReservedNear
+}
+
+// CheckNotNearReserved is CheckNotReserved for a colour a command is about
+// to write: it also refuses a light or dark value that only looks like the
+// reserved hex value (LooksReserved). The xterm value has no such rule
+// here: an index is the reserved one or it is not, and a hex value whose
+// nearest index is the reserved one is refused where the index is made
+// from it.
+func (c Colour) CheckNotNearReserved() error {
+	if err := c.CheckNotReserved(); err != nil {
+		return err
+	}
+	const why = "the colour reserved for accounts without one"
+	if LooksReserved(c.Light) {
+		return fmt.Errorf("light: %s looks like %s, %s", c.Light, ReservedHex, why)
+	}
+	if LooksReserved(c.Dark) {
+		return fmt.Errorf("dark: %s looks like %s, %s", c.Dark, ReservedHex, why)
+	}
+	return nil
+}

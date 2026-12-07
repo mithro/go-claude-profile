@@ -330,7 +330,9 @@ func accountEntry(list []any, email string) int {
 // that was only the email becomes {"email", "color"}, with the email as
 // it was written; an account that is not in the list is added at its end.
 // No other entry, and no other key, changes. c must be a colour Load
-// accepts, and not the one reserved for accounts without a colour. Like
+// accepts, and neither the one reserved for accounts without a colour nor
+// one whose light or dark value looks like it (colour.LooksReserved: Load
+// itself refuses only the reserved values, in a file written by hand). Like
 // SetDefaultChrome, a change the result of which Load would reject changes
 // nothing.
 func SetAccountColour(path, home, email string, c colour.Colour) error {
@@ -341,7 +343,7 @@ func SetAccountColour(path, home, email string, c colour.Colour) error {
 	if err := c.Validate(); err != nil {
 		return err
 	}
-	if err := c.CheckNotReserved(); err != nil {
+	if err := c.CheckNotNearReserved(); err != nil {
 		return err
 	}
 	return edit(path, home, func(root *object, f *File) error {
