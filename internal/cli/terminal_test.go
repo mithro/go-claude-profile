@@ -219,5 +219,27 @@ func (f *fixture) pickerRunThen(p *terminal, whenUp func(), argv0 string, args .
 	return code
 }
 
+// pickerSteps runs the program on p as pickerRun does, and types each
+// step's keys once the terminal has been sent the text the step waits for
+// (which it must not have been sent before): a question is answered only
+// once it has been drawn. Keys typed all at once are taken all at once,
+// and what they pass through is never drawn.
+func (f *fixture) pickerSteps(p *terminal, steps [][2]string, argv0 string, args ...string) int {
+	f.t.Helper()
+	return f.pickerRunThen(p, func() {
+		for _, s := range steps {
+			if !p.shown(s[0], nil) {
+				f.t.Errorf("the terminal was never sent %q: %q was not typed", s[0], s[1])
+				p.master.Close()
+				return
+			}
+			if _, err := p.master.WriteString(s[1]); err != nil {
+				f.t.Errorf("typing %q: %v", s[1], err)
+				return
+			}
+		}
+	}, argv0, args...)
+}
+
 // pickerShown reports whether the full-screen picker was put on p.
 func (p *terminal) pickerShown() bool { return strings.Contains(p.screen(), pickerUp) }

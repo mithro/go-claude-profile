@@ -375,7 +375,6 @@ func TestMigrateNeverPutsASessionInTheReservedProfile(t *testing.T) {
 			f.write(filepath.Join(work, "projects", "-src", sid2+".jsonl"),
 				`{"type":"custom-title","customTitle":"work-session","sessionId":"`+sid2+`"}`+"\n", 0o600)
 			f.write(filepath.Join(work, "history.jsonl"), `{"display":"hi","sessionId":"`+sid2+`"}`+"\n", 0o600)
-			f.tty = "1\ny\n"
 			before, workBefore := f.desktop(), f.tree(work)
 			code := f.run("claude-profile", append([]string{"migrate"}, args...)...)
 			f.refused("migrate", code, before)
@@ -464,21 +463,33 @@ func TestMigratePickOffersTheReservedProfileOnlyAsTheSource(t *testing.T) {
 	// Accounts sort c@ (work), me@ (default), t@ (third).
 	t.Run("from default", func(t *testing.T) {
 		f, def, work, third := setup(t)
-		f.tty = "2\n1\n1\nm\ny\n" // from default, its session, to work, move, yes
-		if got := f.run("claude-profile", "migrate"); got != exitOK {
-			t.Fatalf("exit %d: %s", got, f.errb)
+		// From default, its session, to work (the first), move, yes.
+		p := openTerminal(t)
+		var sources, dests string
+		code := f.pickerRunThen(p, func() {
+			p.master.WriteString(keyDown + "\r")
+			if !p.shown("Which session of default?", nil) {
+				t.Error("the sessions of default were never listed")
+			}
+			sources = p.text()
+			p.master.WriteString("\r")
+			if !p.shown("Migrate it to which profile?", nil) {
+				t.Error("the destination was never asked for")
+			}
+			_, dests, _ = strings.Cut(p.text(), "Migrate it to which profile?")
+			p.master.WriteString("\r\ry")
+		}, "claude-profile", "migrate")
+		if code != exitOK {
+			t.Fatalf("exit %d: %s", code, f.errb)
 		}
-		from, to, _ := strings.Cut(f.errb.String(), "Migrate it to which profile?")
-		to, _, _ = strings.Cut(to, "Move it there")
-		for _, want := range []string{"Migrate a session from which profile?\n", "    1) work ", "    2) default ", "(reserved for Claude Desktop)  (1 session)",
-			"    3) third ", "Choose 1-3, q to quit: ", "Sessions in default, newest first (1)", "desk-session"} {
-			if !strings.Contains(from, want) {
-				t.Errorf("the source prompts lack %q:\n%s", want, from)
+		for _, want := range []string{"Migrate a session from which profile?", "work", "default", "me@example.com (Claude Desktop's)", "third"} {
+			if !strings.Contains(sources, want) {
+				t.Errorf("the sources lack %q:\n%q", want, sources)
 			}
 		}
-		if strings.Contains(to, "default ") || strings.Contains(to, def+" ") || !strings.Contains(to, "    1) work ") ||
-			!strings.Contains(to, "    2) third ") || !strings.Contains(to, "Choose 1-2, q to quit: ") {
-			t.Errorf("the destination menu:\n%s", to)
+		if dests, _, _ = strings.Cut(dests, "Move it there"); strings.Contains(dests, "Claude Desktop") || strings.Contains(dests, "me@example.com") ||
+			!strings.Contains(dests, "c@example.com") || !strings.Contains(dests, "t@example.com") {
+			t.Errorf("the destinations:\n%q", dests)
 		}
 		rel := filepath.Join("projects", "-src", sid+".jsonl")
 		if exists(filepath.Join(def, rel)) || !exists(filepath.Join(work, rel)) || exists(filepath.Join(third, "projects")) {
@@ -486,19 +497,25 @@ func TestMigratePickOffersTheReservedProfileOnlyAsTheSource(t *testing.T) {
 		}
 	})
 	t.Run("from work", func(t *testing.T) {
-		f, def, work, third := setup(t)
+		f, _, work, third := setup(t)
 		before := f.desktop()
-		// From work, its session; of the destinations (third only), each
-		// number there could be: 1 is third, 2 is not a choice.
-		f.tty = "1\n1\n2\n1\nc\ny\n"
-		if got := f.run("claude-profile", "migrate"); got != exitOK {
-			t.Fatalf("exit %d: %s", got, f.errb)
+		// From work, its session; third is the only destination, wherever
+		// the cursor is sent; copy, yes.
+		p := openTerminal(t)
+		code := f.pickerSteps(p, [][2]string{
+			{"Migrate a session from which profile?", "\r"},
+			{"Which session of work?", "\r"},
+			{"Migrate it to which profile?", keyDown + keyDown + "\r"},
+			{"Move it there, or copy it?", keyDown + "\r"},
+			{"Copy this session?", "y"},
+		}, "claude-profile", "migrate")
+		if code != exitOK {
+			t.Fatalf("exit %d: %s", code, f.errb)
 		}
-		_, to, _ := strings.Cut(f.errb.String(), "Migrate it to which profile?")
-		to, _, _ = strings.Cut(to, "Move it there")
-		if strings.Contains(to, "default ") || strings.Contains(to, def+" ") || !strings.Contains(to, "    1) third ") ||
-			!strings.Contains(to, "Choose 1-1, q to quit: ") || !strings.Contains(to, `"2" is not a choice.`) {
-			t.Errorf("the destination menu:\n%s", to)
+		_, dests, _ := strings.Cut(p.text(), "Migrate it to which profile?")
+		if dests, _, _ = strings.Cut(dests, "Move it there"); strings.Contains(dests, "Claude Desktop") || strings.Contains(dests, "me@example.com") ||
+			strings.Contains(dests, "c@example.com") || !strings.Contains(dests, "t@example.com") {
+			t.Errorf("the destinations:\n%q", dests)
 		}
 		if !strings.Contains(f.out.String(), "copied session "+sid2+" from work to third as ") || !exists(filepath.Join(third, "projects", "-src")) ||
 			!exists(filepath.Join(work, "projects", "-src", sid2+".jsonl")) {
@@ -514,9 +531,9 @@ func TestMigratePickOffersTheReservedProfileOnlyAsTheSource(t *testing.T) {
 		work := f.profile("work", "c@example.com")
 		f.write(filepath.Join(work, "projects", "-src", sid2+".jsonl"), "{}\n", 0o600)
 		before := f.desktop()
-		f.tty = "1\n1\n1\nm\ny\n"
-		if got := f.run("claude-profile", "migrate"); got != exitFail || !strings.Contains(f.errb.String(), "there is no other profile to migrate to (make one with claude-profile new)") {
-			t.Errorf("exit %d:\n%s", got, f.errb)
+		code, p := f.pickerRun("\r\r\r\ry", "claude-profile", "migrate")
+		if code != exitFail || !strings.Contains(f.errb.String(), "there is no other profile to migrate to (make one with claude-profile new)") || p.pickerShown() {
+			t.Errorf("exit %d:\n%s", code, f.errb)
 		}
 		if after := f.desktop(); !maps.Equal(before, after) || !exists(filepath.Join(work, "projects", "-src", sid2+".jsonl")) {
 			t.Errorf("something was migrated: %q", after)

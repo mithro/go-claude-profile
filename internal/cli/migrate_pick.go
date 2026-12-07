@@ -1,22 +1,22 @@
 package cli
 
 import (
-	"bufio"
+	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/mithro/go-claude-profile/internal/menu"
 	"github.com/mithro/go-claude-profile/internal/migrate"
-	"github.com/mithro/go-claude-profile/internal/profile"
 	"github.com/mithro/go-claude-profile/internal/resume"
 	"github.com/mithro/go-claude-profile/internal/term"
+	"github.com/mithro/go-claude-profile/internal/tui"
 	"github.com/mithro/go-claude-profile/internal/usage"
 )
 
 // migrateChoice is what a migration needs decided. The flags fill in what
-// they can; pickMigration asks for the rest.
+// they can; pickMigration's picker asks for the rest.
 type migrateChoice struct {
 	from, to   string
 	move, copy bool
@@ -24,137 +24,164 @@ type migrateChoice struct {
 	hit        resume.Hit
 }
 
-// pickMigration asks on the terminal for whatever c leaves open: the source
-// profile, one of its sessions, the destination profile, and whether to move
-// or copy. Then, unless it is a dry run, it asks for a go-ahead.
+// pickMigration shows migrate's full-screen picker for whatever c leaves
+// open: the source profile, one of its sessions, the destination profile,
+// and whether to move or copy. Then, unless it is a dry run, the picker
+// asks for a go-ahead. Leaving it is errPickerQuit.
+//
+// Like the profile picker, it is shown only to someone at a terminal
+// (pickerTerminal). Anywhere else nothing is asked: what is left open has to
+// be given, and that is the caller's mistake.
 func pickMigration(d Deps, w *world, c migrateChoice) (migrateChoice, error) {
-	tty, err := d.OpenTTY()
-	if err != nil {
-		return c, usage.Errorf("no session given and no terminal to pick one on (usage: %s %s)", toolName, migrateUsage)
+	tty, why := pickerTerminal(d)
+	if tty == nil {
+		return c, migrateMustName(w, c, why)
 	}
 	defer tty.Close()
-	br, out := bufio.NewReader(tty), d.Stderr
+	if c.from != "" && c.from == c.to {
+		return c, usage.Errorf("--from and --to are both %s: a session is migrated to another profile", c.from)
+	}
 
-	sessions := map[string][]resume.Session{}
+	lists := map[string][]resume.Session{}
 	for _, p := range w.profiles {
-		if sessions[p.Name], err = resume.List(w.profiles, p.Name); err != nil {
-			return c, err
-		}
-	}
-	count := func(name string) string {
-		if n := len(sessions[name]); n != 1 {
-			return fmt.Sprintf("  (%d sessions)", n)
-		}
-		return "  (1 session)"
-	}
-	groups := menu.Build(w.profiles, w.cfg)
-
-	if c.from == "" {
-		item, err := menu.Choose(menu.OnlyProfiles(groups, "", true, count), br, out, "Migrate a session from which profile?")
+		list, err := resume.List(w.profiles, p.Name)
 		if err != nil {
 			return c, err
 		}
-		c.from = item.Profile
+		lists[p.Name] = list
 	}
-	list := sessions[c.from]
-	if len(list) == 0 {
+	if c.from != "" && len(lists[c.from]) == 0 {
 		return c, fmt.Errorf("profile %s has no sessions", c.from)
 	}
-	src, _ := profile.Find(w.profiles, c.from)
-	// In any profile: one can reach another's transcript through a symlink.
-	running := migrate.RunningSessions(src.Dir, d.ProcRoot)
+	// Before the picker is shown: that there is a session it could end
+	// with, and a profile to put it in that is not reserved.
+	sessionsToTake, somewhere := false, false
+	for _, src := range w.profiles {
+		if len(lists[src.Name]) == 0 || (c.from != "" && src.Name != c.from) || src.Name == c.to {
+			continue
+		}
+		sessionsToTake = true
+		for _, dst := range usableProfiles(w.profiles) {
+			somewhere = somewhere || c.to != "" || dst.Name != src.Name
+		}
+	}
+	switch {
+	case !sessionsToTake:
+		return c, errors.New("no profile has a session to migrate")
+	case !somewhere:
+		return c, fmt.Errorf("there is no other profile to migrate to (make one with %s new)", toolName)
+	}
+	// Running in any profile: one can reach another's transcript through a
+	// symlink.
+	running := map[string]int{}
 	for _, p := range w.profiles {
-		for id, pid := range migrate.RunningSessions(p.Dir, d.ProcRoot) {
-			running[id] = pid
+		maps.Copy(running, migrate.RunningSessions(p.Dir, d.ProcRoot))
+	}
+	var profiles []tui.MigrateProfile
+	for _, g := range menu.Build(w.profiles, w.cfg) {
+		for _, e := range g.Entries {
+			if e.Item.Kind == menu.KindProfile {
+				profiles = append(profiles, tui.MigrateProfile{Name: e.Item.Profile, Account: g.Account, Xterm: w.xterm(g.Account), Reserved: e.Reserved})
+			}
 		}
 	}
-	// A row's line needs the end of its transcript read, so it is made when
-	// first shown: a page costs a page's reads, a filter all of them.
-	lines := make([]string, len(list))
-	i, err := menu.List{
-		Heading: fmt.Sprintf("Sessions in %s, newest first", c.from),
-		Count:   len(list),
-		Label: func(i int) string {
-			if lines[i] == "" {
-				lines[i] = sessionLine(list[i], resume.DescribeDeep(list[i].Transcript), w.home, running[list[i].ID])
+	sessions := map[string][]tui.MigrateSession{}
+	for name, list := range lists {
+		for _, s := range list {
+			row := tui.MigrateSession{ID: s.ID, Project: s.Project, ModTime: s.ModTime, Size: humanBytes(s.Size)}
+			if pid, ok := running[s.ID]; ok {
+				row.State, row.Blocked = "running", fmt.Sprintf("That session is running (PID %d); exit it first.", pid)
+			} else if pid, ok := running[migrate.AnySession]; ok {
+				row.Blocked = fmt.Sprintf("A running Claude (PID %d) may have that session open: its registry entry cannot be read. Exit it first.", pid)
 			}
-			return lines[i]
-		},
-		Disabled: func(i int) string {
-			if pid, ok := running[list[i].ID]; ok {
-				return fmt.Sprintf("That session is running (PID %d); exit it first.", pid)
-			}
-			if pid, ok := running[migrate.AnySession]; ok {
-				return fmt.Sprintf("A running Claude (PID %d) may have that session open: its registry entry cannot be read. Exit it first.", pid)
-			}
-			return ""
-		},
-	}.Choose(br, out)
-	if err != nil {
-		return c, err
+			sessions[name] = append(sessions[name], row)
+		}
 	}
-	s := list[i]
-	c.hit = resume.Hit{Profile: c.from, SessionID: s.ID, Transcript: s.Transcript}
+	m := tui.NewMigrate(profiles, sessions, c.from, c.to, c.move, c.copy, c.dryRun)
+	m.Home, m.Colour = w.home, d.Env["NO_COLOR"] == ""
 
-	if c.to == "" {
-		others := menu.OnlyProfiles(groups, c.from, false, count)
-		if len(others) == 0 {
-			return c, fmt.Errorf("there is no other profile to migrate to (make one with %s new)", toolName)
+	// What each transcript says about its session is read while the picker
+	// is up, every profile at once and each newest first: a row costs the
+	// end of its transcript, and a profile can hold a thousand.
+	msgs := make(chan any, 64)
+	done := make(chan struct{})
+	defer close(done)
+	for name, list := range lists {
+		if c.from != "" && name != c.from {
+			continue
 		}
-		item, err := menu.Choose(others, br, out, "Migrate it to which profile?")
-		if err != nil {
-			return c, err
-		}
-		c.to = item.Profile
+		go func() {
+			for _, s := range list {
+				info := resume.DescribeDeep(s.Transcript)
+				msg := tui.MsgDescribed{Profile: name, ID: s.ID, Cwd: info.Cwd, Kind: info.Kind()}
+				if msg.Kind != resume.KindNone {
+					msg.Label = info.Label()
+				}
+				select {
+				case msgs <- msg:
+				case <-done:
+					return
+				}
+			}
+		}()
 	}
-	for !c.move && !c.copy {
-		ans, err := menu.Prompt(br, out, "Move it there (m), or copy it as a fork and keep the original (c)? ")
-		if err != nil {
-			return c, err
-		}
-		switch strings.ToLower(ans) {
-		case "m", "move":
-			c.move = true
-		case "c", "copy":
-			c.copy = true
-		case "q":
-			return c, menu.ErrCancelled
-		}
-	}
-	if c.dryRun {
-		return c, nil
-	}
-	verb := "Move"
-	if c.copy {
-		verb = "Copy"
-	}
-	fmt.Fprintf(out, "%s session %s\n  %s\n  from %s to %s\n", verb, s.ID, strings.TrimSpace(lines[i]), c.from, c.to)
-	ans, err := menu.Prompt(br, out, "Proceed? [y/N] ")
+	act, err := tui.RunMigrate(tty, m, msgs)
 	if err != nil {
-		return c, err
+		return c, fmt.Errorf("the session picker: %w", err)
 	}
-	if a := strings.ToLower(ans); a != "y" && a != "yes" {
-		return c, menu.ErrCancelled
+	switch act.Kind {
+	case tui.ActQuit:
+		return c, errPickerQuit
+	case tui.ActMigrate:
+		from, chosen, to, move := m.Chosen()
+		for _, s := range lists[from] {
+			if s.ID == chosen.ID {
+				c.from, c.to, c.move, c.copy = from, to, move, !move
+				c.hit = resume.Hit{Profile: from, SessionID: s.ID, Transcript: s.Transcript}
+				return c, nil
+			}
+		}
+		return c, fmt.Errorf("the session picker: it chose session %q, which profile %s does not have", chosen.ID, from)
 	}
-	return c, nil
+	return c, fmt.Errorf("the session picker: unknown picker action %d", act.Kind)
 }
 
-// sessionLine is a session's row in the picker: when it was last written,
-// where it worked, what it is called, how big its transcript is, and that it
-// is running if pid is not 0.
-func sessionLine(s resume.Session, info resume.Info, home string, pid int) string {
-	where := info.Cwd
-	if where == "" {
-		where = s.Project // the directory's path with every separator a dash
-	} else if rest, ok := strings.CutPrefix(where, home+"/"); ok {
-		where = "~/" + rest
+// migrateMustName is the usage error of a migrate that names no session
+// where its picker cannot open, for the reason why: what else is missing,
+// and the command line that gives it all, with what was given filled in.
+func migrateMustName(w *world, c migrateChoice, why string) error {
+	var with []string
+	mode := "--move|--copy"
+	switch {
+	case c.move:
+		mode = "--move"
+	case c.copy:
+		mode = "--copy"
+	default:
+		with = append(with, "--move or --copy")
 	}
-	line := fmt.Sprintf("%s  %-30s  %-44s  %9s", s.ModTime.Local().Format("2006-01-02 15:04"),
-		clipStart(printable(where), 30), clipEnd(printable(info.Label()), 44), humanBytes(s.Size))
-	if pid != 0 {
-		line += fmt.Sprintf("  running (PID %d)", pid)
+	use := toolName + " migrate " + mode + " --to PROFILE"
+	if c.to != "" {
+		use = toolName + " migrate " + mode + " --to " + c.to
+	} else {
+		with = append(with, "--to PROFILE")
 	}
-	return line
+	if c.from != "" {
+		use += " --from " + c.from
+	}
+	if c.dryRun {
+		use += " --dry-run"
+	}
+	missing := "a session must be named"
+	if len(with) > 0 {
+		missing += ", with " + strings.Join(with, " and ")
+	}
+	names := strings.Join(profileNames(usableProfiles(w.profiles)), ", ")
+	if names == "" {
+		names = "none yet: make one with " + toolName + " new NAME"
+	}
+	return usage.Errorf("%s: the session picker cannot open (%s). Use %s SESSION-UUID|SESSION-NAME (profiles: %s; sessions: %s sessions --state all)",
+		missing, why, use, names, toolName)
 }
 
 // printable is s as one line of plain text. Titles, prompts and paths come
@@ -170,22 +197,4 @@ func printable(s string) string { return term.Line(s) }
 // term.Line, for a writer that keeps the line breaks.
 func unprintable(r rune) bool {
 	return unicode.IsControl(r) || !unicode.IsPrint(r) && !unicode.IsSpace(r)
-}
-
-// clipEnd shortens s to n characters, marking what was cut from its end.
-func clipEnd(s string, n int) string {
-	if utf8.RuneCountInString(s) <= n {
-		return s
-	}
-	return string([]rune(s)[:n-1]) + "…"
-}
-
-// clipStart shortens s to n characters, keeping its end: a path's last
-// directories say more than its first.
-func clipStart(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return "…" + string(r[len(r)-n+1:])
 }

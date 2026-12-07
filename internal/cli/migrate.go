@@ -62,7 +62,8 @@ func cmdMigrate(args []string, d Deps) int {
 		return code
 	}
 	// With no session named, the session, and whatever else was not given,
-	// is picked from menus on the terminal.
+	// is chosen in migrate's full-screen picker; where that cannot open, it
+	// is a usage error that says what to give.
 	pick := fs.NArg() == 0
 	switch {
 	case fs.NArg() > 1:
@@ -89,6 +90,9 @@ func cmdMigrate(args []string, d Deps) int {
 	var hit resume.Hit
 	if pick {
 		choice, err := pickMigration(d, w, migrateChoice{from: *from, to: *to, move: *move, copy: *cp, dryRun: *dryRun})
+		if errors.Is(err, errPickerQuit) {
+			return exitFail // said by the status alone, as leaving the profile picker is
+		}
 		if err != nil {
 			return fail(d, err)
 		}
