@@ -702,7 +702,7 @@ func TestListAndShowTextSayReserved(t *testing.T) {
 	if code := f.run("claude-profile", "show", "default"); code != exitOK {
 		t.Fatalf("show default: exit %d: %s", code, f.errb)
 	}
-	if want := "profile          default (reserved for Claude Desktop: nothing is started or changed in it)\nconfig directory " + def + "\naccount          me@example.com\n"; !strings.HasPrefix(f.out.String(), want) {
+	if want := "profile          default (reserved for Claude Desktop: nothing is started or changed in it)\ndirectory        " + def + "\naccount          me@example.com\n"; !strings.HasPrefix(f.out.String(), want) {
 		t.Errorf("show default:\n got %q\nwant it to start %q", f.out.String(), want)
 	}
 	if code := f.run("claude-profile", "show", "work"); code != exitOK || !strings.HasPrefix(f.out.String(), "profile          work\n") ||

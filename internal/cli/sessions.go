@@ -237,7 +237,7 @@ func cmdShow(args []string, d Deps) int {
 	if p.Reserved() {
 		name += "  (" + profile.ReservedNote + ": nothing is started or changed in it)"
 	}
-	say("profile          %s\nconfig directory %s\naccount          %s\n", name, p.Dir, cmp.Or(p.Account, "(not logged in)"))
+	say("profile          %s\ndirectory        %s\naccount          %s\n", name, p.Dir, cmp.Or(p.Account, "(not logged in)"))
 	say("config           %s\n", cmp.Or(out.Config, "(none)"))
 	say("sessions         %d running (%d busy), %d suspended", counts.Running, counts.Busy, counts.Suspended)
 	if counts.Outdated > 0 {
