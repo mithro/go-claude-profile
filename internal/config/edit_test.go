@@ -318,10 +318,9 @@ func TestEditWritesNothingWhenItsCheckRefuses(t *testing.T) {
 	}
 }
 
-// A config.json already laid out as an edit writes it, so an edit changes
-// nothing but what it is asked to.
-const setupBefore = `{
-  "tmp_dir": "/x/tmp",
+// A config.json already laid out as an edit writes it, the comment first,
+// so an edit changes nothing but what it is asked to.
+const setupBefore = "{\n" + commentLine + `  "tmp_dir": "/x/tmp",
   "setups": {
     "work": {
       "from": "default",
@@ -482,7 +481,7 @@ func TestSetProfileSetupWithoutAFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	const want = `{
-  "profiles": {
+` + commentLine + `  "profiles": {
     "work": {
       "setup": "clean"
     }
@@ -503,7 +502,7 @@ func TestSetProfileSetupWithoutProfiles(t *testing.T) {
 	if err := SetProfileSetup(path, home, "p", "work"); err != nil {
 		t.Fatal(err)
 	}
-	want := "{\n  \"tmp_dir\": \"/x/tmp\",\n  \"setups\": {\n    \"work\": {\n      \"from\": \"clean\"\n    }\n  },\n  \"profiles\": {\n    \"p\": {\n      \"setup\": \"work\"\n    }\n  }\n}\n"
+	want := "{\n" + commentLine + "  \"tmp_dir\": \"/x/tmp\",\n  \"setups\": {\n    \"work\": {\n      \"from\": \"clean\"\n    }\n  },\n  \"profiles\": {\n    \"p\": {\n      \"setup\": \"work\"\n    }\n  }\n}\n"
 	if data, _ := os.ReadFile(path); string(data) != want {
 		t.Errorf("config.json:\n%s\nwant:\n%s", data, want)
 	}
@@ -514,7 +513,7 @@ func TestSetProfileSetupWithoutProfiles(t *testing.T) {
 		if err := SetProfileSetup(path, home, "p", "default"); err != nil {
 			t.Fatalf("%s: %v", body, err)
 		}
-		want := "{\n  \"profiles\": {\n    \"p\": {\n      \"setup\": \"default\"\n    }\n  }\n}\n"
+		want := "{\n" + commentLine + "  \"profiles\": {\n    \"p\": {\n      \"setup\": \"default\"\n    }\n  }\n}\n"
 		if data, _ := os.ReadFile(path); string(data) != want {
 			t.Errorf("%s became:\n%s\nwant:\n%s", body, data, want)
 		}
@@ -526,7 +525,7 @@ func TestSetProfileSetupWithoutProfiles(t *testing.T) {
 	if err := SetProfileSetup(path, home, "p", "default"); err != nil {
 		t.Fatal(err)
 	}
-	want = "{\n  \"Profiles\": {\n    \"p\": {\n      \"Setup\": \"default\"\n    }\n  }\n}\n"
+	want = "{\n" + commentLine + "  \"Profiles\": {\n    \"p\": {\n      \"Setup\": \"default\"\n    }\n  }\n}\n"
 	if data, _ := os.ReadFile(path); string(data) != want {
 		t.Errorf("config.json:\n%s\nwant:\n%s", data, want)
 	}
@@ -607,5 +606,95 @@ func TestSetProfileSetupWritesThroughASymlink(t *testing.T) {
 	f, err := Load(real, home)
 	if err != nil || f.Profiles["zed"].Setup != "bare" {
 		t.Errorf("the symlink's target was not written: %v %v", f, err)
+	}
+}
+
+// commentLine is the first line inside the braces of every file the
+// writer writes.
+const commentLine = `  "_comment": "` + ManagedComment + `",` + "\n"
+
+// Every write puts the warning first, with the fixed text, whatever the
+// file had; every other key keeps its place and its value.
+func TestEveryWritePutsTheCommentFirst(t *testing.T) {
+	const rest = `  "tmp_dir": "/x/tmp",
+  "chromes": {
+    "work": {
+      "account": "w@example.com"
+    }
+  },
+  "profiles": {
+    "zed": {
+      "chromes": ["work"],
+      "setup": "clean"
+    }
+  }
+}
+`
+	const want = "{\n" + commentLine + rest
+	cases := map[string]string{
+		"no comment":      `{"tmp_dir": "/x/tmp", "chromes": {"work": {"account": "w@example.com"}}, "profiles": {"zed": {"chromes": ["work"]}}}`,
+		"already first":   `{"_comment": "` + ManagedComment + `", "tmp_dir": "/x/tmp", "chromes": {"work": {"account": "w@example.com"}}, "profiles": {"zed": {"chromes": ["work"]}}}`,
+		"other text":      `{"_comment": "mine, keep out", "tmp_dir": "/x/tmp", "chromes": {"work": {"account": "w@example.com"}}, "profiles": {"zed": {"chromes": ["work"]}}}`,
+		"in the middle":   `{"tmp_dir": "/x/tmp", "_comment": "` + ManagedComment + `", "chromes": {"work": {"account": "w@example.com"}}, "profiles": {"zed": {"chromes": ["work"]}}}`,
+		"at the end":      `{"tmp_dir": "/x/tmp", "chromes": {"work": {"account": "w@example.com"}}, "profiles": {"zed": {"chromes": ["work"]}}, "_comment": "old"}`,
+		"in another case": `{"tmp_dir": "/x/tmp", "_Comment": "old", "chromes": {"work": {"account": "w@example.com"}}, "profiles": {"zed": {"chromes": ["work"]}}}`,
+		"in two cases":    `{"_COMMENT": "a", "tmp_dir": "/x/tmp", "chromes": {"work": {"account": "w@example.com"}}, "_comment": "b", "profiles": {"zed": {"chromes": ["work"]}}}`,
+	}
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			path, home := editConfig(t, body)
+			if err := SetProfileSetup(path, home, "zed", "clean"); err != nil {
+				t.Fatal(err)
+			}
+			if data, _ := os.ReadFile(path); string(data) != want {
+				t.Errorf("config.json:\n%s\nwant:\n%s", data, want)
+			}
+			// The other writer, on what is now a file with the comment:
+			// nothing moves.
+			if err := SetDefaultChrome(path, home, "zed", "work"); err != nil {
+				t.Fatal(err)
+			}
+			if data, _ := os.ReadFile(path); string(data) != want {
+				t.Errorf("after SetDefaultChrome:\n%s\nwant:\n%s", data, want)
+			}
+		})
+	}
+}
+
+func TestSetDefaultChromePutsTheCommentFirst(t *testing.T) {
+	path, home := editConfig(t, editBefore)
+	if err := SetDefaultChrome(path, home, "zed", "disc"); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	if !strings.HasPrefix(string(data), "{\n"+commentLine+"  \"tmp_dir\": \"/x/tmp\",\n") {
+		t.Errorf("the comment is not the first key of:\n%s", data)
+	}
+	if n := strings.Count(string(data), `"_comment"`); n != 1 {
+		t.Errorf("%d _comment keys in:\n%s", n, data)
+	}
+}
+
+// A _comment that is not a string is a file Load rejects, so it is not
+// edited: the writer does not repair what the reader refuses.
+func TestEditRefusesACommentLoadRejects(t *testing.T) {
+	const body = `{"_comment": 5, "chromes": {"a": {"account": "x@example.com"}}}`
+	path, home := editConfig(t, body)
+	if err := SetDefaultChrome(path, home, "p", "a"); err == nil || !strings.Contains(err.Error(), "_comment: must be a string") {
+		t.Errorf("err = %v", err)
+	}
+	if data, _ := os.ReadFile(path); string(data) != body {
+		t.Errorf("the file was rewritten:\n%s", data)
+	}
+}
+
+// A refused change adds no comment either: nothing is written.
+func TestARefusedEditAddsNoComment(t *testing.T) {
+	path, home := editConfig(t, editBefore)
+	if err := SetProfileSetup(path, home, "zed", "nope"); err == nil {
+		t.Fatal("an unknown setup was recorded")
+	}
+	if data, _ := os.ReadFile(path); string(data) != editBefore {
+		t.Errorf("the file was rewritten:\n%s", data)
 	}
 }

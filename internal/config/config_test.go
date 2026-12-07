@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -105,6 +106,19 @@ func TestLoadRejects(t *testing.T) {
 		"accounts not list":    {`{"accounts": "a@example.com"}`, "cannot unmarshal"},
 		"account blank":        {`{"accounts": ["  "]}`, "accounts[0]: email is required"},
 		"account blank object": {`{"accounts": [{"email": " \t"}]}`, "accounts[0]: email is required"},
+		"comment number":       {`{"_comment": 5}`, "_comment: must be a string"},
+		"comment null":         {`{"_comment": null}`, "_comment: must be a string"},
+		"comment object":       {`{"_comment": {"text": "x"}}`, "_comment: must be a string"},
+		"comment list":         {`{"_comment": ["x"]}`, "_comment: must be a string"},
+		"comment in profile":   {`{"profiles": {"w": {"_comment": "x"}}}`, `unknown field "_comment"`},
+		"comment as profile":   {`{"profiles": {"_comment": {}}}`, `invalid profile name "_comment"`},
+		"comment in config":    {`{"configs": {"c": {"profile": "w", "_comment": "x"}}}`, `unknown field "_comment"`},
+		"comment in setup":     {`{"setups": {"s": {"from": "clean", "_comment": "x"}}}`, `unknown field "_comment"`},
+		"comment in chrome":    {`{"chromes": {"a": {"account": "a@example.com", "_comment": "x"}}}`, `unknown field "_comment"`},
+		"comment in display":   {`{"display": {"_comment": "x"}}`, `unknown field "_comment"`},
+		"comment in account":   {`{"accounts": [{"email": "a@example.com", "_comment": "x"}]}`, `unknown field "_comment"`},
+		"comment in limits":    {`{"session_limits": {"_comment": "x"}}`, `"_comment" is not one of`},
+		"other underscore key": {`{"_note": "x"}`, `unknown field "_note"`},
 		"account duplicate":    {`{"accounts": ["a@example.com", "b@example.com", {"email": " A@Example.com "}]}`, "accounts[0] and accounts[2] are both a@example.com"},
 	}
 	for name, tc := range cases {
@@ -441,5 +455,50 @@ func TestLoadRejectsMoreSetupMistakes(t *testing.T) {
 		if _, err := Load(path, home); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v, want %q", name, err, tc.want)
 		}
+	}
+}
+
+// The warning the writer puts at the top of the file is a key Load reads
+// past: whatever its text, the config is what it is without the key.
+func TestLoadIgnoresTheComment(t *testing.T) {
+	const rest = `"tmp_dir": "/x/tmp", "profiles": {"w": {"account": "a@example.com"}}`
+	want, err := Load(writeConfig(t, `{`+rest+`}`), "/home/u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{
+		`{"_comment": ` + strconv.Quote(ManagedComment) + `, ` + rest + `}`,
+		`{"_comment": "some other text", ` + rest + `}`,
+		`{"_comment": "", ` + rest + `}`,
+		`{` + rest + `, "_comment": "at the end"}`,
+	} {
+		got, err := Load(writeConfig(t, body), "/home/u")
+		if err != nil {
+			t.Errorf("%s: %v", body, err)
+			continue
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s loads as\n%+v\nwant\n%+v", body, got, want)
+		}
+	}
+	// The comment alone is a config of defaults, as an empty file is.
+	empty, err := Load(writeConfig(t, `{}`), "/home/u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(writeConfig(t, `{"_comment": "x"}`), "/home/u")
+	if err != nil || !reflect.DeepEqual(got, empty) {
+		t.Errorf("the comment alone: %+v, %v", got, err)
+	}
+}
+
+func TestManagedCommentSaysWhatTheFileIs(t *testing.T) {
+	for _, want := range []string{"managed by claude-profile", "by hand", "claude-profile help"} {
+		if !strings.Contains(ManagedComment, want) {
+			t.Errorf("the comment %q does not say %q", ManagedComment, want)
+		}
+	}
+	if strings.ContainsAny(ManagedComment, "\n\"\\") {
+		t.Errorf("the comment %q needs escaping in JSON: it would not read as written", ManagedComment)
 	}
 }
