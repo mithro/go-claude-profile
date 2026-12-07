@@ -131,6 +131,9 @@ func TestDefaultUserDataDir(t *testing.T) {
 		{"chrome, empty environment: this tool's config home", "/opt/google/chrome/chrome", nil, "/h/.config/google-chrome"},
 		{"chrome, XDG_CONFIG_HOME", "/opt/google/chrome/chrome", map[string]string{"XDG_CONFIG_HOME": "/x"}, "/x/google-chrome"},
 		{"chrome, HOME", "/opt/google/chrome/chrome", map[string]string{"HOME": "/o"}, "/o/.config/google-chrome"},
+		// The deliberate exception to xdg.Dir: the browser's own relative
+		// XDG_CONFIG_HOME is used as it is, as Chrome uses it.
+		{"chrome, relative XDG_CONFIG_HOME", "/opt/google/chrome/chrome", map[string]string{"XDG_CONFIG_HOME": "rel", "HOME": "/o"}, "rel/google-chrome"},
 		{"beta", "/opt/google/chrome-beta/chrome", nil, "/h/.config/google-chrome-beta"},
 		{"chromium", "/usr/lib/chromium/chromium", nil, "/h/.config/chromium"},
 		{"snap common", snap, map[string]string{"HOME": "/h/snap/chromium/1", "SNAP_USER_COMMON": "/h/snap/chromium/common"}, "/h/snap/chromium/common/chromium"},
