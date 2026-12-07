@@ -221,7 +221,10 @@ so and takes no key but `q`, Esc and Ctrl-C, which leave it. `NO_COLOR`
 turns the colours off.
 
 Leaving the picker with `q`, Esc or Ctrl-C prints nothing and exits 1,
-and what was last chosen stays as it was. A non-zero status from the
+and what was last chosen stays as it was; so does the picker ending
+because the terminal hung up, or on SIGTERM or SIGHUP, with the terminal
+put back first. A read of the terminal that fails while the terminal is
+still there is an error: it is printed, and the status is 1. A non-zero status from the
 picker means that no Claude session was started in this window: a script
 can rely on that. It does not mean that nothing was done: `+` may have
 made a profile and logged it in, `s` edited a `settings.json`, or `c`
