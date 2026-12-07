@@ -264,3 +264,43 @@ func TestDoctorTimerNoUserManager(t *testing.T) {
 	f.wantOut([]string{"FAIL  tmpfiles cleanup timer: cannot reach the systemd user manager (systemctl --user show-environment: exit status 3)"},
 		[]string{"not enabled"})
 }
+
+// A directory ~/.claude-profile… that holds a profile's files was a
+// profile before every name that starts with profile was reserved: doctor
+// says it is not one now, and where the README says what to do. It is a
+// note, and the exit status is what it would be without it. A directory
+// holding neither file gets nothing, nor does ~/.claude-tmp (reserved
+// always), nor one that extra_profiles names under another name, which is
+// a profile.
+func TestDoctorNotesAProfileUnderAReservedName(t *testing.T) {
+	f := newFixture(t)
+	f.profile("default", "me@example.com")
+	f.controllers()
+	f.claudeIsProfile()
+	f.profile("profile-x", "x@example.com")
+	f.write(filepath.Join(f.home, ".claude-profiles", ".credentials.json"), "{}", 0o600)
+	f.write(filepath.Join(f.home, ".claude-profile-empty", "settings.json"), "{}", 0o644)
+	f.profile("tmp", "t@example.com")
+	f.run("claude-profile", "setup", "install")
+	if code := f.run("claude-profile", "doctor"); code != exitOK {
+		t.Fatalf("doctor: exit %d:\n%s", code, f.out)
+	}
+	note := func(name string) string {
+		return "note  ~/.claude-" + name + " is not a profile: profile name \"" + name + "\" is reserved: " +
+			"names that start with \"profile\" belong to the claude-profile program " +
+			"(the README's Upgrading section says how to rename it or keep it under another name)\n"
+	}
+	f.wantOut([]string{note("profile-x"), note("profiles")}, []string{"profile-empty", "~/.claude-tmp"})
+
+	f.config(`{"extra_profiles": {"px": "~/.claude-profile-x"}}`)
+	f.run("claude-profile", "setup", "install")
+	if code := f.run("claude-profile", "doctor"); code != exitOK {
+		t.Fatalf("doctor with extra_profiles: exit %d:\n%s", code, f.out)
+	}
+	f.wantOut([]string{"ok    profile px (x@example.com)\n", note("profiles")}, []string{".claude-profile-x "})
+
+	// One that ignore_profiles names is passed over, as discovery does.
+	f.config(`{"extra_profiles": {"px": "~/.claude-profile-x"}, "ignore_profiles": ["profiles"]}`)
+	f.run("claude-profile", "doctor")
+	f.wantOut(nil, []string{"~/.claude-profile"})
+}

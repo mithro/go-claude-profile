@@ -98,6 +98,16 @@ func cmdDoctor(args []string, d Deps) int {
 			check("profile "+p.Name+" ("+p.Account+")", nil)
 		}
 	}
+	// What was a profile before its name was reserved is not one now: said,
+	// so that it is not silently missing, and not a failure.
+	formers, err := profile.Formers(w.home, w.cfg, w.profiles)
+	if err != nil {
+		return fail(d, err)
+	}
+	for _, f := range formers {
+		fmt.Fprintf(d.Stdout, "note  %s is not a profile: %v (the README's Upgrading section says how to rename it or keep it under another name)\n",
+			w.tilde(f.Dir), f.Reason)
+	}
 	if doctorConfigs(d, w, *configsMode) {
 		failed = true
 	}
