@@ -73,6 +73,9 @@ func launchClaude(d Deps, o launchOpts) int {
 	// from; one that takes the inherited CLAUDE_PROFILE keeps it all.
 	stripped, stripWarning := launch.StripInherited(d.Env)
 	sel, err := selectProfile(d, w, o, stripped)
+	if errors.Is(err, errPickerQuit) {
+		return exitFail // said by the status alone: quitting is no error to print
+	}
 	if err != nil {
 		return fail(d, err)
 	}

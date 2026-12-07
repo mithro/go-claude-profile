@@ -276,6 +276,11 @@ func loadPicker(d Deps, w *world, env map[string]string, first string, load int,
 	return fin
 }
 
+// errPickerQuit is what pick returns when the picker was left with q, Esc
+// or Ctrl-C. It is not printed: the exit status alone says that nothing
+// was started.
+var errPickerQuit = errors.New("the profile picker was quit")
+
 // pick shows the full-screen picker on tty and turns what the user asked
 // for into a selection.
 func pick(d Deps, w *world, o launchOpts, stripped map[string]string, note string, tty *os.File) (selection, error) {
@@ -419,7 +424,7 @@ func pick(d Deps, w *world, o launchOpts, stripped map[string]string, note strin
 		s := act.Session
 		return selection{instead: func() int { return gotoSession(d, s) }}, nil
 	}
-	return selection{}, menu.ErrCancelled
+	return selection{}, errPickerQuit
 }
 
 // launchInWindow opens a new tmux window that runs this program again for

@@ -289,13 +289,23 @@ func TestFailedChoiceNotRemembered(t *testing.T) {
 	}
 }
 
+// Quitting is not a failure to report: nothing is printed, and the status
+// alone says that nothing was started.
 func TestQuittingThePickerStartsNothing(t *testing.T) {
-	for name, keys := range map[string]string{"q": "q", "Ctrl-C": "\x03", "q in a profile": "2q"} {
+	for name, keys := range map[string]string{"q": "q", "Esc": "\x1b", "Ctrl-C": "\x03", "q in a profile": "2q"} {
 		t.Run(name, func(t *testing.T) {
 			f := bareFixture(t)
 			got, p := f.pickerRun(keys, "", "claude-profile")
-			if got == exitOK || !p.pickerShown() {
-				t.Errorf("exit %d, the picker shown: %v", got, p.pickerShown())
+			if got != exitFail || !p.pickerShown() {
+				t.Errorf("exit %d, want %d; the picker shown: %v", got, exitFail, p.pickerShown())
+			}
+			if f.out.Len() != 0 || f.errb.Len() != 0 {
+				t.Errorf("printed: stdout %q, stderr %q", f.out.String(), f.errb.String())
+			}
+			// The terminal is given back, and nothing is written on it
+			// after that.
+			if _, after, gone := strings.Cut(p.screen(), pickerGone); !gone || strings.Contains(after, "cancelled") {
+				t.Errorf("the screen given back: %v; after it: %q", gone, after)
 			}
 			if len(f.execs) != 0 {
 				t.Errorf("launched: execs %v", f.execs)
@@ -304,6 +314,16 @@ func TestQuittingThePickerStartsNothing(t *testing.T) {
 				t.Errorf("last choice = %q", got)
 			}
 		})
+	}
+}
+
+// The NAME asked after the picker is a question of its own: leaving it
+// empty is still reported.
+func TestEmptyNameAfterThePickerIsReported(t *testing.T) {
+	f := bareFixture(t)
+	got, _ := f.pickerRun(keysClaudeAC, "\n", "claude-profile")
+	if want := "claude-profile: cancelled\n"; got != exitFail || !strings.HasSuffix(f.errb.String(), want) || len(f.execs) != 0 {
+		t.Errorf("exit %d, execs %v, stderr %q, want it to end %q", got, f.execs, f.errb.String(), want)
 	}
 }
 
