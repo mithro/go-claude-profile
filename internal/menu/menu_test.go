@@ -362,3 +362,22 @@ func TestUpdateStateReplacesAFileThatDoesNotParse(t *testing.T) {
 		t.Errorf("last.json = %+v", got)
 	}
 }
+
+// A relative XDG_STATE_HOME is invalid and ignored, as the XDG Base
+// Directory specification says: the path must not depend on the directory
+// the program is in, which a launch changes before it writes the file.
+func TestStatePathIgnoresARelativeXDGStateHome(t *testing.T) {
+	home := "/h"
+	def := "/h/.local/state/claude-profile/last.json"
+	for value, want := range map[string]string{
+		"":           def,
+		"relstate":   def,
+		"./relstate": def,
+		"../state":   def,
+		"/abs/state": "/abs/state/claude-profile/last.json",
+	} {
+		if got := StatePath(map[string]string{"XDG_STATE_HOME": value}, home); got != want {
+			t.Errorf("XDG_STATE_HOME=%q: StatePath = %q, want %q", value, got, want)
+		}
+	}
+}

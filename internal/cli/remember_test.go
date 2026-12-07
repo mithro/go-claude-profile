@@ -369,6 +369,33 @@ func TestALaunchGoesOnWhenTheStateIsLocked(t *testing.T) {
 	}
 }
 
+// A relative XDG_STATE_HOME is ignored: a resume, which changes to the
+// session's directory before it records, writes last.json under the home
+// directory, where the picker reads it, and nothing in the directory it
+// was run from.
+func TestARelativeXDGStateHomeIsIgnored(t *testing.T) {
+	f := rememberFixture(t)
+	from := filepath.Join(f.root, "from")
+	if err := os.MkdirAll(filepath.Join(f.root, "src", "past"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(from, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(from)
+	f.d.Env["XDG_STATE_HOME"] = "relstate"
+	f.terminalRun("claude-profile", "resume", sidPast)
+	if len(f.execs) != 1 {
+		t.Fatalf("execs = %+v; stderr %s", f.execs, f.errb)
+	}
+	if st := menu.LoadState(filepath.Join(f.home, ".local", "state", "claude-profile", "last.json")); st.Last != "profile:work" {
+		t.Errorf("last.json under the home directory = %+v; stderr %s", st, f.errb)
+	}
+	if _, err := os.Stat(filepath.Join(from, "relstate")); err == nil {
+		t.Errorf("relstate was made in the directory the program was run from")
+	}
+}
+
 func mustRead(t *testing.T, path string) string {
 	t.Helper()
 	data, err := os.ReadFile(path)

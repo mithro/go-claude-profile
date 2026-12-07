@@ -133,8 +133,9 @@ func launchClaude(d Deps, o launchOpts) int {
 	}
 	// What Enter, Enter in the picker repeats is remembered only once
 	// nothing is left that can refuse the launch: a config that cannot
-	// start must not be where the picker next starts. The path is worked
-	// out before the directory is changed.
+	// start must not be where the picker next starts. The path does not
+	// depend on the directory, which is changed before it is written: a
+	// relative XDG_STATE_HOME is ignored (menu.StatePath).
 	window, dir := cmp.Or(sel.window, o.window), cmp.Or(sel.dir, o.dir)
 	statePath := menu.StatePath(d.Env, w.home)
 	// Launchers started together (a script opening tmux windows) each

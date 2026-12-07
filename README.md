@@ -267,7 +267,8 @@ claude-profile: a profile must be named: the profile picker cannot open (stdin i
 #### What "used last" is
 
 `$XDG_STATE_HOME/claude-profile/last.json` (`~/.local/state/…` by
-default) holds the profile or config used last, and for each one whether
+default, and when `XDG_STATE_HOME` is not an absolute path: a relative
+one is ignored, as the XDG specification says) holds the profile or config used last, and for each one whether
 a new session was started or one was resumed. It is written by:
 
 - a choice made in the picker;
