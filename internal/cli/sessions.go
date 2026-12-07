@@ -33,6 +33,11 @@ func init() {
 	register(command{"goto", "go to the tmux window of a running or suspended session: goto SESSION|PID", cmdGoto})
 }
 
+// generatedMark is put before a label that is a title Claude Code
+// generated, not a name the session was given: such a title changes as the
+// session goes on. The picker marks them the same way.
+const generatedMark = "~ "
+
 type sessionOut struct {
 	sessions.Session
 	// Fresh: running, and busy or changed status in the last 15 minutes.
@@ -158,8 +163,12 @@ func cmdSessions(args []string, d Deps) int {
 		}
 		// One line of plain text per cell: a tab or a newline in a
 		// directory's name would start a column or a row of its own.
+		label := dash(printable(s.Label))
+		if s.LabelKind == resume.KindGenerated {
+			label = generatedMark + label
+		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", plainArgs([]any{dash(s.Profile), state, active, win, version, remote,
-			s.ID, dash(printable(s.Cwd)), dash(printable(s.Label))})...)
+			s.ID, dash(printable(s.Cwd)), label})...)
 	}
 	tw.Flush()
 	return exitOK
