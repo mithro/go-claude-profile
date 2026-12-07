@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/mithro/go-claude-profile/internal/colour"
 )
 
 // The functions here change config.json for the user. The file may have
@@ -287,6 +290,119 @@ func SetProfileSetup(path, home, profile, setup string) error {
 	}, func(after *File) error {
 		if got := after.Profiles[profile].Setup; got != setup {
 			return fmt.Errorf("the setup of %s would be %q, not %q", profile, got, setup)
+		}
+		return nil
+	})
+}
+
+// accountList is the file's "accounts" as a list, with the key it is
+// under: an empty list under "accounts" when the file has none (or null).
+func accountList(root *object) (key string, list []any, err error) {
+	key = root.field("accounts")
+	v, _ := root.get(key)
+	switch t := v.(type) {
+	case nil:
+		return key, nil, nil
+	case []any:
+		return key, t, nil
+	}
+	return "", nil, fmt.Errorf("%q is not a list", key)
+}
+
+// accountEntry is where in list the account email is, or -1: an entry is
+// an email, or an object with one, and Load compares them without their
+// case or the space around them.
+func accountEntry(list []any, email string) int {
+	for i, e := range list {
+		var has any = e
+		if obj, ok := e.(*object); ok {
+			has, _ = obj.get(obj.field("email"))
+		}
+		if s, ok := has.(string); ok && strings.EqualFold(strings.TrimSpace(s), email) {
+			return i
+		}
+	}
+	return -1
+}
+
+// SetAccountColour makes c the colour of the account email in the config
+// file at path: its entry in "accounts" gets c as its "color". An entry
+// that was only the email becomes {"email", "color"}, with the email as
+// it was written; an account that is not in the list is added at its end.
+// No other entry, and no other key, changes. c must be a colour Load
+// accepts, and not the one reserved for accounts without a colour. Like
+// SetDefaultChrome, a change the result of which Load would reject changes
+// nothing.
+func SetAccountColour(path, home, email string, c colour.Colour) error {
+	email = strings.TrimSpace(email)
+	if email == "" {
+		return errors.New("an account's email is required")
+	}
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	if err := c.CheckNotReserved(); err != nil {
+		return err
+	}
+	return edit(path, home, func(root *object, f *File) error {
+		key, list, err := accountList(root)
+		if err != nil {
+			return err
+		}
+		col := &object{{"light", c.Light}, {"dark", c.Dark}, {"xterm", c.Xterm}}
+		switch i := accountEntry(list, email); {
+		case i < 0:
+			list = append(list, &object{{"email", email}, {"color", col}})
+		default:
+			obj, ok := list[i].(*object)
+			if !ok {
+				obj = &object{{"email", list[i]}}
+				list[i] = obj
+			}
+			obj.set(obj.field("color"), col)
+		}
+		root.set(key, list)
+		return nil
+	}, func(after *File) error {
+		if got, src := after.ColourFor(email); got != c || src != ColourFromConfig {
+			return fmt.Errorf("the colour of %s would be %+v, not %+v", email, got, c)
+		}
+		return nil
+	})
+}
+
+// ClearAccountColour takes the colour of the account email out of the
+// config file at path. The account stays in "accounts", as its email
+// alone (an entry holds nothing but the email and the colour), and from
+// then on has the reserved colour. An account that has no colour there is
+// an error, and nothing is written.
+func ClearAccountColour(path, home, email string) error {
+	email = strings.TrimSpace(email)
+	return edit(path, home, func(root *object, f *File) error {
+		if _, src := f.ColourFor(email); email == "" || src != ColourFromConfig {
+			return fmt.Errorf("%s has no colour in %s", cmp.Or(email, "no account"), path)
+		}
+		key, list, err := accountList(root)
+		if err != nil {
+			return err
+		}
+		i := accountEntry(list, email)
+		if i < 0 {
+			return fmt.Errorf("%s has no colour in %s", email, path)
+		}
+		obj, ok := list[i].(*object)
+		if !ok {
+			return fmt.Errorf("%s has no colour in %s", email, path)
+		}
+		list[i], _ = obj.get(obj.field("email"))
+		root.set(key, list)
+		return nil
+	}, func(after *File) error {
+		if _, src := after.ColourFor(email); src == ColourFromConfig {
+			return fmt.Errorf("%s would still have a colour", email)
+		}
+		if !slices.ContainsFunc(after.AccountEmails(), func(e string) bool { return strings.EqualFold(e, email) }) {
+			return fmt.Errorf("%s would no longer be in accounts", email)
 		}
 		return nil
 	})
