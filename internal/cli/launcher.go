@@ -461,9 +461,11 @@ func checkAccount(account string) error {
 // It gives the profile the config named configName: the files and links
 // before the login, so that a failure leaves the least behind, and the MCP
 // servers and plugins after it. With no configName it is the config that
-// has the profile's name, and the default one when there is none. With no
-// account the login is asked for the config's, which is then recorded as
-// the profile's. errConfigIncomplete in the error means the profile was
+// has the profile's name (a built-in one too), and the default one when
+// there is none. With no account the login is asked for the one
+// config.json already gives the profile (profiles.<name>.account), else
+// for the config's, which is then recorded as the profile's.
+// errConfigIncomplete in the error means the profile was
 // made and logged in, and part of its config failed: `apply` retries it.
 func createProfile(d Deps, w *world, name, account, configName string) error {
 	if err := checkNewProfile(w, name); err != nil {
@@ -481,8 +483,13 @@ func createProfile(d Deps, w *world, name, account, configName string) error {
 		return err
 	}
 	// record is the account to write down as the profile's: the config's,
-	// and not one the caller asked for.
+	// and not one the caller asked for. The one config.json already gives
+	// the profile comes before the config's (it is what doctor compares
+	// the login with) and is written down already.
 	record := ""
+	if account == "" {
+		account = w.cfg.Profiles[name].Account
+	}
 	if account == "" {
 		tmpl, _ := w.cfg.ConfigNamed(configName)
 		account, record = tmpl.Account, tmpl.Account

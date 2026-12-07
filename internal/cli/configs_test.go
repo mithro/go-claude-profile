@@ -1306,10 +1306,14 @@ func TestNewUsesTheConfigNamedAfterTheProfile(t *testing.T) {
 // config's account.
 func TestNewLogsInWithTheConfigsAccount(t *testing.T) {
 	const file = `{"configs": {"fresh": {"from": "clean", "account": "new@example.com"}, "plain": {"from": "clean"}}}`
+	// The account config.json already gives the profile comes before the
+	// config's: it is the one doctor will compare the login with.
+	const profilesAccountRow = "the profile's own account in config.json wins over the config's"
 	for name, tc := range map[string]struct {
 		argv            []string
 		login, recorded string
 	}{
+		profilesAccountRow:            {[]string{"new", "fresh"}, "auth login --claudeai --email mine@example.com", "mine@example.com"},
 		"the config's account":        {[]string{"new", "fresh"}, "auth login --claudeai --email new@example.com", "new@example.com"},
 		"named with --config":         {[]string{"new", "--config", "fresh", "other"}, "auth login --claudeai --email new@example.com", "new@example.com"},
 		"--account wins":              {[]string{"new", "--account", "o@example.com", "fresh"}, "auth login --claudeai --email o@example.com", ""},
@@ -1319,6 +1323,9 @@ func TestNewLogsInWithTheConfigsAccount(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f, c, _ := configsFixture(t)
 			f.config(file)
+			if name == profilesAccountRow {
+				f.config(`{"configs": {"fresh": {"from": "clean", "account": "new@example.com"}}, "profiles": {"fresh": {"account": "mine@example.com"}}}`)
+			}
 			f.run("claude-profile", tc.argv...)
 			if len(c.calls) == 0 || c.calls[0] != tc.login {
 				t.Fatalf("claude was run as %q, want first %q; stderr %s", c.calls, tc.login, f.errb)
@@ -1328,6 +1335,46 @@ func TestNewLogsInWithTheConfigsAccount(t *testing.T) {
 				t.Errorf("profiles.%s.account = %q, want %q", profileName, got, tc.recorded)
 			}
 		})
+	}
+}
+
+// The picker's "+ new profile" under an account's group asks for that
+// account (tui's Action.Account, handed to createProfile as it is), as
+// --account does: it comes before the config's, and is not recorded.
+func TestNewFromThePickersGroupLogsInWithTheGroupsAccount(t *testing.T) {
+	f, c, _ := configsFixture(t)
+	f.config(`{"configs": {"fresh": {"from": "clean", "account": "new@example.com"}}}`)
+	w, err := load(f.d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := createProfile(f.d, w, "fresh", "group@example.com", "fresh"); err != nil {
+		t.Fatal(err)
+	}
+	if want := "auth login --claudeai --email group@example.com"; len(c.calls) == 0 || c.calls[0] != want {
+		t.Errorf("claude was run as %q, want first %q", c.calls, want)
+	}
+	if got := f.recordedAccount("fresh"); got != "" {
+		t.Errorf("profiles.fresh.account = %q, want none", got)
+	}
+}
+
+// The config named after the profile is its config when it is a built-in
+// one too: new clean uses clean, where the picker's chooser starts for
+// that name. (default cannot be a profile's name.)
+func TestNewUsesTheBuiltInConfigNamedAfterTheProfile(t *testing.T) {
+	f, _, _ := configsFixture(t)
+	if code := f.run("claude-profile", "new", "clean"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	if got := f.recordedConfig("clean"); got != "clean" {
+		t.Errorf("profiles.clean.config = %q, want clean", got)
+	}
+	if want := "Giving profile clean the config clean:"; !strings.Contains(f.errb.String(), want) {
+		t.Errorf("stderr lacks %q:\n%s", want, f.errb)
+	}
+	if _, err := os.Lstat(filepath.Join(f.home, ".claude-clean", "skills")); !os.IsNotExist(err) {
+		t.Errorf("the profile has the default config's skills: %v", err)
 	}
 }
 

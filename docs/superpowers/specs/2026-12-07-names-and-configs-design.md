@@ -164,7 +164,9 @@ A config is what #45 built as a setup, under the owner's word.
 decision 2)*:
 
 - `account`: the address to log in with. `new` uses it when `--account`
-  is not given and records it as `profiles.<name>.account`.
+  is not given and `config.json` does not already give the profile an
+  account (`profiles.<name>.account`, which then is used), and records
+  it as `profiles.<name>.account`.
 - **The config with the profile's name is the default.** `new XXX`
   without `--config` uses the config XXX when there is one, else
   `default`. This is what `claude-XXX` relies on, and it settles #22: a
@@ -197,9 +199,9 @@ first, then `config.json`'s, so it is never empty; `list` prints the same
 in text. `which --json` never had a `config` key, so nothing was removed
 there. `show --json` has `config` where it had `setup`. A config's name
 may be any name a profile can have (an address included), since it is by
-default its profile's name. `new` records the config's `account` only
-when `config.json` does not already give the profile one, and not when
-`--account` was given.
+default its profile's name. `new` logs in with `--account`, else with
+`profiles.<name>.account` when `config.json` already has one, else with
+the config's `account`, and records only the last.
 
 ### 3. "Used last"
 

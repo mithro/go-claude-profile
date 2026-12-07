@@ -87,7 +87,9 @@ settles issue #22, which was about a profile and a launch preset). The
 picker's chooser starts on the config named after the new profile.
 
 **The account.** `new` logs in with `--account` if given, else with the
-config's `account`. Only in the second case it records the address as
+account `config.json` already gives the profile
+(`profiles.<name>.account`), else with the config's `account`. Only in
+the last case it records the address as
 `profiles.<name>.account`, in the same write as `profiles.<name>.config`
 (`config.RecordNewProfile`), and not over an account `config.json`
 already gives that profile. The picker's "+ new" is given the account
@@ -238,7 +240,7 @@ Order, so that a failure leaves the least behind:
 
 1. Check the name (as today), choose the config (`--config`, else the
    one named after the profile, else `default`) and the account
-   (`--account`, else the config's), and resolve the config completely: base
+   (`--account`, else `profiles.<name>.account`, else the config's), and resolve the config completely: base
    readable, settings computed, `CLAUDE.md` read, links' targets exist. Any error here
    stops before anything is made (usage error, exit 2, for an unknown
    config).
