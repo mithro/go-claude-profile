@@ -289,7 +289,8 @@ type selection struct {
 // selectProfile applies the spec's order: run --profile or the profile a
 // launcher is named after (claude-XXX), the profile owning a --resume
 // session, an inherited CLAUDE_PROFILE, then the picker. Bare
-// claude-profile goes straight to the picker.
+// claude-profile goes straight to the picker. A launch that only prints
+// Claude's help or version asks nothing: profileForHelp.
 func selectProfile(d Deps, w *world, o launchOpts) (selection, error) {
 	if o.bare {
 		return chooseInteractively(d, w, o, "")
@@ -298,7 +299,49 @@ func selectProfile(d Deps, w *world, o launchOpts) (selection, error) {
 	if err != nil || sel.profile != "" {
 		return sel, err
 	}
+	if asksHelpOrVersion(o.args) {
+		if p, ok := profileForHelp(d, w); ok {
+			// Nothing to remember: no profile was chosen.
+			return selection{profile: p, args: o.args}, nil
+		}
+	}
 	return chooseInteractively(d, w, o, note)
+}
+
+// asksHelpOrVersion reports whether the arguments make Claude print its
+// help or its version and stop: --help, -h, --version or -v (Claude Code's
+// own spellings) before any --. Such a launch does not read the profile.
+// One of them given as another option's value is taken for a request too.
+func asksHelpOrVersion(args []string) bool {
+	for _, a := range args {
+		switch a {
+		case "--":
+			return false
+		case "--help", "-h", "--version", "-v":
+			return true
+		}
+	}
+	return false
+}
+
+// profileForHelp is the profile a help or version request runs in when
+// nothing says which: the answer is the same in every profile, so nobody
+// is asked. It is the profile used last, when there is one that can still
+// be started in, else the first that can: the default profile is Claude
+// Desktop's, and nothing is started there. What was used last is read
+// and not changed.
+func profileForHelp(d Deps, w *world) (string, bool) {
+	usable := usableProfiles(w.profiles)
+	if len(usable) == 0 {
+		return "", false
+	}
+	last := menu.LoadState(menu.StatePath(d.Env, w.home)).Last
+	for _, p := range usable {
+		if (menu.Item{Kind: menu.KindProfile, Profile: p.Name}).Key() == last {
+			return p.Name, true
+		}
+	}
+	return usable[0].Name, true
 }
 
 // selectNonInteractive is selectProfile without the picker: a selection, or
