@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"os"
@@ -1137,5 +1138,102 @@ func TestNewWhenTheSetupCannotBeRecorded(t *testing.T) {
 	code := f.run("claude-profile", "new", "fresh")
 	if code != exitFail || !strings.Contains(f.errb.String(), "could not be recorded") || !strings.Contains(f.errb.String(), "claude-profile apply --setup default fresh") {
 		t.Errorf("exit %d, stderr %s", code, f.errb)
+	}
+}
+
+// A profile with no recorded setup is reported: the setup it matches, or
+// the nearest. That is a note, never a failure, and skip leaves it out.
+func TestDoctorReportsProfilesWithNoSetup(t *testing.T) {
+	f, _, _ := setupsFixture(t)
+	f.config(`{"setups": {"lean": {"from": "clean", "settings": {"model": "haiku"}}}}`)
+	for _, args := range [][]string{
+		{"new", "same"},                     // then forgotten: matches default
+		{"new", "--setup", "clean", "bare"}, // matches clean
+		{"new", "--setup", "lean", "odd"},   // changed below: matches none
+		{"new", "kept"},                     // keeps its record
+	} {
+		if code := f.run("claude-profile", args...); code != exitOK {
+			t.Fatalf("%v: exit %d: %s", args, code, f.errb)
+		}
+	}
+	f.write(filepath.Join(f.home, ".claude-odd", "settings.json"), `{"model": "sonnet", "statusLine": {"type": "command", "command": "other"}}`, 0o644)
+	f.config(`{"setups": {"lean": {"from": "clean", "settings": {"model": "haiku"}}}, "profiles": {"kept": {"setup": "default"}}}`)
+	before := f.desktop()
+	lines := func(args ...string) (out []string, code int) {
+		code = f.run("claude-profile", append([]string{"doctor"}, args...)...)
+		for _, l := range strings.Split(f.out.String(), "\n") {
+			if strings.Contains(l, "has no setup recorded") {
+				out = append(out, l)
+			}
+		}
+		return out, code
+	}
+	want := []string{
+		"note  profile bare has no setup recorded, so it is not checked: it matches clean; record that with claude-profile apply --setup clean bare",
+		"note  profile odd has no setup recorded, so it is not checked: it matches none, and is nearest to clean (2 differences); claude-profile apply --dry-run --setup clean odd shows them",
+		"note  profile same has no setup recorded, so it is not checked: it matches default; record that with claude-profile apply --setup default same",
+	}
+	got, _ := lines()
+	if !slices.Equal(got, want) {
+		t.Errorf("doctor:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if strings.Contains(f.out.String(), "profile kept has no setup") {
+		t.Errorf("a profile with a recorded setup is reported:\n%s", f.out)
+	}
+	w, err := load(f.d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doctorSetups(f.d, w, "fail") {
+		t.Errorf("a profile with no setup is a failure")
+	}
+	if got, _ := lines("--setups=warn"); !slices.Equal(got, want) {
+		t.Errorf("--setups=warn: %q", got)
+	}
+	if got, _ := lines("--setups=skip"); len(got) != 0 {
+		t.Errorf("--setups=skip: %q", got)
+	}
+	if !maps.Equal(before, f.desktop()) {
+		t.Errorf("the default profile changed")
+	}
+	// The command it gives records the setup and changes nothing.
+	if code := f.run("claude-profile", "apply", "--setup", "clean", "bare"); code != exitOK || !strings.Contains(f.out.String(), "nothing to do") {
+		t.Errorf("apply: exit %d: %s%s", code, f.out, f.errb)
+	}
+	if got, _ := lines(); len(got) != 2 || strings.Contains(strings.Join(got, ""), "bare") {
+		t.Errorf("after apply: %q", got)
+	}
+}
+
+// The cases with no single command to give: a profile that is not logged
+// in, one that matches several setups, one a setup is made from, and one
+// that cannot be read.
+func TestDoctorNoSetupOddCases(t *testing.T) {
+	f, _, _ := setupsFixture(t)
+	f.config(`{"setups": {"fromwork": {"from": "work"}, "gone": {"from": "~/nowhere"}}}`)
+	for _, args := range [][]string{{"new", "work"}, {"new", "--setup", "fromwork", "child"}, {"new", "broken"}} {
+		if code := f.run("claude-profile", args...); code != exitOK {
+			t.Fatalf("%v: exit %d: %s", args, code, f.errb)
+		}
+	}
+	f.config(`{"setups": {"fromwork": {"from": "work"}, "gone": {"from": "~/nowhere"}}}`)
+	f.profile("out", "")
+	f.write(filepath.Join(f.home, ".claude-broken", "settings.json"), `{"model": `, 0o644)
+	bad := filepath.Join(f.home, ".claude-broken", "skills")
+	os.RemoveAll(bad)
+	f.write(bad, "a file where a directory belongs", 0o644)
+	f.run("claude-profile", "doctor")
+	out := f.out.String()
+	pre := "note  profile %s has no setup recorded, so it is not checked: "
+	for _, want := range []string{
+		fmt.Sprintf(pre+"it is not logged in, and can be given one only when it is\n", "out"),
+		// work is what fromwork is made from: it is not said to match it.
+		fmt.Sprintf(pre+"it matches default; record that with claude-profile apply --setup default work\n", "work"),
+		fmt.Sprintf(pre+"it matches default and fromwork; record the one it is to keep to with claude-profile apply --setup NAME child\n", "child"),
+		fmt.Sprintf(pre+"it matches none, and is nearest to ", "broken"),
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("doctor does not say %q:\n%s", want, out)
+		}
 	}
 }

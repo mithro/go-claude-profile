@@ -435,8 +435,9 @@ func ownDirs(dir, rel string) bool {
 	return true
 }
 
-// doctorSetups checks every profile with a recorded setup against it. mode
-// is fail, warn or skip; it returns whether a check failed.
+// doctorSetups checks every profile with a recorded setup against it, and
+// reports the profiles that have none. mode is fail, warn or skip; it
+// returns whether a check failed.
 func doctorSetups(d Deps, w *world, mode string) (failed bool) {
 	if mode == "skip" {
 		return false
@@ -500,7 +501,81 @@ func doctorSetups(d Deps, w *world, mode string) (failed bool) {
 			fmt.Fprintf(d.Stdout, "note  profile %s: %s\n", name, term.Printable(diff.Name()+" is "+diff.What))
 		}
 	}
+	doctorNoSetup(d, w)
 	return failed
+}
+
+// doctorNoSetup reports each profile that has no recorded setup (every one
+// made before setups, or by hand): the setup it already matches, which one
+// command then records with nothing changed, or else the nearest. These
+// are notes whatever the mode: nothing says what such a profile should
+// hold, so nothing is wrong with it.
+func doctorNoSetup(d Deps, w *world) {
+	// Each setup is worked out once, not once for each profile.
+	type resolved struct {
+		name string
+		e    *setups.Expected
+	}
+	var all []resolved
+	for _, name := range w.cfg.SetupNames() { // default, clean, then the config's
+		if e, err := w.resolveSetup(name); err == nil {
+			all = append(all, resolved{name, e})
+		}
+	}
+	for _, p := range w.profiles {
+		if p.Reserved() || w.cfg.Profiles[p.Name].Setup != "" {
+			continue
+		}
+		note := func(format string, a ...any) {
+			fmt.Fprintf(d.Stdout, "note  profile %s has no setup recorded, so it is not checked: %s\n",
+				p.Name, term.Printable(fmt.Sprintf(format, a...)))
+		}
+		if p.Account == "" {
+			// apply refuses it, so there is no command to give yet.
+			note("it is not logged in, and can be given one only when it is")
+			continue
+		}
+		var matches []string
+		nearest, fewest := "", 0
+		var failed error
+		for _, s := range all {
+			if ownBase(s.e, p) {
+				continue
+			}
+			diffs, err := setups.Diff(s.e, setupDir(w, p))
+			if err != nil {
+				failed = err
+				continue
+			}
+			wrong := 0
+			for _, diff := range diffs {
+				if diff.Mismatch() {
+					wrong++
+				}
+			}
+			switch {
+			case wrong == 0:
+				matches = append(matches, s.name)
+			case nearest == "" || wrong < fewest:
+				nearest, fewest = s.name, wrong
+			}
+		}
+		switch {
+		case len(matches) == 1:
+			note("it matches %s; record that with %s apply --setup %s %s", matches[0], toolName, matches[0], p.Name)
+		case len(matches) > 1:
+			// Which one it should follow from here on is the user's to say.
+			note("it matches %s; record the one it is to keep to with %s apply --setup NAME %s",
+				strings.Join(matches, " and "), toolName, p.Name)
+		case nearest != "":
+			note("it matches none, and is nearest to %s (%s); %s apply --dry-run --setup %s %s shows them",
+				nearest, countOf(fewest, "difference"), toolName, nearest, p.Name)
+		case failed != nil:
+			note("it cannot be compared with a setup: %v", failed)
+		default:
+			note("give it one with %s apply --setup NAME %s", toolName, p.Name)
+		}
+	}
 }
 
 // pickerSetups is what the picker offers a new profile: default first,
