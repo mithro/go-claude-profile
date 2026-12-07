@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -102,7 +103,7 @@ func setupApply(d Deps, w *world, dryRun bool) int {
 	report("ok", links.Unchanged)
 	report("not managed", links.Foreign)
 	report("kept", links.Kept)
-	report(removed, links.Removed)
+	reportRemovedLinks(d, removed, links.Removed)
 
 	if !dryRun && units.Changed() {
 		if err := reloadUnits(d, units.Written); err != nil {
@@ -126,6 +127,20 @@ func setupApply(d Deps, w *world, dryRun bool) int {
 		return exitFail
 	}
 	return exitOK
+}
+
+// reportRemovedLinks lists the launcher links that were, or would be,
+// removed. One under a name no link is ever given (claude-chrome,
+// claude-tmp) goes even when a profile has the rest of the name, which is
+// not the rule for the others: so it says why.
+func reportRemovedLinks(d Deps, status string, paths []string) {
+	for _, p := range paths {
+		note := ""
+		if _, ok := setup.LinkName(strings.TrimPrefix(filepath.Base(p), "claude-")); !ok {
+			note = " (a launcher of that name can only fail)"
+		}
+		fmt.Fprintf(d.Stdout, "%-12s %s%s\n", status, p, note)
+	}
 }
 
 // warnLinksNotRead says that link_dir could not be read, so no launcher
@@ -198,11 +213,12 @@ func setupUninstall(d Deps, w *world) int {
 	if linksRead {
 		links, linkErr = setup.RemoveLinks(w.cfg.LinkDir, d.Self, keep, false)
 	}
-	for _, group := range [][]string{units, rules, links.Removed} {
+	for _, group := range [][]string{units, rules} {
 		for _, p := range group {
 			fmt.Fprintf(d.Stdout, "%-12s %s\n", "removed", p)
 		}
 	}
+	reportRemovedLinks(d, "removed", links.Removed)
 	for _, p := range links.Kept {
 		fmt.Fprintf(d.Stdout, "%-12s %s\n", "kept", p)
 	}

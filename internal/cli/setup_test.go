@@ -267,6 +267,50 @@ func TestSetupInstallMakesNoLinkFor(t *testing.T) {
 	}
 }
 
+// A link to this program under a name no link is ever given is removed
+// even when a profile has the rest of the name (chrome): run as
+// claude-chrome or claude-tmp the program only fails. The line says so.
+func TestSetupRemovesAnOwnLinkUnderANameItNeverGives(t *testing.T) {
+	for _, command := range []string{"install", "uninstall"} {
+		f := newFixture(t)
+		f.profile("default", "me@example.com")
+		f.profile("chrome", "c@example.com")
+		f.profile("work", "w@example.com")
+		bin := filepath.Join(f.home, "bin")
+		if err := os.MkdirAll(bin, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"claude-chrome", "claude-tmp", "claude-profile", "claude-gone"} {
+			if err := os.Symlink(f.d.Self, filepath.Join(bin, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if code := f.run("claude-profile", "setup", "status"); code != exitFail {
+			t.Errorf("status: exit %d: %s", code, f.out)
+		}
+		for _, n := range []string{"claude-chrome", "claude-tmp"} {
+			if want := "would remove " + filepath.Join(bin, n) + " (a launcher of that name can only fail)\n"; !strings.Contains(f.out.String(), want) {
+				t.Errorf("status lacks %q:\n%s", want, f.out)
+			}
+		}
+		if code := f.run("claude-profile", "setup", command); code != exitOK {
+			t.Fatalf("%s: exit %d: %s%s", command, code, f.out, f.errb)
+		}
+		for n, note := range map[string]string{"claude-chrome": " (a launcher of that name can only fail)", "claude-tmp": " (a launcher of that name can only fail)", "claude-gone": ""} {
+			if want := "removed      " + filepath.Join(bin, n) + note + "\n"; !strings.Contains(f.out.String(), want) {
+				t.Errorf("%s lacks %q:\n%s", command, want, f.out)
+			}
+		}
+		want := []string{"claude-profile", "claude-work"}
+		if command == "uninstall" {
+			want = []string{"claude-profile"}
+		}
+		if got := dirNames(t, bin); !slices.Equal(got, want) {
+			t.Errorf("after %s %s holds %q, want %q", command, bin, got, want)
+		}
+	}
+}
+
 // A link_dir that does not exist is made when there is a link to put in it
 // (not by status), a built-in config's name gets a link when a profile has
 // it, and the link is the launcher of its profile.
