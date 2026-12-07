@@ -1177,7 +1177,10 @@ Edit the file by hand:
   [For other tools](#for-other-tools)); the presets in `list --json`'s
   `configs`, which now lists configs, each `{"name", "from"}` where a
   preset was `{"name", "profile"}`; what `last.json` remembered of a
-  preset (ignored).
+  preset (ignored). A session that an older version started with a
+  preset keeps that preset's variables (`CLAUDE_PROFILE_CONFIG`,
+  `CLAUDE_PROFILE_SET`, its `env`, its `PATH` entries) and passes them to
+  what it starts, a launch through this version included, until it ends.
 - **Launcher symlinks.** `setup install` used to make one symlink per
   preset in `link_dir`. Run `claude-profile setup install` once: it
   removes those (a symlink named `claude-<x>` that leads to
@@ -1186,7 +1189,9 @@ Edit the file by hand:
   runs claude-profile, as a launcher whose name chooses nothing: it
   starts Claude in the profile of the session `--resume` names, else
   `CLAUDE_PROFILE`'s, else the one chosen in the picker, without the
-  preset's arguments or variables.
+  preset's arguments or variables. A preset's link that points at another
+  copy of the binary than the one `setup install` is run from is not
+  removed: remove it by hand.
 
 ## How it works
 
