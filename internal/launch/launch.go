@@ -1,9 +1,8 @@
-// Package launch turns a chosen profile and config into the exact command and
+// Package launch turns a chosen profile into the exact command and
 // environment that start Claude Code.
 package launch
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -25,69 +24,13 @@ const ChromesEnv = "CLAUDE_CHROMES"
 // NoCgroupEnv, set to 1, runs Claude without a new scope.
 const NoCgroupEnv = "CLAUDE_PROFILE_NO_CGROUP"
 
-// ConfigEnv names the config a session was launched with; unset without one.
-const ConfigEnv = "CLAUDE_PROFILE_CONFIG"
-
-// SetEnv records, as JSON, what the launch's config put in the environment
-// (see setRecord), so that a launch from inside the session that chooses
-// its own profile or config can take it out again (StripInherited): that
-// session starts from the environment its parent started from, not with
-// the parent config's variables and PATH entries.
-const SetEnv = "CLAUDE_PROFILE_SET"
-
-// setRecord is SetEnv's value.
-type setRecord struct {
-	Env  map[string]string `json:"env,omitempty"`  // variables set, with their values
-	Path string            `json:"path,omitempty"` // what was put in front of PATH
-}
-
-// StripInherited returns a copy of env without what the launch that
-// started this process's session recorded in SetEnv: each variable that
-// still has the value it was given, the PATH entries put in front if PATH
-// still starts with them, and the two markers. A value changed since was
-// set by someone else and is kept. A variable the config overwrote cannot
-// be given back its earlier value: it is removed. A malformed record is
-// dropped with a warning.
-func StripInherited(env map[string]string) (_ map[string]string, warning string) {
-	env = maps.Clone(env)
-	if env == nil {
-		env = map[string]string{}
-	}
-	raw, ok := env[SetEnv]
-	delete(env, SetEnv)
-	delete(env, ConfigEnv)
-	if !ok || raw == "" {
-		return env, ""
-	}
-	var rec setRecord
-	if err := json.Unmarshal([]byte(raw), &rec); err != nil {
-		return env, fmt.Sprintf("ignoring a malformed %s inherited from the parent session: %v", SetEnv, err)
-	}
-	for k, v := range rec.Env {
-		if cur, ok := env[k]; ok && cur == v {
-			delete(env, k)
-		}
-	}
-	if rec.Path != "" {
-		switch p := env["PATH"]; {
-		case p == rec.Path:
-			delete(env, "PATH")
-		case strings.HasPrefix(p, rec.Path+":"):
-			env["PATH"] = strings.TrimPrefix(p, rec.Path+":")
-		}
-	}
-	return env, ""
-}
-
 // Request is everything a launch depends on.
 type Request struct {
 	Env        map[string]string // the caller's environment
 	Profile    profile.Profile
-	ConfigName string         // "" without a config
-	Config     *config.Config // nil without a config
-	Args       []string       // the user's arguments for Claude
-	Claude     string         // the real claude binary
-	SystemdRun string         // systemd-run's path; "" runs Claude directly
+	Args       []string // the user's arguments for Claude
+	Claude     string   // the real claude binary
+	SystemdRun string   // systemd-run's path; "" runs Claude directly
 	TmpDir     string
 	Limits     config.Limits // the session scope's limits
 	// Chromes are the profile's Chromes, default first; exported as
@@ -108,30 +51,17 @@ func WantScope(env map[string]string, cgroup, profileName string) bool {
 	return env[NoCgroupEnv] != "1" && !slice.InSlice(cgroup, profileName)
 }
 
-// Build computes the command and environment for r. r.Env is used as
-// given: a caller launching something other than the inherited session
-// passes it through StripInherited first. A launch without a config keeps
-// the inherited markers, which still describe the environment it passes on.
+// Build computes the command and environment for r. The environment is
+// r.Env with what says which profile the session is in (CLAUDE_PROFILE,
+// CLAUDE_CONFIG_DIR, the profile's Chromes) and the temp directory, and
+// nothing else: every other setting is the profile's own. The command is
+// Claude with r.Args, unchanged.
 func Build(r Request) (Plan, error) {
 	env := maps.Clone(r.Env)
 	if env == nil {
 		env = map[string]string{}
 	}
 	var plan Plan
-	rec := setRecord{Env: map[string]string{}}
-	c := r.Config
-	if c == nil {
-		c = &config.Config{}
-	}
-	label := r.ConfigName
-	if label == "" {
-		label = r.Profile.Name
-	}
-	for _, k := range c.RequireEnv {
-		if env[k] == "" {
-			return Plan{}, usage.Errorf("%s needs %s to be set", label, k)
-		}
-	}
 
 	if r.Profile.Default {
 		delete(env, "CLAUDE_CONFIG_DIR")
@@ -147,57 +77,20 @@ func Build(r Request) (Plan, error) {
 	} else {
 		delete(env, ChromesEnv)
 	}
-	for k, v := range c.Env {
-		// A variable that already had the value is not the config's doing.
-		if cur, ok := env[k]; !ok || cur != v {
-			rec.Env[k] = v
-		}
-		env[k] = v
-	}
-	for k, v := range c.EnvDefault {
-		if env[k] == "" {
-			env[k] = v
-			rec.Env[k] = v
-		}
-	}
-	if len(c.PathPrepend) > 0 {
-		rec.Path = strings.Join(c.PathPrepend, ":")
-		parts := slices.Clone(c.PathPrepend)
-		if p := env["PATH"]; p != "" {
-			parts = append(parts, p)
-		}
-		env["PATH"] = strings.Join(parts, ":")
-	}
-	if r.ConfigName != "" {
-		env[ConfigEnv] = r.ConfigName
-		delete(env, SetEnv) // describes another config's launch
-	}
-	if len(rec.Env) > 0 || rec.Path != "" {
-		b, err := json.Marshal(rec)
-		if err != nil {
-			return Plan{}, err
-		}
-		env[SetEnv] = string(b)
-	}
 
 	if r.Profile.Mismatch() {
 		plan.Warnings = append(plan.Warnings, fmt.Sprintf("profile %s is logged in as %s, but config.json expects %s",
 			r.Profile.Name, r.Profile.Account, r.Profile.Expected))
 	}
-	claudeArgv := append([]string{r.Claude}, c.Args...)
-	claudeArgv = append(claudeArgv, r.Args...)
+	claudeArgv := append([]string{r.Claude}, r.Args...)
 	if r.SystemdRun == "" {
 		if r.Env[NoCgroupEnv] == "1" {
 			plan.Warnings = append(plan.Warnings, NoCgroupEnv+"=1: Claude runs without resource limits")
 		}
 		plan.Argv = claudeArgv
 	} else {
-		desc := "Claude " + r.Profile.Name
-		if r.ConfigName != "" {
-			desc += " [" + r.ConfigName + "]"
-		}
 		argv := []string{r.SystemdRun, "--user", "--scope", "--collect", "--quiet", "--same-dir",
-			"--slice=" + slice.UnitName(r.Profile.Name), "--description=" + desc}
+			"--slice=" + slice.UnitName(r.Profile.Name), "--description=Claude " + r.Profile.Name}
 		for _, k := range slices.Sorted(maps.Keys(r.Limits)) {
 			argv = append(argv, "-p", k+"="+r.Limits[k])
 		}
