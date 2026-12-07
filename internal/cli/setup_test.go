@@ -19,10 +19,27 @@ func TestSetupInstallStatusUninstall(t *testing.T) {
 	f := newFixture(t)
 	f.profile("default", "me@example.com")
 	f.profile("work", "c@example.com")
-	f.config(`{"link_dir": "~/bin", "configs": {"claude-w": {"profile": "work"}}}`)
+	f.config(`{"link_dir": "~/bin"}`)
+	// What an earlier version's setup install left in link_dir for a launch
+	// preset, beside what is not its own: a claude made by hand, a link to
+	// another program, and a file.
+	bin := filepath.Join(f.home, "bin")
+	f.write(filepath.Join(bin, "claude-mine"), "#!/bin/sh\n", 0o755)
+	for name, target := range map[string]string{"claude-w": f.d.Self, "claude": f.d.Self, "claude-other": filepath.Join(f.bin, "claude")} {
+		if err := os.Symlink(target, filepath.Join(bin, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	others := []string{"claude", "claude-mine", "claude-other"}
 
 	if code := f.run("claude-profile", "setup", "status"); code != exitFail {
 		t.Errorf("status before install: exit %d, want %d", code, exitFail)
+	}
+	if want := "would remove " + filepath.Join(bin, "claude-w") + "\n"; !strings.Contains(f.out.String(), want) {
+		t.Errorf("status before install lacks %q:\n%s", want, f.out)
+	}
+	if got := dirNames(t, bin); !slices.Equal(got, append(slices.Clone(others), "claude-w")) {
+		t.Errorf("status changed %s: %q", bin, got)
 	}
 	if code := f.run("claude-profile", "setup", "install"); code != exitOK {
 		t.Fatalf("install: exit %d: %s%s", code, f.out, f.errb)
@@ -36,8 +53,12 @@ func TestSetupInstallStatusUninstall(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(f.home, ".config", "user-tmpfiles.d", "claude-profile.conf")); err != nil {
 		t.Errorf("tmpfiles rule: %v", err)
 	}
-	if target, err := os.Readlink(filepath.Join(f.home, "bin", "claude-w")); err != nil || target != f.d.Self {
-		t.Errorf("link claude-w -> %q, %v", target, err)
+	// The preset's link is gone, no link is made, and the rest is as it was.
+	if want := "removed      " + filepath.Join(bin, "claude-w") + "\n"; !strings.Contains(f.out.String(), want) {
+		t.Errorf("install output lacks %q:\n%s", want, f.out)
+	}
+	if got := dirNames(t, bin); !slices.Equal(got, others) {
+		t.Errorf("after install %s holds %q, want %q", bin, got, others)
 	}
 	if !slices.ContainsFunc(f.runs, func(a []string) bool { return slices.Equal(a, reload) }) {
 		t.Errorf("no daemon-reload in %q", f.runs)
@@ -71,8 +92,31 @@ func TestSetupInstallStatusUninstall(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(units, "claude.slice")); !os.IsNotExist(err) {
 		t.Errorf("claude.slice still there: %v", err)
 	}
-	if _, err := os.Lstat(filepath.Join(f.home, "bin", "claude-w")); !os.IsNotExist(err) {
-		t.Errorf("link still there: %v", err)
+	if got := dirNames(t, bin); !slices.Equal(got, others) {
+		t.Errorf("after uninstall %s holds %q, want %q", bin, got, others)
+	}
+}
+
+// setup uninstall removes the launcher links that are setup's own, whether
+// or not install ran first, and nothing else in link_dir.
+func TestSetupUninstallRemovesItsOwnLinks(t *testing.T) {
+	f := newFixture(t)
+	f.profile("default", "me@example.com")
+	bin := filepath.Join(f.home, "bin")
+	f.write(filepath.Join(bin, "claude-mine"), "#!/bin/sh\n", 0o755)
+	for _, name := range []string{"claude-w", "claude", "cc"} {
+		if err := os.Symlink(f.d.Self, filepath.Join(bin, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code := f.run("claude-profile", "setup", "uninstall"); code != exitOK {
+		t.Fatalf("uninstall: exit %d: %s", code, f.errb)
+	}
+	if want := "removed      " + filepath.Join(bin, "claude-w") + "\n"; !strings.Contains(f.out.String(), want) {
+		t.Errorf("uninstall output lacks %q:\n%s", want, f.out)
+	}
+	if got, want := dirNames(t, bin), []string{"cc", "claude", "claude-mine"}; !slices.Equal(got, want) {
+		t.Errorf("after uninstall %s holds %q, want %q", bin, got, want)
 	}
 }
 
@@ -114,17 +158,17 @@ func TestDoctor(t *testing.T) {
 	f.profile("default", "me@example.com")
 	f.profile("work", "c@example.com")
 	f.write(filepath.Join(f.root, "cgroup", "user.slice", "user-1000.slice", "user@1000.service", "cgroup.controllers"), "cpu memory pids\n", 0o644)
-	f.config(`{"profiles": {"work": {"account": "c@example.com"}}, "configs": {"claude-w": {"profile": "work"}}}`)
+	f.config(`{"profiles": {"work": {"account": "c@example.com"}}}`)
 	f.run("claude-profile", "setup", "install")
 
 	if code := f.run("claude-profile", "doctor"); code != exitOK {
 		t.Fatalf("doctor: exit %d:\n%s", code, f.out)
 	}
-	f.config(`{"profiles": {"work": {"account": "w@example.com"}}, "configs": {"claude-w": {"profile": "gone"}}}`)
+	f.config(`{"profiles": {"work": {"account": "w@example.com"}}}`)
 	if code := f.run("claude-profile", "doctor"); code != exitFail {
 		t.Fatalf("doctor with problems: exit %d", code)
 	}
-	for _, want := range []string{"FAIL  profile work: logged in as c@example.com, expected w@example.com", `FAIL  config claude-w: names profile "gone"`} {
+	for _, want := range []string{"FAIL  profile work: logged in as c@example.com, expected w@example.com"} {
 		if !strings.Contains(f.out.String(), want) {
 			t.Errorf("doctor output lacks %q:\n%s", want, f.out)
 		}

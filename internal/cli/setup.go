@@ -39,8 +39,9 @@ func cmdSetup(args []string, d Deps) int {
 	return fail(d, usage.Errorf("usage: %s setup install|status|uninstall", toolName))
 }
 
-// setupApply installs (or, with dryRun, reports) the slice units, the
-// tmpfiles.d rule and the config symlinks. With dryRun it fails if anything
+// setupApply installs (or, with dryRun, reports) the slice units and the
+// tmpfiles.d rule, and removes the launcher symlinks an earlier version
+// made in link_dir for launch presets: this version makes none. With dryRun it fails if anything
 // would change; either way it fails if a path is not ours.
 func setupApply(d Deps, w *world, dryRun bool) int {
 	if err := d.CheckTmp(w.cfg.TmpDir, d.UID); err != nil {
@@ -59,13 +60,13 @@ func setupApply(d Deps, w *world, dryRun bool) int {
 	if err != nil {
 		return fail(d, err)
 	}
-	links, err := setup.SyncLinks(w.cfg.LinkDir, d.Self, w.cfg.ConfigNames(), dryRun)
+	links, err := setup.SyncLinks(w.cfg.LinkDir, d.Self, nil, dryRun)
 	if err != nil {
 		return fail(d, err)
 	}
-	written, linked := "wrote", "linked"
+	written, linked, removed := "wrote", "linked", "removed"
 	if dryRun {
-		written, linked = "would write", "would link"
+		written, linked, removed = "would write", "would link", "would remove"
 	}
 	report := func(status string, paths []string) {
 		for _, p := range paths {
@@ -80,6 +81,7 @@ func setupApply(d Deps, w *world, dryRun bool) int {
 	report(linked, links.Created)
 	report("ok", links.Unchanged)
 	report("not managed", links.Foreign)
+	report(removed, links.Removed)
 
 	if !dryRun && units.Changed() {
 		if err := reloadUnits(d, units.Written); err != nil {
@@ -93,7 +95,7 @@ func setupApply(d Deps, w *world, dryRun bool) int {
 		fmt.Fprintf(d.Stdout, "%-8s %s\n", "enabled", tmpfilesTimer)
 	}
 	bad := len(units.Foreign)+len(rule.Foreign)+len(links.Foreign) > 0
-	if dryRun && (units.Changed() || rule.Changed() || len(links.Created) > 0) {
+	if dryRun && (units.Changed() || rule.Changed() || len(links.Created)+len(links.Removed) > 0) {
 		bad = true
 	}
 	if bad {
@@ -111,7 +113,7 @@ func setupUninstall(d Deps, w *world) int {
 	if err != nil {
 		return fail(d, err)
 	}
-	links, err := setup.RemoveLinks(w.cfg.LinkDir, d.Self, w.cfg.ConfigNames())
+	links, err := setup.RemoveLinks(w.cfg.LinkDir, d.Self)
 	if err != nil {
 		return fail(d, err)
 	}

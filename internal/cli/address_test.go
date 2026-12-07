@@ -90,8 +90,8 @@ func TestLaunchProfileNamedAfterAccount(t *testing.T) {
 }
 
 // TestNewProfileNamedAfterAccount: new makes ~/.claude-me@example.com, and
-// setup install its slice and a launcher named after it; list --json and
-// which --json give the name as it is.
+// setup install its slice; list --json and which --json give the name as
+// it is.
 func TestNewProfileNamedAfterAccount(t *testing.T) {
 	f := newFixture(t)
 	f.profile("default", "desktop@example.com")
@@ -115,9 +115,6 @@ func TestNewProfileNamedAfterAccount(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(f.home, ".config", "systemd", "user", addrSlice)); err != nil {
 		t.Errorf("slice unit: %v", err)
-	}
-	if target, err := os.Readlink(filepath.Join(f.home, "bin", "claude-me@example.com")); err != nil || target != f.d.Self {
-		t.Errorf("launcher claude-me@example.com -> %q, %v", target, err)
 	}
 	if code := f.run("claude-profile", "setup", "status"); code != exitOK {
 		t.Errorf("setup status: exit %d: %s%s", code, f.out, f.errb)
