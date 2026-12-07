@@ -10,11 +10,12 @@ import (
 )
 
 // The program is the tool under claude-profile and under any name that
-// starts claude-profile- (a release's file, run as it was downloaded): the
+// starts claude-profile (a release's file, run as it was downloaded): the
 // same commands, the same output and the same exit status, and it calls
 // itself claude-profile.
 func TestTheToolUnderALongerName(t *testing.T) {
-	for _, argv0 := range []string{"claude-profile-linux-amd64", "./claude-profile-linux-arm64", "/home/u/bin/claude-profile-old", "claude-profile-"} {
+	for _, argv0 := range []string{"claude-profile-linux-amd64", "./claude-profile-linux-arm64", "/home/u/bin/claude-profile-old", "claude-profile-",
+		"claude-profileXXXXX", "claude-profile.new", "claude-profile_1.2", "claude-profiles", "claude-profile@example.com"} {
 		for name, args := range map[string][]string{
 			"--version":            {"--version"},
 			"version":              {"version"},
@@ -80,49 +81,23 @@ func TestSetupInstallFromAReleasesFile(t *testing.T) {
 	}
 }
 
-// A profile whose name starts profile- is a profile like any other: new
-// makes it, run --profile and the picker start it. It has no launcher
-// link (claude-profile-x is the tool), which setup install and status say
-// on a line without failing; so has a config of such a name, and a
-// profile whose link would have claude-chrome's name.
-func TestAProfileNamedProfileSomething(t *testing.T) {
+// A profile or config whose launcher link would have claude-chrome's name
+// gets none, which setup install and status say on a line without
+// failing. (No name starts with profile, so the tool's names never come
+// up: TestProfileIsAReservedWord.)
+func TestSetupSaysWhichNamesGetNoLink(t *testing.T) {
 	f := newFixture(t)
 	f.profile("default", "me@example.com")
-	f.config(`{"configs": {"profile-y": {"from": "clean"}}}`)
-	f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
-		if len(argv) > 2 && argv[1] == "auth" {
-			return os.WriteFile(filepath.Join(envOf(env)["CLAUDE_CONFIG_DIR"], ".claude.json"), []byte(`{"oauthAccount": {"emailAddress": "x@example.com"}}`), 0o600)
-		}
-		return nil
-	}
-	if code := f.run("claude-profile", "new", "--config", "clean", "profile-x"); code != exitOK {
-		t.Fatalf("new profile-x: exit %d: %s", code, f.errb)
-	}
 	f.profile("chrome-x", "c@example.com")
-	dir := filepath.Join(f.home, ".claude-profile-x")
-	if _, e, stderr := f.lastExec("claude-profile", "run", "--profile", "profile-x", "--", "hi"); envOf(e.env)["CLAUDE_CONFIG_DIR"] != dir {
-		t.Errorf("run --profile profile-x: exec %+v; stderr %s", e, stderr)
-	}
-	// In the picker it is the second of the two profiles that can be
-	// started in (chrome-x, profile-x).
-	f.execs = nil
-	if f.pickerRun("2n", "claude-profile"); len(f.execs) != 1 || envOf(f.execs[0].env)["CLAUDE_CONFIG_DIR"] != dir {
-		t.Errorf("the picker: execs %+v; stderr %s", f.execs, f.errb)
-	}
-	// Run as claude-profile-x the program is the tool, not the profile's
-	// launcher.
-	if code, e, _ := f.lastExec("claude-profile-x", "version"); code != exitOK || e.path != "" || f.out.String() != "claude-profile dev\n" {
-		t.Errorf("claude-profile-x version: exit %d, exec %+v, %q", code, e, f.out)
-	}
+	f.config(`{"configs": {"chrome": {"from": "clean"}}}`)
 	bin := filepath.Join(f.home, "bin")
 	for _, command := range []string{"install", "status"} {
 		if code := f.run("claude-profile", "setup", command); code != exitOK {
 			t.Errorf("setup %s: exit %d: %s%s", command, code, f.out, f.errb)
 		}
 		for _, want := range []string{
-			"no link      " + filepath.Join(bin, "claude-profile-x") + " (that name is claude-profile itself: start profile-x with claude-profile run --profile profile-x)\n",
-			"no link      " + filepath.Join(bin, "claude-profile-y") + " (that name is claude-profile itself: start profile-y with claude-profile run --profile profile-y)\n",
 			"no link      " + filepath.Join(bin, "claude-chrome-x") + " (that name is claude-chrome's: start chrome-x with claude-profile run --profile chrome-x)\n",
+			"no link      " + filepath.Join(bin, "claude-chrome") + " (that name is claude-chrome's: start chrome with claude-profile run --profile chrome)\n",
 		} {
 			if !strings.Contains(f.out.String(), want) {
 				t.Errorf("setup %s lacks %q:\n%s", command, want, f.out)
@@ -141,12 +116,12 @@ func TestAProfileNamedProfileSomething(t *testing.T) {
 func TestSetupLeavesALinkUnderAToolsName(t *testing.T) {
 	f := newFixture(t)
 	f.profile("default", "me@example.com")
-	f.profile("profile-x", "x@example.com")
+	f.profile("profile-x", "x@example.com") // a directory: no name starts with profile
 	bin := filepath.Join(f.home, "bin")
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	names := []string{"claude-profile", "claude-profile-foo", "claude-profile-x"}
+	names := []string{"claude-profile", "claude-profile-foo", "claude-profile-x", "claude-profile.new", "claude-profiles"}
 	for _, n := range names {
 		if err := os.Symlink(f.d.Self, filepath.Join(bin, n)); err != nil {
 			t.Fatal(err)
@@ -170,13 +145,14 @@ func TestSetupLeavesALinkUnderAToolsName(t *testing.T) {
 	}
 }
 
-// profile is a reserved word, as tmp is: claude-profile is the program, so
-// nothing is called profile. A directory ~/.claude-profile that is there
-// is not a profile (not listed, not started in, not offered) and is left
+// Every name that starts with profile is reserved, as tmp is: the program
+// is the tool under every name that starts claude-profile, so nothing is
+// called profile, profile-x or profiles. A directory ~/.claude-profile…
+// that is there is not a profile (not listed, not started in, not offered) and is left
 // exactly as it is; new does not make one; config.json cannot name one.
 func TestProfileIsAReservedWord(t *testing.T) {
-	const why = `"profile" is reserved: claude-profile is the program`
-	for _, word := range []string{"profile", "tmp"} {
+	const why = `"profile" is reserved: names that start with "profile" belong to the claude-profile program`
+	for _, word := range []string{"profile", "profile-x", "profiles", "profile2", "profile@example.com", "tmp"} {
 		t.Run(word, func(t *testing.T) {
 			f := newFixture(t)
 			f.profile("default", "me@example.com")

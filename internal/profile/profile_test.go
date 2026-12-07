@@ -36,6 +36,8 @@ func TestDiscover(t *testing.T) {
 	mkfile(t, filepath.Join(home, ".claude-tmp", ".claude.json"), account("x@example.com"))
 	// profile is reserved as tmp is: claude-profile is the program.
 	mkfile(t, filepath.Join(home, ".claude-profile", ".claude.json"), account("x@example.com"))
+	mkfile(t, filepath.Join(home, ".claude-profile-x", ".claude.json"), account("x@example.com"))
+	mkfile(t, filepath.Join(home, ".claude-profiles", ".credentials.json"), `{}`)
 	mkfile(t, filepath.Join(home, ".claude-broken", ".claude.json"), `{not json`)
 	mkfile(t, filepath.Join(home, ".claude.json.backup"), "")
 	extra := filepath.Join(home, "elsewhere")
@@ -131,7 +133,7 @@ func TestCreate(t *testing.T) {
 	if dir != filepath.Join(home, ".claude-new") || fi.Mode().Perm() != 0o700 {
 		t.Errorf("Create made %s with mode %v", dir, fi.Mode().Perm())
 	}
-	for _, name := range []string{"new", "default", "tmp", "profile", "Bad"} {
+	for _, name := range []string{"new", "default", "tmp", "profile", "profile-x", "Bad"} {
 		if _, err := Create(home, name); !usage.Is(err) {
 			t.Errorf("Create(%q) err = %v, want a usage error", name, err)
 		}

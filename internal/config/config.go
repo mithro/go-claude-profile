@@ -155,10 +155,28 @@ const maxEscapedProfileName = 255 - len("claude-") - len(".slice")
 // reservedNames are the names no profile and no config may have, each with
 // the reason: claude-<name> and ~/.claude-<name> are something else's. A
 // directory ~/.claude-<name> of one is therefore not a profile, whatever it
-// holds. The next reserved word is one line here.
-var reservedNames = map[string]string{
-	"tmp":     "~/.claude-tmp is the temp directory",
-	"profile": "claude-profile is the program",
+// holds. With prefix, every name that starts with the word is reserved.
+// The next reserved word is one line here.
+var reservedNames = []struct {
+	word   string
+	prefix bool
+	why    string
+}{
+	{"tmp", false, "~/.claude-tmp is the temp directory"},
+	// The program is the tool under every name that starts claude-profile
+	// (launch.IsToolName), so claude-profileXXX can be no profile's
+	// launcher.
+	{"profile", true, `names that start with "profile" belong to the claude-profile program`},
+}
+
+// reservedName says whether name is reserved, and why.
+func reservedName(name string) (why string, ok bool) {
+	for _, r := range reservedNames {
+		if name == r.word || r.prefix && strings.HasPrefix(name, r.word) {
+			return r.why, true
+		}
+	}
+	return "", false
 }
 
 // ValidProfileName reports whether name may name a profile. Discovery
@@ -191,7 +209,7 @@ func ValidProfileName(name string) error {
 	if at == 0 && strings.Contains(name, ".") {
 		return fmt.Errorf("invalid profile name %q: a dot is only allowed in an email address (me@example.com)", name)
 	}
-	if why, ok := reservedNames[name]; ok {
+	if why, ok := reservedName(name); ok {
 		return fmt.Errorf("profile name %q is reserved: %s", name, why)
 	}
 	if escaped := len(name) + 3*(strings.Count(name, "-")+at); escaped > maxEscapedProfileName {
@@ -300,7 +318,7 @@ func validateTemplate(name string, s Template) error {
 	}
 	// A config has a name a profile can have: the config named after a
 	// profile is the one new gives it.
-	if why, ok := reservedNames[name]; ok {
+	if why, ok := reservedName(name); ok {
 		return fmt.Errorf("configs: config name %q is reserved: %s", name, why)
 	}
 	if ValidProfileName(name) != nil {

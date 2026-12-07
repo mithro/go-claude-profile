@@ -72,13 +72,14 @@ func TestFindClaudeSkipsClaudeProfile(t *testing.T) {
 	}
 }
 
-// claude-profile is the tool under any name that starts claude-profile-
-// too (a release's file as it was downloaded): a claude that leads to one
-// is not Claude Code.
+// claude-profile is the tool under any name that starts claude-profile (a
+// release's file as it was downloaded): a claude that leads to one is not
+// Claude Code.
 func TestIsToolName(t *testing.T) {
 	for name, want := range map[string]bool{
 		"claude-profile": true, "claude-profile-linux-amd64": true, "claude-profile-old": true, "claude-profile-": true,
-		"claude": false, "claude-profiles": false, "claude-work": false, "claude-chrome": false, "cc": false, "": false,
+		"claude-profileXXXXX": true, "claude-profiles": true, "claude-profile.new": true, "claude-profile_1.2": true,
+		"claude": false, "claude-pro": false, "claude-work": false, "my-claude-profile": false, "claude-chrome": false, "cc": false, "": false,
 	} {
 		if got := IsToolName(name); got != want {
 			t.Errorf("IsToolName(%q) = %v, want %v", name, got, want)
