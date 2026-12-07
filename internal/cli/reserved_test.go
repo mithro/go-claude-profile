@@ -467,17 +467,27 @@ func TestMigratePickOffersTheReservedProfileOnlyAsTheSource(t *testing.T) {
 		p := openTerminal(t)
 		var sources, dests string
 		code := f.pickerRunThen(p, func() {
-			p.master.WriteString(keyDown + "\r")
-			if !p.shown("Which session of default?", nil) {
-				t.Error("the sessions of default were never listed")
+			type step struct {
+				question, keys string
+				then           func()
 			}
-			sources = p.text()
-			p.master.WriteString("\r")
-			if !p.shown("Migrate it to which profile?", nil) {
-				t.Error("the destination was never asked for")
+			for _, s := range []step{
+				{qSource, keyDown + "\r", nil},
+				{"Which session of default?", "\r", func() { sources = p.text() }},
+				{qDest, "\r", func() { _, dests, _ = strings.Cut(p.text(), qDest) }},
+				{qMode, keyDown + "\r", nil},
+				{"Move this session?", keyDown + "\r", nil},
+			} {
+				if !p.asked(s.question, nil) {
+					t.Errorf("the picker never asked %q", s.question)
+					p.master.Close()
+					return
+				}
+				if s.then != nil {
+					s.then()
+				}
+				p.master.WriteString(s.keys)
 			}
-			_, dests, _ = strings.Cut(p.text(), "Migrate it to which profile?")
-			p.master.WriteString("\r\ry")
 		}, "claude-profile", "migrate")
 		if code != exitOK {
 			t.Fatalf("exit %d: %s", code, f.errb)
@@ -487,7 +497,7 @@ func TestMigratePickOffersTheReservedProfileOnlyAsTheSource(t *testing.T) {
 				t.Errorf("the sources lack %q:\n%q", want, sources)
 			}
 		}
-		if dests, _, _ = strings.Cut(dests, "Move it there"); strings.Contains(dests, "Claude Desktop") || strings.Contains(dests, "me@example.com") ||
+		if dests, _, _ = strings.Cut(dests, qMode); strings.Contains(dests, "Claude Desktop") || strings.Contains(dests, "me@example.com") ||
 			!strings.Contains(dests, "c@example.com") || !strings.Contains(dests, "t@example.com") {
 			t.Errorf("the destinations:\n%q", dests)
 		}
@@ -506,14 +516,14 @@ func TestMigratePickOffersTheReservedProfileOnlyAsTheSource(t *testing.T) {
 			{"Migrate a session from which profile?", "\r"},
 			{"Which session of work?", "\r"},
 			{"Migrate it to which profile?", keyDown + keyDown + "\r"},
-			{"Move it there, or copy it?", keyDown + "\r"},
-			{"Copy this session?", "y"},
+			{qMode, "\r"},
+			{"Copy this session?", keyDown + "\r"},
 		}, "claude-profile", "migrate")
 		if code != exitOK {
 			t.Fatalf("exit %d: %s", code, f.errb)
 		}
 		_, dests, _ := strings.Cut(p.text(), "Migrate it to which profile?")
-		if dests, _, _ = strings.Cut(dests, "Move it there"); strings.Contains(dests, "Claude Desktop") || strings.Contains(dests, "me@example.com") ||
+		if dests, _, _ = strings.Cut(dests, qMode); strings.Contains(dests, "Claude Desktop") || strings.Contains(dests, "me@example.com") ||
 			strings.Contains(dests, "c@example.com") || !strings.Contains(dests, "t@example.com") {
 			t.Errorf("the destinations:\n%q", dests)
 		}

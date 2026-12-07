@@ -106,6 +106,10 @@ const (
 	ActSetChrome  // make Chrome the default of Profile; the picker stays
 	ActRefresh    // load everything again; the picker stays
 	ActMigrate    // migrate's picker only: everything is chosen (Migrate.Chosen)
+	// ActAsk: migrate's picker only. Another question is now the one shown;
+	// the picker stays. Nothing typed before that question is drawn may
+	// answer it: the loop drops it (see run).
+	ActAsk
 )
 
 // Action is one request from the picker.
@@ -130,7 +134,7 @@ type Action struct {
 
 // Stays reports whether the picker goes on after the action.
 func (a Action) Stays() bool {
-	return a.Kind == ActNone || a.Kind == ActSetChrome || a.Kind == ActRefresh
+	return a.Kind == ActNone || a.Kind == ActSetChrome || a.Kind == ActRefresh || a.Kind == ActAsk
 }
 
 // Messages: data that arrived.

@@ -25,9 +25,20 @@ const hangupTries = 100
 // waited for to end it.
 const endWait = 5 * time.Second
 
+// pasteWait is how long a paste may stand still before it is taken to be
+// over without the mark that ends it.
+const pasteWait = time.Second
+
 const (
 	enterScreen = "\x1b[?1049h\x1b[?25l\x1b[2J" // alternate screen, no cursor
 	leaveScreen = "\x1b[?25h\x1b[?1049l"
+	// inputOpen is written once a question is drawn and what was typed
+	// before that is dropped: the keys typed from here on are its answer.
+	// It changes nothing on the screen (the cursor is hidden already). It
+	// is there for whatever drives the terminal instead of a person (a
+	// test), which has no other way to know that the screen it has just
+	// read is the one its keys will meet.
+	inputOpen = "\x1b[?25l"
 )
 
 // Run shows the picker on tty until the user asks for something that ends
@@ -56,8 +67,23 @@ func Run(tty *os.File, m *Model, msgs <-chan any, stay func(Action)) (Action, er
 // picker, with the same care of the terminal and of signals, until
 // everything is chosen (ActMigrate: see Migrate.Chosen) or it is left
 // (ActQuit). msgs is what the caller reads of the sessions (MsgDescribed).
+//
+// Unlike Run it ends in something that cannot be taken back (a move), so
+// a question is answered only by keys typed after it was drawn:
+//
+//   - The key that brings another question up (Update returns ActAsk) is
+//     the last one taken of what was read with it. The new question is
+//     drawn, then everything typed and not yet applied is discarded: the
+//     rest of that read, what the reader holds, and what the terminal
+//     holds unread (term.FlushInput). Only then are keys read again. One
+//     read answers at most one question, and the first question is
+//     treated the same way: what was typed before the picker came up is
+//     discarded.
+//   - The terminal is asked for bracketed paste: what is pasted arrives
+//     marked as such (term.Key.Paste) and Migrate takes none of it for a
+//     key.
 func RunMigrate(tty *os.File, m *Migrate, msgs <-chan any) (Action, error) {
-	return RunScreen(tty, m, msgs, nil, "", "")
+	return runScreen(tty, m, msgs, nil, term.PasteOn, term.PasteOff, true)
 }
 
 // Screen is what RunScreen shows: the picker's Model, the monitor's, the
@@ -74,27 +100,69 @@ type Screen interface {
 // a screen asks of the terminal beyond that (to report focus, say), and
 // the taking back of it.
 func RunScreen(tty *os.File, m Screen, msgs <-chan any, stay func(Action), enter, leave string) (Action, error) {
+	return runScreen(tty, m, msgs, stay, enter, leave, false)
+}
+
+// runScreen is the one loop behind RunScreen and RunMigrate. guarded is
+// RunMigrate's care that a question is answered only by what is typed
+// after it is drawn: without it nothing typed is ever discarded, ActAsk
+// is an action like any other that stays, and there is no pipe to wake
+// the reader with.
+func runScreen(tty *os.File, m Screen, msgs <-chan any, stay func(Action), enter, leave string, guarded bool) (Action, error) {
 	fd := int(tty.Fd())
+	// What wakes the reader for a fresh start; the reader never blocks on
+	// it. Only a guarded screen has one, and only it sends on fresh.ask.
+	wake := [2]int{-1, -1}
+	closeWake := func() {}
+	if guarded {
+		if err := syscall.Pipe2(wake[:], syscall.O_CLOEXEC|syscall.O_NONBLOCK); err != nil {
+			return Action{}, err
+		}
+		closeWake = func() {
+			syscall.Close(wake[0])
+			syscall.Close(wake[1])
+		}
+	}
 	old, err := term.MakeRaw(fd)
 	if err != nil {
+		closeWake()
 		return Action{}, err
 	}
 	var stop atomic.Bool
 	keys := make(chan []term.Key)
 	readerDone := make(chan struct{})
 	quit := make(chan struct{})
+	fresh := freshStart{fd: fd, wakeR: wake[0], ask: make(chan struct{}), done: make(chan struct{}, 1)}
 	var once sync.Once
 	restore := func() {
 		once.Do(func() {
 			stop.Store(true)
 			close(quit)
 			<-readerDone
+			closeWake()
 			_, _ = tty.WriteString(leave + leaveScreen)
 			_ = term.Restore(fd, old)
 		})
 	}
 	var readErr error // set before keys is closed for a read that failed
-	go readKeys(fd, keys, &readErr, &stop, quit, readerDone)
+	go readKeys(fd, keys, &readErr, &stop, quit, readerDone, fresh)
+	// open is called once a question is drawn: what was typed up to now is
+	// discarded, and the keys from here on are the question's answer.
+	open := func() {
+		// The byte first: the reader takes it when it takes the request.
+		if _, err := syscall.Write(wake[1], []byte{0}); err != nil {
+			return // cannot happen; nothing is discarded, and nothing hangs
+		}
+		select {
+		case fresh.ask <- struct{}{}:
+			select {
+			case <-fresh.done:
+			case <-readerDone:
+			}
+		case <-readerDone: // the terminal has gone: the loop will see it
+		}
+		_, _ = tty.WriteString(inputOpen)
+	}
 	// Also on a panic in Update or View: the terminal is put back before
 	// the panic's message is printed, so that it can be read.
 	defer restore()
@@ -124,8 +192,12 @@ func RunScreen(tty *os.File, m Screen, msgs <-chan any, stay func(Action), enter
 	}
 	draw := func() { _, _ = tty.WriteString(frame(m.View())) }
 	draw()
+	if guarded {
+		open()
+	}
 	for {
 		var act Action
+		asked := false // another question came up: see RunMigrate
 		select {
 		case ks, ok := <-keys:
 			if !ok {
@@ -141,6 +213,12 @@ func RunScreen(tty *os.File, m Screen, msgs <-chan any, stay func(Action), enter
 					_, _ = tty.WriteString("\x1b[2J")
 				}
 				if act = m.Update(k); !act.Stays() {
+					break
+				}
+				if guarded && act.Kind == ActAsk {
+					// The keys after this one were typed before the new
+					// question is drawn: they are not its answer.
+					asked, act = true, Action{}
 					break
 				}
 				// The picker goes on: so do the keys typed after this
@@ -186,6 +264,9 @@ func RunScreen(tty *os.File, m Screen, msgs <-chan any, stay func(Action), enter
 				stay(act)
 			}
 			draw()
+			if asked {
+				open()
+			}
 			continue
 		}
 		restore()
@@ -228,7 +309,10 @@ func frame(lines []string) string {
 // hangupTries reads by one of no bytes (a read that meets the hang-up
 // half done fails with EIO). Any other error from read or select is put
 // in *failed first, as is EIO that stays.
-func readKeys(fd int, keys chan<- []term.Key, failed *error, stop *atomic.Bool, quit <-chan struct{}, done chan<- struct{}) {
+//
+// A fresh start (see freshStart) is asked for by the loop and made here,
+// because only here is it known what has been read and not yet handed on.
+func readKeys(fd int, keys chan<- []term.Key, failed *error, stop *atomic.Bool, quit <-chan struct{}, done chan<- struct{}, fresh freshStart) {
 	defer close(done)
 	buf := make([]byte, 256)
 	var dec term.Decoder
@@ -239,23 +323,32 @@ func readKeys(fd int, keys chan<- []term.Key, failed *error, stop *atomic.Bool, 
 		select {
 		case keys <- ks:
 			return true
+		case <-fresh.ask:
+			// These were read before the question was drawn.
+			fresh.discard(&dec)
+			return true
 		case <-quit:
 			return false
 		}
 	}
-	eio := 0 // reads in a row that failed with EIO
+	eio := 0                  // reads in a row that failed with EIO
+	var pasting time.Duration // how long a paste has stood still
 	for !stop.Load() {
 		// The words of an FdSet and the fields of a Timeval are 32 bits
 		// wide on a 32-bit machine: neither is written with a fixed size.
 		var set syscall.FdSet
 		word := int(unsafe.Sizeof(set.Bits[0])) * 8
+		in := func(fd int) bool { return set.Bits[fd/word]&(1<<(uint(fd)%uint(word))) != 0 }
 		set.Bits[fd/word] |= 1 << (uint(fd) % uint(word))
+		if fresh.wakeR >= 0 {
+			set.Bits[fresh.wakeR/word] |= 1 << (uint(fresh.wakeR) % uint(word))
+		}
 		wait := 100 * time.Millisecond
 		if dec.Pending() {
 			wait = partWait
 		}
 		tv := syscall.NsecToTimeval(wait.Nanoseconds())
-		n, err := syscall.Select(fd+1, &set, nil, nil, &tv)
+		n, err := syscall.Select(max(fd, fresh.wakeR)+1, &set, nil, nil, &tv)
 		if err == syscall.EINTR {
 			continue
 		}
@@ -263,12 +356,28 @@ func readKeys(fd int, keys chan<- []term.Key, failed *error, stop *atomic.Bool, 
 			if !send(dec.Flush()) {
 				return
 			}
+			if pasting += wait; dec.Pasting() && pasting >= pasteWait {
+				dec.EndPaste()
+			}
 			continue
 		}
 		if err != nil {
 			*failed = &os.PathError{Op: "wait for", Path: "the terminal", Err: err}
 			close(keys)
 			return
+		}
+		pasting = 0
+		if fresh.wakeR >= 0 && in(fresh.wakeR) {
+			// Before anything more is read: the terminal may hold nothing
+			// once this is done, and a read would then wait for a key
+			// with nobody watching stop.
+			select {
+			case <-fresh.ask:
+				fresh.discard(&dec)
+			case <-quit:
+				return
+			}
+			continue
 		}
 		n, err = syscall.Read(fd, buf)
 		if err == syscall.EINTR || err == syscall.EAGAIN {
@@ -291,4 +400,26 @@ func readKeys(fd int, keys chan<- []term.Key, failed *error, stop *atomic.Bool, 
 			return
 		}
 	}
+}
+
+// freshStart is how the loop has the reader discard everything typed so
+// far: it writes a byte to the pipe wakeR is the reading end of (which
+// wakes the reader out of its wait for the terminal), sends on ask, and
+// waits for done. The reader takes the request wherever it is, waiting for
+// the terminal or for the loop to take keys it has read. A screen that is
+// not guarded has no pipe (wakeR is -1) and never asks.
+type freshStart struct {
+	fd, wakeR int
+	ask       chan struct{}
+	done      chan struct{} // buffered: the reader never waits for the loop
+}
+
+// discard is the reader's part: the byte that woke it, what the terminal
+// holds unread, and what the decoder kept back all go.
+func (f freshStart) discard(dec *term.Decoder) {
+	var b [1]byte
+	_, _ = syscall.Read(f.wakeR, b[:])
+	_ = term.FlushInput(f.fd)
+	*dec = term.Decoder{}
+	f.done <- struct{}{}
 }

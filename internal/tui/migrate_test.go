@@ -36,24 +36,42 @@ func migrateModel(from, to string, move, copy, dryRun bool) *Migrate {
 	return m
 }
 
+// pressM gives the model the keys one after another, as if each were
+// typed once the screen before it was drawn: that another question came up
+// (ActAsk) stops nothing here. Dropping what was typed too early is the
+// loop's (RunMigrate), and tested there. It returns the action that ended
+// the picker, if one did.
 func pressM(m *Migrate, keys ...any) Action {
-	var act Action
 	for _, k := range keys {
+		var each []term.Key
 		switch t := k.(type) {
 		case term.KeyType:
-			act = m.Update(term.Key{Type: t})
+			each = []term.Key{{Type: t}}
 		case rune:
-			act = m.Update(term.Key{Type: term.KeyRune, Rune: t})
+			each = []term.Key{{Type: term.KeyRune, Rune: t}}
 		case string:
 			for _, r := range t {
-				act = m.Update(term.Key{Type: term.KeyRune, Rune: r})
+				each = append(each, term.Key{Type: term.KeyRune, Rune: r})
 			}
 		}
-		if act.Kind != ActNone {
+		for _, key := range each {
+			if act := m.Update(key); !act.Stays() {
+				return act
+			}
+		}
+	}
+	return Action{}
+}
+
+// pasteM gives the model text as a terminal in bracketed paste mode
+// delivers it.
+func pasteM(m *Migrate, text string) Action {
+	for _, k := range term.Parse([]byte("\x1b[200~" + text + "\x1b[201~")) {
+		if act := m.Update(k); act.Kind != ActNone {
 			return act
 		}
 	}
-	return act
+	return Action{}
 }
 
 func screenM(m *Migrate) string { return strings.Join(strip(m.View()), "\n") }
@@ -96,11 +114,15 @@ func TestMigrateAsksEverythingInOrder(t *testing.T) {
 		t.Errorf("the destinations offer the source or the reserved profile:\n%s", got)
 	}
 	pressM(m, term.KeyEnter)
-	wantScreen(t, m, "the mode", "Move it there, or copy it?", " from work · session newest · to other", " ▸ Move   work no longer has it afterwards: other has it, under the same ID",
-		"   Copy   work keeps it: other gets a fork of it, under a new ID")
-	pressM(m, term.KeyEnter)
+	// Copy is first, and where the cursor starts.
+	wantScreen(t, m, "the mode", "Copy it there, or move it?", " from work · session newest · to other", " ▸ Copy   work keeps it: other gets a fork of it, under a new ID",
+		"   Move   work no longer has it afterwards: other has it, under the same ID")
+	pressM(m, term.KeyDown, term.KeyEnter)
 	wantScreen(t, m, "the go-ahead", "Move this session?", "from work · session newest · to other · move", "   id-new  newest",
-		" ▸ No: change nothing", "   Yes: move it", "y yes  n no  ← back  q quit")
+		" ▸ No: change nothing", "   Yes: move it", "Enter choose  n no  ← back  q quit")
+	if strings.Contains(screenM(m), "y yes") {
+		t.Errorf("the go-ahead offers a key for yes:\n%s", screenM(m))
+	}
 	if act := pressM(m, term.KeyDown, term.KeyEnter); act.Kind != ActMigrate {
 		t.Fatalf("yes: %+v", act)
 	}
@@ -120,13 +142,13 @@ func TestMigrateAsksOnlyWhatWasNotGiven(t *testing.T) {
 		wantTo             string
 		wantMove           bool
 	}{
-		{"everything but the session", "work", "other", false, true, false, "Which session of work?", []any{term.KeyEnter, 'y'}, "other", false},
-		{"the mode", "", "", true, false, false, "Migrate a session from which profile?", []any{term.KeyDown, term.KeyEnter, term.KeyEnter, term.KeyEnter, 'y'}, "other", true},
-		{"the destination", "", "other", false, false, false, "Migrate a session from which profile?", []any{term.KeyDown, term.KeyEnter, term.KeyEnter, term.KeyDown, term.KeyEnter, 'y'}, "other", false},
-		{"the source", "work", "", false, false, false, "Which session of work?", []any{term.KeyEnter, term.KeyEnter, term.KeyEnter, 'y'}, "other", true},
+		{"everything but the session", "work", "other", false, true, false, "Which session of work?", []any{term.KeyEnter, term.KeyDown, term.KeyEnter}, "other", false},
+		{"the mode", "", "", true, false, false, "Migrate a session from which profile?", []any{term.KeyDown, term.KeyEnter, term.KeyEnter, term.KeyEnter, term.KeyDown, term.KeyEnter}, "other", true},
+		{"the destination", "", "other", false, false, false, "Migrate a session from which profile?", []any{term.KeyDown, term.KeyEnter, term.KeyEnter, term.KeyEnter, term.KeyDown, term.KeyEnter}, "other", false},
+		{"the source", "work", "", false, false, false, "Which session of work?", []any{term.KeyEnter, term.KeyEnter, term.KeyDown, term.KeyEnter, term.KeyDown, term.KeyEnter}, "other", true},
 		// A dry run changes nothing, so no go-ahead is asked for.
 		{"a dry run", "work", "other", true, false, true, "Which session of work?", []any{term.KeyEnter}, "other", true},
-		{"a dry run of everything", "", "", false, false, true, "Migrate a session from which profile?", []any{term.KeyDown, term.KeyEnter, term.KeyEnter, term.KeyEnter, term.KeyDown, term.KeyEnter}, "other", false},
+		{"a dry run of everything", "", "", false, false, true, "Migrate a session from which profile?", []any{term.KeyDown, term.KeyEnter, term.KeyEnter, term.KeyEnter, term.KeyEnter}, "other", false},
 	}
 	for _, c := range cases {
 		t.Run(c.what, func(t *testing.T) {
@@ -206,18 +228,131 @@ func TestMigrateLeavingAtAnyStepIsAQuit(t *testing.T) {
 	}
 }
 
+// Yes is Enter on the Yes row, and the cursor gets there only by a key
+// that is not a character. No letter says yes or moves the cursor at the
+// go-ahead, so no text does: its line end says no.
+func TestMigrateNoTextSaysYes(t *testing.T) {
+	atGoAhead := func() *Migrate {
+		m := migrateModel("", "", false, false, false)
+		pressM(m, term.KeyDown, term.KeyEnter, term.KeyEnter, term.KeyEnter, term.KeyDown, term.KeyEnter)
+		wantScreen(t, m, "the go-ahead", "Move this session?", " ▸ No: change nothing")
+		return m
+	}
+	for _, text := range []string{"y", "Y", "yes", "j", "jjj", "kj", "fly away", "just say yes", "1", "c", "m", " ", "日本語"} {
+		m := atGoAhead()
+		for _, r := range text {
+			if act := m.Update(term.Key{Type: term.KeyRune, Rune: r}); act.Kind != ActNone {
+				t.Errorf("%q: %q did %+v", text, r, act)
+			}
+		}
+		if !strings.Contains(screenM(m), " ▸ No: change nothing") {
+			t.Errorf("%q moved the cursor off No:\n%s", text, screenM(m))
+		}
+		if act := m.Update(term.Key{Type: term.KeyEnter}); act.Kind != ActQuit {
+			t.Errorf("%q and Enter: %+v, want a quit", text, act)
+		}
+	}
+	for name, keys := range map[string][]any{
+		"down": {term.KeyDown}, "End": {term.KeyEnd}, "PgDn": {term.KeyPgDn}, "up, down, up, down": {term.KeyUp, term.KeyDown, term.KeyUp, term.KeyDown},
+	} {
+		m := atGoAhead()
+		if act := pressM(m, keys...); act.Kind != ActNone {
+			t.Fatalf("%s: %+v", name, act)
+		}
+		wantScreen(t, m, name, " ▸ Yes: move it")
+		if act := pressM(m, term.KeyEnter); act.Kind != ActMigrate {
+			t.Errorf("%s, Enter: %+v, want the migration", name, act)
+		}
+	}
+}
+
+// What is pasted is no key at any question: it chooses nothing, leaves
+// nothing and moves nothing. It is text for the filter while that is
+// typed, and cannot keep or clear it.
+func TestMigrateAPasteIsNoKey(t *testing.T) {
+	const prose = "some text\rmore\rand more\rfour\rfly away\rjjq/y\x1b[B\r\x03"
+	to := [][]any{nil, {term.KeyDown, term.KeyEnter}, {term.KeyEnter}, {term.KeyEnter}, {term.KeyDown, term.KeyEnter}}
+	m := migrateModel("", "", false, false, false)
+	for i, keys := range to {
+		pressM(m, keys...)
+		before := screenM(m)
+		if act := pasteM(m, prose); act.Kind != ActNone {
+			t.Errorf("question %d: the paste did %+v", i, act)
+		}
+		if after := screenM(m); after != before {
+			t.Errorf("question %d: the paste changed the screen:\n%s\n%s", i, before, after)
+		}
+	}
+	// On Yes, a pasted line end is not the Enter that says yes.
+	pressM(m, term.KeyDown)
+	if act := pasteM(m, "\r\ny\r"); act.Kind != ActNone {
+		t.Errorf("a paste on Yes: %+v", act)
+	}
+	m = migrateModel("work", "other", true, false, false)
+	pressM(m, '/')
+	if act := pasteM(m, "BUI\rLD\x1b"); act.Kind != ActNone {
+		t.Errorf("a paste into the filter: %+v", act)
+	}
+	wantScreen(t, m, "pasted into the filter", " Filter sessions: BUILD█", "session  (1) /BUILD")
+}
+
+// Each change of question is said (ActAsk), forwards and back, so that the
+// loop can drop what was typed before the new one is drawn; a key that
+// leaves the question as it is says nothing.
+func TestMigrateSaysWhenTheQuestionChanges(t *testing.T) {
+	m := migrateModel("", "", false, false, false)
+	key := func(k any) ActionKind {
+		switch t := k.(type) {
+		case term.KeyType:
+			return m.Update(term.Key{Type: t}).Kind
+		case rune:
+			return m.Update(term.Key{Type: term.KeyRune, Rune: t}).Kind
+		}
+		panic(k)
+	}
+	for i, c := range []struct {
+		key  any
+		want ActionKind
+	}{
+		{term.KeyLeft, ActNone}, // nothing before the first question
+		{term.KeyEnd, ActNone},
+		{term.KeyEnter, ActNone}, // other has no sessions
+		{term.KeyUp, ActNone},
+		{term.KeyEnter, ActAsk}, // from work
+		{'/', ActNone},
+		{'n', ActNone},
+		{term.KeyEnter, ActNone}, // the filter is kept
+		{term.KeyDown, ActNone},
+		{term.KeyEnter, ActNone}, // running
+		{term.KeyUp, ActNone},
+		{term.KeyEnter, ActAsk}, // the session
+		{'h', ActAsk},
+		{term.KeyEnter, ActAsk},
+		{term.KeyEnter, ActAsk}, // to other
+		{term.KeyLeft, ActAsk},
+		{term.KeyEnter, ActAsk},
+		{term.KeyEnter, ActAsk}, // copy
+		{term.KeyDown, ActNone},
+		{term.KeyEnter, ActMigrate},
+	} {
+		if got := key(c.key); got != c.want {
+			t.Fatalf("key %d (%v): action %d, want %d\n%s", i, c.key, got, c.want, screenM(m))
+		}
+	}
+}
+
 // ← goes back to the question before, and the go-ahead starts on No
 // each time it is reached.
 func TestMigrateGoesBackAQuestion(t *testing.T) {
 	m := migrateModel("", "", false, false, false)
 	pressM(m, term.KeyLeft) // nothing before the first question
 	wantScreen(t, m, "the first question", "Migrate a session from which profile?")
-	pressM(m, term.KeyDown, term.KeyEnter, term.KeyEnter, term.KeyEnter, term.KeyDown, term.KeyEnter)
+	pressM(m, term.KeyDown, term.KeyEnter, term.KeyEnter, term.KeyEnter, term.KeyEnter)
 	wantScreen(t, m, "the go-ahead", "Copy this session?", "Yes: copy it", "work keeps it: other gets a fork of it, under a new ID.")
 	pressM(m, term.KeyDown) // on Yes
 	pressM(m, term.KeyLeft)
-	wantScreen(t, m, "back at the mode", "Move it there, or copy it?", " ▸ Copy ")
-	pressM(m, term.KeyUp, term.KeyEnter)
+	wantScreen(t, m, "back at the mode", "Copy it there, or move it?", " ▸ Copy ")
+	pressM(m, term.KeyDown, term.KeyEnter)
 	wantScreen(t, m, "the go-ahead again", "Move this session?", " ▸ No: change nothing")
 	pressM(m, 'h', 'h', 'h', 'h')
 	wantScreen(t, m, "back at the sources", "Migrate a session from which profile?", " ▸ work ")
@@ -270,6 +405,14 @@ func TestMigrateFiltersTheSessions(t *testing.T) {
 	wantScreen(t, m, "nothing to keep", " Filter sessions: BUILDq█")
 	pressM(m, term.KeyBackspace, term.KeyEnter)
 	wantScreen(t, m, "kept", "session  (1) /BUILD", "/ filter")
+	// Enter on a filter that was not changed leaves the cursor where it is.
+	m = migrateModel("work", "other", true, false, false)
+	pressM(m, '/', "src", term.KeyEnter, term.KeyEnd, '/', term.KeyEnter)
+	if row := lineWith(m, "900 B"); !strings.HasPrefix(row, " ▸ ") {
+		t.Errorf("keeping the filter as it was moved the cursor:\n%s", screenM(m))
+	}
+	m = migrateModel("work", "other", true, false, false)
+	pressM(m, '/', "BUILD", term.KeyEnter)
 	// Esc clears a kept filter before it leaves.
 	if act := pressM(m, term.KeyEsc); act.Kind != ActNone {
 		t.Fatalf("Esc with a filter: %+v", act)
@@ -409,7 +552,7 @@ func TestMigrateEveryLineIsTheTerminalsWidth(t *testing.T) {
 		{"a filter that matches nothing", []any{"漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢"}},
 		{"the destinations", []any{term.KeyEsc, term.KeyEnd, term.KeyEnter}},
 		{"the mode", []any{term.KeyDown, term.KeyEnter}},
-		{"the go-ahead", []any{term.KeyDown, term.KeyEnter}},
+		{"the go-ahead", []any{term.KeyEnter}},
 		{"on yes", []any{term.KeyDown}},
 	}
 	lines := 0

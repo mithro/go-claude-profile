@@ -19,6 +19,9 @@ import (
 const (
 	pickerUp   = "\x1b[?1049h"
 	pickerGone = "\x1b[?1049l"
+	// What migrate's picker writes once a question is drawn and what was
+	// typed before is dropped: the keys typed from here on answer it.
+	pickerOpen = "\x1b[?25l"
 )
 
 // terminal is a pseudo-terminal: the program gets the terminal's side, and
@@ -29,6 +32,7 @@ type terminal struct {
 	tty    *os.File
 	mu     sync.Mutex
 	out    bytes.Buffer
+	read   int // how much of out asked has read
 }
 
 func ptyIoctl(fd uintptr, req uintptr, arg unsafe.Pointer) error {
@@ -111,6 +115,37 @@ func (p *terminal) shown(want string, stop <-chan struct{}) bool {
 		select {
 		case <-stop:
 			return strings.Contains(p.screen(), want)
+		default:
+		}
+	}
+	return false
+}
+
+// asked waits until migrate's picker has drawn the question and then said
+// that its answer may be typed (pickerOpen), and reports whether it did.
+// Keys typed before that are dropped by the picker, so a test types a
+// question's answer only after this. It reads on from the mark the call
+// before it stopped at: a question that was on the screen once already is
+// waited for again. It gives up when stop is closed.
+func (p *terminal) asked(question string, stop <-chan struct{}) bool {
+	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(2 * time.Millisecond) {
+		p.mu.Lock()
+		out := p.out.String()[p.read:]
+		p.mu.Unlock()
+		for {
+			drawn, rest, ok := strings.Cut(out, pickerOpen)
+			if !ok {
+				break
+			}
+			p.read += len(out) - len(rest)
+			if strings.Contains(sgrRE.ReplaceAllString(drawn, ""), question) {
+				return true
+			}
+			out = rest
+		}
+		select {
+		case <-stop:
+			return false
 		default:
 		}
 	}
@@ -219,17 +254,17 @@ func (f *fixture) pickerRunThen(p *terminal, whenUp func(), argv0 string, args .
 	return code
 }
 
-// pickerSteps runs the program on p as pickerRun does, and types each
-// step's keys once the terminal has been sent the text the step waits for
-// (which it must not have been sent before): a question is answered only
-// once it has been drawn. Keys typed all at once are taken all at once,
-// and what they pass through is never drawn.
+// pickerSteps runs migrate on p as pickerRun runs a program, and types each
+// step's keys once the picker has asked the step's question (asked), as a
+// person does: a question is answered only by what is typed after it is
+// drawn, and keys typed before that are dropped. A step that is never
+// asked fails the test and hangs the terminal up, which ends the picker.
 func (f *fixture) pickerSteps(p *terminal, steps [][2]string, argv0 string, args ...string) int {
 	f.t.Helper()
 	return f.pickerRunThen(p, func() {
 		for _, s := range steps {
-			if !p.shown(s[0], nil) {
-				f.t.Errorf("the terminal was never sent %q: %q was not typed", s[0], s[1])
+			if !p.asked(s[0], nil) {
+				f.t.Errorf("the picker never asked %q: %q was not typed", s[0], s[1])
 				p.master.Close()
 				return
 			}

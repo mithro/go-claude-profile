@@ -46,9 +46,16 @@ const (
 
 // Migrate is the state of migrate's picker: one full-screen list after
 // another for the source profile, the session, the destination profile and
-// whether to move or copy, then a yes or no. Like Model it is all logic,
+// whether to copy or move, then a yes or no. Like Model it is all logic,
 // reads nothing, and draws every cell with a fixed width; Run's twin
 // RunMigrate connects one to a terminal.
+//
+// A question is answered only by what is typed once it is on the screen.
+// Update cannot know what is drawn, so it says when the question changes
+// (ActAsk), and RunMigrate drops what was typed before the new one is
+// drawn. What is pasted answers nothing (term.Key.Paste): it is text for
+// the filter and nothing else. And the go-ahead takes a yes from nothing
+// that text can hold: see key.
 type Migrate struct {
 	// Set by the caller before the first View.
 	Profiles []MigrateProfile            // in the order to list them
@@ -152,8 +159,16 @@ func (m *Migrate) count() int {
 	case stepTo:
 		return len(m.dests(m.From))
 	}
-	return 2 // move or copy; no or yes
+	return 2 // copy or move; no or yes
 }
+
+// The rows of the copy-or-move list. Copy is first, and so where the
+// cursor starts: Enter alone never chooses the one that takes the session
+// away from its profile.
+const (
+	modeCopy = iota
+	modeMove
+)
 
 // cursorSession is the ID of the session the cursor is on; "" when the
 // sessions are not what is shown.
@@ -212,11 +227,26 @@ func (m *Migrate) Update(msg any) Action {
 	return Action{}
 }
 
+// key applies one key press.
+//
+// At the go-ahead the answer is the row the cursor is on when Enter is
+// pressed, and the cursor starts on No. It moves there only with keys that
+// are not characters (the arrows, Home, End, PgUp, PgDn): j and k, which
+// move it everywhere else, do nothing, and there is no y. So no text,
+// typed ahead or pasted, says yes: at worst its line end says no.
 func (m *Migrate) key(k term.Key) Action {
 	if k.Type == term.KeyCtrlC {
 		return Action{Kind: ActQuit}
 	}
 	if k.Type == term.KeyUnknown {
+		return Action{}
+	}
+	if k.Paste {
+		// Pasted text is text for the filter, and no key anywhere.
+		if m.typing && k.Type == term.KeyRune && m.W >= minW && m.H >= minH {
+			m.note = ""
+			m.keyFilter(k)
+		}
 		return Action{}
 	}
 	if m.W < minW || m.H < minH {
@@ -247,7 +277,7 @@ func (m *Migrate) key(k term.Key) Action {
 	case term.KeyEnd:
 		m.sel[m.step] = m.count() - 1
 	case term.KeyLeft:
-		m.back()
+		return m.back()
 	case term.KeyEsc:
 		if m.step == stepSession && m.filter != "" {
 			m.setFilter("")
@@ -261,18 +291,18 @@ func (m *Migrate) key(k term.Key) Action {
 		case 'q':
 			return Action{Kind: ActQuit}
 		case 'k':
-			m.sel[m.step]--
+			if m.step != stepConfirm {
+				m.sel[m.step]--
+			}
 		case 'j':
-			m.sel[m.step]++
+			if m.step != stepConfirm {
+				m.sel[m.step]++
+			}
 		case 'h':
-			m.back()
+			return m.back()
 		case '/':
 			if m.step == stepSession {
 				m.typing, m.input = true, m.filter
-			}
-		case 'y':
-			if m.step == stepConfirm {
-				return Action{Kind: ActMigrate}
 			}
 		case 'n':
 			if m.step == stepConfirm {
@@ -291,7 +321,11 @@ func (m *Migrate) setFilter(text string) {
 func (m *Migrate) keyFilter(k term.Key) {
 	var done, cancelled bool
 	m.input, done, cancelled = editLine(m.input, k)
-	m.setFilter(m.input)
+	if m.input != m.filter {
+		// Not for a key that leaves the text as it is (Enter, to keep it):
+		// the cursor stays on the session it was moved to.
+		m.setFilter(m.input)
+	}
 	switch {
 	case cancelled:
 		m.setFilter("")
@@ -344,7 +378,7 @@ func (m *Migrate) choose() Action {
 		}
 		m.To = list[i].Name
 	case stepMode:
-		m.Move, m.Copy = i == 0, i != 0
+		m.Move, m.Copy = i == modeMove, i != modeMove
 	case stepConfirm:
 		if i != 1 {
 			return Action{Kind: ActQuit}
@@ -357,20 +391,21 @@ func (m *Migrate) choose() Action {
 			if s == stepConfirm {
 				m.sel[s] = 0 // on "No"
 			}
-			return Action{}
+			return Action{Kind: ActAsk}
 		}
 	}
 	return Action{Kind: ActMigrate}
 }
 
 // back returns to the question asked before this one, if there was one.
-func (m *Migrate) back() {
+func (m *Migrate) back() Action {
 	for s := m.step - 1; s >= 0; s-- {
 		if m.asked[s] {
 			m.step = s
-			return
+			return Action{Kind: ActAsk}
 		}
 	}
+	return Action{}
 }
 
 func (m *Migrate) hasBack() bool {
@@ -442,7 +477,7 @@ func (m *Migrate) footer() string {
 	case stepSession:
 		help = []string{" ↑↓ PgUp PgDn move  Enter choose  / filter" + back + "  q quit: nothing is changed", " ↑↓ move  Enter choose  / filter" + back + "  q quit"}
 	case stepConfirm:
-		help = []string{" ↑↓ move  Enter choose  y yes  n no" + back + "  q quit: nothing is changed", " ↑↓ move  Enter choose  y yes  n no" + back + "  q quit"}
+		help = []string{" ↑↓ move  Enter choose  n no" + back + "  q quit: nothing is changed", " ↑↓ move  Enter choose  n no" + back + "  q quit"}
 	default:
 		help = []string{" ↑↓ move  Enter choose" + back + "  q quit: nothing is changed", " ↑↓ move  Enter choose" + back + "  q quit"}
 	}
@@ -489,7 +524,7 @@ func (m *Migrate) body(w, rows int) []string {
 		stepFrom:    "Migrate a session from which profile?",
 		stepSession: "Which session of " + m.From + "? (newest first)",
 		stepTo:      "Migrate it to which profile?",
-		stepMode:    "Move it there, or copy it?",
+		stepMode:    "Copy it there, or move it?",
 		stepConfirm: "Move this session?",
 	}[m.step]
 	if m.step == stepConfirm && m.Copy {
@@ -658,8 +693,8 @@ func (m *Migrate) sessionLines(w, rows int) []string {
 
 func (m *Migrate) modeLines(w int) []string {
 	rows := []struct{ name, about string }{
-		{"Move", m.From + " no longer has it afterwards: " + m.To + " has it, under the same ID"},
-		{"Copy", m.From + " keeps it: " + m.To + " gets a fork of it, under a new ID"},
+		modeCopy: {"Copy", m.From + " keeps it: " + m.To + " gets a fork of it, under a new ID"},
+		modeMove: {"Move", m.From + " no longer has it afterwards: " + m.To + " has it, under the same ID"},
 	}
 	var h line
 	h.add("   "+term.Fit("what", 6)+" what it does", dim)

@@ -18,6 +18,17 @@ import (
 const (
 	keyDown = "\x1b[B"
 	keyLeft = "\x1b[D"
+	// Yes at the go-ahead: the cursor moved to Yes, then Enter.
+	keysYes = keyDown + "\r"
+
+	// The questions of migrate's picker, in the order it asks them; then
+	// the go-ahead, "Move this session?" or "Copy this session?".
+	qSource  = "Migrate a session from which profile?"
+	qSession = "Which session of work?"
+	qDest    = "Migrate it to which profile?"
+	qMode    = "Copy it there, or move it?"
+	qMove    = "Move this session?"
+	qCopy    = "Copy this session?"
 )
 
 var sgrRE = regexp.MustCompile(`\x1b\[[0-9;]*m`)
@@ -63,23 +74,26 @@ func TestMigrateThatWouldAskWithoutThePickerIsAUsageError(t *testing.T) {
 	// Each reason is the only thing in the way, as in
 	// TestAProfileThatMustBeChosenWithoutThePickerIsAUsageError; where the
 	// machine has no pseudo-terminal the cases run all the same.
+	// unopened: the terminal is not even opened, because what is in the way
+	// is known without it.
 	reasons := map[string]struct {
-		why   string
-		setup func(f *fixture)
+		why      string
+		unopened bool
+		setup    func(f *fixture)
 	}{
-		"stdin is not a terminal": {"stdin is not a terminal", func(f *fixture) { f.d.StdinTTY = func() bool { return false } }},
-		"no terminal": {"there is no terminal", func(f *fixture) {
+		"stdin is not a terminal": {"stdin is not a terminal", true, func(f *fixture) { f.d.StdinTTY = func() bool { return false } }},
+		"no terminal": {"there is no terminal", false, func(f *fixture) {
 			f.d.OpenTTY = func() (io.ReadCloser, error) { return nil, errors.New("no such device or address") }
 		}},
-		"the terminal is a file": {"there is no terminal", func(f *fixture) {
+		"the terminal is a file": {"there is no terminal", false, func(f *fixture) {
 			f.d.OpenTTY = func() (io.ReadCloser, error) { return os.Open(os.DevNull) }
 		}},
 		// What used to answer the numbered questions.
-		"the terminal is not a file": {"there is no terminal", func(f *fixture) {
+		"the terminal is not a file": {"there is no terminal", false, func(f *fixture) {
 			f.d.OpenTTY = func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("1\n1\n1\nm\ny\n")), nil }
 		}},
-		"TERM not set": {"TERM is not set", func(f *fixture) { delete(f.d.Env, "TERM") }},
-		"TERM dumb":    {"TERM is dumb", func(f *fixture) { f.d.Env["TERM"] = "dumb" }},
+		"TERM not set": {"TERM is not set", true, func(f *fixture) { delete(f.d.Env, "TERM") }},
+		"TERM dumb":    {"TERM is dumb", true, func(f *fixture) { f.d.Env["TERM"] = "dumb" }},
 	}
 	for cname, c := range commands {
 		for rname, r := range reasons {
@@ -96,6 +110,8 @@ func TestMigrateThatWouldAskWithoutThePickerIsAUsageError(t *testing.T) {
 				}
 				f.d.Stdin = strings.NewReader("1\n1\n1\nm\ny\n")
 				r.setup(f)
+				opened, open := 0, f.d.OpenTTY
+				f.d.OpenTTY = func() (io.ReadCloser, error) { opened++; return open() }
 				before := f.tree(dst, work)
 				code := f.run("claude-profile", append([]string{"migrate"}, c.args...)...)
 				if code != exitUsage {
@@ -111,6 +127,9 @@ func TestMigrateThatWouldAskWithoutThePickerIsAUsageError(t *testing.T) {
 					if got := p.screen(); got != "" {
 						t.Errorf("the terminal was written to: %q", got)
 					}
+				}
+				if r.unopened && opened != 0 {
+					t.Errorf("the terminal was opened %d times", opened)
 				}
 				if after := f.tree(dst, work); !maps.Equal(before, after) {
 					t.Errorf("something changed on disk:\nbefore %q\n after %q", before, after)
@@ -177,11 +196,11 @@ func TestMigratePickEverything(t *testing.T) {
 	// From work, its session, to home, move, yes: each once it is asked.
 	p := openTerminal(t)
 	code := f.pickerSteps(p, [][2]string{
-		{"Migrate a session from which profile?", "\r"},
-		{"Which session of work?", "\r"},
-		{"Migrate it to which profile?", "\r"},
-		{"Move it there, or copy it?", "\r"},
-		{"Move this session?", keyDown + "\r"},
+		{qSource, "\r"},
+		{qSession, "\r"},
+		{qDest, "\r"},
+		{qMode, keyDown + "\r"},
+		{qMove, keysYes},
 	}, "claude-profile", "migrate")
 	if code != exitOK {
 		t.Fatalf("exit %d: %s", code, f.errb)
@@ -189,7 +208,7 @@ func TestMigratePickEverything(t *testing.T) {
 	for _, want := range []string{
 		"Migrate a session from which profile?", "c@example.com", "me@example.com",
 		"Which session of work? (newest first)", "session  (1)",
-		"Migrate it to which profile?", "Move it there, or copy it?", "work no longer has it afterwards: home has it, under the same ID",
+		"Migrate it to which profile?", "Copy it there, or move it?", "work no longer has it afterwards: home has it, under the same ID",
 		"Move this session?", sid, "No: change nothing", "Yes: move it",
 	} {
 		if !strings.Contains(p.text(), want) {
@@ -213,7 +232,7 @@ func TestMigratePickShowsWhatTheTranscriptSays(t *testing.T) {
 	f, _, _ := migrateFixture(t)
 	p := openTerminal(t)
 	code := f.pickerRunThen(p, func() {
-		if !p.shown("my-session", nil) {
+		if !p.asked(qSession, nil) || !p.shown("my-session", nil) {
 			t.Error("the session's name never arrived")
 		}
 		p.master.WriteString("q")
@@ -226,12 +245,12 @@ func TestMigratePickShowsWhatTheTranscriptSays(t *testing.T) {
 func TestMigratePickOnlyTheSession(t *testing.T) {
 	f, dst, work := migrateFixture(t)
 	p := openTerminal(t)
-	code := f.pickerSteps(p, [][2]string{{"Which session of work?", "\r"}, {"Copy this session?", "y"}},
+	code := f.pickerSteps(p, [][2]string{{qSession, "\r"}, {qCopy, keysYes}},
 		"claude-profile", "migrate", "--copy", "--from", "work", "--to", "home")
 	if code != exitOK {
 		t.Fatalf("exit %d: %s", code, f.errb)
 	}
-	for _, unwanted := range []string{"which profile?", "Move it there"} {
+	for _, unwanted := range []string{"which profile?", qMode} {
 		if strings.Contains(p.text(), unwanted) {
 			t.Errorf("asked %q although the flag answered it:\n%q", unwanted, p.text())
 		}
@@ -248,14 +267,9 @@ func TestMigratePickOnlyTheSession(t *testing.T) {
 // Each question alone is asked at a terminal when its flag is missing,
 // and not when it is given.
 func TestMigratePickAsksOnlyForWhatIsMissing(t *testing.T) {
-	questions := map[string]string{
-		"source":      "Migrate a session from which profile?",
-		"session":     "Which session of work?",
-		"destination": "Migrate it to which profile?",
-		"mode":        "Move it there, or copy it?",
-		"go-ahead":    "Copy this session?",
-	}
-	answers := map[string]string{"source": "\r", "session": "\r", "destination": "\r", "mode": keyDown + "\r", "go-ahead": "y"}
+	questions := map[string]string{"source": qSource, "session": qSession, "destination": qDest, "mode": qMode, "go-ahead": qCopy}
+	// Copy is the first row of its list.
+	answers := map[string]string{"source": "\r", "session": "\r", "destination": "\r", "mode": "\r", "go-ahead": keysYes}
 	for name, c := range map[string]struct {
 		args  []string
 		asked []string
@@ -294,24 +308,42 @@ func TestMigratePickAsksOnlyForWhatIsMissing(t *testing.T) {
 
 // Leaving any of the questions, or anything but a yes to the last, changes
 // nothing, prints nothing and exits 1, as leaving the profile picker does.
+// Each answer here is typed once its question is drawn, as a person's is.
 func TestMigratePickChangesNothingUnlessConfirmed(t *testing.T) {
-	for name, keys := range map[string]string{
-		"Enter on No":               "\r\r\r\r\r",
-		"n":                         "\r\r\r\rn",
-		"q at the go-ahead":         "\r\r\r\rq",
-		"Ctrl-C at the go-ahead":    "\r\r\r\r\x03",
-		"yes, back, then q":         "\r\r\r\r" + keyDown + keyLeft + "q",
-		"q at the mode":             "\r\r\rq",
-		"q at the destinations":     "\r\rq",
-		"q at the sessions":         "\rq",
-		"q at the sources":          "q",
-		"Ctrl-C at the sources":     "\x03",
-		"what answered the numbers": "1\n1\n1\nm\nq",
+	// To the go-ahead of a move.
+	toMove := [][2]string{{qSource, "\r"}, {qSession, "\r"}, {qDest, "\r"}, {qMode, keyDown + "\r"}}
+	then := func(steps ...[2]string) [][2]string { return append(append([][2]string{}, toMove...), steps...) }
+	for name, steps := range map[string][][2]string{
+		"Enter on No":            then([2]string{qMove, "\r"}),
+		"n":                      then([2]string{qMove, "n"}),
+		"q at the go-ahead":      then([2]string{qMove, "q"}),
+		"Ctrl-C at the go-ahead": then([2]string{qMove, "\x03"}),
+		"yes, back, then q":      then([2]string{qMove, keyDown + keyLeft}, [2]string{qMode, "q"}),
+		"down, up, Enter":        then([2]string{qMove, keyDown + "\x1b[A\r"}),
+		// No key is a yes, and no letter moves the cursor to it.
+		"y":                   then([2]string{qMove, "y\r"}),
+		"yes":                 then([2]string{qMove, "yes\r"}),
+		"j":                   then([2]string{qMove, "j\r"}),
+		"prose":               then([2]string{qMove, "fly away\r"}),
+		"a pasted way to yes": then([2]string{qMove, "\x1b[200~" + keysYes + "y\x1b[201~\r"}),
+		// The way to Yes typed with the answer before: too early.
+		"yes typed ahead":       {{qSource, "\r"}, {qSession, "\r"}, {qDest, "\r"}, {qMode, keyDown + "\r" + keysYes}, {qMove, "q"}},
+		"q at the mode":         {{qSource, "\r"}, {qSession, "\r"}, {qDest, "\r"}, {qMode, "q"}},
+		"q at the destinations": {{qSource, "\r"}, {qSession, "\r"}, {qDest, "q"}},
+		"q at the sessions":     {{qSource, "\r"}, {qSession, "q"}},
+		"q at the sources":      {{qSource, "q"}},
+		"Ctrl-C at the sources": {{qSource, "\x03"}},
+		// What answered the numbered questions this picker replaced, a line
+		// at each question: m and y are no keys, so it is a copy that is
+		// asked about and not agreed to.
+		"what answered the numbers": {{qSource, "1\n"}, {qSession, "1\n"}, {qDest, "1\n"}, {qMode, "m\n"}, {qCopy, "y\n"}},
+		"prose, a line a question":  {{qSource, "some text\r"}, {qSession, "more\r"}, {qDest, "and more\r"}, {qMode, "four\r"}, {qCopy, "fly away\r"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, dst, work := migrateFixture(t)
 			before := f.tree(dst, work)
-			code, p := f.pickerRun(keys, "claude-profile", "migrate")
+			p := openTerminal(t)
+			code := f.pickerSteps(p, steps, "claude-profile", "migrate")
 			if code != exitFail || f.errb.Len() != 0 || f.out.Len() != 0 {
 				t.Errorf("exit %d\nstdout: %q\nstderr: %q", code, f.out, f.errb)
 			}
@@ -328,8 +360,14 @@ func TestMigratePickChangesNothingUnlessConfirmed(t *testing.T) {
 		before := f.tree(dst, work)
 		p := openTerminal(t)
 		code := f.pickerRunThen(p, func() {
-			p.master.WriteString("\r\r\r\r")
-			if !p.shown("Move this session?", nil) {
+			for _, s := range toMove {
+				if !p.asked(s[0], nil) {
+					t.Errorf("the picker never asked %q", s[0])
+					break
+				}
+				p.master.WriteString(s[1])
+			}
+			if !p.asked(qMove, nil) {
 				t.Error("the go-ahead was never asked for")
 			}
 			p.master.Close()
@@ -343,10 +381,60 @@ func TestMigratePickChangesNothingUnlessConfirmed(t *testing.T) {
 	})
 }
 
+// Answers typed or pasted all at once answer the one question that is on
+// the screen, and no more: the rest was typed before its question was
+// drawn, and is dropped. Each of these, typed at once, used to move the
+// session: the answers of the numbered questions this picker replaced, and
+// plain prose, whose "y" in "fly away" said yes.
+func TestMigratePickTypedAtOnceAnswersOneQuestion(t *testing.T) {
+	for name, typed := range map[string]string{
+		"the numbers of a copy":   "1\n1\n1\nc\ny\n",
+		"other numbers":           "2\n3\n2\nc\ny\n",
+		"the numbers of a move":   "1\n1\n1\nm\ny\n",
+		"prose":                   "some text\rmore\rand more\rfour\rfly away\r",
+		"Enters and a way to yes": "\r\r\r" + keyDown + "\r" + keysYes,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, dst, work := migrateFixture(t)
+			before := f.tree(dst, work)
+			p := openTerminal(t)
+			// The first line chose work; q then meets its sessions.
+			code := f.pickerSteps(p, [][2]string{{qSource, typed}, {qSession, "q"}}, "claude-profile", "migrate")
+			if code != exitFail || f.errb.Len() != 0 || f.out.Len() != 0 {
+				t.Errorf("exit %d\nstdout: %q\nstderr: %q", code, f.out, f.errb)
+			}
+			for _, later := range []string{qDest, qMode, qMove, qCopy} {
+				if strings.Contains(p.text(), later) {
+					t.Errorf("%q was asked: more than one question was answered", later)
+				}
+			}
+			if after := f.tree(dst, work); !maps.Equal(before, after) {
+				t.Errorf("something changed on disk:\nbefore %q\n after %q", before, after)
+			}
+		})
+	}
+	// The same at the last question before the go-ahead, with the go-ahead
+	// one key away: it is drawn, on No, and what came with that key is gone.
+	t.Run("at the mode", func(t *testing.T) {
+		f, dst, work := migrateFixture(t)
+		before := f.tree(dst, work)
+		p := openTerminal(t)
+		code := f.pickerSteps(p, [][2]string{{qSession, "\r"}, {qMode, keyDown + "\r" + keysYes + "y\r"}, {qMove, "\r"}},
+			"claude-profile", "migrate", "--from", "work", "--to", "home")
+		if code != exitFail || f.errb.Len() != 0 || f.out.Len() != 0 {
+			t.Errorf("exit %d\nstdout: %q\nstderr: %q", code, f.out, f.errb)
+		}
+		if after := f.tree(dst, work); !maps.Equal(before, after) {
+			t.Errorf("something changed on disk:\nbefore %q\n after %q", before, after)
+		}
+	})
+}
+
 func TestMigratePickDryRunDoesNotAsk(t *testing.T) {
 	f, dst, work := migrateFixture(t)
 	before := f.tree(dst, work)
-	code, p := f.pickerRun("\r", "claude-profile", "migrate", "--move", "--dry-run", "--from", "work", "--to", "home")
+	p := openTerminal(t)
+	code := f.pickerSteps(p, [][2]string{{qSession, "\r"}}, "claude-profile", "migrate", "--move", "--dry-run", "--from", "work", "--to", "home")
 	if code != exitOK {
 		t.Fatalf("exit %d: %s", code, f.errb)
 	}
@@ -366,7 +454,12 @@ func TestMigratePickRefusals(t *testing.T) {
 		f.write(filepath.Join(f.root, "proc", "4242", "stat"), "4242 (claude) S 1\n", 0o644)
 		p := openTerminal(t)
 		code := f.pickerRunThen(p, func() {
-			p.master.WriteString("\r\r")
+			for _, q := range []string{qSource, qSession} {
+				if !p.asked(q, nil) {
+					t.Errorf("the picker never asked %q", q)
+				}
+				p.master.WriteString("\r")
+			}
 			if !p.shown("That session is running (PID 4242); exit it first.", nil) {
 				t.Error("the picker never said why")
 			}
@@ -384,6 +477,9 @@ func TestMigratePickRefusals(t *testing.T) {
 		f, _, _ := migrateFixture(t)
 		p := openTerminal(t)
 		code := f.pickerRunThen(p, func() {
+			if !p.asked(qSource, nil) {
+				t.Errorf("the picker never asked %q", qSource)
+			}
 			p.master.WriteString(keyDown + "\r")
 			if !p.shown("home has no sessions.", nil) {
 				t.Error("the picker never said why")
