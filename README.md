@@ -347,10 +347,11 @@ claude-profile settings work                  # edit ~/.claude-work/settings.jso
   control character, a space is typed, and what the picker leaves out of
   its cell is left out; the `label` of `sessions --json`, which is the
   title as the transcript holds it, names the session too. The `~ ` is
-  not part of the title, but a title
-  may be given with it, as copied from a list: when what was typed
-  matches nothing and starts with `~ `, it is tried again without. One
-  match is used. More than one is a usage error (exit 2) that lists each
+  not part of the title, nor is the `…` the picker ends a title with
+  that is wider than its cell, but a title may be given with them, as
+  copied from a list: when what was typed matches nothing and starts
+  with `~ ` or ends with `…`, it is tried again without. One match is
+  used. More than one is a usage error (exit 2) that lists each
   session's ID, profile and title, for the ID to be given instead:
 
   ```

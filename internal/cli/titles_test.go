@@ -672,3 +672,37 @@ func TestUsageOfResumeAndGotoNamesTheGeneratedTitle(t *testing.T) {
 		}
 	}
 }
+
+// The picker cuts a title that is wider than its cell, and ends it with
+// "…": what it shows of the title still names the session.
+func TestATitleCutByThePickerIsFound(t *testing.T) {
+	f, work := titleWorld(t)
+	long := "bbbbbbbb-0000-4000-8000-0000000000bb"
+	title := "Rework " + strings.Repeat("every part of the importer and ", 8) + "then stop"
+	f.generated(work, long, filepath.Join(f.root, "src", "long"), title, time.Hour)
+	cut := f.pickerLabel("Rework")
+	if !strings.HasSuffix(cut, "…") || len(cut) < len("Rework every part…") {
+		t.Fatalf("the picker shows %q", cut)
+	}
+	for _, arg := range []string{cut, "~ " + cut, strings.TrimSuffix(cut, "…")} {
+		if got := f.resumes(arg); got != long {
+			t.Errorf("resume %q started %q, want %s: %s", arg, got, long, f.errb)
+		}
+	}
+	// A title that itself ends so is found as it is, before the cut one.
+	dots := "cccccccc-0000-4000-8000-0000000000cc"
+	f.generated(work, dots, filepath.Join(f.root, "src", "dots"), "Rework…", 2*time.Hour)
+	if got := f.resumes("rework…"); got != dots {
+		t.Errorf("resume rework… started %q, want %s: %s", got, dots, f.errb)
+	}
+	// Without the "…" it is the start of both.
+	if code := f.run("claude-profile", "resume", "rework"); code != exitUsage {
+		t.Errorf("resume rework: exit %d: %s", code, f.errb)
+	}
+	f.process(800, 1, "1", "bash")
+	f.process(801, 800, "2", "claude-resume "+long)
+	f.runOut["tmux -S /sock list-panes"] += "%12:@11:5:800:main:long\n"
+	if got := f.selects(cut); !slices.Equal(got, []string{"main:@11"}) {
+		t.Errorf("goto selected %v: %s", got, f.errb)
+	}
+}

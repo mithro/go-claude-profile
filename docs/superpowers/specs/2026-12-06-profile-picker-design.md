@@ -410,7 +410,9 @@ is what a person types (issue #24). So:
   changes as the session goes on and may stop matching.
 - **`resume NAME` and `goto NAME` try names first**, exactly as before:
   any session with that name, in a transcript or in the registry of a
-  running session, and titles are not looked at. For `resume` that
+  running session, and titles are not looked at (for `goto`, any
+  running or suspended session with that name: a past session's name
+  is nothing to go to, and does not keep a title from being tried). For `resume` that
   includes a running session that has no transcript yet (started with
   `--name`, nothing written): it is refused as running, and no other
   session is resumed by a title that starts with its name. A name left
@@ -448,12 +450,14 @@ is what a person types (issue #24). So:
     it both match. NAME is put through the same two functions as the
     title, so the title as the transcript holds it, which is `label` in
     `sessions --json`, matches too.
-- **The mark may be typed.** A title copied from a list has `~ ` before
-  it. When NAME matches no title as it is and starts with the mark, it
-  is tried once more without it (`matchTitle` in `internal/cli`). As it
-  is comes first, so a title that itself starts with `~ ` is found by
-  what the list shows after its mark. A name is never tried without a
-  mark: names are listed without one.
+- **The mark and the cut may be typed.** A title copied from a list
+  has `~ ` before it, and one wider than the picker's cell ends there
+  with `…`. When NAME matches no title as it is, it is tried without
+  the mark, then without the `…`, then without both (`matchTitle` in
+  `internal/cli`). As it is comes first, so a title that itself starts
+  with `~ ` or ends with `…` is found by what the list shows after its
+  mark. A name is never tried without them: names are listed without a
+  mark, and matched whole.
 - **More than one is refused** as a usage error (exit 2) that lists each
   match's ID, profile and title, each made one line of plain text
   (`printable`). Two exact matches are more than one.

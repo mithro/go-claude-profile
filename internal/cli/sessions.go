@@ -422,16 +422,27 @@ func activeUnnamed(snap sessions.Snapshot) map[[2]string]sessions.Session {
 }
 
 // matchTitle is the sessions of list that arg names by title
-// (resume.MatchTitle). A title copied from a list comes with the mark
-// before it: when arg matches nothing as it is and starts with the mark, it
-// is tried once more without it. As it is comes first, for a title that
-// itself starts so.
+// (resume.MatchTitle). A title copied from a list comes as the list shows
+// it: with the mark before it, and from the picker with "…" for its end
+// when it was wider than its cell. When arg matches nothing as it is, it is
+// tried without the mark, then without the "…", then without both. As it
+// is comes first, for a title that itself starts or ends so.
 func matchTitle(list []resume.Titled, arg string) []resume.Titled {
-	matches := resume.MatchTitle(list, arg)
-	if rest, marked := strings.CutPrefix(strings.Join(strings.Fields(arg), " "), generatedMark); marked && len(matches) == 0 {
-		matches = resume.MatchTitle(list, rest)
+	tries := []string{arg}
+	if rest, marked := strings.CutPrefix(strings.Join(strings.Fields(arg), " "), generatedMark); marked {
+		tries = append(tries, rest)
 	}
-	return matches
+	for _, t := range slices.Clone(tries) {
+		if rest, cut := strings.CutSuffix(strings.TrimSpace(t), "…"); cut {
+			tries = append(tries, rest)
+		}
+	}
+	for _, t := range tries {
+		if matches := resume.MatchTitle(list, t); len(matches) > 0 {
+			return matches
+		}
+	}
+	return nil
 }
 
 // ambiguousTitle is the refusal of a NAME that several sessions' generated
