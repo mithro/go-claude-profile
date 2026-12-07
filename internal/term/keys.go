@@ -160,13 +160,15 @@ func pasted(buf []byte) []Key {
 func (d *Decoder) Pending() bool { return len(d.pending) > 0 }
 
 // Flush returns what the kept-back bytes stand for now that no more came.
-// Inside a paste they stand for nothing, and the paste goes on.
+// Inside a paste nothing is a key, and a pause is only a pause: the bytes
+// are kept for their rest (the other half of the mark that ends the
+// paste, or of a character), however long it takes. EndPaste drops them.
 func (d *Decoder) Flush() []Key {
-	keys := flush(d.pending)
-	d.pending = nil
 	if d.paste {
 		return nil
 	}
+	keys := flush(d.pending)
+	d.pending = nil
 	return keys
 }
 

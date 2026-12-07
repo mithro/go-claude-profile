@@ -276,3 +276,63 @@ func TestDecoderTakesAPasteForNoKey(t *testing.T) {
 		t.Errorf("Escape, then a paste: %v", got)
 	}
 }
+
+// Inside a paste a pause of any length is only a pause (the terminal, or
+// a slow link, sends a long paste in pieces): what was kept back for its
+// rest is still there when the rest comes. Thrown away, the first half of
+// the mark that ends the paste would leave the paste without an end, and
+// the first bytes of a character would lose the character.
+func TestDecoderKeepsWhatAPasteWasCutInAcrossAPause(t *testing.T) {
+	pastedKeys := func(s string) []Key {
+		var keys []Key
+		for _, r := range s {
+			keys = append(keys, Key{Type: KeyRune, Rune: r, Paste: true})
+		}
+		return keys
+	}
+	const end = "\x1b[201~"
+	for cut := 1; cut < len(end); cut++ {
+		var d Decoder
+		got := d.Feed([]byte("\x1b[200~no\r" + end[:cut]))
+		if !d.Pending() {
+			t.Errorf("end mark cut at %d: nothing is kept back", cut)
+		}
+		// More than one pause: the reader flushes every partWait.
+		got = append(got, d.Flush()...)
+		got = append(got, d.Flush()...)
+		if !d.Pasting() || !d.Pending() {
+			t.Errorf("end mark cut at %d: after the pause pasting %v, pending %v", cut, d.Pasting(), d.Pending())
+		}
+		got = append(got, d.Feed([]byte(end[cut:]+"\r"))...)
+		if want := append(pastedKeys("no"), Key{Type: KeyEnter}); !reflect.DeepEqual(got, want) || d.Pasting() || d.Pending() {
+			t.Errorf("end mark cut at %d:\n got %v\nwant %v (pasting %v, pending %v)", cut, got, want, d.Pasting(), d.Pending())
+		}
+	}
+	const char = "日"
+	for cut := 1; cut < len(char); cut++ {
+		var d Decoder
+		got := d.Feed([]byte("\x1b[200~a" + char[:cut]))
+		got = append(got, d.Flush()...)
+		got = append(got, d.Feed([]byte(char[cut:]+"b"+end))...)
+		if want := pastedKeys("a日b"); !reflect.DeepEqual(got, want) || d.Pasting() || d.Pending() {
+			t.Errorf("character cut at %d:\n got %v\nwant %v", cut, got, want)
+		}
+	}
+	// What looked like the start of the end mark and was not is pasted
+	// text like the rest, and no key.
+	var d Decoder
+	got := d.Feed([]byte("\x1b[200~a\x1b[20"))
+	got = append(got, d.Flush()...)
+	got = append(got, d.Feed([]byte("0~\rb"+end))...)
+	if want := pastedKeys("a[200~b"); !reflect.DeepEqual(got, want) || d.Pasting() {
+		t.Errorf("not the end mark after all:\n got %v\nwant %v", got, want)
+	}
+	// Ending a paste that never ended still drops what was kept back.
+	d = Decoder{}
+	d.Feed([]byte("\x1b[200~a\x1b[20"))
+	d.Flush()
+	d.EndPaste()
+	if got := d.Feed([]byte("q")); !reflect.DeepEqual(got, []Key{{Type: KeyRune, Rune: 'q'}}) || d.Pending() {
+		t.Errorf("after EndPaste: %v", got)
+	}
+}
