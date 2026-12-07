@@ -166,6 +166,12 @@ not list, where S is that marketplace's `source` in the base's
 `plugins/known_marketplaces.json`. `doctor` and `apply` compare
 `extraKnownMarketplaces`, like `enabledPlugins`, entry by entry.
 
+A profile straight out of `new` must pass `doctor`. What the login
+itself writes to `settings.json`, if anything, was not checked (the
+trial used no login): if it writes something, the expected state gets a
+written rule for it, or the question goes back to the owner; keys are
+not quietly ignored.
+
 ### MCP servers
 
 Added after the login with `claude mcp add-json --scope user <name>
@@ -329,14 +335,15 @@ repository.
 
 Tests go through the `cli.Deps` fixture: the fake `claude` records the
 `plugin` and `mcp` calls and writes the files the real one would, as the
-spike shows them.
+real one was found to (see Plugins).
 
 ## Left to the builder
 
 - Wording of messages, and the chooser's exact layout.
 - Whether marketplaces are added one at a time or checked first with
   `claude plugin marketplace list`.
-- The shape of the fake `claude`'s plugin files, from the spike.
+- The shape of the fake `claude`'s plugin files, from what is recorded
+  under Plugins.
 
 ## A note on this machine
 
