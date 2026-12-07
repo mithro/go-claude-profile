@@ -131,6 +131,19 @@ func TestFromHexAndFromXterm(t *testing.T) {
 	}
 }
 
+// The floors the list's colours are held to. The light values are the
+// xterm colours' own, which is what a terminal shows and what they were
+// picked by; the dark values are made from them (Lighten), which brings
+// them nearer to the grey (tan's is 28.7 from it) and leaves them a little
+// further from each other (the nearest two are 38.8 apart).
+const (
+	paletteApart        = 35.0 // light from light, and dark from dark
+	paletteFromGrey     = 30.0 // light from the reserved grey
+	paletteDarkFromGrey = 28.0 // dark from the reserved grey
+	paletteContrast     = 3.0  // light with black and with white
+	paletteDarkOnBlack  = 3.0  // dark with black, the background it is for
+)
+
 // The list's colours: each one what FromXterm gives, none the reserved
 // one or near it, all far apart, and all readable on black and on white.
 func TestPalette(t *testing.T) {
@@ -158,17 +171,29 @@ func TestPalette(t *testing.T) {
 		if err := p.CheckNotReserved(); err != nil {
 			t.Errorf("%d: %v", p.Xterm, err)
 		}
-		if d, _ := Distance(p.Light, ReservedHex); d < 30 {
+		if err := p.CheckNotNearReserved(); err != nil {
+			t.Errorf("%d: %v", p.Xterm, err)
+		}
+		if d, _ := Distance(p.Light, ReservedHex); d < paletteFromGrey {
 			t.Errorf("%d is %.1f from the reserved grey", p.Xterm, d)
 		}
+		if d, _ := Distance(p.Dark, ReservedHex); d < paletteDarkFromGrey {
+			t.Errorf("%d's dark value is %.1f from the reserved grey", p.Xterm, d)
+		}
 		for _, bg := range []string{"#000000", "#ffffff"} {
-			if r := contrast(t, p.Light, bg); r < 3 {
+			if r := contrast(t, p.Light, bg); r < paletteContrast {
 				t.Errorf("%d on %s: contrast %.2f", p.Xterm, bg, r)
 			}
 		}
+		if r := contrast(t, p.Dark, "#000000"); r < paletteDarkOnBlack {
+			t.Errorf("%d's dark value on black: contrast %.2f", p.Xterm, r)
+		}
 		for _, q := range Palette[i+1:] {
-			if d, _ := Distance(p.Light, q.Light); d < 35 {
+			if d, _ := Distance(p.Light, q.Light); d < paletteApart {
 				t.Errorf("%d and %d are %.1f apart", p.Xterm, q.Xterm, d)
+			}
+			if d, _ := Distance(p.Dark, q.Dark); d < paletteApart {
+				t.Errorf("the dark values of %d and %d are %.1f apart", p.Xterm, q.Xterm, d)
 			}
 		}
 	}

@@ -171,9 +171,12 @@ const PaletteNameWidth = 12
 // Palette is the colours offered to choose an account's colour from, in
 // the order of the rainbow. Each is an xterm-256 colour as FromXterm makes
 // it, so choosing one is giving its number. They were picked from the
-// colour cube to be far apart (at least 35 by Distance from each other,
-// and 30 from the reserved grey) and to read on black and on white alike
-// (a contrast of at least 3:1 with both); the tests hold them to that.
+// colour cube by their own values, the light ones, to be far apart (at
+// least 35 by Distance from each other, and 30 from the reserved grey)
+// and to read on black and on white alike (a contrast of at least 3:1
+// with both). The dark values are made from those and were not picked:
+// they too are at least 35 apart, and at least 28 from the grey (tan's is
+// 28.7). The tests hold both to that.
 var Palette = palette(
 	196, "red",
 	166, "orange",
