@@ -384,7 +384,7 @@ func (h *Host) Click(n, pid, x, y, button int, relative bool) error {
 			target = ws[i].ID
 			return nil
 		}
-		return d.grabbed(check, func() error {
+		if err := d.grabbed(check, func() error {
 			for _, f := range []func() error{
 				func() error { return s.SetFocus(target) },
 				func() error { return s.FakeMotion(x, y) },
@@ -396,8 +396,45 @@ func (h *Host) Click(n, pid, x, y, button int, relative bool) error {
 				}
 			}
 			return nil
-		})
+		}); err != nil {
+			return err
+		}
+		return h.buttonUp(s, button)
 	})
+}
+
+// buttonWait bounds, and buttonStep paces, Click's wait for its button to
+// show as up.
+const (
+	buttonWait = 2 * time.Second
+	buttonStep = 2 * time.Millisecond
+)
+
+// buttonUp returns once the display shows pointer button up. A window
+// manager that grabs clicks synchronously (openbox, to focus and raise)
+// freezes the pointer at the press until it answers, which it cannot do
+// while Click holds the server; the release waits behind the press, and
+// until then the display reports the button down, which notHeld would
+// refuse the next command for. Buttons above 5 have no bit to read.
+func (h *Host) buttonUp(s Screen, button int) error {
+	if button > 5 {
+		return nil
+	}
+	for waited := time.Duration(0); ; waited += buttonStep {
+		m, err := s.PointerState()
+		if err != nil {
+			return err
+		}
+		if m&(0x80<<button) == 0 {
+			return nil
+		}
+		if waited >= buttonWait {
+			return fmt.Errorf("pointer button %d was pressed and released, but after %v the nested display still shows it down: "+
+				"its window manager has not passed the press on (is it stopped?), and the click reaches the window only when it does; "+
+				"nothing more was sent", button, buttonWait)
+		}
+		h.Sleep(buttonStep)
+	}
 }
 
 // hasFocus is whether one of Chrome pid's windows has the keyboard focus.

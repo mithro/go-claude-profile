@@ -1009,7 +1009,7 @@ and writes the same records, so it can take over the Python's Chromes (see
 | `claude-chrome x NAME -- COMMAND...` | Runs COMMAND on the nested display with NAME in front, with the terminal's stdin, stdout and stderr; exits with COMMAND's status. |
 | `claude-chrome stop-display` | Closes every Chrome on the nested display, then the display. A changed `display.mode` takes effect only after it: a running display is reused. |
 | `claude-chrome screenshot NAME [--window] -o FILE.png` | A PNG (0600) of NAME's nested display, or of its topmost window (at most 4096x4096). NAME's window is raised first; `--window` captures only when no other client's window covers it. FILE is written as a new file renamed into place; a symlink there is refused. |
-| `claude-chrome click NAME X Y [--button N] [--window]` | Clicks at X,Y of the nested display (with `--window`, of NAME's topmost window). The point must be on one of NAME's windows, which gets the focus; a click on another client's window is refused. |
+| `claude-chrome click NAME X Y [--button N] [--window]` | Clicks at X,Y of the nested display (with `--window`, of NAME's topmost window). The point must be on one of NAME's windows, which gets the focus; a click on another client's window is refused. It returns once the display shows the button up again, and fails if the window manager has not passed the click on after 2 seconds. |
 | `claude-chrome type NAME TEXT` | Types TEXT (`-`: stdin, without its last newline) into NAME: ASCII and the Latin characters the display's keyboard has. Text with a character it cannot type is refused before any key is pressed. |
 | `claude-chrome key NAME COMBO...` | Presses each combination in turn, as xdotool names them: `ctrl+l`, `Return`, `shift+Tab`, `alt+Left`, `F5`; `plus` is `+` (`ctrl+plus`), `caps_lock` is Caps Lock. A single character keeps its case: `A` is Shift+a. |
 | `claude-chrome release NAME` | Lets go of every key and pointer button held on NAME's nested display and turns Caps Lock off. Driving refuses while something is held (someone at a viewer, or a key left down); this clears it. |
@@ -1288,7 +1288,12 @@ the point), and the first time it has not, nothing more is sent. A
 modifier held down, Caps Lock on or a pointer button down on the display
 (a viewer's, say) is refused, checked before each step as well, and keys
 or buttons held when something fails are released; `claude-chrome release
-NAME` lets go of whatever is held. For example, loading an unpacked
+NAME` lets go of whatever is held. A click returns once the display shows
+its button up again: a window manager that takes clicks first (openbox,
+to focus the window) passes the press and the release on a moment later,
+and a command sent before then would be refused for the button. Should
+that take over two seconds (a stopped window manager), the click fails
+and says so. For example, loading an unpacked
 extension in a Chrome on the display (the colour theme needs none of this:
 `start` installs it):
 

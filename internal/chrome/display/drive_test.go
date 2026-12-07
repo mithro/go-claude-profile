@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mithro/go-claude-profile/internal/x11"
 )
@@ -34,6 +35,10 @@ type fakeScreen struct {
 	failKey int
 	// down is the keycodes QueryKeymap reports held.
 	down []byte
+	// lag is how many more PointerState calls report a button down after
+	// its release was sent: a window manager's synchronous grab holds the
+	// press, and the release behind it, until it answers (-1: it never does).
+	lag int
 }
 
 var fakeGeo = map[uint32][4]int{10: {0, 0, 800, 600}, 11: {0, 0, 800, 600}, 20: {600, 400, 200, 200},
@@ -98,10 +103,18 @@ func (f *fakeScreen) FakeKey(code byte, down bool) error {
 	}
 	return nil
 }
-func (f *fakeScreen) GrabServer() error             { f.grabbed++; f.grabs++; return nil }
-func (f *fakeScreen) UngrabServer() error           { f.grabbed--; return nil }
-func (f *fakeScreen) PointerState() (uint16, error) { return f.mask, nil }
-func (f *fakeScreen) KeysDown() ([]byte, error)     { return f.down, nil }
+func (f *fakeScreen) GrabServer() error   { f.grabbed++; f.grabs++; return nil }
+func (f *fakeScreen) UngrabServer() error { f.grabbed--; return nil }
+func (f *fakeScreen) PointerState() (uint16, error) {
+	m := f.mask
+	if f.lag > 0 && m&x11.ButtonsMask != 0 {
+		if f.lag--; f.lag == 0 {
+			f.mask &^= x11.ButtonsMask
+		}
+	}
+	return m, nil
+}
+func (f *fakeScreen) KeysDown() ([]byte, error) { return f.down, nil }
 func (f *fakeScreen) Activate(w uint32) error {
 	f.events = append(f.events, fmt.Sprintf("activate %d", w))
 	if f.stuck {
@@ -120,6 +133,9 @@ func (f *fakeScreen) FakeButton(n byte, down bool) error {
 		f.events = append(f.events, "button outside a server grab")
 	}
 	f.events = append(f.events, fmt.Sprintf("button %d %v", n, down))
+	if down && f.lag != 0 {
+		f.mask |= 0x80 << n
+	}
 	return nil
 }
 func (f *fakeScreen) FakeMotion(x, y int) error {
@@ -188,6 +204,36 @@ func TestClick(t *testing.T) {
 		// The topmost Chrome window is the dialog at 100,100.
 		if !slices.Contains(f.events, "move 105,105") || !slices.Contains(f.events, "button 3 true") {
 			t.Errorf("%v", f.events)
+		}
+	})
+	t.Run("returns only once the display shows the button up", func(t *testing.T) {
+		h, f := driveHost(t)
+		f.lag = 3
+		if err := h.Click(50, 42, 150, 120, 1, false); err != nil {
+			t.Fatal(err)
+		}
+		if m, _ := f.PointerState(); m&x11.ButtonsMask != 0 {
+			t.Errorf("returned with the button still down (state %#x): the next command would be refused", m)
+		}
+		f.lag = 3
+		if err := h.Click(50, 42, 150, 120, 1, false); err != nil {
+			t.Errorf("the next click: %v", err)
+		}
+	})
+	t.Run("a button the window manager never lets up is an error", func(t *testing.T) {
+		h, f := driveHost(t)
+		f.lag = -1
+		var slept time.Duration
+		h.Sleep = func(d time.Duration) { slept += d }
+		err := h.Click(50, 42, 150, 120, 1, false)
+		if err == nil || !strings.Contains(err.Error(), "window manager") || !strings.Contains(err.Error(), "button 1") {
+			t.Errorf("%v", err)
+		}
+		if slept < time.Second || slept > 10*time.Second {
+			t.Errorf("waited %v", slept)
+		}
+		if len(f.events) != 4 {
+			t.Errorf("sent %v", f.events)
 		}
 	})
 	for _, tc := range []struct {
