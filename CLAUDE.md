@@ -171,7 +171,12 @@ tests check widths and positions). Each view and action is also a command
 in `internal/cli/sessions.go`. Try it by hand in a private tmux server
 with a fake home, never in the real one. `migrate` has a picker of its own
 in the same package (`tui.Migrate`, shown by the same loop), held to the
-same rules.
+same rules, and to one more because it ends in a move: a question is
+answered only by keys typed after it was drawn (`ActAsk` and `run`'s
+discard of what was typed ahead; no `y` and no letter that moves the
+cursor at the go-ahead; a bracketed paste is no key). The tests type each
+answer after `asked` has seen the question open for input: keep them so,
+and keep the ones that type everything at once and must move nothing.
 
 Configs are beside the pipeline too. A config is what a new profile
 starts with and is checked against: an entry of `configs` in

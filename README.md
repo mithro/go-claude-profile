@@ -494,10 +494,13 @@ claude-profile run -- --resume ac-issues                # now launches in work
 
 With no session named, `migrate` shows a full-screen picker, one list
 after another: the profile to take a session from, which of its sessions,
-the profile to put it in, and whether to move or copy. Then it shows what
-it is about to do and asks for a go-ahead, with the cursor on `No`.
-`--from`, `--to`, `--move` and `--copy` each answer their question in
-advance, and with `--dry-run` no go-ahead is asked for.
+the profile to put it in, and whether to copy or move (the cursor starts
+on `Copy`). Then it shows what it is about to do and asks for a go-ahead,
+with the cursor on `No`. `--from`, `--to`, `--move` and `--copy` each
+answer their question in advance, and with `--dry-run` no go-ahead is
+asked for.
+
+The session list, shortened (the real one fills the terminal):
 
 ```
  claude-profile migrate
@@ -525,8 +528,25 @@ up, and show `·` until they are known.
   contain; Esc clears the filter.
 - A running session is listed but cannot be chosen, nor a profile without
   sessions: the bottom line says why.
-- At the go-ahead, `y` or Enter on `Yes` goes ahead. `n`, Enter on `No`,
-  and leaving do not.
+- A profile given with `--to` is not offered as the one to take from.
+- `--from X --to X` is a usage error (exit 2), with or without a terminal.
+- **Only Enter on `Yes` goes ahead.** At the go-ahead `↓` (or `↑`, Home,
+  End, PgUp, PgDn) moves the cursor to `Yes` and Enter agrees. There is no
+  `y`, and `j` and `k` do nothing there: no letter says yes or moves the
+  cursor to it, so no text can. `n`, Enter on `No`, and leaving do not go
+  ahead.
+- **A question is answered only by what is typed after it is drawn.** The
+  key that answers a question is the last one taken of what arrived with
+  it: whatever was typed or pasted ahead (before the picker came up, or
+  before the next question was on the screen) is discarded, not kept for
+  that question. So answers typed all at once answer one question, and a
+  line of text pasted into the picker cannot walk through it. Keys that
+  stay within a question (`↓` `↓` Enter) all count, however fast.
+- **A paste is not keys.** The picker asks the terminal to mark what is
+  pasted (bracketed paste). Marked text chooses nothing and leaves
+  nothing; while the filter is being typed its printing characters go
+  into the filter. A terminal that does not mark pastes delivers them as
+  typing, which the two rules above are for.
 - **Leaving changes nothing.** `q`, Esc and Ctrl-C leave at any question,
   as does the terminal hanging up. Like leaving the profile picker, it
   prints nothing and exits 1.
@@ -556,7 +576,9 @@ claude-profile: a session must be named: the session picker cannot open (stdin i
   controlling terminal, also when stdin was not one. They are gone. A
   script that answered them now gives the session and the flags; a person
   at a terminal gets the picker, and chooses with the arrow keys and Enter
-  where a number was typed.
+  where a number was typed. The old answers typed into the picker
+  (`1`, Enter, `1`, Enter, …, `y`, Enter) do nothing: at most they choose
+  the first row of the one list that is on the screen.
 
 - **`--move`** keeps the session ID. Everything is copied to the destination
   first and removed from the source only once that succeeded, so a failure

@@ -679,9 +679,23 @@ in `2026-12-05-session-migrate-design.md`, "Picking". What it shares with
 the picker:
 
 - **One loop.** `Run` and `RunMigrate` both call `run`, which shows
-  anything with `Update` and `View`. Raw mode, the alternate screen, keys
-  that arrive together, the signals and the hang-up are the same code, and
-  so is leaving nothing reading the terminal.
+  anything with `Update` and `View`. Raw mode, the alternate screen, the
+  signals and the hang-up are the same code, and so is leaving nothing
+  reading the terminal.
+- **Not the same for keys that arrive together.** The profile picker
+  applies every key of one read, and takes what was typed before it came
+  up: Enter, Enter repeats the last choice, also typed ahead. Nothing it
+  does takes anything away (it starts or resumes a session, goes to a
+  window, opens settings, sets a profile's default Chrome, makes a
+  profile), so it is left so. `migrate`'s picker ends in a move, and a
+  question of it is answered only by keys typed after it was drawn:
+  `Migrate.Update` returns `ActAsk` when the question changes, and `run`
+  then takes no more of that read, draws, and has the reading goroutine
+  discard what it holds and what the terminal holds unread
+  (`term.FlushInput`) before a key is read again. `RunMigrate` also asks
+  for bracketed paste, and `term.Decoder` gives what is pasted as
+  characters marked `Paste`, which `Migrate` takes for no key. The rule
+  and what it leaves open are in the migrate design, "Picking".
 - **The same rule for the screen.** `View` is exactly H lines of exactly W
   columns; every cell has a fixed width; a value not yet known is a dim
   `·`; nothing drawn moves when a label arrives (`MsgDescribed`, the same
@@ -690,7 +704,9 @@ the picker:
 - **The same keys where they mean the same**: arrows and `j`/`k`, PgUp,
   PgDn, Home, End, Enter, `/` to filter the sessions, `←`/`h` back, `q`
   and Ctrl-C to leave. Esc differs: here it leaves (after clearing a
-  filter), because the screen is one question, not two panes.
+  filter), because the screen is one question, not two panes. And at the
+  go-ahead `j` and `k` do nothing, and there is no `y`: yes is Enter on
+  `Yes`, reached with a key that is not a character.
 - **The same end.** Leaving returns `ActQuit`, and the command prints
   nothing and exits 1. Choosing everything returns `ActMigrate`, and
   `Migrate.Chosen` says what was chosen.
@@ -855,7 +871,9 @@ is wanted is undecided; a note in that repository's README says so.
   several sizes and in every mode; fixed text does not move as each kind
   of data arrives; colours on and off. The same for `Migrate`: every step,
   every way of leaving, and every line's width at every width from 70 to
-  190 columns with wide and combining characters.
+  190 columns with wide and combining characters; that no text and no
+  paste says yes; and, through `RunMigrate` on a pseudo-terminal, that
+  keys typed before a question is drawn do not answer it.
 - `internal/sessions`, `tmux`, `inventory`, `config`: fixture trees and a
   fake `/proc`.
 - `internal/cli`: each command through `Deps`, with a fake `tmux` and
@@ -863,7 +881,9 @@ is wanted is undecided; a note in that repository's README says so.
   picker on a pseudo-terminal, with keys typed on its other side
   (`pickerRun`); the launches where it cannot open, each reason apart,
   are checked for the usage error and for a terminal left untouched.
-  `migrate` is tested the same two ways.
+  `migrate` is tested the same two ways, with each answer typed once its
+  question is drawn and open for input (`pickerSteps`), and with answers
+  typed all at once, which must move nothing.
 - By hand, and by independent testers, in a private tmux server with a
   fake home and a fake `claude`. Two such testers found, among smaller
   things: unreadable session rows at 80 columns, a refused profile name

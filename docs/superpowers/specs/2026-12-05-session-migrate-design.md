@@ -173,15 +173,70 @@ if not running in a terminal."
 
 - The steps, each skipped when its flag was given: source profile, session,
   destination profile (the source and a reserved profile are not offered),
-  move or copy, then a summary and a yes or no (not for a dry run). A
-  destination given with `--to` is not offered as the source.
+  copy or move, then a summary and a yes or no (not for a dry run). A
+  destination given with `--to` is not offered as the source. `Copy` is
+  the first row of its list, where the cursor starts: Enter alone never
+  chooses the one that takes the session out of its profile.
 - Each step is a full-screen list in the profile picker's style
   (`tui.Migrate` beside `tui.Model`, shown by the same loop: raw mode, the
   alternate screen, the signals and the hang-up are handled once, in
   `tui.Run`'s code). Arrows or `j`/`k` move, Enter chooses, `←` or `h` goes
   back a step. Nothing is typed as a number or as a line.
-- The go-ahead starts on `No`. `y`, or Enter on `Yes`, is the only way on;
-  no key is a default for yes.
+- The go-ahead starts on `No`, and **Enter on `Yes` is the only way on**.
+  No key is a default for yes, and no key is yes by itself: there is no
+  `y`. The cursor reaches `Yes` only by a key that is not a character
+  (`↓`, `↑`, Home, End, PgUp, PgDn); `j` and `k`, which move it in every
+  list, do nothing here. So yes is always two keys, neither of them
+  something text is made of. `n`, Enter on `No` and leaving are no.
+- **A destructive go-ahead is answered only by keys typed after it was
+  drawn**, and the same holds for every question. Found by an independent
+  review on 8 December 2026, which typed `1⏎1⏎1⏎c⏎y⏎` (the old numbered
+  answers for a copy) and a line of prose with a `y` in it at the picker,
+  at once, and got a move each time: every key of one read was applied
+  with no draw in between, most letters did nothing, Enter took the first
+  row (then `Move`), and `y` was yes. What is built:
+  - One read answers at most one question. The key that brings another
+    question up (forwards or back) is the last one taken of its read.
+    Keys before it that stay within the question all count, so `↓` `↓`
+    Enter arriving together still chooses the third row. A person cannot
+    answer a screen that is not drawn yet, so nothing a person types is
+    lost by this.
+  - After that key the new question is drawn, and then everything typed
+    and not yet applied is discarded: the rest of the read, what the
+    reading goroutine holds, a half-decoded key, and what the terminal
+    holds unread (`tcflush`, `TCIFLUSH`). Only then is a key read again.
+    The first question is treated the same way, so what was typed before
+    the picker came up is discarded too.
+  - What arrives after the go-ahead is drawn (a slow paste, a few
+    milliseconds late) cannot be told from typing by when it arrives.
+    That is what "no letter says yes" above is for: such text can hold a
+    line end, which is Enter on `No`, and nothing that moves the cursor.
+    A settle interval after drawing was considered and not built: any
+    length is either too short for a slow link or a go-ahead that ignores
+    a person for a noticeable moment, and it guards nothing the key rule
+    does not. Requiring Enter in a later read than the move to `Yes` was
+    considered and not built either: by then the text is already split
+    over several reads (one a question), so a split between the two keys
+    is as likely as any, while a person on a slow link, whose `↓` and
+    Enter can arrive together, would see `Yes` selected and Enter ignored.
+  - The picker asks the terminal for bracketed paste (`ESC [ ? 2004 h`,
+    off again when it leaves). What arrives between the marks
+    (`ESC [ 200 ~`, `ESC [ 201 ~`) is decoded as characters marked as
+    pasted and as nothing else: a line end, an escape sequence or a
+    Ctrl-C inside a paste is no key. `Migrate` takes a pasted character
+    only into the filter while that is typed, and for nothing anywhere
+    else. A paste that never ends (one second with nothing arriving) is
+    ended, so that `q` and Ctrl-C cannot be locked out.
+  - What is left: a terminal that does not mark pastes, pasted text that
+    itself holds a cursor key's escape sequence followed by a line end,
+    and its delivery timed so that both arrive after the go-ahead is
+    drawn. Plain text cannot do it.
+  - The model stays pure: `Migrate.Update` returns `ActAsk` when the
+    question changes, and `run` does the dropping, the drawing and the
+    flush. After the flush it writes `ESC [ ? 25 l` (hide the cursor,
+    which is hidden already): the mark by which a test, which reads the
+    screen faster than a person, knows that the keys it types from then
+    on are the ones that count.
 - Leaving (`q`, Esc, Ctrl-C, the terminal hanging up, SIGTERM, SIGHUP, `n`
   or `No` at the go-ahead) changes nothing, prints nothing and exits 1, as
   leaving the profile picker does. Esc first clears a filter that is set.
@@ -192,7 +247,8 @@ if not running in a terminal."
   listed or changed, in the form of the launcher's. It says a session must
   be named, what else is missing (`--move or --copy`, `--to PROFILE`), the
   reason the picker cannot open, the command line that gives it all with
-  the flags that were given filled in, the profiles a session can be put
+  the flags that were given filled in (`--dry-run` and `--json` too), the
+  profiles a session can be put
   in, and the command that lists sessions.
 - Every question has its answer on the command line: `--from`, the session
   argument, `--to`, `--move`/`--copy`. The go-ahead has no flag and needs
@@ -202,7 +258,9 @@ if not running in a terminal."
   a terminal there is no path to a move that did not say `--move` and name
   its session.
 - Checked before the picker is shown, as plain errors: `--from` and `--to`
-  naming the same profile (usage), a `--from` profile without sessions, no
+  naming the same profile (usage; before the terminal is looked for, so
+  that without one the command line suggested is not one that is refused
+  in its turn), a `--from` profile without sessions, no
   session anywhere that could be taken, and no profile to put one in. In
   the picker, a profile without sessions, or one whose sessions have
   nowhere to go, cannot be chosen, and the bottom line says why.
