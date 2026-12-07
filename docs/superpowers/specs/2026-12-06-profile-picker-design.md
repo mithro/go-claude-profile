@@ -315,7 +315,12 @@ file is managed by claude-profile, should not be modified by hand, and
 which command to use. JSON has no comments, and `//` lines would stop
 `jq` and other tools reading the file, so it is a key. A `_comment`
 already in the file, in any place, with any text, in any case, is
-replaced by that one first key; no other key moves. Loading accepts the
+replaced by that one first key; no other key moves. The exception is a
+`_comment` there twice in the same spelling: that is a key there twice
+in one object, refused as above with the file untouched, though loading
+reads it (the last wins, as for any repeated key). Two spellings
+(`"_COMMENT"` and `"_comment"`) are not that, and become the one key.
+Loading accepts the
 key at the top level only, requires a string and ignores its text, so a
 config is the same with it and without it, and it is in no JSON output.
 A binary older than the key rejects a file that has it; the owner

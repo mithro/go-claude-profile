@@ -492,6 +492,29 @@ func TestLoadIgnoresTheComment(t *testing.T) {
 	}
 }
 
+// Load takes the last of a key that is there twice, _comment like any
+// other: it is the writer that refuses such a file.
+func TestLoadTakesTheLastOfAKeyThatIsThereTwice(t *testing.T) {
+	want, err := Load(writeConfig(t, `{"tmp_dir": "/x/b"}`), "/home/u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{
+		`{"tmp_dir": "/x/a", "tmp_dir": "/x/b"}`,
+		`{"_comment": "a", "_comment": "b", "tmp_dir": "/x/b"}`,
+		`{"_comment": "a", "tmp_dir": "/x/a", "_comment": "b", "tmp_dir": "/x/b"}`,
+	} {
+		got, err := Load(writeConfig(t, body), "/home/u")
+		if err != nil {
+			t.Errorf("%s: %v", body, err)
+			continue
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s loads as\n%+v\nwant\n%+v", body, got, want)
+		}
+	}
+}
+
 func TestManagedCommentSaysWhatTheFileIs(t *testing.T) {
 	for _, want := range []string{"managed by claude-profile", "by hand", "claude-profile help"} {
 		if !strings.Contains(ManagedComment, want) {

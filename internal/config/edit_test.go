@@ -688,6 +688,33 @@ func TestEditRefusesACommentLoadRejects(t *testing.T) {
 	}
 }
 
+// A _comment there twice in the same spelling is a key there twice, and is
+// refused as any other is: the writer replaces a _comment, but does not
+// choose between two. Load reads such a file (the last of a repeated key
+// wins there, for every key), so it is the writes that say so.
+func TestEditRefusesACommentThatIsThereTwice(t *testing.T) {
+	const body = `{"_comment": "a", "_comment": "b", "chromes": {"a": {"account": "x@example.com"}, "b": {"account": "x@example.com"}}, "profiles": {"zed": {"chromes": ["a"]}}}`
+	const want = `the key "_comment" is there twice in one object`
+	writes := map[string]func(path, home string) error{
+		"SetDefaultChrome": func(path, home string) error { return SetDefaultChrome(path, home, "zed", "b") },
+		"SetProfileSetup":  func(path, home string) error { return SetProfileSetup(path, home, "zed", "clean") },
+	}
+	for name, write := range writes {
+		t.Run(name, func(t *testing.T) {
+			path, home := editConfig(t, body)
+			if _, err := Load(path, home); err != nil {
+				t.Fatalf("Load refuses the file: %v", err)
+			}
+			if err := write(path, home); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("err = %v, want %q", err, want)
+			}
+			if data, _ := os.ReadFile(path); string(data) != body {
+				t.Errorf("the file was rewritten:\n%s", data)
+			}
+		})
+	}
+}
+
 // A refused change adds no comment either: nothing is written.
 func TestARefusedEditAddsNoComment(t *testing.T) {
 	path, home := editConfig(t, editBefore)
