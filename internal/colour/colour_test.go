@@ -2,6 +2,7 @@ package colour
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -152,5 +153,74 @@ func TestFallbackPinned(t *testing.T) {
 	// 118 is the last entry: stepping forward wraps to 141.
 	if got := Fallback("a@example.com", []Colour{Palette[5]}).Xterm; got != 141 {
 		t.Errorf("Fallback(a@example.com, 118 taken) = %d, want 141", got)
+	}
+}
+
+// luminance is the WCAG relative luminance of "#rrggbb".
+func luminance(t *testing.T, hex string) float64 {
+	t.Helper()
+	v, err := ParseHex(hex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lin := func(c uint32) float64 {
+		x := float64(c&0xff) / 255
+		if x <= 0.03928 {
+			return x / 12.92
+		}
+		return math.Pow((x+0.055)/1.055, 2.4)
+	}
+	return 0.2126*lin(v>>16) + 0.7152*lin(v>>8) + 0.0722*lin(v)
+}
+
+// TestReserved pins the one colour of every account without a configured
+// colour. The README states these values, and other tools (the status line)
+// hold their own copy of them: change both together.
+func TestReserved(t *testing.T) {
+	if want := (Colour{Light: "#767676", Dark: "#767676", Xterm: 243}); Reserved != want {
+		t.Fatalf("Reserved = %+v, want %+v", Reserved, want)
+	}
+	if ReservedXterm != 243 || ReservedHex != "#767676" {
+		t.Errorf("ReservedXterm, ReservedHex = %d, %q", ReservedXterm, ReservedHex)
+	}
+	if err := Reserved.Validate(); err != nil {
+		t.Errorf("Reserved does not validate: %v", err)
+	}
+	// The hex value is the xterm index's own: the greyscale ramp, 232 to
+	// 255, is 8 + 10 per step on each channel.
+	level := 8 + 10*(ReservedXterm-232)
+	if want := fmt.Sprintf("#%02x%02x%02x", level, level, level); ReservedHex != want {
+		t.Errorf("ReservedHex = %s, but xterm %d is %s", ReservedHex, ReservedXterm, want)
+	}
+	// It reads on a black and on a white background alike (WCAG AA, 4.5:1).
+	l := luminance(t, ReservedHex)
+	if onBlack, onWhite := (l+0.05)/0.05, 1.05/(l+0.05); onBlack < 4.5 || onWhite < 4.5 {
+		t.Errorf("contrast of %s: %.2f on black, %.2f on white, want both at least 4.5", ReservedHex, onBlack, onWhite)
+	}
+}
+
+func TestCheckNotReserved(t *testing.T) {
+	for name, c := range map[string]Colour{
+		"an ordinary colour":    {Light: "#eb6834", Dark: "#f07a4a", Xterm: 208},
+		"the next grey":         {Light: "#808080", Dark: "#808080", Xterm: 244},
+		"one off in each field": {Light: "#767677", Dark: "#757676", Xterm: 242},
+	} {
+		if err := c.CheckNotReserved(); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, tc := range map[string]struct {
+		c    Colour
+		want string
+	}{
+		"the reserved colour": {Reserved, "xterm: 243"},
+		"only the xterm":      {Colour{Light: "#eb6834", Dark: "#f07a4a", Xterm: 243}, "xterm: 243"},
+		"only light":          {Colour{Light: "#767676", Dark: "#f07a4a", Xterm: 208}, "light: #767676"},
+		"only dark":           {Colour{Light: "#eb6834", Dark: "#767676", Xterm: 208}, "dark: #767676"},
+	} {
+		err := tc.c.CheckNotReserved()
+		if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "reserved for accounts without a configured colour") {
+			t.Errorf("%s: CheckNotReserved = %v, want it to contain %q", name, err, tc.want)
+		}
 	}
 }

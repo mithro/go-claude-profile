@@ -62,6 +62,38 @@ func ChromeUserColor(hex string) (int32, error) {
 	return int32(0xFF000000 | rgb), nil
 }
 
+// The reserved colour: the one colour of every account without a configured
+// colour. It is a neutral grey that reads on a black and on a white
+// background alike (4.6:1 and 4.5:1), and ReservedHex is xterm index
+// ReservedXterm's own value. The README states both, and other tools (the
+// status line) hold their own copy: change them together.
+const (
+	ReservedXterm = 243
+	ReservedHex   = "#767676"
+)
+
+// Reserved is the reserved colour as a Colour: the same grey on light and
+// on dark backgrounds. No configured account may use it (CheckNotReserved),
+// so an account shown in it is one that has no colour yet.
+var Reserved = Colour{Light: ReservedHex, Dark: ReservedHex, Xterm: ReservedXterm}
+
+// CheckNotReserved refuses a colour that would be mistaken for the reserved
+// one: one whose xterm index is the reserved index, or whose light or dark
+// value is the reserved hex value (ignoring case).
+func (c Colour) CheckNotReserved() error {
+	const why = "is reserved for accounts without a configured colour"
+	if c.Xterm == ReservedXterm {
+		return fmt.Errorf("xterm: %d %s", c.Xterm, why)
+	}
+	if strings.EqualFold(c.Light, ReservedHex) {
+		return fmt.Errorf("light: %s %s", c.Light, why)
+	}
+	if strings.EqualFold(c.Dark, ReservedHex) {
+		return fmt.Errorf("dark: %s %s", c.Dark, why)
+	}
+	return nil
+}
+
 // Palette is the fallback for accounts without a configured colour. The xterm
 // indexes are the status line's existing fallback list; Dark is each index's
 // own RGB value, Light a darker shade of the same hue that reads on white.
