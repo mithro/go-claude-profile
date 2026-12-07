@@ -911,7 +911,13 @@ is wanted is undecided; a note in that repository's README says so.
   are checked for the usage error and for a terminal left untouched.
   `migrate` is tested the same two ways, with each answer typed once its
   question is drawn and open for input (`pickerSteps`), and with answers
-  typed all at once, which must move nothing.
+  typed all at once, which must move nothing. Waiting for a question
+  (`asked`, here and in `internal/tui`) fails at once when the picker
+  opens another screen for input or leaves, and after 3 s in which the
+  terminal was sent nothing when it does neither; the failure prints the
+  last frame. So a loop that lets typed-ahead keys through fails in
+  seconds and says where the picker went, and a slow machine that is
+  still drawing is not failed.
 - By hand, and by independent testers, in a private tmux server with a
   fake home and a fake `claude`. Two such testers found, among smaller
   things: unreadable session rows at 80 columns, a refused profile name

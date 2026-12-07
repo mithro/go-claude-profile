@@ -178,16 +178,18 @@ if not running in a terminal."
   the first row of its list, where the cursor starts: Enter alone never
   chooses the one that takes the session out of its profile.
 - Each step is a full-screen list in the profile picker's style
-  (`tui.Migrate` beside `tui.Model`, shown by the same loop: raw mode, the
-  alternate screen, the signals and the hang-up are handled once, in
-  `tui.Run`'s code). Arrows or `j`/`k` move, Enter chooses, `←` or `h` goes
+  (`tui.Migrate` beside `tui.Model` and the monitor's screen, shown by
+  the same loop, `runScreen` in `internal/tui/run.go`: raw mode, the
+  alternate screen, the signals and the hang-up are handled once). Arrows or `j`/`k` move, Enter chooses, `←` or `h` goes
   back a step. Nothing is typed as a number or as a line.
 - The go-ahead starts on `No`, and **Enter on `Yes` is the only way on**.
   No key is a default for yes, and no key is yes by itself: there is no
-  `y`. The cursor reaches `Yes` only by a key that is not a character
-  (`↓`, `↑`, Home, End, PgUp, PgDn); `j` and `k`, which move it in every
-  list, do nothing here. So yes is always two keys, neither of them
-  something text is made of. `n`, Enter on `No` and leaving are no.
+  `y`. `Yes` is the row below `No`, and the cursor reaches it only by a
+  key that is not a character: `↓`, End or PgDn. `↑`, Home and PgUp are
+  such keys too, but from `No` they go nowhere (the list does not wrap),
+  and from `Yes` they go back to `No`. `j` and `k`, which move the cursor
+  in every list, do nothing here. So yes is always two keys, neither of
+  them something text is made of. `n`, Enter on `No` and leaving are no.
 - **A destructive go-ahead is answered only by keys typed after it was
   drawn**, and the same holds for every question. Found by an independent
   review on 8 December 2026, which typed `1⏎1⏎1⏎c⏎y⏎` (the old numbered
@@ -207,6 +209,20 @@ if not running in a terminal."
     holds unread (`tcflush`, `TCIFLUSH`). Only then is a key read again.
     The first question is treated the same way, so what was typed before
     the picker came up is discarded too.
+  - The terminal's unread input is discarded once more when the picker
+    leaves, whatever ended it, before the terminal is put back. Found by
+    the second review: on a terminal that does not mark pastes, a paste
+    with a `q` in it left the picker and its remaining lines went to the
+    shell. What the terminal delivers after that moment is the shell's:
+    nothing here can reach it.
+  - `tcflush` is the `TCFLSH` ioctl, whose number package `syscall` does
+    not have and which is not the same on every architecture.
+    `term.FlushInput` is built only where it is `0x540B` (the kernel's
+    generic number: 386, amd64, arm, arm64, riscv64, loong64, s390x, which
+    covers the five the packages are built for); on another the build
+    stops with a constant named for the reason. Its error cannot be acted
+    on where it is called, so a test on a pseudo-terminal checks that it
+    discards and returns none.
   - What arrives after the go-ahead is drawn (a slow paste, a few
     milliseconds late) cannot be told from typing by when it arrives.
     That is what "no letter says yes" above is for: such text can hold a
@@ -215,10 +231,14 @@ if not running in a terminal."
     length is either too short for a slow link or a go-ahead that ignores
     a person for a noticeable moment, and it guards nothing the key rule
     does not. Requiring Enter in a later read than the move to `Yes` was
-    considered and not built either: by then the text is already split
-    over several reads (one a question), so a split between the two keys
-    is as likely as any, while a person on a slow link, whose `↓` and
-    Enter can arrive together, would see `Yes` selected and Enter ignored.
+    considered and not built either. It would not close the route: a read
+    ends where the terminal's piece of the paste ends, or after 256 bytes,
+    and that can fall between the two keys. It is not "as likely as any"
+    place, as this said before: the two keys are a few bytes next to each
+    other, so most often they arrive in one read, and the rule would stop
+    most such text. But it would stop it by chance and not by design, and
+    it would cost a person on a slow link, whose `↓` and Enter can arrive
+    together and who would see `Yes` selected and Enter ignored.
   - The picker asks the terminal for bracketed paste (`ESC [ ? 2004 h`,
     off again when it leaves). What arrives between the marks
     (`ESC [ 200 ~`, `ESC [ 201 ~`) is decoded as characters marked as
@@ -226,14 +246,30 @@ if not running in a terminal."
     Ctrl-C inside a paste is no key. `Migrate` takes a pasted character
     only into the filter while that is typed, and for nothing anywhere
     else. A paste that never ends (one second with nothing arriving) is
-    ended, so that `q` and Ctrl-C cannot be locked out.
-  - What is left: a terminal that does not mark pastes, pasted text that
-    itself holds a cursor key's escape sequence followed by a line end,
-    and its delivery timed so that both arrive after the go-ahead is
-    drawn. Plain text cannot do it.
+    ended, so that `q` and Ctrl-C cannot be locked out. Inside a paste a
+    pause throws nothing away: the first half of the end mark, or of a
+    character, is kept for its rest however late that comes (it used to
+    be dropped after 50 ms, which left the paste without its end).
+  - What is left is one class: text that itself holds the escape sequence
+    of a key that moves to `Yes` (`↓`, End, PgDn) followed by a line end,
+    delivered so that both are taken for typing after the go-ahead is
+    drawn. Plain text cannot do it. Three routes to it are known: the
+    first from the first review, the other two confirmed by the second:
+    - a terminal that does not mark pastes, and the text's delivery timed
+      so that the two keys arrive after the go-ahead is drawn;
+    - a terminal that marks pastes but does not strip an end mark
+      (`ESC [ 201 ~`) from what is pasted: an end mark forged inside the
+      text ends the paste for the decoder, and the cursor key and line
+      end after it are then typing;
+    - a start mark with no end (forged the same way, or from a terminal
+      that stopped mid-paste), then the cursor key and the line end more
+      than 1 s later: the rule that ends a paste that never ends has by
+      then made what follows typing again.
+    Each needs text made for the purpose and the go-ahead on the screen
+    when it lands; none is closed here.
   - The model stays pure: `Migrate.Update` returns `ActAsk` when the
-    question changes, and `run` does the dropping, the drawing and the
-    flush. After the flush it writes `ESC [ ? 25 l` (hide the cursor,
+    question changes, and `runScreen` (for `RunMigrate` only: its
+    `guarded` argument) does the dropping, the drawing and the flush. After the flush it writes `ESC [ ? 25 l` (hide the cursor,
     which is hidden already): the mark by which a test, which reads the
     screen faster than a person, knows that the keys it types from then
     on are the ones that count.

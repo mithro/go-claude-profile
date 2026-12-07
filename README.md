@@ -530,11 +530,12 @@ up, and show `·` until they are known.
   sessions: the bottom line says why.
 - A profile given with `--to` is not offered as the one to take from.
 - `--from X --to X` is a usage error (exit 2), with or without a terminal.
-- **Only Enter on `Yes` goes ahead.** At the go-ahead `↓` (or `↑`, Home,
-  End, PgUp, PgDn) moves the cursor to `Yes` and Enter agrees. There is no
-  `y`, and `j` and `k` do nothing there: no letter says yes or moves the
-  cursor to it, so no text can. `n`, Enter on `No`, and leaving do not go
-  ahead.
+- **Only Enter on `Yes` goes ahead.** At the go-ahead the cursor is on
+  `No`, with `Yes` below it: `↓`, End or PgDn moves it to `Yes` (`↑`, Home
+  and PgUp leave it on `No`, or take it back there), and Enter agrees.
+  There is no `y`, and `j` and `k` do nothing there: no letter says yes or
+  moves the cursor to it, so no text can. `n`, Enter on `No`, and leaving
+  do not go ahead.
 - **A question is answered only by what is typed after it is drawn.** The
   key that answers a question is the last one taken of what arrived with
   it: whatever was typed or pasted ahead (before the picker came up, or
@@ -547,6 +548,12 @@ up, and show `·` until they are known.
   nothing; while the filter is being typed its printing characters go
   into the filter. A terminal that does not mark pastes delivers them as
   typing, which the two rules above are for.
+- **What the picker did not take, nothing else gets.** When it leaves,
+  what was typed or pasted into it and not yet read is discarded, as it
+  is between questions: a paste the terminal did not mark, with a `q` in
+  it, does not leave its remaining lines for the shell to run. (What the
+  terminal delivers only after the picker has gone is the shell's, as
+  ever.)
 - **Leaving changes nothing.** `q`, Esc and Ctrl-C leave at any question,
   as does the terminal hanging up. Like leaving the profile picker, it
   prints nothing and exits 1.

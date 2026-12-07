@@ -571,9 +571,9 @@ covered by tests, since later work in other repositories depends on it.
 - `internal/config`: load and validate `config.json`.
 - `internal/profile`: discovery, account detection, creation.
 - `internal/resume`: argument scanning and session lookup.
-- `internal/menu`: the groups (for `list` and the pickers), the one line
-  asked for after the picker (a config's NAME), and the state the picker
-  remembers.
+- `internal/menu`: the groups (for `list` and the pickers) and the state
+  the profile picker remembers. It asks nothing: `Prompt`, the line asked
+  for after the picker, went with `name_arg`.
 - `internal/tui`, `internal/term`, `internal/tmux`, `internal/sessions`,
   `internal/inventory`: the picker and what it reads (see its design).
 - `internal/launch`: environment, `systemd-run` argument list, exec.

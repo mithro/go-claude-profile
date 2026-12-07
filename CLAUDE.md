@@ -172,11 +172,16 @@ in `internal/cli/sessions.go`. Try it by hand in a private tmux server
 with a fake home, never in the real one. `migrate` has a picker of its own
 in the same package (`tui.Migrate`, shown by the same loop), held to the
 same rules, and to one more because it ends in a move: a question is
-answered only by keys typed after it was drawn (`ActAsk` and `run`'s
-discard of what was typed ahead; no `y` and no letter that moves the
-cursor at the go-ahead; a bracketed paste is no key). The tests type each
-answer after `asked` has seen the question open for input: keep them so,
-and keep the ones that type everything at once and must move nothing.
+answered only by keys typed after it was drawn (`ActAsk` and the discard
+of what was typed ahead, which `runScreen` does only for `RunMigrate`, its
+`guarded` argument, and once more on leaving; no `y` and no letter that
+moves the cursor at the go-ahead; a bracketed paste is no key). The
+profile picker, the monitor and the list of colours go through the same
+loop unguarded and discard nothing: keep the tests that say so. The tests type each answer
+after `asked` has seen the question open for input: keep them so, and
+keep the ones that type everything at once and must move nothing.
+`term.FlushInput` is built only on the architectures whose `TCFLSH`
+number it knows (`internal/term/flush.go`).
 
 Configs are beside the pipeline too. A config is what a new profile
 starts with and is checked against: an entry of `configs` in
