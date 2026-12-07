@@ -61,8 +61,10 @@ func dim(s string) string   { return sgr("2", s) }
 func rev(s string) string   { return sgr("7", s) }
 
 // fg colours s with a basic colour, when colours are on.
-func (m *Model) fg(code int) styler {
-	if !m.Colour {
+func (m *Model) fg(code int) styler { return fgStyle(m.Colour, code) }
+
+func fgStyle(colour bool, code int) styler {
+	if !colour {
 		return plain
 	}
 	return func(s string) string { return sgr(fmt.Sprint(code), s) }
@@ -70,10 +72,12 @@ func (m *Model) fg(code int) styler {
 
 // xterm colours s with an xterm-256 colour: an account's colour, the same
 // index the status line uses.
-func (m *Model) xterm(n int, alsoBold bool) styler {
+func (m *Model) xterm(n int, alsoBold bool) styler { return xtermStyle(m.Colour, n, alsoBold) }
+
+func xtermStyle(colour bool, n int, alsoBold bool) styler {
 	return func(s string) string {
 		code := ""
-		if m.Colour && n > 0 {
+		if colour && n > 0 {
 			code = fmt.Sprintf("38;5;%d", n)
 		}
 		if alsoBold {

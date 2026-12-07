@@ -52,8 +52,16 @@ func Run(tty *os.File, m *Model, msgs <-chan any, stay func(Action)) (Action, er
 	return RunScreen(tty, m, msgs, stay, "", "")
 }
 
-// Screen is what RunScreen shows: the picker's Model, the monitor's, or the
-// list of colours (Colours).
+// RunMigrate shows migrate's picker on tty as Run shows the profile
+// picker, with the same care of the terminal and of signals, until
+// everything is chosen (ActMigrate: see Migrate.Chosen) or it is left
+// (ActQuit). msgs is what the caller reads of the sessions (MsgDescribed).
+func RunMigrate(tty *os.File, m *Migrate, msgs <-chan any) (Action, error) {
+	return RunScreen(tty, m, msgs, nil, "", "")
+}
+
+// Screen is what RunScreen shows: the picker's Model, the monitor's, the
+// list of colours (Colours), or migrate's.
 // Update takes a term.Key, a MsgResize or whatever arrives on msgs; View is
 // as many lines as the terminal has rows, each as wide as it.
 type Screen interface {
