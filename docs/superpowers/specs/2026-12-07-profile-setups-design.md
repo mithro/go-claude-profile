@@ -132,28 +132,45 @@ then exits 1 and `doctor` reports the plugin as missing.
 Copying the base's `plugins/` directory was rejected: its index files
 hold absolute paths into the base.
 
-**To verify first, before any other code is written** (a spike in a
-scratch config directory, with a fake home): that `claude plugin
-marketplace add` and `claude plugin install` work with only
-`CLAUDE_CONFIG_DIR` set and no terminal; whether they need the login;
-what they write to `settings.json`; and how an installed plugin is
-recognised on disk (`plugins/installed_plugins.json`). If the commands
-cannot be driven this way, stop and bring it back to the owner.
+**Checked on 7 December 2026 with Claude Code 2.1.337**, against scratch
+config directories:
 
-**What Claude Code's own commands change must not be a mismatch.** A
-profile straight out of `new` passes `doctor`. If the spike shows that
-installing a plugin, adding a marketplace, adding an MCP server or the
-login writes to `settings.json`, or stores an MCP server in another
-form (an added `type`, say), the expected state is computed to include
-exactly that, by a rule written down here. If no simple rule does it,
-stop and bring it back to the owner rather than ignoring keys.
+- `claude plugin marketplace add`, `claude plugin install` and `claude
+  mcp add-json` work with only `CLAUDE_CONFIG_DIR` set, with no terminal
+  and before any login. Each is safe to run again (`already installed`,
+  `already on disk`, exit 0).
+- Listing a marketplace in `extraKnownMarketplaces` is not enough: until
+  `marketplace add` has run, `plugin install` fails with "not found in
+  marketplace". So every marketplace an enabled plugin needs is added
+  first, `claude-plugins-official` included (it is not built in).
+- `marketplace add` writes `extraKnownMarketplaces.<name>` into
+  `settings.json` (`{"source": {"source": "github", "repo": "…"}}`, or
+  `"directory"` with a `path`) when the entry is not there, and
+  `plugins/known_marketplaces.json`. `plugin install` sets
+  `enabledPlugins.<id>` to `true` and writes the plugin under
+  `plugins/installed_plugins.json` (`{"version": 2, "plugins": {"<id>":
+  [{…}]}}`): a plugin is installed when that list is not empty. Nothing
+  else in `settings.json` changes.
+- A `@synced` plugin cannot be installed ("synced from your claude.ai
+  account with no marketplace backing"): it has no source and is skipped.
+- `mcp add-json` stores the definition exactly as given.
+- `mcp add-json NAME -` (stdin) is refused when run from inside a Claude
+  Code session. These commands are therefore run with the session's own
+  variables removed (`CLAUDECODE` and every `CLAUDE_CODE_*`), as well as
+  what `launch.StripInherited` removes.
+
+**The rule that keeps a new profile matching.** The expected
+`extraKnownMarketplaces` is the base's, plus one entry `{"source": S}`
+for each marketplace an enabled plugin needs that the base's settings do
+not list, where S is that marketplace's `source` in the base's
+`plugins/known_marketplaces.json`. `doctor` and `apply` compare
+`extraKnownMarketplaces`, like `enabledPlugins`, entry by entry.
 
 ### MCP servers
 
 Added after the login with `claude mcp add-json --scope user <name>
 <json>` (the JSON on stdin with `-`, never on the command line: a server
-definition can hold a token in `env` or `headers`). Same spike as above
-checks this works.
+definition can hold a token in `env` or `headers`).
 
 ## Commands
 
