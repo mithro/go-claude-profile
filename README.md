@@ -59,12 +59,23 @@ adding a profile or changing `slice_limits` or `tmp_dir`; `doctor` says
 which files are not set up and which are out of date.
 
 It makes no symlinks in this version. It removes the ones an earlier
-version made in `link_dir` for launch presets: a symlink there named
-`claude-<something>` that leads to claude-profile itself. Nothing else is
-touched: not `claude`, not a file, not a link to another program, and not a
-link to claude-profile under a name that does not start with `claude-`
-(remove that one by hand). `setup status` lists what `install` would
-remove, and `setup uninstall` removes the same links.
+version made in `link_dir` for launch presets that name nothing now: a
+symlink there named `claude-<x>` (other than `claude-profile`) that leads
+to claude-profile itself is removed when `<x>` is neither a profile's name
+nor a config's (`default` and `clean`, the two built in, are configs).
+When `<x>` is a profile or a config, the link is left as it is and listed
+as `kept`: a later version makes exactly those links, one per profile and
+per config. Under this version a kept `claude-XXX` link is still the
+generic launcher: it does not choose the profile XXX (see
+[Commands](#commands)). Nothing else is touched: not `claude`, not a file, not a link
+to another program, and not a link to claude-profile under a name that
+does not start with `claude-` (remove that one by hand). `setup status`
+lists what `install` would remove and keep, and `setup uninstall` removes
+the same links and keeps the same: it removes only what `install` would.
+
+`link_dir` is looked at before anything is written. If it cannot be read
+(it is a file, or a directory you may not read), `install`, `status` and
+`uninstall` say so in a warning, leave the links out and do the rest.
 
 ### Make `claude` run claude-profile
 
@@ -129,7 +140,7 @@ make build      # ./claude-profile and ./claude-chrome
 | `claude-profile migrate [--move \| --copy] [--to P] [--from P] [--dry-run] [--json] [session-uuid \| session-name]` | Move a session to another profile (never into `default`), or fork it there; with no session, pick everything from menus (see [Migrating a session](#migrating-a-session)). |
 | `claude-profile new [--account EMAIL] [--config NAME] NAME` | Create `~/.claude-NAME`, give it a config (the one named NAME when `config.json` has one, else `default`, unless `--config` names another: see [Configs](#configs)) and run Claude's own login in it, for `--account`, else for the config's `account`. An `--account` that is not an email address, or a config that does not exist, is a usage error. |
 | `claude-profile apply [--config NAME] [--dry-run] PROFILE` | Bring a profile to its config, or to `--config NAME`, which is then recorded for it. `--dry-run` prints what would change, with the diffs, and changes nothing (exit 1 when there is something to do). See [Configs](#configs). |
-| `claude-profile setup install \| status \| uninstall` | Per-user files: slice units and the temp-dir cleanup rule (and the removal of an earlier version's launcher symlinks). |
+| `claude-profile setup install \| status \| uninstall` | Per-user files: slice units and the temp-dir cleanup rule (and the removal of an earlier version's launcher symlinks that name neither a profile nor a config). |
 | `claude-profile doctor [--configs=fail\|warn\|skip]` | Check that launching will work, that each profile matches its config (see [Configs](#configs); `--configs=warn` reports a difference without failing, `skip` leaves the check out), that `config.json` loads, that `setup install`'s files are there and current ("not set up" or "out of date"), that `claude` runs claude-profile (see [above](#make-claude-run-claude-profile)), and that each Chrome matches its profiles' accounts (with a warning for a Chrome whose account is neither in `accounts` nor logged in to any profile). |
 
 Invoked under any other name (a symlink: `claude`, or `claude-w`), the
@@ -848,7 +859,7 @@ the command wrote.
 | `accounts` | Accounts the picker and `list` always show, even with no profile. Each entry is an email, or `{"email", "color"}` (see below); `colour ACCOUNT` writes the `color`. | none |
 | `claude_path` | The real `claude` binary. | the first `claude` on `PATH`, else `~/.local/bin/claude` or `~/.claude/local/claude` (where Claude Code installs itself), that isn't claude-profile |
 | `tmp_dir` | Claude's temp directory (`CLAUDE_CODE_TMPDIR`, `TMPDIR`). Must be on disk, and `<tmp_dir>/claude-<uid>` at most 44 bytes. | `~/.claude-tmp` |
-| `link_dir` | Where `setup install` looks for the launcher symlinks an earlier version made, to remove them. It makes none in this version. | `~/bin` |
+| `link_dir` | Where `setup install` looks for the launcher symlinks an earlier version made, to remove those that name neither a profile nor a config. It makes none in this version. | `~/bin` |
 | `ignore_profiles` | Discovered profiles to hide. | none |
 | `extra_profiles` | Profiles outside `~/.claude-*`: name → directory. | none |
 | `session_limits` | Limits for every session's scope. | `MemoryHigh=6G`, `MemoryMax=8G`, `MemorySwapMax=2G`, `TasksMax=4096` |
@@ -1167,8 +1178,9 @@ Edit the file by hand:
   preset (ignored).
 - **Launcher symlinks.** `setup install` used to make one symlink per
   preset in `link_dir`. Run `claude-profile setup install` once: it
-  removes those (a symlink named `claude-<something>` that leads to
-  claude-profile) and makes none. Until it is removed, such a link still
+  removes those (a symlink named `claude-<x>` that leads to
+  claude-profile) unless `<x>` is the name of a profile or of a config,
+  and makes none. A link that is kept, or not yet removed, still
   runs claude-profile, as a launcher whose name chooses nothing: it
   starts Claude in the profile of the session `--resume` names, else
   `CLAUDE_PROFILE`'s, else the one chosen in the picker, without the

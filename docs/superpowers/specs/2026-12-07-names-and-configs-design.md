@@ -10,7 +10,8 @@ after a profile is its default). **Not built: steps 2 and 3** (section
 1, what `claude-XXX` means, with making a missing profile and `--version`;
 and section 3, "used last"). Until step 2, a launcher under any name
 chooses nothing by its name, and `setup install` makes no links: it only
-removes the links an earlier version made for launch presets. Where
+removes the links an earlier version made for launch presets, and of
+those only the ones named after neither a profile nor a config. Where
 step 1 was built differently from the text below, the text says so in a
 note marked *(as built)*.
 
@@ -176,6 +177,16 @@ exist yet gets made), and removes links of its own that no longer have
 either. It never replaces a file that is not its own link. *(my call)* It
 still does not make `claude` itself: that link shadows the real program
 and stays a deliberate step in the README.
+
+*(as built)* Step 1 makes no links and applies the removal rule: a
+symlink in `link_dir` named `claude-<x>` (not `claude-profile`) that
+resolves to this binary is removed only when `<x>` is neither a
+discovered profile's name nor a config's (`default` and `clean` count).
+The others are left untouched and reported as kept, by `setup install`,
+`status` and `uninstall` alike: `uninstall` removes only what `install`
+would. Until step 2 a kept `claude-XXX` link is still the generic
+launcher. A `link_dir` that cannot be read is a warning, found before
+anything is written, and does not stop the rest.
 
 **JSON.** `list --json` keeps the key `configs`; each entry becomes
 `{name, from}` (it was `{name, profile}`). `which --json` loses `config`.

@@ -237,7 +237,8 @@ its text is ignored.
 - `configs` and `profiles.<name>.config`: see
   `2026-12-07-profile-configs-design.md`.
 - `link_dir`: where `setup install` finds the launcher links an earlier
-  version made (see "Setup"). Nothing is made there until `claude-XXX`
+  version made, and removes those named after nothing (see "Setup").
+  Nothing is made there until `claude-XXX`
   means the profile XXX (section 1 of
   `2026-12-07-names-and-configs-design.md`).
 - **Launch presets (removed).** `configs.<name>` used to be a launch
@@ -503,14 +504,25 @@ any other way do not. It is idempotent and writes only per-user files:
 - `claude.slice` and one `claude-<profile>.slice` per discovered profile;
 - the `tmpfiles.d` rule and the temp directory;
 - no symlinks. It removes the ones an earlier version made in `link_dir`
-  for launch presets: a symlink named `claude-<something>` (not
-  `claude-profile`) that resolves to this binary (`setup.SyncLinks` with
-  no names). `claude`, a regular file, a link to another program and a
-  link under any other name are left alone.
+  for launch presets that name nothing now: a symlink named `claude-<x>`
+  (not `claude-profile`) that resolves to this binary, where `<x>` is
+  neither a discovered profile's name nor a config's, the built-in
+  `default` and `clean` included (`setup.SyncLinks` with no names and
+  those to keep). A link where `<x>` is one of them is left as it is and
+  reported as kept: it is one of the links step 2 of
+  `2026-12-07-names-and-configs-design.md` makes. `claude`, a regular
+  file, a link to another program and a link under any other name are
+  left alone.
 
 `setup status` reports what differs, a link that `install` would remove
 included. `setup uninstall` removes only files that carry the marker and
-the same symlinks.
+the symlinks `install` would remove: a kept link was not made by a
+version that removes links, so it is not uninstall's to take.
+
+`link_dir` is read before anything is written or removed. One that
+cannot be read (a file, no permission) is a warning on stderr for all
+three, which then leave the links out and do the rest; a link that
+cannot be removed is an error reported after the rest is done.
 
 ## Doctor
 
