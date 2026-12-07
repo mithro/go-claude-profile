@@ -603,3 +603,29 @@ func TestColourShowSpellsTheEmailAsListDoes(t *testing.T) {
 		t.Errorf("list --json after: %s", f.out)
 	}
 }
+
+// When other accounts have every colour of the list there is nothing to
+// choose from: said, with the way to give one, and nothing is changed.
+func TestColourListWithEveryColourTaken(t *testing.T) {
+	f := colourFixture(t)
+	if len(colour.Palette) != 12 {
+		t.Fatalf("%d colours in the list", len(colour.Palette))
+	}
+	accounts := []string{`"me@example.com"`}
+	for i, p := range colour.Palette {
+		accounts = append(accounts, `{"email": "a`+strconv.Itoa(i)+`@example.com", "color": {"light": "`+p.Light+`", "dark": "`+p.Dark+`", "xterm": `+strconv.Itoa(p.Xterm)+`}}`)
+	}
+	f.config(`{"accounts": [` + strings.Join(accounts, ",\n  ") + `]}`)
+	before := f.configText()
+	code, p := f.pickerRun("\r", "claude-profile", "colour", "me@example.com")
+	if code != exitFail || f.errb.String() != "claude-profile: other accounts have every colour of the list: give one (claude-profile colour me@example.com VALUE)\n" {
+		t.Errorf("exit %d, want %d: %q", code, exitFail, f.errb)
+	}
+	if p.pickerShown() || f.out.Len() != 0 || f.configText() != before {
+		t.Errorf("the list shown: %v; stdout %q; config.json:\n%s", p.pickerShown(), f.out, f.configText())
+	}
+	// One of them can still be given, with the warning that it is shared.
+	if code := f.run("claude-profile", "colour", "me@example.com", "196"); code != exitOK || !strings.Contains(f.errb.String(), "warning: a0@example.com has the same xterm colour (196)") {
+		t.Errorf("exit %d: %s", code, f.errb)
+	}
+}
