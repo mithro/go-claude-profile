@@ -835,7 +835,10 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
   reads the registry of running sessions, then the last 256 KiB of each
   transcript; a session whose newest name record is further back is not
   found by name, and the picker is shown instead. `resume` and `goto` read a
-  generated title (the `ai-title` record) from the same 256 KiB.
+  generated title (the `ai-title` record) as `sessions` and the picker do:
+  from the last 256 KiB, and when those name nothing to call the session
+  by (no name, title or last prompt: one long turn can fill them), from
+  the last 8 MiB. So a title that is listed is found.
 
 ## For other tools
 

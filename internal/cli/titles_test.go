@@ -335,3 +335,75 @@ func TestPickerMarksAGeneratedTitle(t *testing.T) {
 		t.Errorf("a name is marked:\n%s", screen)
 	}
 }
+
+// listed is the label sessions prints for the session: what a person sees
+// and types.
+func (f *fixture) listed(id string) string {
+	f.t.Helper()
+	if code := f.run("claude-profile", "sessions", "--state", "all", "--limit", "0"); code != exitOK {
+		f.t.Fatalf("sessions: exit %d: %s", code, f.errb)
+	}
+	for _, line := range strings.Split(f.out.String(), "\n") {
+		if i := strings.LastIndex(line, "  "); strings.Contains(line, id) && i >= 0 {
+			return line[i+2:]
+		}
+	}
+	f.t.Fatalf("session %s is not listed:\n%s", id, f.out)
+	return ""
+}
+
+// resumes runs resume and says which session Claude was started with; ""
+// when it was not started.
+func (f *fixture) resumes(args ...string) string {
+	f.t.Helper()
+	f.execs, f.chdirs = nil, nil
+	f.run("claude-profile", append([]string{"resume"}, args...)...)
+	if len(f.execs) != 1 {
+		return ""
+	}
+	argv := f.execs[0].argv
+	if n := len(argv); n >= 2 && argv[n-2] == "--resume" {
+		return argv[n-1]
+	}
+	return strings.Join(argv, " ")
+}
+
+// selects runs goto and says which tmux windows were selected.
+func (f *fixture) selects(arg string) []string {
+	f.t.Helper()
+	f.runs = nil
+	f.run("claude-profile", "goto", arg)
+	var out []string
+	for _, r := range f.runs {
+		if r[0] == "tmux" && slices.Contains(r, "select-window") {
+			out = append(out, r[len(r)-1])
+		}
+	}
+	return out
+}
+
+// The list looks 8 MiB back for a title when the last 256 KiB name
+// nothing: so do resume and goto.
+func TestATitleFarBackIsFoundAsItIsListed(t *testing.T) {
+	f, work := titleWorld(t)
+	deep := "88888888-0000-4000-8000-000000000088"
+	cwd := filepath.Join(f.root, "src", "deep")
+	if err := os.MkdirAll(cwd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.write(filepath.Join(work, "projects", sessions.Munge(cwd), deep+".jsonl"), fmt.Sprintf(`{"type":"user","cwd":%q}`, cwd)+"\n"+
+		`{"type":"ai-title","aiTitle":"Deep title"}`+"\n"+`{"type":"user","message":"`+strings.Repeat("x", 300<<10)+`"}`+"\n", 0o644)
+	if got := f.listed(deep); got != "~ Deep title" {
+		t.Fatalf("listed as %q", got)
+	}
+	if got := f.resumes("Deep title"); got != deep {
+		t.Errorf("resume started %q, want %s: %s", got, deep, f.errb)
+	}
+	// And goto, once it is suspended in a pane.
+	f.process(800, 1, "1", "bash")
+	f.process(801, 800, "2", "claude-resume "+deep)
+	f.runOut["tmux -S /sock list-panes"] += "%12:@11:5:800:main:deep\n"
+	if got := f.selects("deep ti"); !slices.Equal(got, []string{"main:@11"}) {
+		t.Errorf("goto selected %v: %s", got, f.errb)
+	}
+}

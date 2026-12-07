@@ -412,8 +412,10 @@ is what a person types (issue #24). So:
   any session with that name, in a registry or a transcript, and titles
   are not looked at. A UUID is never tried as a title.
 - **Then titles** (`resume.Generated`, `resume.MatchTitle`): of the
-  sessions listed under a generated title (no name in the last 256 KiB
-  of the transcript, none in a registry), those whose title is NAME,
+  sessions listed under a generated title (the transcript read as the
+  list reads it, `resume.DescribeDeep`: the last 256 KiB, and the last
+  8 MiB when those name nothing; no name there, none in a registry),
+  those whose title is NAME,
   else those whose title starts with it. Case is ignored and each run of
   white space is one space. `goto` tries only the running and suspended
   sessions' titles, so a past session with a like title is not in the

@@ -38,9 +38,9 @@ type Titled struct {
 }
 
 // Generated lists the sessions of every profile that are known by a
-// generated title: those with such a title in the last 256 KiB of their
-// transcript and no name, there or in a registry of running sessions. As in
-// Lookup, a transcript belongs to the profile whose directory really holds
+// generated title: those whose transcript has such a title and no name, read
+// as the list reads it (DescribeDeep), and that have no name in a registry
+// of running sessions. As in Lookup, a transcript belongs to the profile whose directory really holds
 // it, and counts once.
 func Generated(profiles []profile.Profile) ([]Titled, error) {
 	l := newLocator(profiles)
@@ -77,7 +77,7 @@ func Generated(profiles []profile.Profile) ([]Titled, error) {
 			if named[id] {
 				continue
 			}
-			if info := Describe(r); info.Kind() == KindGenerated {
+			if info := DescribeDeep(r); info.Kind() == KindGenerated {
 				h := Hit{Profile: l.ownerOf(r, p.Name), SessionID: id, Transcript: r}
 				l.add(h)
 				if _, ok := titles[[2]string{h.Profile, id}]; !ok {
