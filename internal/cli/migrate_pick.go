@@ -5,12 +5,10 @@ import (
 	"fmt"
 	"maps"
 	"strings"
-	"unicode"
 
 	"github.com/mithro/go-claude-profile/internal/menu"
 	"github.com/mithro/go-claude-profile/internal/migrate"
 	"github.com/mithro/go-claude-profile/internal/resume"
-	"github.com/mithro/go-claude-profile/internal/term"
 	"github.com/mithro/go-claude-profile/internal/tui"
 	"github.com/mithro/go-claude-profile/internal/usage"
 )
@@ -182,19 +180,4 @@ func migrateMustName(w *world, c migrateChoice, why string) error {
 	}
 	return usage.Errorf("%s: the session picker cannot open (%s). Use %s SESSION-UUID|SESSION-NAME (profiles: %s; sessions: %s sessions --state all)",
 		missing, why, use, names, toolName)
-}
-
-// printable is s as one line of plain text. Titles, prompts and paths come
-// from the transcript, and may hold anything: escape sequences would be
-// obeyed by the terminal.
-func printable(s string) string { return term.Line(s) }
-
-// unprintable reports whether r is something a terminal may act on or
-// hide rather than draw: a control character, or anything else that is
-// neither a printing character nor white space. That takes in every
-// format character, so those that turn the direction of the text after
-// them (U+202E and the like) and the zero-width ones. It is the rule of
-// term.Line, for a writer that keeps the line breaks.
-func unprintable(r rune) bool {
-	return unicode.IsControl(r) || !unicode.IsPrint(r) && !unicode.IsSpace(r)
 }
