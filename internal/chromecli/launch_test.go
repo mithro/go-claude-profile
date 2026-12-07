@@ -128,9 +128,11 @@ func TestReservedColourInConfig(t *testing.T) {
 	f.write(filepath.Join(f.home, ".config", "claude-profile", "config.json"),
 		`{"accounts": [{"email": "grey@example.com", "color": {"light": "#585858", "dark": "#767676", "xterm": 243}}],
 		"chromes": {"work": {"account": "grey@example.com"}}}`)
+	// A config error is a plain failure here, as every other one is: 2
+	// would say NEEDS USER and 64 a mistake on the command line.
 	code := Run([]string{"status"}, f.d)
-	if code == 0 {
-		t.Fatalf("status succeeded: %s", f.out.String())
+	if code != exitFail {
+		t.Fatalf("status exited %d, want %d: %s", code, exitFail, f.out.String())
 	}
 	for _, want := range []string{"accounts[0].color (grey@example.com)", "xterm: 243 is reserved for accounts without a configured colour"} {
 		if !strings.Contains(f.errb.String(), want) {
