@@ -49,6 +49,22 @@ const (
 // cannot be inherited as ignored: Go's runtime handles SIGTERM and SIGQUIT
 // whatever they were set to when the process started.
 func Run(tty *os.File, m *Model, msgs <-chan any, stay func(Action)) (Action, error) {
+	return RunScreen(tty, m, msgs, stay, "", "")
+}
+
+// Screen is what RunScreen shows: the picker's Model, or the monitor's.
+// Update takes a term.Key, a MsgResize or whatever arrives on msgs; View is
+// as many lines as the terminal has rows, each as wide as it.
+type Screen interface {
+	Update(msg any) Action
+	View() []string
+}
+
+// RunScreen is Run for any Screen. enter is written to the terminal after
+// it is put on the alternate screen and leave before it is taken off: what
+// a screen asks of the terminal beyond that (to report focus, say), and
+// the taking back of it.
+func RunScreen(tty *os.File, m Screen, msgs <-chan any, stay func(Action), enter, leave string) (Action, error) {
 	fd := int(tty.Fd())
 	old, err := term.MakeRaw(fd)
 	if err != nil {
@@ -64,7 +80,7 @@ func Run(tty *os.File, m *Model, msgs <-chan any, stay func(Action)) (Action, er
 			stop.Store(true)
 			close(quit)
 			<-readerDone
-			_, _ = tty.WriteString(leaveScreen)
+			_, _ = tty.WriteString(leave + leaveScreen)
 			_ = term.Restore(fd, old)
 		})
 	}
@@ -93,7 +109,7 @@ func Run(tty *os.File, m *Model, msgs <-chan any, stay func(Action)) (Action, er
 	if w, h, err := term.Size(fd); err == nil {
 		m.Update(MsgResize{w, h})
 	}
-	if _, err := tty.WriteString(enterScreen); err != nil {
+	if _, err := tty.WriteString(enterScreen + enter); err != nil {
 		restore()
 		return Action{}, err
 	}

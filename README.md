@@ -109,6 +109,7 @@ make build      # ./claude-profile and ./claude-chrome
 | `claude-profile` | Show [the picker](#the-picker), even inside a session (where `CLAUDE_PROFILE` is set): start or resume a session in the choice, as `run --profile`/`--config` would, or go to one that is running. Where the picker cannot open (stdin is not a terminal, or there is no terminal), a usage error (exit 2) that says how to name a profile and lists them. Any other first word that is not a command is a usage error: it is not passed to Claude. |
 | `claude-profile run [--profile P \| --config C] [--window here \| new] [--] [claude args]` | Launch Claude; with `--window new`, in a new tmux window. When the picker is shown, `--window` is where it starts sessions until Tab says otherwise. |
 | `claude-profile sessions [--profile P] [--state S] [--limit N] [--json]` | The sessions of every profile (or one): running, suspended and past. `--state` is `active` (running and suspended, the default), `running`, `suspended`, `past` or `all`; `--limit` is how many past ones per profile (10; 0 for all). In the last column, `~` is before a title Claude Code generated: the session has no name of its own. |
+| `claude-profile monitor [--once \| --json] [--sample DURATION]` | What every running session uses, against its limits: see [The monitor](#the-monitor). Bare, a screen that is read again every 5 s while its terminal has the focus and every 15 minutes while it has not; `--once` prints one reading as a table and `--json` as JSON, with CPU rates measured over `--sample` (1 s; 0 for none). |
 | `claude-profile show [--json] PROFILE` | One profile: its account, sessions, Chromes, remote control, settings file, plugins, skills and MCP servers. |
 | `claude-profile resume [--window here \| new] <session-uuid \| session-name \| generated-title>` | Resume a session in the profile that owns it, from the directory it was started in. A session that is running is refused, with where it runs. A name is one given with `/rename` or `--name`; when no session has that name, it is tried against the titles Claude Code generated (see [below](#names-and-generated-titles)). |
 | `claude-profile goto <session-uuid \| session-name \| generated-title \| pid>` | Go to the tmux window a running or suspended session is in. A name is one given with `/rename` or `--name`, else a generated title, as for `resume`; only the running and suspended sessions' titles are tried. |
@@ -386,6 +387,73 @@ claude-profile settings work                  # edit ~/.claude-work/settings.jso
 - `--window new` needs to be inside tmux. The new window runs
   `claude-profile run …` again from tmux's own environment, so the new
   session inherits nothing from the session it was asked from.
+
+### The monitor
+
+`claude-profile monitor` shows every running session of every profile
+with what it is using, grouped by account and then by profile:
+
+```
+ claude-profile monitor                          44 running,   4 busy   23:37:09   every 5s (viewed)
+                                      CPU   MEM/MAX  PEAK TASKS/MAX MODEL         OUT  CTX AGENTS WHERE
+claude@wafer.space
+ claude-wafer-space  (slice, 37 running)   212%     15G/-   16G    1501/-
+  ● busy    claude-profile fixes           96% 2.3G/8.0G  5.6G  367/4096 fable-5-2    234k 145k   1/38 win 3
+  ◐ idle    Run #2 CoB shipments            0% 560M/8.0G  2.3G   88/4096 opus-5-5     1.3M 244k    0/4 win 2
+me@mith.ro
+ default  (slice, 1 running)                0%     64K/-  4.1G       0/-
+  ◐ idle    gmail-zen-51                    0%    584M/-     ·      75/- opus-5-5      35k 189k      - no limit
+```
+
+- **A profile's row** is its systemd slice (`claude-<profile>.slice`):
+  everything started in it together, its Chromes included, against the
+  slice's limits. A profile with nothing running and no slice is left out.
+- **A session's row** is its own scope: CPU as a rate (100% is one whole
+  CPU), memory now against `MemoryMax`, the most memory it has held
+  (`PEAK`), and threads against `TasksMax`. The limits are read from the
+  kernel, so they are the ones in force, not the ones in `config.json`.
+- **`no limit`** marks a session that is not in a scope claude-profile
+  made: one started as plain `claude`, or by Claude Desktop (every session
+  of `default`). Its CPU, memory and threads are its processes' added up
+  from `/proc`, there is no peak, and nothing bounds it. The same adding
+  up is done for a session started from inside another one, which shares
+  that one's scope: the limits shown are then on both together.
+- **`MODEL`, `OUT`, `CTX`** come from the transcript: the model of the
+  last request, the output tokens of the whole session, and the size of
+  the conversation as the last request sent it (input and cached input).
+- **`AGENTS`** is sub-agents at work (their transcript was written in the
+  last 30 seconds) over sub-agents started.
+- **`WHERE`** is the tmux window.
+- **The table fits the terminal**, and fits it again when the terminal is
+  resized. From 98 columns up it is all there, and the name has whatever
+  is over. Narrower, columns are left out one at a time: `WHERE`, `PEAK`,
+  `AGENTS`, `CTX`, `MODEL` with `OUT`, `TASKS/MAX`, and last the word for
+  the state (the mark still says busy). The name, the CPU and the memory
+  against its limit are always there. A number too long for its cell is
+  shortened, not cut (`12k/629k` tasks). The least is 33 columns and 4 rows;
+  smaller than that it says so. With more sessions than rows it scrolls.
+  `--once` uses the terminal's width, and 120 columns when its output is
+  not a terminal.
+- A session at 90% of its memory limit or more, or one in whose scope the
+  kernel has killed a process for memory, is shown in red.
+
+The screen is read again every 5 seconds while it is being looked at and
+every 15 minutes while it is not, and at once when it is looked at again.
+"Looked at" is the terminal having the focus, which the terminal reports
+(the title line says `viewed` or `not viewed`). A terminal that does not
+report its focus counts as looked at all the time; so does a tmux pane
+unless tmux passes the reports on (`set -g focus-events on`). Nothing is
+written to disk: there is no history.
+
+The first screen comes at once with CPU, memory and tasks; tokens, models
+and sub-agents follow when the transcripts have been read (`reading
+transcripts…`), which takes some seconds the first time with many long
+sessions and is then kept up from what is added.
+
+Keys: `↑` `↓` `PgUp` `PgDn` `Home` `End` scroll, `r` reads now, `q` or Esc
+quits. Where the screen cannot open (stdin is not a terminal), `monitor`
+is a usage error that names `--once` and `--json`. The monitor only
+reads: it starts, stops and changes nothing.
 
 ### Migrating a session
 
@@ -993,6 +1061,35 @@ claude-profile does not read the variable.
 - `claude-profile run --profile <p> -- --resume <id>` resumes in a known
   profile. `claude-profile resume <id>` finds the profile itself and
   starts in the session's directory.
+- `claude-profile monitor --json` prints one reading:
+  `{"taken_at", "sample_ms", "profiles", "sessions"}`, all always
+  present. `sample_ms` is how long CPU rates were measured over: a
+  first reading of CPU times only, then the reading printed, that far
+  apart (`--sample 0` makes one reading, and every `cpu_percent` is then
+  `null`). The screen does not use `--sample`: its rates are over the
+  time between two of its readings.
+  Each of `sessions` has these keys of `sessions --json`, meaning the
+  same: `profile`, `session_id`, `state` (always `running`), `label`,
+  `label_kind` and `cwd` always; `pid`, `status`, `version`,
+  `started_at`, `status_at`, `entrypoint`, `remote_session`, `tmux`,
+  `tmux_ref`, `transcript`, `last_written` and `size` when known. It has
+  no `fresh`, `outdated` or `last_active`. And always: `account`;
+  `scope` (its systemd scope, `""` for none); `limited` (the scope is one
+  claude-profile made, inside `claude.slice`); `scope_shared_with` (how
+  many other sessions run in that scope); `usage_from` (`scope` when the
+  numbers are the scope's cgroup's, `processes` when they are the
+  session's processes added up); `cpu_usec` (CPU time so far),
+  `cpu_percent` (100 is one CPU; `null` when not measured),
+  `memory_bytes`, `memory_peak_bytes` and `swap_bytes` (both 0 from
+  processes), `tasks` (threads), `procs`, `oom_kills`; `limits`
+  (`memory_high_bytes`, `memory_max_bytes`, `swap_max_bytes`, `tasks_max`,
+  `cpu_quota_percent`, each `null` for no limit); `model` (`""` until the
+  transcript has one); `tokens` (`input`, `output`, `cache_read`,
+  `cache_creation`, `context`); `subagents` (`count`, `active`,
+  `output_tokens`).
+  Each of `profiles` has `profile`, `account`, `unit` (the slice),
+  `present` (the slice exists now), `sessions` (how many run in the
+  profile) and the same usage keys and `limits` for the slice as a whole.
 - `claude-profile sessions --json` prints `{"installed_version",
   "sessions"}`, both always present; `installed_version` is the first
   word of `claude --version`, `""` when it cannot be asked. Each session

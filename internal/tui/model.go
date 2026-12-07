@@ -586,7 +586,7 @@ func (m *Model) key(k term.Key) Action {
 	if k.Type == term.KeyCtrlC {
 		return Action{Kind: ActQuit}
 	}
-	if k.Type == term.KeyUnknown {
+	if k.Type == term.KeyUnknown || k.Type == term.KeyFocusIn || k.Type == term.KeyFocusOut {
 		return Action{}
 	}
 	if m.W < minW || m.H < minH {
