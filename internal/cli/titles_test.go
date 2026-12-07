@@ -259,7 +259,8 @@ func TestGotoByGeneratedTitle(t *testing.T) {
 	}
 	// sidFix runs in the pane the registry names; sidDocs is suspended in
 	// a pane of its own.
-	f.process(700, 1, "7", "claude")
+	f.process(490, 1, "1", "bash") // pane %4
+	f.process(700, 490, "7", "claude")
 	f.write(filepath.Join(work, "sessions", "700.json"), `{"pid":700,"sessionId":"`+sidFix+`","procStart":"7","status":"idle","tmux":"main:@3.%4"}`, 0o644)
 	f.process(800, 1, "1", "bash")
 	f.process(801, 800, "2", "claude-resume "+sidDocs)

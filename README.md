@@ -921,7 +921,8 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
   `session`, `window_id`, `window_index`, `window_name`, `pane_id`) for
   one in a tmux pane; `tmux_ref` (the registry's own
   `session:@window.%pane`) whenever the registry records one, which is
-  all there is when no server has that pane any more;
+  all there is when no tmux server that was found has that pane with the
+  session's process in it;
   `transcript`, `last_written`, `size` and `last_active`. Times are
   RFC 3339.
 - `claude-profile show --json <profile>` prints one object: `profile`,
@@ -933,11 +934,19 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
   `unset`), `plugins` (a list of `{"id", "state", "installed"}` and
   `version` when installed; `state` is `enabled`, `disabled`, or
   `installed` for one in the profile's store that its settings do not
-  mention), `skills` (the skills in the profile's own `skills`
+  mention; one the settings set to a list of versions, which Claude Code
+  accepts and which leaves the plugin off, is `disabled`, and the text
+  and the picker show the list; one they set to anything else that is
+  neither `true` nor `false` is `disabled` here too, with a note that
+  names it, and is shown as `?` with that value in the text and in the
+  picker), `skills` (the
+  skills in the profile's own `skills`
   directory), `mcp_servers` (`{"name", "type"}`, the ones set for every
   project) and `marketplaces`, all always present; and `color`,
   `settings_target` (when `settings.json` is a symlink: settings shared
-  with another profile), `model` and `notes` (what could not be read)
+  with another profile; with `settings_exists` false, a link to a file
+  that is not there, and the path is the one that is missing, also at
+  the end of several links), `model` and `notes` (what could not be read)
   when there is something to say.
 - `claude-profile migrate --json …` prints one object: `action` (`move` or
   `copy`), `dry_run`, `from` and `to` (profile names), `source_session_id`,

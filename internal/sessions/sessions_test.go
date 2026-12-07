@@ -89,7 +89,8 @@ func (w *world) transcript(profileName, id, cwd, title string, mod time.Time) st
 
 func TestLiveChecksTheProcessStartTime(t *testing.T) {
 	w := newWorld(t, "one", "two")
-	w.process(100, 1, "555", "claude")
+	w.process(50, 1, "1", "bash") // the pane the first session runs in
+	w.process(100, 50, "555", "claude")
 	w.process(101, 1, "777", "claude")
 	w.process(102, 1, "888", "claude")
 	w.registry("one", 100, `{"pid":100,"sessionId":"`+idA+`","cwd":"/src/a","procStart":"555","version":"2.1.337",
@@ -390,5 +391,21 @@ func TestDescribeSaysTheKindOfLabel(t *testing.T) {
 		if want := map[string]string{idA: "set", idB: ""}[s.ID]; s.LabelKind != want {
 			t.Errorf("live %s: kind %q, want %q", s.ID, s.LabelKind, want)
 		}
+	}
+}
+
+// The session's own tmux server is not among those listed. Another server
+// has a tmux session of the same name with a window @3 and a pane %5: it
+// is not where the session is, and going there would be going to someone
+// else's pane.
+func TestLiveTakesNoPaneOfTheSameNameOnAnotherServer(t *testing.T) {
+	w := newWorld(t, "one")
+	w.process(20, 1, "1", "bash") // the other server's pane
+	w.process(100, 1, "555", "claude")
+	w.registry("one", 100, `{"pid":100,"sessionId":"`+idA+`","procStart":"555","tmux":"main:@3.%5"}`)
+	panes := []tmux.Pane{{Socket: "/B", Session: "main", WindowID: "@3", WindowIndex: "1", PaneID: "%5", PID: 20}}
+	got := Live(w.profiles, w.proc, panes)
+	if len(got) != 1 || got[0].Tmux != nil || got[0].TmuxRef != "main:@3.%5" {
+		t.Fatalf("got %+v (tmux %+v), want the session with no pane and its own record of one", got, got[0].Tmux)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/mithro/go-claude-profile/internal/menu"
@@ -160,6 +161,16 @@ func sessionLine(s resume.Session, info resume.Info, home string, pid int) strin
 // from the transcript, and may hold anything: escape sequences would be
 // obeyed by the terminal.
 func printable(s string) string { return term.Line(s) }
+
+// unprintable reports whether r is something a terminal may act on or
+// hide rather than draw: a control character, or anything else that is
+// neither a printing character nor white space. That takes in every
+// format character, so those that turn the direction of the text after
+// them (U+202E and the like) and the zero-width ones. It is the rule of
+// term.Line, for a writer that keeps the line breaks.
+func unprintable(r rune) bool {
+	return unicode.IsControl(r) || !unicode.IsPrint(r) && !unicode.IsSpace(r)
+}
 
 // clipEnd shortens s to n characters, marking what was cut from its end.
 func clipEnd(s string, n int) string {

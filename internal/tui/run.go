@@ -21,6 +21,10 @@ const partWait = 50 * time.Millisecond
 // hanging up. A hang-up was seen to take at most two.
 const hangupTries = 100
 
+// endWait is how long a SIGINT or SIGQUIT given back to the process is
+// waited for to end it.
+const endWait = 5 * time.Second
+
 const (
 	enterScreen = "\x1b[?1049h\x1b[?25l\x1b[2J" // alternate screen, no cursor
 	leaveScreen = "\x1b[?25h\x1b[?1049l"
@@ -34,6 +38,16 @@ const (
 // The terminal is put back as it was before Run returns (also when Update
 // or View panics, and on SIGTERM and SIGHUP, which end the picker as q
 // does), and nothing is left reading it: the caller may hand it to another program straight away.
+// On SIGINT and SIGQUIT the terminal is put back and the signal then does
+// what it does to a program that does not handle it, which ends the
+// process: Run does not return. Should the process still be there
+// endWait later (the signal is blocked, or was set to be ignored
+// meanwhile), Run returns a quit, as for SIGTERM.
+//
+// A SIGINT or SIGHUP that the process was started ignoring (under nohup,
+// by a script's &) stays ignored, and the picker goes on. The other two
+// cannot be inherited as ignored: Go's runtime handles SIGTERM and SIGQUIT
+// whatever they were set to when the process started.
 func Run(tty *os.File, m *Model, msgs <-chan any, stay func(Action)) (Action, error) {
 	fd := int(tty.Fd())
 	old, err := term.MakeRaw(fd)
@@ -61,9 +75,15 @@ func Run(tty *os.File, m *Model, msgs <-chan any, stay func(Action)) (Action, er
 	defer restore()
 
 	// A signal that would end the process ends the picker instead, so that
-	// the terminal is not left raw on the alternate screen.
+	// the terminal is not left raw on the alternate screen. One that would
+	// not, because the process was started ignoring it, is left alone:
+	// Notify would make it one that does.
 	ending := make(chan os.Signal, 1)
-	signal.Notify(ending, syscall.SIGTERM, syscall.SIGHUP)
+	for _, sig := range []os.Signal{syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT, syscall.SIGQUIT} {
+		if !signal.Ignored(sig) {
+			signal.Notify(ending, sig)
+		}
+	}
 	defer signal.Stop(ending)
 
 	winch := make(chan os.Signal, 1)
@@ -77,19 +97,7 @@ func Run(tty *os.File, m *Model, msgs <-chan any, stay func(Action)) (Action, er
 		restore()
 		return Action{}, err
 	}
-	draw := func() {
-		var b strings.Builder
-		b.WriteString("\x1b[H")
-		for i, l := range m.View() {
-			if i > 0 {
-				b.WriteString("\r\n")
-			}
-			b.WriteString(l)
-			b.WriteString("\x1b[K")
-		}
-		b.WriteString("\x1b[J")
-		_, _ = tty.WriteString(b.String())
-	}
+	draw := func() { _, _ = tty.WriteString(frame(m.View())) }
 	draw()
 	for {
 		var act Action
@@ -129,8 +137,19 @@ func Run(tty *os.File, m *Model, msgs <-chan any, stay func(Action)) (Action, er
 					break drain
 				}
 			}
-		case <-ending:
+		case sig := <-ending:
 			restore()
+			if sig == syscall.SIGINT || sig == syscall.SIGQUIT {
+				// Not Ctrl-C or Ctrl-\, which are keys here: another
+				// process sent it. It is given back to the process to end
+				// it the usual way (SIGQUIT with Go's dump of every
+				// goroutine, which can now be read), and is waited for,
+				// so that the caller does not report a quit first.
+				signal.Reset(sig)
+				if syscall.Kill(syscall.Getpid(), sig.(syscall.Signal)) == nil {
+					time.Sleep(endWait)
+				}
+			}
 			return Action{Kind: ActQuit}, nil
 		case <-winch:
 			if w, h, err := term.Size(fd); err == nil {
@@ -147,6 +166,29 @@ func Run(tty *os.File, m *Model, msgs <-chan any, stay func(Action)) (Action, er
 		restore()
 		return act, nil
 	}
+}
+
+// frame is what is written to the terminal to draw View's lines over the
+// frame before. There are as many lines as rows, and each is the
+// terminal's width by this program's measure (term.Width). The terminal's
+// own measure may be smaller (a sequence of emoji joined by U+200D is one
+// character of two columns to some), so each row is erased before its
+// text is written, and such a row keeps nothing of the frame before.
+// Before, not after: there the cursor is on the first column, whereas
+// after a line that fills its row it is on the last one with the wrap
+// pending, where an erase may take that column's character. Nothing is
+// erased below the last line: there is no row there.
+func frame(lines []string) string {
+	var b strings.Builder
+	b.WriteString("\x1b[H")
+	for i, l := range lines {
+		if i > 0 {
+			b.WriteString("\r\n")
+		}
+		b.WriteString("\x1b[K")
+		b.WriteString(l)
+	}
+	return b.String()
 }
 
 // readKeys sends what is typed on fd until stop is set. It waits for input

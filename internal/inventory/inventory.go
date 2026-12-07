@@ -4,6 +4,7 @@
 package inventory
 
 import (
+	"bytes"
 	"encoding/json"
 	"maps"
 	"os"
@@ -23,6 +24,18 @@ type Plugin struct {
 	State     string `json:"state"`
 	Installed bool   `json:"installed"`
 	Version   string `json:"version,omitempty"`
+	// Setting is what settings.json sets the plugin to when that is
+	// neither true nor false nor a list of versions, as JSON cut to fit a
+	// line: it then says nothing about on or off. State is Disabled for
+	// it, as it always was in the JSON output, whose states are an
+	// interface; a note names it.
+	Setting string `json:"-"`
+	// Versions is what settings.json sets the plugin to when that is a
+	// list of strings, as JSON cut to fit a line. Claude Code accepts one
+	// (its settings schema: "Only true turns on a marketplace plugin: a
+	// list of versions is accepted but leaves it off"), so State is
+	// Disabled and nothing is noted.
+	Versions string `json:"-"`
 }
 
 // Plugin states.
@@ -60,14 +73,42 @@ type Inventory struct {
 // Counts is the numbers the picker puts on one line.
 func (inv Inventory) Counts() (enabled, disabled int) {
 	for _, p := range inv.Plugins {
-		switch p.State {
-		case Enabled:
+		switch {
+		case p.Setting != "":
+		case p.State == Enabled:
 			enabled++
-		case Disabled:
+		case p.State == Disabled:
 			disabled++
 		}
 	}
 	return enabled, disabled
+}
+
+// missingTarget is where link leads when that is nowhere: the path that
+// does not exist, which is the target of the last link of a chain and not
+// of the first one. A relative target is one from the directory its link
+// is really in, which is not the one in the link's path when a directory
+// in that path is a link itself. It is "" when link is not a link.
+func missingTarget(link string) string {
+	target := ""
+	// More links than a path may have when the kernel follows it: links
+	// in a circle end here, though the caller has no such path to ask
+	// about (following one fails with another error than "not there").
+	for range 255 {
+		next, err := os.Readlink(link)
+		if err != nil {
+			break
+		}
+		if !filepath.IsAbs(next) {
+			dir := filepath.Dir(link)
+			if real, err := filepath.EvalSymlinks(dir); err == nil {
+				dir = real
+			}
+			next = filepath.Join(dir, next)
+		}
+		target, link = next, next
+	}
+	return target
 }
 
 // Read reads p's inventory. home is the user's home directory (the default
@@ -79,9 +120,13 @@ func Read(p profile.Profile, home string) Inventory {
 		if fi, err := os.Lstat(inv.Settings); err == nil && fi.Mode()&os.ModeSymlink != 0 {
 			inv.SettingsTarget = target
 		}
+	} else if os.IsNotExist(err) {
+		// A link to a file that is not there: where it leads is still
+		// what there is to say, with SettingsExists false.
+		inv.SettingsTarget = missingTarget(inv.Settings)
 	}
 	var settings struct {
-		EnabledPlugins        map[string]bool            `json:"enabledPlugins"`
+		EnabledPlugins        map[string]json.RawMessage `json:"enabledPlugins"`
 		RemoteControl         *bool                      `json:"remoteControlAtStartup"`
 		Model                 string                     `json:"model"`
 		ExtraKnownMarketplace map[string]json.RawMessage `json:"extraKnownMarketplaces"`
@@ -115,7 +160,19 @@ func Read(p profile.Profile, home string) Inventory {
 	}
 	for _, id := range sortedKeys(ids) {
 		pl := Plugin{ID: id, State: Installed}
-		if on, ok := settings.EnabledPlugins[id]; ok {
+		if raw, ok := settings.EnabledPlugins[id]; ok {
+			var on bool
+			var versions []string
+			switch {
+			case string(raw) != "null" && json.Unmarshal(raw, &on) == nil:
+			case string(raw) != "null" && json.Unmarshal(raw, &versions) == nil:
+				// A value Claude Code accepts, and which leaves the
+				// plugin off: nothing that could not be read.
+				pl.Versions = oneLine(raw, 40)
+			default:
+				pl.Setting = oneLine(raw, 40)
+				inv.Notes = append(inv.Notes, "settings.json: enabledPlugins sets "+id+" to "+pl.Setting+", which is neither true nor false nor a list of versions")
+			}
 			pl.State = map[bool]string{true: Enabled, false: Disabled}[on]
 		}
 		if entries, ok := store.Plugins[id]; ok {
@@ -164,6 +221,19 @@ func readJSON(path string, v any) error {
 		return err
 	}
 	return json.Unmarshal(data, v)
+}
+
+// oneLine is a JSON value without its white space, cut to n characters.
+func oneLine(raw json.RawMessage, n int) string {
+	var b bytes.Buffer
+	if json.Compact(&b, raw) != nil {
+		b.Reset()
+		b.Write(raw)
+	}
+	if r := []rune(b.String()); len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return b.String()
 }
 
 func sortedKeys(m map[string]bool) []string {

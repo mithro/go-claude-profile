@@ -116,8 +116,12 @@ A registry entry's `tmux` names the session and pane but not the server,
 so the panes of every server in tmux's socket directory are listed, the
 one this process is in first. Window and pane IDs are small numbers each
 server counts for itself, so the pane taken is the one the session's
-process runs below; a pane in a tmux session of another name (it was
-renamed) is taken only on that evidence. The list is asked for with `:` between the
+process runs below, in the named tmux session or one of another name (it
+was renamed). A pane the process does not run below is never taken, not
+even in a tmux session of the same name: the session's server may be one
+that was not listed (a socket somewhere else, a server that did not
+answer), and the session then has no pane: `goto` says it is in no tmux
+window. The list is asked for with `:` between the
 fields and the window's name last: tmux prints a tab as `_` when the
 locale is not UTF-8, which made every pane unreadable from a bare
 environment.
@@ -222,6 +226,18 @@ not the picker: leaving it empty prints `cancelled` and exits 1, as
 The bottom line lists the keys that do something where the cursor is,
 in the longest form that fits; `?` has all of them.
 
+The terminal is in raw mode while the picker is shown, so Ctrl-C and
+Ctrl-\ are keys. A signal from another process finds the terminal put
+back first: SIGTERM and SIGHUP then end the picker as `q` does, and
+SIGINT and SIGQUIT do what they do to a program that does not handle
+them (a death by SIGINT; Go's dump of every goroutine and exit status 2).
+Should the signal given back not have ended the process after 5 seconds
+(it is blocked), the picker ends as `q` does. A SIGINT or SIGHUP that the
+process was started ignoring (under `nohup`, by a parent that ignores it,
+by a script's `&`) stays ignored and the picker goes on. That holds for
+those two only: a Go program handles SIGTERM and SIGQUIT whatever they
+were set to when it started.
+
 ### Keys as they arrive
 
 A key's escape sequence, or the bytes of one character, can arrive in two
@@ -246,10 +262,29 @@ characters in them become spaces, and characters that turn the text
 direction are dropped, before anything is drawn (`term.Printable`). In
 the text of `sessions` and `show` each value is made one line of plain
 text before it is put in its place, so a tab or a newline in a name is
-not a column or a row, and a writer below replaces any control character
-that is left. Widths come from
+not a column or a row, and what is neither a printing character nor
+white space becomes a space: control characters, and every format
+character, so those that turn the text direction too. A writer below
+replaces with `?` anything of that kind that is left, but the newline.
+Every error message and warning goes through the same writer, by the same
+rule: it may name a session's ID or a tmux session, which come from a
+registry file and from tmux, and a direction override in one would show
+the command the message tells the user to run backwards. The rule takes
+the joiner of an emoji sequence (U+200D) with it; accents, other scripts
+and single emoji pass. Widths come from
 Unicode's East_Asian_Width (W and F are two columns): a width that is
-wrong by one moves every row below it.
+wrong by one moves every row below it. A frame is as many lines as the
+terminal has rows, each exactly the terminal's width by that measure,
+which is this program's and not always the terminal's: emoji joined by
+U+200D are counted one by one here (only a session's directory, label and
+window name have the joiner dropped) and drawn as one character of two
+columns by tmux. So a frame is written over the one before with each row
+erased first (`ESC [ K` with the cursor on the row's first column), and a
+row the terminal draws narrower keeps nothing of the frame before.
+Nothing is erased after a line: there the cursor is on the last column
+with the wrap pending, where an erase may take that column's character.
+A row the terminal draws wider than it is counted (a character newer
+than the width table) still wraps, and moves the rows below it.
 
 ### Narrow terminals
 
@@ -350,7 +385,8 @@ opening windows that each run one), so the file has two rules, both in
 ### Nothing moves
 
 Every cell is cut or padded to a fixed number of columns before it is
-styled, and every line is exactly the terminal's width. A profile's
+styled, and every line is exactly the terminal's width by this program's
+measure (see "What is drawn"). A profile's
 sessions arrive as one message, already in order, into a region whose
 height is fixed by the terminal; the labels that need each transcript
 read arrive later into their own cells. The list is not re-sorted while
@@ -507,6 +543,16 @@ decided that needs no staging.
 - `internal/sessions`: running, suspended and past sessions.
 - `internal/inventory`: a profile's plugins, skills, MCP servers,
   marketplaces and remote-control setting.
+  A plugin that `settings.json` sets to a list of strings is off, drawn
+  and counted so, with the list beside it and no note: Claude Code's
+  settings schema takes a boolean or a list of strings there, and says of
+  it (2.1.337) "Only true turns on a marketplace plugin: a list of
+  versions is accepted but leaves it off". One set to anything else that
+  is neither `true` nor `false` is drawn as `?` with that value, and
+  counted neither on nor off (in `show --json` its state stays
+  `disabled`, with a note: the states are an interface). A
+  `settings.json` that is a link to a file
+  that is not there is drawn with where it leads, as `missing`.
 - `internal/tui`: the picker. `Model` is pure (`Update`, `View`); `Run`
   connects it to a terminal and leaves nothing reading the terminal when
   it returns.

@@ -636,6 +636,8 @@ func (m *Model) rightPane(w, rows int) []string {
 	} else {
 		d.add(m.short(inv.Settings), dim)
 		switch {
+		case inv.SettingsTarget != "" && !inv.SettingsExists:
+			d.add(" → missing: "+m.short(inv.SettingsTarget), m.fg(red))
 		case inv.SettingsTarget != "":
 			d.add(" → "+m.short(inv.SettingsTarget)+" (shared)", m.fg(cyan))
 		case !inv.SettingsExists:
@@ -907,7 +909,9 @@ func (m *Model) inventoryLines(w int, inv *inventory.Inventory) []string {
 	}
 	head("Settings")
 	settings := m.short(inv.Settings)
-	if inv.SettingsTarget != "" {
+	if inv.SettingsTarget != "" && !inv.SettingsExists {
+		settings += " → missing: " + m.short(inv.SettingsTarget)
+	} else if inv.SettingsTarget != "" {
 		settings += " → " + m.short(inv.SettingsTarget) + " (shared)"
 	} else if !inv.SettingsExists {
 		settings += " (not created yet)"
@@ -929,10 +933,14 @@ func (m *Model) inventoryLines(w int, inv *inventory.Inventory) []string {
 		if !p.Installed {
 			detail = "not installed yet"
 		}
-		switch p.State {
-		case inventory.Enabled:
+		switch {
+		case p.Setting != "":
+			item("?", m.fg(yellow), term.Fit(p.ID, idW), "settings.json says "+p.Setting+", not true or false")
+		case p.State == inventory.Enabled:
 			item(symOn, m.fg(green), term.Fit(p.ID, idW), detail)
-		case inventory.Disabled:
+		case p.State == inventory.Disabled && p.Versions != "":
+			item(symOff, m.fg(red), term.Fit(p.ID, idW), "settings.json says "+p.Versions+": a list of versions leaves it off")
+		case p.State == inventory.Disabled:
 			item(symOff, m.fg(red), term.Fit(p.ID, idW), "")
 		default:
 			item(symLoading, dim, term.Fit(p.ID, idW), "installed, not switched on in settings.json")

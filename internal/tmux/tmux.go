@@ -117,9 +117,10 @@ func AllPanes(run Runner, sockets []string) []Pane {
 // numbers every server counts for itself, so holds says whether a pane is
 // really the session's (its process runs below the pane's): the pane it
 // holds for wins, in the named tmux session first, then in any (the tmux
-// session was renamed since). When it holds for none, only a pane in the
-// named tmux session is taken, the first server's first. A nil holds
-// takes the first pane with those IDs.
+// session was renamed since). When it holds for none, none is found: the
+// session's server may be one that was not listed, and a tmux session of
+// the same name on another server is no evidence. A nil holds takes the
+// first pane with those IDs.
 func Find(panes []Pane, ref string, holds func(Pane) bool) (Pane, bool) {
 	session, rest, ok := strings.Cut(ref, ":@")
 	if !ok {
@@ -146,7 +147,7 @@ func Find(panes []Pane, ref string, holds func(Pane) bool) (Pane, bool) {
 				return p, true
 			}
 		}
-		renamed = nil
+		return Pane{}, false
 	}
 	for _, p := range append(named, renamed...) {
 		return p, true
