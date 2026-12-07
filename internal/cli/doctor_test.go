@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -303,4 +304,32 @@ func TestDoctorNotesAProfileUnderAReservedName(t *testing.T) {
 	f.config(`{"extra_profiles": {"px": "~/.claude-profile-x"}, "ignore_profiles": ["profiles"]}`)
 	f.run("claude-profile", "doctor")
 	f.wantOut(nil, []string{"~/.claude-profile"})
+}
+
+// config.json that names a profile or a config with a name that starts
+// with profile was valid before such names were reserved: doctor fails it,
+// as any config.json it cannot load, and points at Upgrading. A name
+// reserved always (tmp) gets no pointer.
+func TestDoctorPointsAReservedKeyAtUpgrading(t *testing.T) {
+	const pointer = "      %q was allowed before every name that starts with \"profile\" was reserved: " +
+		"the README's Upgrading section says how to rename it, or keep its directory under another name\n"
+	for body, name := range map[string]string{
+		`{"profiles": {"profile-x": {}}}`:                  "profile-x",
+		`{"configs": {"profile-x": {"from": "clean"}}}`:    "profile-x",
+		`{"extra_profiles": {"profiles": "~/.claude-px"}}`: "profiles",
+		`{"profiles": {"tmp": {}}}`:                        "",
+	} {
+		f := newFixture(t)
+		f.profile("work", "w@example.com")
+		f.config(body)
+		if code := f.run("claude-profile", "doctor"); code != exitFail || !strings.Contains(f.out.String(), "FAIL  config.json: ") {
+			t.Errorf("%s: exit %d, stdout %q", body, code, f.out)
+		}
+		if want := fmt.Sprintf(pointer, name); name != "" && !strings.Contains(f.out.String(), want) {
+			t.Errorf("%s: stdout lacks %q:\n%s", body, want, f.out)
+		}
+		if name == "" && strings.Contains(f.out.String(), "README") {
+			t.Errorf("%s: a pointer to Upgrading:\n%s", body, f.out)
+		}
+	}
 }

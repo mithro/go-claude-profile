@@ -52,6 +52,11 @@ func cmdDoctor(args []string, d Deps) int {
 				"a newer %s's key, one an older version had (the README's Upgrading section says what replaced it), or a typo; "+
 				"upgrade the package or fix the key\n", toolName, Version, key, toolName)
 		}
+		// A name reserved by a prefix was a valid key before the rule.
+		if r := (*config.ReservedError)(nil); errors.As(cerr.cause, &r) && r.Prefix {
+			fmt.Fprintf(d.Stdout, "      %q was allowed before every name that starts with %q was reserved: "+
+				"the README's Upgrading section says how to rename it, or keep its directory under another name\n", r.Name, "profile")
+		}
 		return exitFail
 	case err != nil:
 		return fail(d, err)
