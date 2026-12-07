@@ -37,10 +37,14 @@ func readProcs(procRoot string) map[int]proc {
 		// the fields are counted from after its last one.
 		i := bytes.LastIndexByte(data, ')')
 		f := bytes.Fields(data[i+1:])
-		if i < 0 || len(f) < 22 {
+		if i < 0 || len(f) < 20 {
 			continue
 		}
+		// A field that is not there counts as 0.
 		num := func(n int) int64 {
+			if n >= len(f) {
+				return 0
+			}
 			v, _ := strconv.ParseInt(string(f[n]), 10, 64)
 			return v
 		}

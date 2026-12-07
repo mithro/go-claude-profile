@@ -71,7 +71,7 @@ func ShortModel(model string) string {
 // reading that changes a number moves nothing.
 const (
 	wState  = 7
-	wCPU    = 5
+	wCPU    = 6
 	wMem    = 9
 	wPeak   = 5
 	wTasks  = 9
@@ -82,14 +82,24 @@ const (
 	minName = 12
 )
 
-// MinWidth is the narrowest the table is drawn at.
-const MinWidth = 2 + 2 + wState + 1 + minName + 1 + wCPU + 1 + wMem + 1 + wPeak + 1 + wTasks + 1 + wModel + 1 + 2*wTokens + 1 + wAgents + 1 + wWhere
+// fullWidth is the narrowest the whole table fits in. Narrower than that,
+// WHERE, then PEAK, then AGENTS are left out, down to MinWidth.
+const (
+	fullWidth = 2 + 2 + wState + 1 + minName + 1 + wCPU + 1 + wMem + 1 + wPeak + 1 + wTasks + 1 + wModel + 1 + 2*wTokens + 1 + wAgents + 1 + wWhere
+	MinWidth  = fullWidth - (wWhere + 1) - (wPeak + 1) - (wAgents + 1)
+)
+
+// AlertAt is the share of its memory limit at which a session is marked.
+const AlertAt = 0.9
 
 // Row is one line of the table and what it is, for whoever colours it.
 type Row struct {
-	Kind    string // "head", "account", "profile", "session", "note" or ""
+	Kind    string // "head", "account", "profile", "session" or "note"
 	Account string
 	Text    string
+	// Busy and Alert are a session's: at work now; and near its memory
+	// limit, or with a process killed for memory.
+	Busy, Alert bool
 }
 
 // Rows lays a snapshot out: accounts, each one's profiles with their
@@ -98,13 +108,32 @@ type Row struct {
 // (or MinWidth, if that is more).
 func Rows(snap Snapshot, width int) []Row {
 	width = max(width, MinWidth)
-	wName := width - (MinWidth - minName)
+	used := fullWidth
+	withWhere, withPeak, withAgents := true, true, true
+	if width < used {
+		withWhere, used = false, used-(wWhere+1)
+	}
+	if width < used {
+		withPeak, used = false, used-(wPeak+1)
+	}
+	if width < used {
+		withAgents, used = false, used-(wAgents+1)
+	}
+	wName := width - (used - minName)
 	cells := func(mark, state, name, cpu, mem, peak, tasks, model, out, ctx, agents, where string) string {
-		return term.Fit(strings.Join([]string{
-			"  " + term.Fit(mark, 1), term.Fit(state, wState), term.Fit(name, wName), term.FitRight(cpu, wCPU),
-			term.FitRight(mem, wMem), term.FitRight(peak, wPeak), term.FitRight(tasks, wTasks), term.Fit(model, wModel),
-			term.FitRight(out, wTokens) + term.FitRight(ctx, wTokens), term.FitRight(agents, wAgents), term.Fit(where, wWhere),
-		}, " "), width)
+		c := []string{"  " + term.Fit(mark, 1), term.Fit(state, wState), term.Fit(name, wName), term.FitRight(cpu, wCPU),
+			term.FitRight(mem, wMem)}
+		if withPeak {
+			c = append(c, term.FitRight(peak, wPeak))
+		}
+		c = append(c, term.FitRight(tasks, wTasks), term.Fit(model, wModel), term.FitRight(out, wTokens)+term.FitRight(ctx, wTokens))
+		if withAgents {
+			c = append(c, term.FitRight(agents, wAgents))
+		}
+		if withWhere {
+			c = append(c, term.Fit(where, wWhere))
+		}
+		return term.Fit(strings.Join(c, " "), width)
 	}
 	rows := []Row{{Kind: "head", Text: cells("", "", "", "CPU", "MEM/MAX", "PEAK", "TASKS/MAX", "MODEL", "OUT", "CTX", "AGENTS", "WHERE")}}
 	var accounts []string
@@ -168,7 +197,8 @@ func Rows(snap Snapshot, width int) []Row {
 				if s.Model == "" {
 					model, out, ctx = "·", "·", "·"
 				}
-				body = append(body, Row{Kind: "session", Account: account,
+				alert := s.OOMKills > 0 || (s.Limits.MemoryMaxBytes != nil && float64(s.MemoryBytes) >= AlertAt*float64(*s.Limits.MemoryMaxBytes))
+				body = append(body, Row{Kind: "session", Account: account, Busy: s.Status == "busy", Alert: alert,
 					Text: cells(mark, s.Status, term.Clean(label), percent(s.CPUPercent), mem, peak, tasks, model, out, ctx, agents, where)})
 			}
 		}
