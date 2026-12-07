@@ -919,7 +919,11 @@ claude-profile does not read the variable.
   becomes `AC_SESSION=ac-issues claude-ac --name ac-issues`. A config that
   needs the variable can say so with `"require_env": ["AC_SESSION"]`; one
   session name for every launch goes in `args` and `env`, as
-  `claude-ac-coordinator` above has it.
+  `claude-ac-coordinator` above has it. `require_env` only checks: a
+  variable you set by hand is not in `CLAUDE_PROFILE_SET`, so a launcher
+  started inside that session inherits it, and choosing the config in the
+  picker with the variable unset is a usage error (nothing asks for a
+  value).
 - **Upgrading: `_comment`.** A `claude-profile` or `claude-chrome` older
   than the key rejects a file that has it (`unknown field "_comment"`),
   and every command that writes the file adds it. So a host must not go
