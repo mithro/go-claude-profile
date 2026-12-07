@@ -590,7 +590,7 @@ touching the real home directory.
   `new`. It writes `config.json` only for `chrome PROFILE CHROME` (and the
   picker's Chrome chooser), for `colour ACCOUNT` (an account's colour:
   the picker's design, "Setting an account's colour") and to record a
-  profile's setup, keeping the rest of the file.
+  profile's config, keeping the rest of the file.
 
 ## Testing
 
