@@ -319,7 +319,11 @@ func cmdApply(args []string, d Deps) int {
 			return fail(d, fmt.Errorf("profile %s was changed, but its config could not be recorded: %w", p.Name, err))
 		}
 	}
-	return reportApplied(d, p.Name, name, res)
+	code := reportApplied(d, p.Name, name, res)
+	if code == exitOK {
+		recordProfile(d, w, p.Name, "")
+	}
+	return code
 }
 
 // reportApplied prints how bringing a profile to a config went, and gives

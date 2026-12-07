@@ -316,15 +316,21 @@ they move nothing.
 
 ### Enter, Enter
 
-`$XDG_STATE_HOME/claude-profile/last.json` holds `last` (the row), `did`
-(per row: `new` or `resume`) and `window` (where the Tab switch stood).
-Older versions read and write only `last`. A relative `XDG_STATE_HOME` is
+`$XDG_STATE_HOME/claude-profile/last.json` holds the machine's record,
+`last` (the row), `did` (per row: `new` or `resume`) and `window` (where
+the Tab switch stood), and `terminals`: one record per terminal, by its
+key, with the same three and `guard` and `time` (below). Older versions
+read and write only the machine's, and drop `terminals` when they write. A relative `XDG_STATE_HOME` is
 invalid by the XDG Base Directory specification and is ignored
 (`menu.StatePath`, through `xdg.Dir`, as every XDG variable is): the file is then `~/.local/state/claude-profile/last.json`,
 for reading and writing alike. It is written after the launch has changed
 to the session's directory, so a path that depended on the directory
 would put the file in a project and out of the picker's sight. The cursor
-starts on `last`.
+starts on `last` as this terminal sees it (`lastSeen`, `menu.State.At`):
+each value from this terminal's record when it has one, else from the
+machine's; `did` is the machine's with the terminal's laid over it. The
+Tab switch's start (`window`) and the help or version shortcut
+(`profileForHelp`) read the same way.
 Enter goes into it and puts the cursor on New session, or, after a resume,
 on the newest past session. If the sessions have not loaded when the
 second Enter arrives, it is held and acted on when they do; moving the
@@ -332,30 +338,77 @@ cursor drops it. It never falls back to starting a new session because
 the list was slow. While the cursor is still in the left pane, the mark
 in the right pane is already on the row the second Enter will act on.
 
-What is remembered is the last use, wherever it was made (issue #26):
+What is remembered is the last launch typed at a terminal through
+`claude` or `claude-profile` (issue #26; section 3 of the names design),
+however its profile was chosen. `remembers` in
+`internal/cli/launcher.go` is the rule: a launch writes both records
+(`recordChoice`: the machine's and this terminal's) when
 
-- A choice in the picker: the row, `new` or `resume`, and where the Tab
-  switch stood.
-- A launch from the command line that names its profile, **made from a
-  terminal**: `run --profile`, `resume`, and a `--resume` that finds its session's profile
-  (everything `selectNonInteractive` chooses, except an inherited
-  `CLAUDE_PROFILE`). It writes the same `last` key the picker's row has
-  (`profile:<name>`; a `config:<name>` key, which an older version wrote
-  for a launch preset, is dropped when the file is read) and `did`: `resume` when the
-  arguments name a session (`resume.Value`), else `new`. It does not
-  write `window`: `--window` is for that launch, the Tab switch is the
-  picker's.
-- "From a terminal" is one rule, `atTerminal` in
-  `internal/cli/launcher.go`, and it is the picker's own
+- it was not run as `claude-XXX` (`launchOpts.named`): the owner, "The
+  `claude-XXX` items should not update the last profile used any time,
+  only when using `claude-profile` or `claude`";
+- it chose a row: the picker's choice, `run --profile`, `resume`, a
+  `--resume` that finds its session's profile, and an inherited
+  `CLAUDE_PROFILE` (all through `selectNonInteractive`'s `chosen`). It
+  writes the same `last` key the picker's row has (`profile:<name>`; a
+  `config:<name>` key, which an older version wrote for a launch preset,
+  is dropped when the file is read) and `did`: `resume` when the
+  arguments name a session (`resume.Value`), else `new`. Only the picker
+  writes `window`: `--window` is for that launch, the Tab switch is the
+  picker's;
+- it reads the profile: not a help or version request
+  (`asksHelpOrVersion`), whether the profile came from the shortcut or
+  was named (`run --profile P -- --version` writes nothing);
+- it was made **from a terminal**: `atTerminal`, the picker's own rule
   (`pickerTerminal`): stdin is a terminal, the controlling terminal opens
   and is a terminal, and `TERM` is set and not `dumb`. So a launch is
   remembered exactly where the picker could have been shown to make the
-  same choice. A script, cron, or a program running `claude -p` is not
-  remembered; `claude -p` typed at a terminal is, and with stdin piped it
-  is not.
-- A launch that takes the inherited `CLAUDE_PROFILE` names no profile and
-  is not remembered. Nothing is ever remembered for the reserved profile:
-  nothing starts there.
+  same choice. A script, cron, an agent's shell, or a program running
+  `claude -p` is not remembered; `claude -p` typed at a terminal is, and
+  with stdin piped it is not.
+
+Three commands that start no Claude record the profile they name
+(`recordProfile`), at a terminal, under the same two records: `new X`
+once X is made and logged in with its whole config (`did` `new`, as the
+picker's `+ new`), `apply X` once it ends with status 0 (not
+`--dry-run`), and `settings X` just before the editor replaces it (not
+`--path`). `apply` and `settings` leave `did` as it was: a missing `did`
+is a new session (`enterProfile`), so a `last` without its `did` is
+safe, and they change no session. The picker's own `s` records nothing:
+the picker goes on, and records its launch. The other commands record
+nothing, those that read a profile too (`show`, `chrome`, `migrate`).
+This is the coordinating session's call on the owner's "What ever makes
+the most sense" (names design, decision 11). Nothing is ever remembered
+for the reserved profile: nothing starts there.
+
+**The terminal** (`terminalPlace`, `internal/cli/place.go`) is a key and
+a guard (`menu.Place`):
+
+- inside tmux (`TMUX` and `TMUX_PANE` set, and the leader of this
+  process's session a child of the tmux server, as a pane's shell is):
+  `tmux:<socket>:<pane>`, guarded by the tmux server, `<pid>:<start
+  time>` (the pid from `TMUX`, read from the right so a socket path with
+  a comma is whole, the start time from `/proc/<pid>/stat`). Pane ids are
+  not reused while a server runs; a new server on the same socket numbers
+  from `%0` again and has another guard. A terminal started from a pane
+  (an xterm, an IDE) inherits both variables, but its shell is not the
+  server's child: it takes the next key;
+- else the device of stdin, `tty:<readlink /proc/self/fd/0>`, only a
+  pseudo-terminal (`/dev/pts/N`) or a virtual console (`/dev/ttyN`), guarded by
+  the leader of this process's session (the terminal's shell),
+  `<sid>:<start time>`. *(the builder's call)* The names design suggested
+  the device node's inode and creation time; on devpts the inode is the
+  pty's number, so it is reused with the device, and the node's ctime
+  moves on `mesg` and `chmod`. The shell that leads the session changes
+  exactly when the device is given to another terminal;
+- neither readable: no terminal, and only the machine's record is read
+  and written.
+
+A record whose guard is not the terminal's now is another terminal's: it
+is not read, and the next write there replaces it. Each write drops the
+records whose guard's process is gone (or is another process with the
+same pid), then keeps the 64 written last (`menu.MaxTerminals`, by
+`time`): a pane closed while its server runs goes that way.
 
 It is written only once nothing is left that can refuse the launch: after
 the launch is built, the directory changed, the temp directory made and
@@ -370,9 +423,12 @@ starts there, which can still refuse. So the first records nothing of the
 launch, whether it was typed or chosen in the picker: the `run` in the
 window names its profile and is at a terminal, and writes
 `last` and `did` (the same keys the picker's row has) just before its own
-exec. The one thing the first program records is the picker's `window`,
-just before tmux is started: where the Tab switch stood is a fact about
-the picker, and the `run` in the window does not know it. A choice the
+exec, for the machine and for the new window's pane (its own
+`TMUX_PANE`), and not for the pane it was asked for from (the owner, 8
+December 2026: "No, only the new window"). The one thing the first program records is the picker's `window`,
+just before tmux is started, for the machine and for the picker's
+terminal: where the Tab switch stood is a fact about the picker, and the
+`run` in the window does not know it. A choice the
 new window refuses therefore leaves `last` and `did` as they were, and
 the Tab switch remembered.
 

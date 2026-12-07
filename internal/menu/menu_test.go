@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -299,5 +300,111 @@ func TestStatePathIgnoresARelativeXDGStateHome(t *testing.T) {
 		if got := StatePath(map[string]string{"XDG_STATE_HOME": value}, home); got != want {
 			t.Errorf("XDG_STATE_HOME=%q: StatePath = %q, want %q", value, got, want)
 		}
+	}
+}
+
+// Each terminal has its own record beside the machine's: At reads the
+// terminal's where it has one, value by value, else the machine's.
+func TestStateAtATerminal(t *testing.T) {
+	a := Place{Key: "tmux:/sock:%1", Guard: "40:100"}
+	b := Place{Key: "tmux:/sock:%2", Guard: "40:100"}
+	var st State
+	now := time.Unix(1000, 0)
+	st.Remember(a, now, "profile:home", "resume", "")
+	st.Remember(b, now, "profile:work", "new", "new")
+	if got := st.At(a); got.Last != "profile:home" || got.Window != "new" || got.Did["profile:home"] != "resume" || got.Did["profile:work"] != "new" {
+		t.Errorf("At(a) = %+v", got)
+	}
+	if got := st.At(b); got.Last != "profile:work" || got.Window != "new" {
+		t.Errorf("At(b) = %+v", got)
+	}
+	// The machine's is the last written, whichever terminal wrote it.
+	if got := st.At(Place{}); got.Last != "profile:work" {
+		t.Errorf("At(no terminal) = %+v", got)
+	}
+	// A terminal with no record of its own reads the machine's.
+	if got := st.At(Place{Key: "tty:/dev/pts/3", Guard: "7:8"}); got.Last != "profile:work" {
+		t.Errorf("At(another terminal) = %+v", got)
+	}
+	// So does one that has the name of a terminal that is gone.
+	if got := st.At(Place{Key: a.Key, Guard: "41:200"}); got.Last != "profile:work" {
+		t.Errorf("At(a's pane, another server) = %+v", got)
+	}
+	// And remembering there replaces what the other terminal left.
+	st.Remember(Place{Key: a.Key, Guard: "41:200"}, now, "", "", "here")
+	if got := st.Terminals[a.Key]; got.Guard != "41:200" || got.Last != "" || len(got.Did) != 0 || got.Window != "here" {
+		t.Errorf("a's record after another terminal took the name: %+v", got)
+	}
+	// What At returns is a copy: changing it changes nothing remembered.
+	st.At(b).Did["profile:x"] = "new"
+	if _, ok := st.Did["profile:x"]; ok {
+		t.Errorf("At returned the machine's Did itself")
+	}
+}
+
+// The records are written and read with the rest of the file.
+func TestStateTerminalsRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "last.json")
+	p := Place{Key: "tty:/dev/pts/4", Guard: "300:12345"}
+	if err := UpdateState(path, func(st *State) { st.Remember(p, time.Unix(1700000000, 0), "profile:work", "new", "") }); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"last":"profile:work","did":{"profile:work":"new"},"terminals":{"tty:/dev/pts/4":{"guard":"300:12345","time":1700000000,"last":"profile:work","did":{"profile:work":"new"}}}}` + "\n"
+	if string(data) != want {
+		t.Errorf("last.json =\n%s\nwant\n%s", data, want)
+	}
+	if got := LoadState(path).At(p); got.Last != "profile:work" {
+		t.Errorf("At after a load = %+v", got)
+	}
+}
+
+// What an older version wrote, with no terminals, is read as the
+// machine's record for every terminal.
+func TestStateOlderFileAtATerminal(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "last.json")
+	if err := os.WriteFile(path, []byte(`{"last":"profile:home","did":{"profile:home":"resume"},"window":"new"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := LoadState(path).At(Place{Key: "tmux:/s:%1", Guard: "1:2"})
+	if got.Last != "profile:home" || got.Did["profile:home"] != "resume" || got.Window != "new" {
+		t.Errorf("At = %+v", got)
+	}
+}
+
+// Preset keys are dropped from the terminals' records too.
+func TestStateIgnoresPresetKeysOfATerminal(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "last.json")
+	old := `{"last":"profile:work","terminals":{"tty:/dev/pts/1":{"guard":"1:2","time":5,"last":"config:x","did":{"config:x":"new","profile:a":"resume"}}}}`
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := LoadState(path).Terminals["tty:/dev/pts/1"]
+	if got.Last != "" || !maps.Equal(got.Did, map[string]string{"profile:a": "resume"}) {
+		t.Errorf("terminal = %+v", got)
+	}
+}
+
+// Prune drops the records of terminals that are gone, then the oldest
+// past the limit.
+func TestStatePrune(t *testing.T) {
+	var st State
+	for i := range 6 {
+		st.Remember(Place{Key: fmt.Sprintf("tty:/dev/pts/%d", i), Guard: fmt.Sprintf("%d:1", i)}, time.Unix(int64(100+i), 0), "profile:p", "new", "")
+	}
+	st.Prune(func(p Place) bool { return p.Guard == "5:1" || p.Key == "tty:/dev/pts/4" }, 3)
+	var keys []string
+	for k := range maps.Keys(st.Terminals) {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	if want := []string{"tty:/dev/pts/1", "tty:/dev/pts/2", "tty:/dev/pts/3"}; !slices.Equal(keys, want) {
+		t.Errorf("kept %q, want %q", keys, want)
+	}
+	if st.Last != "profile:p" {
+		t.Errorf("the machine's record went too: %+v", st)
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/mithro/go-claude-profile/internal/config"
@@ -37,7 +38,8 @@ type launchOpts struct {
 	profile string // run --profile, or the XXX of a launcher named claude-XXX
 	// named: the profile is the launcher's own name (claude-XXX). The
 	// arguments are then Claude's alone: a session they resume is not
-	// looked for in the profiles.
+	// looked for in the profiles. Nor is the launch remembered
+	// (remembers).
 	named  bool
 	bare   bool   // claude-profile with no command: always ask, ignoring CLAUDE_PROFILE
 	window string // run --window: "", here or new
@@ -227,39 +229,25 @@ func launchIn(d Deps, w *world, o launchOpts) int {
 	// depend on the directory, which is changed before it is written: a
 	// relative XDG_STATE_HOME is ignored (menu.StatePath).
 	window, dir := cmp.Or(sel.window, o.window), cmp.Or(sel.dir, o.dir)
-	statePath := menu.StatePath(d.Env, w.home)
 	// Launchers started together (a script opening tmux windows) each
-	// add to what the others wrote: UpdateState.
-	record := func(change func(st *menu.State)) {
-		if err := menu.UpdateState(statePath, change); err != nil {
-			warn(d, "could not remember the choice: %v", err)
-		}
-	}
+	// add to what the others wrote: recordChoice.
 	remember := func() {
-		if sel.remember == "" || (sel.typed && !atTerminal(d)) {
-			return
+		if remembers(d, o, sel) {
+			recordChoice(d, w, sel.remember, sel.did, sel.windowChoice)
 		}
-		record(func(st *menu.State) {
-			st.Last = sel.remember
-			if sel.did != "" {
-				st.Did[sel.remember] = sel.did
-			}
-			if sel.windowChoice != "" {
-				st.Window = sel.windowChoice
-			}
-		})
 	}
 	if window == windowNew {
 		// The launch above was built only to check it: the new window
 		// builds its own, from tmux's environment, and can still refuse
 		// it (the directory, the temp directory, the slice units). So
 		// the launch is not remembered here: the run in the window is at
-		// a terminal and remembers it after its own checks. Where the
+		// a terminal (the window's own pane) and remembers it there after
+		// its own checks. Where the
 		// picker's Tab switch stood is not that run's to know: it is
 		// recorded here.
 		var before func()
 		if sel.windowChoice != "" {
-			before = func() { record(func(st *menu.State) { st.Window = sel.windowChoice }) }
+			before = func() { recordChoice(d, w, "", "", sel.windowChoice) }
 		}
 		return launchInWindow(d, p.Name, dir, sel.args, before)
 	}
@@ -285,6 +273,54 @@ func launchIn(d Deps, w *world, o launchOpts) int {
 	return fail(d, fmt.Errorf("exec %s: %w", plan.Argv[0], err))
 }
 
+// remembers reports whether the launch is one that what was used last
+// records (the names design, section 3): it was run as claude-profile or
+// as a name that works the profile out (claude), never as claude-XXX
+// (o.named); it reads the profile, which a help or version request does
+// not; it was typed at a terminal (atTerminal); and it chose a profile
+// (the picker's actions that start nothing have no key). How the profile
+// was chosen does not matter.
+func remembers(d Deps, o launchOpts, sel selection) bool {
+	return !o.named && sel.remember != "" && !asksHelpOrVersion(o.args) && atTerminal(d)
+}
+
+// recordChoice records a choice (menu.State.Remember: last, did, window,
+// "" for what is not changed) for the machine and for this terminal
+// (terminalPlace), and drops the records of terminals that are gone.
+// The lock on the file (menu.UpdateState) lets launchers started together
+// each add to what the others wrote. A failure is a warning: the launch
+// goes on.
+func recordChoice(d Deps, w *world, last, did, window string) {
+	place := terminalPlace(d)
+	err := menu.UpdateState(menu.StatePath(d.Env, w.home), func(st *menu.State) {
+		st.Remember(place, time.Now(), last, did, window)
+		st.Prune(placeGone(d.ProcRoot), menu.MaxTerminals)
+	})
+	if err != nil {
+		warn(d, "could not remember the choice: %v", err)
+	}
+}
+
+// recordProfile records the profile name as used last, for the machine and
+// for this terminal, after a command that made it (new: did is new, as for
+// the picker's "+ new"), changed it (apply) or opened its settings
+// (settings): did "" leaves what was last done in it as it was. Only at a
+// terminal (atTerminal), as for a launch. The coordinating session's call
+// on the owner's "What ever makes the most sense" (names design, section
+// 3): these commands change or create the profile named, so the next
+// claude there starts on it.
+func recordProfile(d Deps, w *world, name, did string) {
+	if atTerminal(d) {
+		recordChoice(d, w, menu.Item{Kind: menu.KindProfile, Profile: name}.Key(), did, "")
+	}
+}
+
+// lastSeen is what was used last, as this terminal sees it: its own
+// record, else the machine's (menu.State.At).
+func lastSeen(d Deps, w *world) menu.Seen {
+	return menu.LoadState(menu.StatePath(d.Env, w.home)).At(terminalPlace(d))
+}
+
 // atTerminal reports whether the program was started by someone at a
 // terminal: standard input is a terminal, and so is the controlling
 // terminal. It is the picker's own rule (pickerTerminal, with what it says
@@ -303,16 +339,13 @@ func atTerminal(d Deps) bool {
 
 // selection is what a launch runs: the profile, the arguments for Claude,
 // and the key of the picker's row to remember once nothing can refuse the
-// launch ("" for a launch that named no profile: an inherited
-// CLAUDE_PROFILE).
+// launch ("" for a launch that chose no profile: a help or version
+// request with nothing naming one). Whether it is remembered is
+// remembers's to say.
 type selection struct {
 	profile  string
 	args     []string
 	remember string
-	// typed: the profile was named on the command line (run --profile, a
-	// session to resume), not chosen in the picker. It is remembered only
-	// at a terminal: atTerminal.
-	typed bool
 	// From the picker: what was done there (a new session or a resume),
 	// where to start it, where its Tab switch stood, and the directory to
 	// start it in.
@@ -337,7 +370,8 @@ func selectProfile(d Deps, w *world, o launchOpts) (selection, error) {
 	}
 	if asksHelpOrVersion(o.args) {
 		if p, ok := profileForHelp(d, w); ok {
-			// Nothing to remember: no profile was chosen.
+			// Nothing to remember: no profile was chosen, and the
+			// request does not read one (remembers).
 			return selection{profile: p, args: o.args}, nil
 		}
 	}
@@ -364,14 +398,15 @@ func asksHelpOrVersion(args []string) bool {
 // nothing says which: the answer is the same in every profile, so nobody
 // is asked. It is the profile used last, when there is one that can still
 // be started in, else the first that can: the default profile is Claude
-// Desktop's, and nothing is started there. What was used last is read
-// and not changed.
+// Desktop's, and nothing is started there. What was used last is this
+// terminal's, else the machine's, as the picker reads it (lastSeen); it
+// is read and not changed.
 func profileForHelp(d Deps, w *world) (string, bool) {
 	usable := usableProfiles(w.profiles)
 	if len(usable) == 0 {
 		return "", false
 	}
-	last := menu.LoadState(menu.StatePath(d.Env, w.home)).Last
+	last := lastSeen(d, w).Last
 	for _, p := range usable {
 		if (menu.Item{Kind: menu.KindProfile, Profile: p.Name}).Key() == last {
 			return p.Name, true
@@ -392,7 +427,7 @@ func selectNonInteractive(d Deps, w *world, o launchOpts) (_ selection, note str
 		if _, resuming := resume.Value(o.args); resuming {
 			did = tui.DoResume
 		}
-		return selection{profile: p, args: o.args, remember: item.Key(), did: did, typed: true}, "", nil
+		return selection{profile: p, args: o.args, remember: item.Key(), did: did}, "", nil
 	}
 	if profName != "" {
 		p, ok := profile.Find(w.profiles, profName)
@@ -414,11 +449,12 @@ func selectNonInteractive(d Deps, w *world, o launchOpts) (_ selection, note str
 			return chosen(profName)
 		}
 		if inherited := d.Env["CLAUDE_PROFILE"]; inherited != "" {
-			// An inherited default (a session Claude Desktop or a bare
-			// claude started) chooses nothing: the picker asks.
+			// The profile of the session this is run from. Launched in
+			// at a terminal, it is remembered as any other launch is
+			// (remembers): the next claude there lands in it too.
 			switch p, ok := profile.Find(w.profiles, inherited); {
 			case ok && !p.Reserved():
-				return selection{profile: inherited, args: o.args}, "", nil
+				return chosen(inherited)
 			case ok:
 				return selection{}, fmt.Sprintf("The inherited CLAUDE_PROFILE=%s is not used: that profile is %s.", inherited, profile.ReservedNote), nil
 			default:
@@ -586,6 +622,7 @@ func cmdNew(args []string, d Deps) int {
 	if err := createProfile(d, w, name, *account, *configName); err != nil {
 		return fail(d, err)
 	}
+	recordProfile(d, w, name, tui.DoNew)
 	return exitOK
 }
 
