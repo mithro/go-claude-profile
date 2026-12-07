@@ -9,12 +9,20 @@ import (
 	"github.com/mithro/go-claude-profile/internal/monitor"
 	"github.com/mithro/go-claude-profile/internal/sessions"
 	"github.com/mithro/go-claude-profile/internal/term"
+	"github.com/mithro/go-claude-profile/internal/tui"
 	"github.com/mithro/go-claude-profile/internal/usage"
 )
 
 func init() {
-	register(command{"monitor", "what every running session uses, against its limits: monitor [--once | --json] [--sample DURATION]", cmdMonitor})
+	register(command{"monitor", "what every running session uses, against its limits, read again every 5 s while looked at: monitor [--once | --json] [--sample DURATION]", cmdMonitor})
 }
+
+// How often the screen is read again: while its terminal has the focus,
+// and while it has not. Tests make them short.
+var (
+	monitorFast = 5 * time.Second
+	monitorSlow = 15 * time.Minute
+)
 
 // monitorSleep waits between the two readings a CPU rate needs; tests
 // replace it.
@@ -50,14 +58,17 @@ func cmdMonitor(args []string, d Deps) int {
 		return fail(d, err)
 	}
 	m := monitor.New()
-	take := func() monitor.Snapshot {
+	read := func(noTranscripts bool) monitor.Snapshot {
 		return m.Take(monitor.Input{Profiles: w.profiles, Live: sessions.Live(w.profiles, d.ProcRoot, d.panes()),
-			ProcRoot: d.ProcRoot, CgroupRoot: d.CgroupRoot, UID: d.UID, Now: time.Now()})
+			ProcRoot: d.ProcRoot, CgroupRoot: d.CgroupRoot, UID: d.UID, Now: time.Now(), NoTranscripts: noTranscripts})
 	}
-	snap := take()
+	if !*asJSON && !*once {
+		return monitorScreen(d, w, read)
+	}
+	snap := read(false)
 	if *sample > 0 {
 		monitorSleep(*sample)
-		snap = take()
+		snap = read(false)
 	}
 	if *asJSON {
 		data, err := json.MarshalIndent(monitorOutput{Snapshot: snap, SampleMS: sample.Milliseconds()}, "", "  ")
@@ -76,6 +87,86 @@ func cmdMonitor(args []string, d Deps) int {
 	}
 	for _, row := range monitor.Rows(snap, width) {
 		fmt.Fprintln(d.Stdout, row.Text)
+	}
+	return exitOK
+}
+
+// monitorScreen shows the readings on the terminal until q. A reading is
+// made every monitorFast while the terminal has the focus and every
+// monitorSlow while it has not, and at once when it gets the focus back
+// or r is pressed.
+func monitorScreen(d Deps, w *world, read func(noTranscripts bool) monitor.Snapshot) int {
+	tty, why := pickerTerminal(d)
+	if tty == nil {
+		return fail(d, usage.Errorf("the monitor's screen cannot open (%s): use %s monitor --once for one reading as a table, or --json", why, toolName))
+	}
+	defer tty.Close()
+	m := tui.NewMonitor()
+	m.Colour, m.Fast, m.Slow = colourOn(d, tty), monitorFast, monitorSlow
+	for _, p := range w.profiles {
+		m.Xterm[p.Account] = w.xterm(p.Account)
+	}
+	msgs := make(chan any)
+	wake := make(chan struct{}, 1)
+	done := make(chan struct{})
+	finished := make(chan struct{})
+	send := func(msg any) bool {
+		select {
+		case msgs <- msg:
+			return true
+		case <-done:
+			return false
+		}
+	}
+	go func() {
+		defer close(finished)
+		// Something to look at straight away: the first reading of many
+		// long transcripts takes seconds.
+		if !send(tui.MsgMonitor{Snap: read(true)}) {
+			return
+		}
+		for {
+			if !send(tui.MsgMonitor{Snap: read(false), Full: true}) {
+				return
+			}
+			// The wait is looked at again every second: losing the focus
+			// makes it longer, and getting it back ends it (wake).
+			for start := time.Now(); ; {
+				every := monitorSlow
+				if m.Viewed.Load() {
+					every = monitorFast
+				}
+				left := every - time.Since(start)
+				if left <= 0 {
+					break
+				}
+				woken := false
+				select {
+				case <-wake:
+					woken = true
+				case <-done:
+					return
+				case <-time.After(min(left, time.Second)):
+				}
+				if woken {
+					break
+				}
+			}
+		}
+	}()
+	stay := func(a tui.Action) {
+		if a.Kind == tui.ActRefresh {
+			select {
+			case wake <- struct{}{}:
+			default: // one is already asked for
+			}
+		}
+	}
+	_, err := tui.RunScreen(tty, m, msgs, stay, tui.MonitorEnter, tui.MonitorLeave)
+	close(done)
+	<-finished
+	if err != nil {
+		return fail(d, err)
 	}
 	return exitOK
 }
