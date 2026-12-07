@@ -296,6 +296,13 @@ func TestLoadRejectsConfigs(t *testing.T) {
 		"config name leading dash":     {`{"configs": {"-w": {"from": "clean"}}}`, `configs: invalid config name "-w"`},
 		"config name with a slash":     {`{"configs": {"a/b": {"from": "clean"}}}`, `configs: invalid config name "a/b"`},
 		"config name empty":            {`{"configs": {"": {"from": "clean"}}}`, `configs: invalid config name ""`},
+		"config name two @":            {`{"configs": {"a@b@c": {"from": "clean"}}}`, `configs: invalid config name "a@b@c"`},
+		"config name tmp":              {`{"configs": {"tmp": {"from": "clean"}}}`, `configs: invalid config name "tmp"`},
+		"account without @":            {entry(`{"from": "clean", "account": "me"}`), `configs.w.account: "me" is not an email address`},
+		"account without a domain":     {entry(`{"from": "clean", "account": "me@"}`), `configs.w.account: "me@" is not an email address`},
+		"account with a space":         {entry(`{"from": "clean", "account": "me @example.com"}`), `configs.w.account: "me @example.com" is not an email address`},
+		"account like an option":       {entry(`{"from": "clean", "account": "--x@example.com"}`), `configs.w.account: "--x@example.com" is not an email address`},
+		"account not a string":         {entry(`{"from": "clean", "account": ["me@example.com"]}`), "cannot unmarshal"},
 		"no from":                      {entry(`{}`), "configs.w: from is required"},
 		"empty from":                   {entry(`{"from": "", "plugins": ["a@m"]}`), "configs.w: from is required"},
 		"from not a name or path":      {entry(`{"from": "Not A Name"}`), `configs.w.from: "Not A Name" is not clean, a profile's name, or a directory`},
@@ -632,9 +639,10 @@ func TestValidProfileName(t *testing.T) {
 	}
 }
 
-// TestNamesThatAreNotProfiles: a Chrome, a purpose and a config keep their
-// own rule (their names are in directory names and records other programs
-// read); only a profile's name takes an address.
+// TestNamesThatAreNotProfiles: a Chrome and a purpose keep their own rule
+// (their names are in directory names and records other programs read);
+// only a profile's name takes an address, and a config's with it, which is
+// by default the name of the profile it is for.
 func TestNamesThatAreNotProfiles(t *testing.T) {
 	if err := ValidChromeName("me@example.com"); err == nil {
 		t.Error("ValidChromeName(me@example.com) = nil")
@@ -642,7 +650,6 @@ func TestNamesThatAreNotProfiles(t *testing.T) {
 	for name, tc := range map[string]struct{ body, want string }{
 		"chrome":  {`{"chromes": {"me@example.com": {"account": "me@example.com"}}}`, `invalid Chrome name "me@example.com"`},
 		"purpose": {`{"chromes": {"docs": {"account": "me@example.com", "purpose": "docs@example.com"}}}`, `invalid purpose "docs@example.com"`},
-		"config":  {`{"configs": {"me@example.com": {"from": "clean"}}}`, `invalid config name "me@example.com"`},
 	} {
 		if _, err := Load(writeConfig(t, tc.body), "/home/u"); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v, want it to contain %q", name, err, tc.want)
@@ -667,5 +674,33 @@ func TestLoadProfileNamedAfterAccount(t *testing.T) {
 	}
 	if got := f.ConfiguredLimits(); !slices.Equal(got, []string{"profiles.me@example.com.slice_limits"}) {
 		t.Errorf("ConfiguredLimits = %q", got)
+	}
+}
+
+// A config says which account its profiles log in with, and can have any
+// name a profile can: a profile's config is by default the one named after
+// it, and a profile may be named after its account.
+func TestConfigAccountAndNames(t *testing.T) {
+	f, err := Load(writeConfig(t, `{"configs": {
+		"work": {"from": "clean", "account": "Me@Example.com"},
+		"me@example.com": {"from": "default"},
+		"plain": {"from": "clean"}}}`), "/home/u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Configs["work"].Account; got != "Me@Example.com" {
+		t.Errorf("configs.work.account = %q", got)
+	}
+	if got := f.Configs["plain"].Account; got != "" {
+		t.Errorf("configs.plain.account = %q", got)
+	}
+	if got, want := f.ConfigNames(), []string{"default", "clean", "me@example.com", "plain", "work"}; !slices.Equal(got, want) {
+		t.Errorf("ConfigNames = %q, want %q", got, want)
+	}
+	// The two built in name no account.
+	for _, name := range []string{ConfigDefault, ConfigClean} {
+		if c, ok := f.ConfigNamed(name); !ok || c.Account != "" {
+			t.Errorf("%s: %+v, %v", name, c, ok)
+		}
 	}
 }

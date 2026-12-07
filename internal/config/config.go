@@ -72,6 +72,10 @@ type Template struct {
 	ClaudeMD string `json:"claude_md"`
 	// Links maps a path inside the profile to the path it links to.
 	Links map[string]string `json:"links"`
+	// Account is the address new logs a profile in with when it is given
+	// none, and records as profiles.<name>.account. It is not part of
+	// what a profile is compared with.
+	Account string `json:"account"`
 }
 
 // FromDir reports whether From names a directory rather than a profile.
@@ -133,8 +137,8 @@ func (f *File) ConfiguredLimits() []string {
 }
 
 var (
-	// plainNameRE is the name of a Chrome, a purpose and a config, and what
-	// a profile's name was before it could be an account's address.
+	// plainNameRE is the name of a Chrome and a purpose, and what a
+	// profile's name was before it could be an account's address.
 	plainNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 	// profileNameRE adds @ and . to plainNameRE, each between two other
 	// characters: the first character is still a letter or a digit, and
@@ -270,13 +274,27 @@ func (f *File) validate() error {
 // notPlain is a character that cannot be in a plugin's ID.
 func notPlain(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }
 
+// validAddress reports whether account can be the address a login is asked
+// for: it is given to claude as an argument, so it is one word that does
+// not start with a dash, with one @ between two parts.
+func validAddress(account string) bool {
+	local, domain, _ := strings.Cut(account, "@")
+	blank := strings.ContainsFunc(account, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) })
+	return local != "" && domain != "" && !strings.Contains(domain, "@") && !blank && !strings.HasPrefix(account, "-")
+}
+
 func validateTemplate(name string, s Template) error {
 	where := "configs." + name
-	if !plainNameRE.MatchString(name) {
-		return fmt.Errorf("configs: invalid config name %q: use lower-case letters, digits and dashes, starting with a letter or digit", name)
-	}
 	if name == ConfigDefault || name == ConfigClean {
 		return fmt.Errorf("configs: %q is built in and cannot be redefined", name)
+	}
+	// A config has a name a profile can have: the config named after a
+	// profile is the one new gives it.
+	if ValidProfileName(name) != nil {
+		return fmt.Errorf("configs: invalid config name %q: use lower-case letters, digits and dashes, starting with a letter or digit, or an email address (me@example.com)", name)
+	}
+	if s.Account != "" && !validAddress(s.Account) {
+		return fmt.Errorf("%s.account: %q is not an email address", where, s.Account)
 	}
 	switch {
 	case s.From == "":

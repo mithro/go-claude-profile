@@ -322,7 +322,7 @@ func cmdApply(args []string, d Deps) int {
 	return reportApplied(d, p.Name, name, res)
 }
 
-// reportApplied prints how bringing a profile to a configName went, and gives
+// reportApplied prints how bringing a profile to a config went, and gives
 // the exit status.
 func reportApplied(d Deps, name, configName string, res applied) int {
 	if len(res.failures) > 0 {

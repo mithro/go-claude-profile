@@ -273,6 +273,14 @@ func SetDefaultChrome(path, home, profile, chrome string) error {
 // Like SetDefaultChrome, a change the result of which Load would reject
 // changes nothing.
 func SetProfileConfig(path, home, profile, name string) error {
+	return RecordNewProfile(path, home, profile, name, "")
+}
+
+// RecordNewProfile is SetProfileConfig for a profile that was just made:
+// in the same change it records account as the account the profile is
+// expected to be logged in as (profiles.<profile>.account), unless account
+// is "" or the file already gives the profile one.
+func RecordNewProfile(path, home, profile, name, account string) error {
 	return edit(path, home, func(root *object, f *File) error {
 		if _, ok := f.ConfigNamed(name); !ok {
 			return fmt.Errorf("no config named %q in %s (configs: %s)", name, path, strings.Join(f.ConfigNames(), ", "))
@@ -286,10 +294,16 @@ func SetProfileConfig(path, home, profile, name string) error {
 			return err
 		}
 		prof.set(prof.field("config"), name)
+		if account != "" && f.Profiles[profile].Account == "" {
+			prof.set(prof.field("account"), account)
+		}
 		return nil
 	}, func(after *File) error {
 		if got := after.Profiles[profile].Config; got != name {
 			return fmt.Errorf("the config of %s would be %q, not %q", profile, got, name)
+		}
+		if account != "" && after.Profiles[profile].Account == "" {
+			return fmt.Errorf("the account of %s would not be recorded", profile)
 		}
 		return nil
 	})

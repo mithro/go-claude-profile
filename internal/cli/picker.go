@@ -399,7 +399,7 @@ func pick(d Deps, w *world, o launchOpts, note string, tty *os.File) (selection,
 		}
 		return sel, nil
 	case tui.ActNewProfile:
-		if err := createProfile(d, w, act.Name, act.Account, cmp.Or(act.Config, config.ConfigDefault)); err != nil {
+		if err := createProfile(d, w, act.Name, act.Account, act.Config); err != nil {
 			return selection{}, err
 		}
 		return selection{profile: act.Name, args: o.args, remember: menu.Item{Kind: menu.KindProfile, Profile: act.Name}.Key(),

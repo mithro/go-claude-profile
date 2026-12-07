@@ -29,7 +29,7 @@ import (
 
 func init() {
 	register(command{"run", "launch Claude: run [--profile P] [--] [claude args]", cmdRun})
-	register(command{"new", "create a profile and log it in: new [--account EMAIL] NAME", cmdNew})
+	register(command{"new", "create a profile and log it in: new [--account EMAIL] [--config NAME] NAME", cmdNew})
 }
 
 type launchOpts struct {
@@ -391,7 +391,7 @@ func cmdNew(args []string, d Deps) int {
 	fs := flag.NewFlagSet("new", flag.ContinueOnError)
 	fs.SetOutput(d.Stderr)
 	account := fs.String("account", "", "the account (email) to log in as")
-	configName := fs.String("config", config.ConfigDefault, "what the profile starts with: default, clean, or a config in config.json")
+	configName := fs.String("config", "", "what the profile starts with: default, clean, or a config in config.json (without it: the config named NAME, else default)")
 	if code, ok := parseFlags(fs, args); !ok {
 		return code
 	}
@@ -458,18 +458,34 @@ func checkAccount(account string) error {
 
 // createProfile makes ~/.claude-<name> and runs Claude's own login in it.
 // No credentials are copied from anywhere.
-// It gives the profile the config named config: the files and links before
-// the login, so that a failure leaves the least behind, and the MCP servers
-// and plugins after it. errConfigIncomplete in the error means the profile
-// was made and logged in, and part of its config failed: `apply` retries it.
+// It gives the profile the config named configName: the files and links
+// before the login, so that a failure leaves the least behind, and the MCP
+// servers and plugins after it. With no configName it is the config that
+// has the profile's name, and the default one when there is none. With no
+// account the login is asked for the config's, which is then recorded as
+// the profile's. errConfigIncomplete in the error means the profile was
+// made and logged in, and part of its config failed: `apply` retries it.
 func createProfile(d Deps, w *world, name, account, configName string) error {
 	if err := checkNewProfile(w, name); err != nil {
 		return err
 	}
-	// The whole configName is worked out before anything is made.
+	if configName == "" {
+		configName = config.ConfigDefault
+		if _, ok := w.cfg.Configs[name]; ok {
+			configName = name
+		}
+	}
+	// The whole config is worked out before anything is made.
 	e, err := w.resolveConfig(configName)
 	if err != nil {
 		return err
+	}
+	// record is the account to write down as the profile's: the config's,
+	// and not one the caller asked for.
+	record := ""
+	if account == "" {
+		tmpl, _ := w.cfg.ConfigNamed(configName)
+		account, record = tmpl.Account, tmpl.Account
 	}
 	claude, err := launch.ResolveClaude(w.cfg.ClaudePath, d.Env["PATH"], w.home, d.Self)
 	if err != nil {
@@ -481,7 +497,7 @@ func createProfile(d Deps, w *world, name, account, configName string) error {
 	}
 	finish := fmt.Sprintf("log it in with CLAUDE_CONFIG_DIR=%s claude auth login, then finish its config with %s apply --config %s %s", dir, toolName, configName, name)
 	// takeBack removes what was made, and says what is left. When Claude
-	// has put files of its own there, everything stays, the configName's files
+	// has put files of its own there, everything stays, the config's files
 	// too: the profile is then one login and one apply from finished.
 	takeBack := func() string {
 		if onlyApplied(dir, e) {
@@ -520,7 +536,7 @@ func createProfile(d Deps, w *world, name, account, configName string) error {
 	// Recorded before the rest, so that doctor reports whatever of it
 	// fails.
 	path := config.Path(d.Env, w.home)
-	if err := config.SetProfileConfig(path, w.home, name, configName); err != nil {
+	if err := config.RecordNewProfile(path, w.home, name, configName, record); err != nil {
 		return fmt.Errorf("%w: profile %s is made and logged in, but its config %s could not be recorded (%v), and its MCP servers and plugins were not added; when the cause is mended, run: %s apply --config %s %s",
 			errConfigIncomplete, name, configName, err, toolName, configName, name)
 	}

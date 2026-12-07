@@ -1237,3 +1237,158 @@ func TestDoctorNoConfigOddCases(t *testing.T) {
 		}
 	}
 }
+
+func (f *fixture) recordedAccount(name string) string {
+	f.t.Helper()
+	data, err := os.ReadFile(filepath.Join(f.home, ".config", "claude-profile", "config.json"))
+	if err != nil {
+		return ""
+	}
+	var cfg struct {
+		Profiles map[string]struct {
+			Account string `json:"account"`
+		} `json:"profiles"`
+	}
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		f.t.Fatal(err)
+	}
+	return cfg.Profiles[name].Account
+}
+
+// new without --config gives the profile the config that has its name, and
+// the default config when there is none; --config wins over the name.
+func TestNewUsesTheConfigNamedAfterTheProfile(t *testing.T) {
+	const file = `{"configs": {"fresh": {"from": "clean", "settings": {"model": "opus"}}, "me@example.com": {"from": "clean", "settings": {"model": "haiku"}}}}`
+	for name, tc := range map[string]struct {
+		argv        []string
+		config, dir string
+		model       any
+	}{
+		"the profile's name":    {[]string{"new", "fresh"}, "fresh", ".claude-fresh", "opus"},
+		"an account's address":  {[]string{"new", "me@example.com"}, "me@example.com", ".claude-me@example.com", "haiku"},
+		"no config of the name": {[]string{"new", "other"}, "default", ".claude-other", "sonnet"},
+		"--config wins":         {[]string{"new", "--config", "clean", "fresh"}, "clean", ".claude-fresh", nil},
+		"--config after":        {[]string{"new", "fresh", "--config", "default"}, "default", ".claude-fresh", "sonnet"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, _, def := configsFixture(t)
+			f.write(filepath.Join(def, "settings.json"), `{"model": "sonnet"}`, 0o644)
+			f.config(file)
+			before := f.desktop()
+			if code := f.run("claude-profile", tc.argv...); code != exitOK {
+				t.Fatalf("exit %d: %s", code, f.errb)
+			}
+			profileName := strings.TrimPrefix(tc.dir, ".claude-")
+			if got := f.recordedConfig(profileName); got != tc.config {
+				t.Errorf("profiles.%s.config = %q, want %q", profileName, got, tc.config)
+			}
+			// The clean config of a base with no status line gives no
+			// settings.json at all.
+			var got any
+			if _, err := os.Stat(filepath.Join(f.home, tc.dir, "settings.json")); err == nil {
+				got = readJSON(t, filepath.Join(f.home, tc.dir, "settings.json"))["model"]
+			}
+			if got != tc.model {
+				t.Errorf("model = %v, want %v", got, tc.model)
+			}
+			if !strings.Contains(f.errb.String(), "Giving profile "+profileName+" the config "+tc.config+":\n") {
+				t.Errorf("stderr does not name the config %s:\n%s", tc.config, f.errb)
+			}
+			if after := f.desktop(); !maps.Equal(before, after) {
+				t.Errorf("the default profile changed")
+			}
+		})
+	}
+}
+
+// A config's account is the one new logs in with, and is recorded as the
+// profile's; --account wins, and then nothing is recorded, as without a
+// config's account.
+func TestNewLogsInWithTheConfigsAccount(t *testing.T) {
+	const file = `{"configs": {"fresh": {"from": "clean", "account": "new@example.com"}, "plain": {"from": "clean"}}}`
+	for name, tc := range map[string]struct {
+		argv            []string
+		login, recorded string
+	}{
+		"the config's account":        {[]string{"new", "fresh"}, "auth login --claudeai --email new@example.com", "new@example.com"},
+		"named with --config":         {[]string{"new", "--config", "fresh", "other"}, "auth login --claudeai --email new@example.com", "new@example.com"},
+		"--account wins":              {[]string{"new", "--account", "o@example.com", "fresh"}, "auth login --claudeai --email o@example.com", ""},
+		"a config with no account":    {[]string{"new", "--config", "plain", "fresh"}, "auth login --claudeai", ""},
+		"the default config has none": {[]string{"new", "other"}, "auth login --claudeai", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, c, _ := configsFixture(t)
+			f.config(file)
+			f.run("claude-profile", tc.argv...)
+			if len(c.calls) == 0 || c.calls[0] != tc.login {
+				t.Fatalf("claude was run as %q, want first %q; stderr %s", c.calls, tc.login, f.errb)
+			}
+			profileName := tc.argv[len(tc.argv)-1]
+			if got := f.recordedAccount(profileName); got != tc.recorded {
+				t.Errorf("profiles.%s.account = %q, want %q", profileName, got, tc.recorded)
+			}
+		})
+	}
+}
+
+// The account a config names is not something a profile is compared with:
+// apply and doctor's config check find no difference in it. What doctor
+// compares is the account the profile is logged in as with the one
+// recorded for the profile, which new took from the config.
+func TestAConfigsAccountIsNotADifference(t *testing.T) {
+	f, _, _ := configsFixture(t)
+	// The fake login logs in as new@example.com whatever it is asked.
+	f.config(`{"configs": {"fresh": {"from": "clean", "account": "else@example.com"}}}`)
+	if code := f.run("claude-profile", "new", "fresh"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	if want := "profile fresh logged in as new@example.com, not else@example.com"; !strings.Contains(f.errb.String(), want) {
+		t.Errorf("stderr lacks %q:\n%s", want, f.errb)
+	}
+	if got := f.recordedAccount("fresh"); got != "else@example.com" {
+		t.Errorf("profiles.fresh.account = %q", got)
+	}
+	if code := f.run("claude-profile", "apply", "--dry-run", "fresh"); code != exitOK || !strings.Contains(f.out.String(), "profile fresh matches config fresh: nothing to do") {
+		t.Errorf("apply --dry-run: exit %d, %s%s", code, f.out, f.errb)
+	}
+	f.run("claude-profile", "doctor")
+	for _, want := range []string{"FAIL  profile fresh: logged in as new@example.com, expected else@example.com", "ok    profile fresh config (fresh)"} {
+		if !strings.Contains(f.out.String(), want) {
+			t.Errorf("doctor lacks %q:\n%s", want, f.out)
+		}
+	}
+	// The config's account changed afterwards: still no difference, and
+	// the profile's recorded account is not rewritten.
+	f.config(`{"configs": {"fresh": {"from": "clean", "account": "third@example.com"}}, "profiles": {"fresh": {"config": "fresh", "account": "new@example.com"}}}`)
+	if code := f.run("claude-profile", "apply", "fresh"); code != exitOK {
+		t.Errorf("apply: exit %d, %s%s", code, f.out, f.errb)
+	}
+	if got := f.recordedAccount("fresh"); got != "new@example.com" {
+		t.Errorf("after apply profiles.fresh.account = %q", got)
+	}
+	f.run("claude-profile", "doctor")
+	if strings.Contains(f.out.String(), "third@example.com") || strings.Contains(f.out.String(), "FAIL  profile fresh") {
+		t.Errorf("doctor:\n%s", f.out)
+	}
+}
+
+// A profile and a config sharing a name is the normal case: nothing about
+// it is refused, by new, by the picker's name check or by config.json.
+func TestAProfileAndAConfigMayShareAName(t *testing.T) {
+	f, _, _ := configsFixture(t)
+	f.profile("work", "w@example.com")
+	f.config(`{"configs": {"work": {"from": "clean"}, "fresh": {"from": "work"}}, "profiles": {"work": {"config": "work"}}}`)
+	w, err := load(f.d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkNewProfile(w, "fresh"); err != nil {
+		t.Errorf("checkNewProfile(fresh) = %v", err)
+	}
+	if code := f.run("claude-profile", "new", "fresh"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	if got := f.recordedConfig("fresh"); got != "fresh" {
+		t.Errorf("profiles.fresh.config = %q", got)
+	}
+}

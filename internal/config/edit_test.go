@@ -774,3 +774,34 @@ func TestARefusedEditAddsNoComment(t *testing.T) {
 		t.Errorf("the file was rewritten:\n%s", data)
 	}
 }
+
+// RecordNewProfile writes the config and the account of a profile in one
+// change, and leaves an account the file already gives the profile.
+func TestRecordNewProfile(t *testing.T) {
+	path, home := editConfig(t, `{"configs": {"work": {"from": "clean", "account": "w@example.com"}}, "profiles": {"old": {"account": "o@example.com"}}}`)
+	if err := RecordNewProfile(path, home, "work", "work", "w@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if err := RecordNewProfile(path, home, "old", "work", "w@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if err := RecordNewProfile(path, home, "bare", "clean", ""); err != nil {
+		t.Fatal(err)
+	}
+	f, err := Load(path, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]Profile{
+		"work": {Config: "work", Account: "w@example.com"},
+		"old":  {Config: "work", Account: "o@example.com"},
+		"bare": {Config: "clean"},
+	}
+	if !reflect.DeepEqual(f.Profiles, want) {
+		t.Errorf("profiles = %+v, want %+v", f.Profiles, want)
+	}
+	data, _ := os.ReadFile(path)
+	if strings.Contains(string(data), `"account": ""`) {
+		t.Errorf("an empty account was written:\n%s", data)
+	}
+}
