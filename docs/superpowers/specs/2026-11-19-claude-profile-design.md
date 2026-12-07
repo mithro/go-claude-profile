@@ -80,8 +80,37 @@ Out of scope, each a later spec:
 - The tool config can add directories outside this pattern
   (`extra_profiles`: name to path) and hide discovered ones
   (`ignore_profiles`, for example `old`).
-- Profile names match `^[a-z0-9][a-z0-9-]*$`. `default` and `tmp` are
-  reserved.
+- Profile names match `^[a-z0-9][a-z0-9-]*([.@][a-z0-9-]+)*$`, with one
+  `@` at most and a dot only in a name that has an `@`. `default` and `tmp`
+  are reserved. Decided for issue #39 (7 December 2026), so that a profile
+  can be named after its account (`me@example.com`):
+  - The first character stays a letter or a digit: a name is never a
+    hidden file, `.`, `..` or an option, and never starts with `@`.
+  - `@` and `.` are each between two other characters. No address has
+    them first, last or doubled, and a trailing dot is lost where a name
+    is read out of a sentence or copied to a filesystem that drops it.
+  - A dot needs an `@`. Without that, copies of a profile's directory
+    (`~/.claude-work.bak`, `~/.claude-old.2025`) would be discovered as
+    profiles. `~/.claude-me@example.com.bak` still is one, as
+    `~/.claude-work-bak` always was: `ignore_profiles` hides it.
+  - Still no capitals, `+` or `_`: two names must not differ only in case,
+    and nothing has asked for the others.
+  - A name is refused when its slice's unit name (below) would pass
+    systemd's 255 bytes; the directory's name is then short enough too.
+  - Discovery and `new` use the one rule (`config.ValidProfileName`):
+    nothing that could not be made is discovered, and nothing discovered
+    is refused later.
+  - Every name that was valid before is valid, with the same directory,
+    slice and records.
+  - The name is only a name: it is not compared with the account the
+    profile is logged in to.
+  - A Chrome, a purpose and a setup keep `^[a-z0-9][a-z0-9-]*$`: a
+    Chrome's name is in its user-data-dir and in records other programs
+    read.
+- Config names match `^[A-Za-z0-9][A-Za-z0-9._@-]*$` (`@` added with the
+  above, so a launcher can be called `claude-me@example.com`); a config's
+  name is a file name in `link_dir`, a variable's value and part of a
+  scope's description, never part of a unit name.
 
 ### The reserved profile
 
@@ -443,8 +472,14 @@ user@<uid>.service/claude.slice
     run-….scope                 one per session, session_limits
 ```
 
-- Profile names are escaped as `systemd-escape` does, so a dash in a name
-  does not create an extra slice level.
+- Profile names are escaped as `systemd-escape` does (`slice.Escape`, a
+  pure function tested against the real program's output), so a dash in a
+  name does not create an extra slice level and an `@` does not make the
+  unit a template's instance: `work` is `claude-work.slice`, `my-work` is
+  `claude-my\x2dwork.slice`, `me@example.com` is
+  `claude-me\x40example.com.slice` (a dot is valid in a unit name and
+  stays). The kernel shows the escaped name in `/proc/<pid>/cgroup`, which
+  is what a launch compares with to see that it is already inside.
 - Slice units are files in `~/.config/systemd/user/`, each starting with a
   "managed by claude-profile" marker line. The tool rewrites a file only if
   it carries the marker, and runs `systemctl --user daemon-reload` after a

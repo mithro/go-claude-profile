@@ -124,6 +124,9 @@ make build      # ./claude-profile and ./claude-chrome
 
 Invoked under any other name, the binary is a launcher and passes every
 argument to Claude. If the name is a config's name, that config is used.
+A config's name is letters, digits, `.`, `_`, `-` and `@`, starting with a
+letter or digit, so the launcher of the profile `me@example.com` can be
+called `claude-me@example.com`.
 
 ### How the profile is chosen
 
@@ -494,6 +497,29 @@ Limits:
   [below](#default-is-claude-desktops).
 - Every `~/.claude-<name>` holding `.claude.json` or `.credentials.json` is
   the profile `<name>`, launched with `CLAUDE_CONFIG_DIR=~/.claude-<name>`.
+- A profile's name is lower-case letters, digits and dashes, starting with
+  a letter or digit (`work`, `my-work`), or its account's address
+  (`me@example.com`, in `~/.claude-me@example.com`):
+  - one `@` at most, and a dot only in a name that has an `@`. So
+    `~/.claude-work.bak` and `~/.claude-old.2025`, copies of a profile's
+    directory, are not profiles. (`~/.claude-work-bak` and
+    `~/.claude-me@example.com.bak` are, like any directory whose name is a
+    profile's: move a copy elsewhere, or list it in `ignore_profiles`.)
+  - neither `@` nor `.` first, last or beside another; no capitals (write
+    `Me@Example.com` as `me@example.com`) and no `+` or `_`.
+  - `default` and `tmp` are reserved, and a name is refused when its slice's
+    unit name would be longer than systemd's 255 bytes (242 for a name of
+    letters and digits; a dash and an `@` count as four).
+  - A directory is a profile under the same rule that `new` holds a name
+    to: what `new` refuses is not discovered either. An `extra_profiles`
+    name follows it too.
+  - The name is only a name: nothing checks that `me@example.com` is
+    logged in as that account (`profiles.<name>.account` does that for any
+    profile).
+  - Such a name needs no quotes in a shell (`claude-profile run --profile
+    me@example.com`, `CLAUDE_PROFILE=me@example.com`). Its slice is `claude-me\x40example.com.slice`, the `@` escaped
+    as `systemd-escape` does, and that one does need quotes in a shell
+    (`systemctl --user status 'claude-me\x40example.com.slice'`).
 - A profile's account is read from `oauthAccount.emailAddress` in its
   `.claude.json` every time. Nothing stores it, so a profile that gets
   logged into another account simply moves to that account's group.
@@ -818,6 +844,13 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
   keys, so install the new package on a host before its config gains them.
   `claude-profile doctor` names a key it doesn't know: a newer
   claude-profile's key, or a typo.
+- **Upgrading: names with `@`.** A `claude-profile` from before a
+  profile's name could be an address does not list
+  `~/.claude-me@example.com`, and rejects a `config.json` that names such a
+  profile (`invalid profile name "me@example.com"`) or a config with an
+  `@` in its name. `new` writes the profile's name there
+  (`profiles.<name>.setup`), so a `config.json` shared between hosts needs
+  the new package on all of them before the first such profile is made.
 - **Upgrading: `_comment`.** A `claude-profile` or `claude-chrome` older
   than the key rejects a file that has it (`unknown field "_comment"`),
   and every command that writes the file adds it. So a host must not go
