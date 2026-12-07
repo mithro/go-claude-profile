@@ -1,8 +1,10 @@
 // Package monitor works out what every running session is using: CPU,
 // memory and tasks from its scope's cgroup (or from its processes, when it
 // has no scope of its own) against the limits on it and on its profile's
-// slice, and tokens, model and sub-agents from its transcript. It reads
-// only, and runs no program.
+// slice, and tokens, model and sub-agents from its transcript; whether it
+// runs the Claude Code installed, has remote control, and which Chrome it
+// may drive; and what each Chrome config.json names uses. It reads only,
+// and runs no program.
 package monitor
 
 import (
@@ -14,6 +16,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mithro/go-claude-profile/internal/chrome/state"
+	"github.com/mithro/go-claude-profile/internal/chromeproc"
 	"github.com/mithro/go-claude-profile/internal/profile"
 	"github.com/mithro/go-claude-profile/internal/sessions"
 	"github.com/mithro/go-claude-profile/internal/slice"
@@ -55,6 +59,13 @@ type Session struct {
 	Model     string    `json:"model"`
 	Tokens    Tokens    `json:"tokens"`
 	Subagents Subagents `json:"subagents"`
+	// Outdated: it runs another Claude Code than the one installed
+	// (Snapshot.Installed); false when either is not known.
+	Outdated bool `json:"outdated"`
+	// RemoteControl is RemoteOn, RemoteFailed or RemoteOff.
+	RemoteControl string `json:"remote_control"`
+	// Chrome is the Chrome it may drive; nil for none.
+	Chrome *SessionChrome `json:"chrome"`
 }
 
 // Slice is one profile and what everything in its slice uses together: its
@@ -73,9 +84,12 @@ type Slice struct {
 
 // Snapshot is one reading.
 type Snapshot struct {
-	TakenAt  time.Time `json:"taken_at"`
-	Profiles []Slice   `json:"profiles"`
-	Sessions []Session `json:"sessions"`
+	TakenAt time.Time `json:"taken_at"`
+	// Installed is the installed Claude Code's version; "" when unknown.
+	Installed string    `json:"installed_version"`
+	Profiles  []Slice   `json:"profiles"`
+	Sessions  []Session `json:"sessions"`
+	Chromes   []Chrome  `json:"chromes"`
 }
 
 // Input is where to read, and what runs.
@@ -91,6 +105,18 @@ type Input struct {
 	// sessions takes seconds; this one takes none, for a screen that is
 	// to show something at once.
 	NoTranscripts bool
+	// Home is the home directory, for each profile's .claude.json; ""
+	// leaves remote control's failures unread.
+	Home string
+	// Installed is the installed Claude Code's version, "" when unknown.
+	Installed string
+	// Grants is where claude-chrome keeps which Chromes each session may
+	// drive; nil reads none.
+	Grants *state.Paths
+	// Chromes are the Chromes config.json names, and ChromeRoots where to
+	// look for them running (nil: nowhere).
+	Chromes     []KnownChrome
+	ChromeRoots *chromeproc.Roots
 }
 
 type reading struct {
@@ -110,6 +136,7 @@ type Monitor struct {
 	transcripts map[string]string // session ID to its transcript
 	tallies     map[string]*tally // by path
 	labels      map[string]described
+	remote      map[string]remoteFailure // by .claude.json
 	pageSize    int64
 	// beforeTranscripts is called, in tests, when everything but the
 	// transcripts has been read.
@@ -118,7 +145,7 @@ type Monitor struct {
 
 func New() *Monitor {
 	return &Monitor{cpu: map[string]reading{}, transcripts: map[string]string{}, tallies: map[string]*tally{},
-		labels: map[string]described{}, pageSize: int64(os.Getpagesize())}
+		labels: map[string]described{}, remote: map[string]remoteFailure{}, pageSize: int64(os.Getpagesize())}
 }
 
 // rate fills u.CPUPercent from the reading before under key, and keeps
@@ -195,7 +222,7 @@ const relabelAfter = time.Minute
 
 // Take makes one reading.
 func (m *Monitor) Take(in Input) Snapshot {
-	snap := Snapshot{TakenAt: in.Now, Profiles: []Slice{}, Sessions: []Session{}}
+	snap := Snapshot{TakenAt: in.Now, Installed: in.Installed, Profiles: []Slice{}, Sessions: []Session{}}
 	byName := map[string]profile.Profile{}
 	for _, p := range in.Profiles {
 		byName[p.Name] = p
@@ -222,6 +249,9 @@ func (m *Monitor) Take(in Input) Snapshot {
 	var paths []string
 	for _, live := range in.Live {
 		s := Session{Session: live, Account: byName[live.Profile].Account, UsageFrom: FromProcesses}
+		s.Outdated = in.Installed != "" && live.Version != "" && live.Version != in.Installed
+		s.RemoteControl = m.remoteControl(&s, byName[live.Profile], in)
+		s.Chrome = sessionChrome(in.Grants, live.ID)
 		counts[live.Profile]++
 		cg := cgroups[live.PID]
 		own := false
@@ -266,6 +296,24 @@ func (m *Monitor) Take(in Input) Snapshot {
 			m.rate("cgroup:"+dir, &sl.Usage, in.Now, seen)
 		}
 		snap.Profiles = append(snap.Profiles, sl)
+	}
+	snap.Chromes = m.chromes(in, procs, children, inScope, seen)
+	for i := range snap.Chromes {
+		c := &snap.Chromes[i]
+		for _, s := range snap.Sessions {
+			if s.Chrome == nil {
+				continue
+			}
+			for _, g := range s.Chrome.Granted {
+				if g == c.Name {
+					c.Sessions++
+					break
+				}
+			}
+			if s.Chrome.Selected && s.Chrome.Name == c.Name {
+				c.Selected++
+			}
+		}
 	}
 	if m.beforeTranscripts != nil {
 		m.beforeTranscripts()

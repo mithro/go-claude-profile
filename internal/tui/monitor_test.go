@@ -168,7 +168,7 @@ func TestMonitorNothingMoves(t *testing.T) {
 		}
 		return -1
 	}
-	for _, text := range []string{"running,", "13:14:15", "every", "session-02", "MODEL", "opus-5-5", "TASKS/MAX"} {
+	for _, text := range []string{"running,", "13:14:15", "every", "session-02", "MODEL", "opus-5-5", "TASKS"} {
 		if a, b := col(before, text), col(after, text); a < 0 || a != b {
 			t.Errorf("%q was at column %d and is at %d", text, a, b)
 		}
@@ -191,22 +191,22 @@ func TestPickerIgnoresFocusReports(t *testing.T) {
 }
 
 // One screen through many sizes, as a terminal being resized: at each it
-// is exactly that size, scrolled no further than its end, with the columns
-// that fit; and a size too small to draw in says so and comes back.
+// is exactly that size, with the cursor's row on it, with the frozen part
+// and the columns that fit; and a size too small to draw in says so and
+// comes back.
 func TestMonitorResizes(t *testing.T) {
 	m := NewMonitor()
 	m.Update(MsgResize{150, 40})
 	m.Update(MsgMonitor{Snap: monitorSnap(30), Full: true})
+	m.Update(term.Key{Type: term.KeyEnd})
 	for _, size := range [][2]int{{150, 12}, {100, 8}, {60, 6}, {40, 5}, {monitor.MinWidth, minMonitorRows}, {30, 4}, {120, 3}, {170, 14}, {96, 50}, {200, 7}} {
 		w, h := size[0], size[1]
-		// A change of size keeps the row the screen starts at, where
-		// that still leaves it inside the table.
-		top := m.top
+		// A change of size keeps the cursor's row on the screen: it is on
+		// the last row of the table, so the table's end is at the bottom.
 		m.Update(MsgResize{w, h})
-		if want := max(0, min(top, 32-m.room())); m.top != want {
-			t.Errorf("%dx%d: the screen starts at row %d, want %d", w, h, m.top, want)
+		if want := max(0, 32-max(m.room(), 1)); m.top != want || m.cur != 31 {
+			t.Errorf("%dx%d: the screen starts at row %d, want %d; the cursor is at %d", w, h, m.top, want, m.cur)
 		}
-		m.Update(term.Key{Type: term.KeyEnd})
 		lines := m.View()
 		if len(lines) != h {
 			t.Fatalf("%dx%d: %d lines", w, h, len(lines))
@@ -232,11 +232,8 @@ func TestMonitorResizes(t *testing.T) {
 		if !strings.Contains(last, "session-29") || strings.Contains(screen, "more below") {
 			t.Errorf("%dx%d: not at the end:\n%s", w, h, screen)
 		}
-		if !strings.Contains(lines[1], "MEM/MAX") || !strings.Contains(lines[h-1], "q quit") || !strings.Contains(lines[0], "monitor") {
+		if !strings.Contains(lines[1], "WHERE") || !strings.Contains(lines[1], "STATE") || !strings.Contains(lines[h-1], "q quit") || !strings.Contains(lines[0], "monitor") {
 			t.Errorf("%dx%d: heading, footer or title:\n%s", w, h, screen)
-		}
-		if got, want := strings.Contains(lines[1], "MODEL"), w >= 69; got != want {
-			t.Errorf("%dx%d: MODEL shown is %v", w, h, got)
 		}
 		if w >= 34 && !strings.Contains(lines[0], "every 5s") {
 			t.Errorf("%dx%d: the title does not say how often it is read: %q", w, h, lines[0])
@@ -246,5 +243,171 @@ func TestMonitorResizes(t *testing.T) {
 	m.Update(MsgResize{120, 60})
 	if screen := strings.Join(m.View(), "\n"); !strings.Contains(screen, "session-00") || !strings.Contains(screen, "session-29") {
 		t.Errorf("grown past the table:\n%s", screen)
+	}
+}
+
+// The cursor: ↑↓ move it a row, PgUp PgDn a screen, Home End to the
+// ends, and the rows shown follow it. It is reversed in colour, and
+// marked with > without.
+func TestMonitorCursor(t *testing.T) {
+	for _, colour := range []bool{false, true} {
+		m := NewMonitor()
+		m.Colour = colour
+		m.Update(MsgResize{140, 10})
+		m.Update(MsgMonitor{Snap: monitorSnap(30), Full: true})
+		cursorLine := func() string {
+			for _, l := range m.View()[2:] {
+				if (colour && strings.Contains(l, ";7m")) || (!colour && strings.HasPrefix(l, ">")) {
+					return stripSGR(l)
+				}
+			}
+			return ""
+		}
+		if l := cursorLine(); !strings.Contains(l, "w@example.com") {
+			t.Errorf("colour %v: the cursor starts on %q", colour, l)
+		}
+		m.Update(term.Key{Type: term.KeyDown})
+		m.Update(term.Key{Type: term.KeyDown})
+		if l := cursorLine(); !strings.Contains(l, "session-00") {
+			t.Errorf("colour %v: two down is %q", colour, l)
+		}
+		// A screen down is the rows shown less one, so that the row the
+		// cursor was on is still on the screen.
+		m.Update(term.Key{Type: term.KeyPgDn})
+		if l := cursorLine(); !strings.Contains(l, fmt.Sprintf("session-%02d", m.room()-1)) {
+			t.Errorf("colour %v: a page down is %q (room %d)", colour, l, m.room())
+		}
+		m.Update(term.Key{Type: term.KeyEnd})
+		if l := cursorLine(); !strings.Contains(l, "session-29") || !strings.Contains(stripSGR(m.View()[m.H-2]), "session-29") {
+			t.Errorf("colour %v: End is %q", colour, l)
+		}
+		m.Update(term.Key{Type: term.KeyDown})
+		if m.cur != 31 {
+			t.Errorf("colour %v: past the end: %d", colour, m.cur)
+		}
+		m.Update(term.Key{Type: term.KeyPgUp})
+		m.Update(term.Key{Type: term.KeyHome})
+		m.Update(term.Key{Type: term.KeyUp})
+		if m.cur != 0 || m.top != 0 {
+			t.Errorf("colour %v: before the start: %d %d", colour, m.cur, m.top)
+		}
+	}
+}
+
+// ←→ scroll the columns one at a time, never past the last; where and
+// the name stay.
+func TestMonitorColumnsScroll(t *testing.T) {
+	m := NewMonitor()
+	m.Update(MsgResize{100, 10})
+	m.Update(MsgMonitor{Snap: monitorSnap(3), Full: true})
+	head := func() string { return m.View()[1] }
+	if h := head(); !strings.Contains(h, "STATE") || strings.Contains(h, "CHROME") || !strings.Contains(m.View()[m.H-1], "◀0") {
+		t.Errorf("at the left: %q / %q", h, m.View()[m.H-1])
+	}
+	m.Update(term.Key{Type: term.KeyRight})
+	if h := head(); strings.Contains(h, "STATE") || !strings.Contains(h, "CPU") || !strings.Contains(h, "WHERE") || !strings.Contains(h, "NAME") {
+		t.Errorf("one right: %q", h)
+	}
+	for range 30 {
+		m.Update(term.Key{Type: term.KeyRight})
+	}
+	if h := head(); !strings.Contains(h, "CHROME") || !strings.Contains(h, "NAME") || !strings.Contains(m.View()[m.H-1], "0▶") {
+		t.Errorf("as far right as it goes: %q", h)
+	}
+	for range 30 {
+		m.Update(term.Key{Type: term.KeyLeft})
+	}
+	if m.left != 0 || !strings.Contains(head(), "STATE") {
+		t.Errorf("back at the left: %d %q", m.left, head())
+	}
+	// Wide enough for every column, there is nothing to scroll.
+	m.Update(MsgResize{250, 10})
+	m.Update(term.Key{Type: term.KeyRight})
+	if m.left != 0 || strings.Contains(m.View()[m.H-1], "◀") {
+		t.Errorf("a wide screen scrolled: %d", m.left)
+	}
+}
+
+// The settings: s opens the list of columns; - and + move the chosen one,
+// space hides or shows it, 0 puts the default back, Esc closes. Every
+// change asks for the columns to be kept.
+func TestMonitorSettings(t *testing.T) {
+	m := NewMonitor()
+	m.Update(MsgResize{250, 20})
+	m.Update(MsgMonitor{Snap: monitorSnap(3), Full: true})
+	key := func(r rune) Action { return m.Update(term.Key{Type: term.KeyRune, Rune: r}) }
+	key('s')
+	if s := strings.Join(m.View(), "\n"); !strings.Contains(s, "[x] STATE") || !strings.Contains(s, "Esc done") {
+		t.Fatalf("the settings:\n%s", s)
+	}
+	m.Update(term.Key{Type: term.KeyDown}) // CPU
+	if act := key('+'); act.Kind != ActColumns {
+		t.Errorf("+: %+v", act)
+	}
+	if act := key(' '); act.Kind != ActColumns {
+		t.Errorf("space: %+v", act)
+	}
+	order, hidden := m.Columns()
+	if strings.Join(order[:3], " ") != "state mem cpu" || strings.Join(hidden, " ") != "cpu" {
+		t.Errorf("order %v, hidden %v", order, hidden)
+	}
+	// q closes the settings and does not quit.
+	if act := key('q'); act.Kind != ActNone || m.settings {
+		t.Errorf("q in the settings: %+v", act)
+	}
+	if h := m.View()[1]; strings.Contains(h, "CPU") || !strings.Contains(h, "MEM/MAX") || strings.Index(h, "STATE") > strings.Index(h, "MEM/MAX") {
+		t.Errorf("the heading after: %q", h)
+	}
+	key('s')
+	if act := key('0'); act.Kind != ActColumns {
+		t.Errorf("0: %+v", act)
+	}
+	m.Update(term.Key{Type: term.KeyEsc})
+	if order, hidden := m.Columns(); strings.Join(order, " ") != strings.Join(monitor.ColumnIDs(), " ") || len(hidden) != 0 || m.settings {
+		t.Errorf("the default: %v %v", order, hidden)
+	}
+	// A remembered order from another version: unknown columns are left
+	// out, and new ones come after, in their place.
+	m.SetColumns([]string{"rc", "gone", "cpu", "rc"}, []string{"gone", "mem"})
+	if order, hidden := m.Columns(); order[0] != "rc" || order[1] != "cpu" || len(order) != len(monitor.Columns) || strings.Join(hidden, " ") != "mem" {
+		t.Errorf("a remembered order: %v %v", order, hidden)
+	}
+}
+
+// The title of the terminal has the figures; waiting sessions are counted.
+func TestMonitorTitle(t *testing.T) {
+	m := NewMonitor()
+	if m.Title() != "claude monitor" {
+		t.Errorf("before a reading: %q", m.Title())
+	}
+	snap := monitorSnap(3)
+	snap.Sessions[1].Status = "waiting"
+	pct := 12.4
+	snap.Sessions[0].CPUPercent, snap.Sessions[0].MemoryBytes = &pct, 3<<30
+	m.Update(MsgMonitor{Snap: snap, Full: true})
+	if got, want := m.Title(), "claude monitor: 3 running, 1 busy, 1 waiting, 12% CPU, 3.0G"; got != want {
+		t.Errorf("title %q, want %q", got, want)
+	}
+}
+
+// A new reading leaves the cursor on the same session, wherever that now
+// is; on the row now in its place when its session has ended.
+func TestMonitorCursorFollowsItsSession(t *testing.T) {
+	m := NewMonitor()
+	m.Update(MsgResize{140, 40})
+	m.Update(MsgMonitor{Snap: monitorSnap(5), Full: true})
+	for range 5 {
+		m.Update(term.Key{Type: term.KeyDown}) // session-03
+	}
+	snap := monitorSnap(5)
+	snap.Sessions = append(snap.Sessions[:1], snap.Sessions[2:]...) // session-01 has ended
+	m.Update(MsgMonitor{Snap: snap, Full: true})
+	if r := m.rows()[m.cur]; r.Key != "session:id-03" {
+		t.Errorf("the cursor is on %q", r.Key)
+	}
+	snap.Sessions = snap.Sessions[:2] // so has session-03
+	m.Update(MsgMonitor{Snap: snap, Full: true})
+	if r := m.rows()[m.cur]; r.Kind != "session" {
+		t.Errorf("after its session ended, the cursor is on %+v", r)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/mithro/go-claude-profile/internal/monitor"
@@ -58,12 +59,15 @@ func cmdMonitor(args []string, d Deps) int {
 		return fail(d, err)
 	}
 	m := monitor.New()
+	extra := newMonitorInputs(d, w)
 	read := func(noTranscripts bool) monitor.Snapshot {
 		return m.Take(monitor.Input{Profiles: w.profiles, Live: sessions.Live(w.profiles, d.ProcRoot, d.panes()),
-			ProcRoot: d.ProcRoot, CgroupRoot: d.CgroupRoot, UID: d.UID, Now: time.Now(), NoTranscripts: noTranscripts})
+			ProcRoot: d.ProcRoot, CgroupRoot: d.CgroupRoot, UID: d.UID, Now: time.Now(), NoTranscripts: noTranscripts,
+			Home: w.home, Installed: extra.installed(), Grants: extra.grants, Chromes: extra.chromes, ChromeRoots: extra.chromeRoots})
 	}
+	statePath := monitorStatePath(d.Env, w.home)
 	if !*asJSON && !*once {
-		return monitorScreen(d, w, read)
+		return monitorScreen(d, w, read, statePath)
 	}
 	// The first of two readings is only for the rates, and is made
 	// without the transcripts: reading those takes seconds, which would
@@ -83,16 +87,18 @@ func cmdMonitor(args []string, d Deps) int {
 		fmt.Fprintln(d.Stdout, string(data))
 		return exitOK
 	}
-	// The table is as wide as the terminal; not on one (a pipe, a file),
-	// it is 120 wide.
-	width := 120
+	// The columns the screen was left with: as many as fit a terminal,
+	// and all of them when not on one (a pipe, a file).
+	v := monitor.View{Order: shownColumns(loadMonitorColumns(statePath))}
+	v.Width = v.FullWidth()
 	if f, ok := d.Stdout.(interface{ Fd() uintptr }); ok {
 		if cols, _, err := term.Size(int(f.Fd())); err == nil && cols > 0 {
-			width = cols
+			v.Width = cols
 		}
 	}
-	for _, row := range monitor.Rows(snap, width) {
-		fmt.Fprintln(d.Stdout, row.Text)
+	fmt.Fprintln(d.Stdout, strings.TrimRight(monitor.Head(v), " "))
+	for _, row := range monitor.Rows(snap) {
+		fmt.Fprintln(d.Stdout, strings.TrimRight(row.Text(v), " "))
 	}
 	return exitOK
 }
@@ -101,13 +107,15 @@ func cmdMonitor(args []string, d Deps) int {
 // made every monitorFast while the terminal has the focus and every
 // monitorSlow while it has not, and at once when it gets the focus back
 // or r is pressed.
-func monitorScreen(d Deps, w *world, read func(noTranscripts bool) monitor.Snapshot) int {
+func monitorScreen(d Deps, w *world, read func(noTranscripts bool) monitor.Snapshot, statePath string) int {
 	tty, why := pickerTerminal(d)
 	if tty == nil {
 		return fail(d, usage.Errorf("the monitor's screen cannot open (%s): use %s monitor --once for one reading as a table, or --json", why, toolName))
 	}
 	defer tty.Close()
 	m := tui.NewMonitor()
+	saved := loadMonitorColumns(statePath)
+	m.SetColumns(saved.Columns, saved.Hidden)
 	fast, slow := monitorFast, monitorSlow
 	m.Colour, m.Fast, m.Slow = colourOn(d, tty), fast, slow
 	for _, p := range w.profiles {
@@ -159,7 +167,14 @@ func monitorScreen(d Deps, w *world, read func(noTranscripts bool) monitor.Snaps
 			}
 		}
 	}()
+	var saveErr error
 	stay := func(a tui.Action) {
+		if a.Kind == tui.ActColumns {
+			// Kept for the next time; one that cannot be is said on
+			// leaving, not in the middle of the screen.
+			order, hidden := m.Columns()
+			saveErr = saveMonitorColumns(statePath, monitorColumns{Columns: order, Hidden: hidden})
+		}
 		if a.Kind == tui.ActRefresh {
 			select {
 			case wake <- struct{}{}:
@@ -167,12 +182,18 @@ func monitorScreen(d Deps, w *world, read func(noTranscripts bool) monitor.Snaps
 			}
 		}
 	}
+	// Deferred: a panic in the screen ends it too, and the window gets
+	// its name back.
+	defer nameTmuxWindow(d)()
 	_, err := tui.RunScreen(tty, m, msgs, stay, tui.MonitorEnter, tui.MonitorLeave)
 	// The reader is not waited for: a reading in hand may take seconds,
 	// and it only reads.
 	close(done)
 	if err != nil {
 		return fail(d, err)
+	}
+	if saveErr != nil {
+		fmt.Fprintf(d.Stderr, "%s: the columns' order could not be kept: %v\n", toolName, saveErr)
 	}
 	return exitOK
 }

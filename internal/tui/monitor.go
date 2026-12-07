@@ -2,7 +2,7 @@ package tui
 
 import (
 	"fmt"
-	"math"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -12,11 +12,13 @@ import (
 )
 
 // What the monitor asks of the terminal: to say when it gains and loses the
-// focus. A terminal that does not know the request says nothing, and the
-// monitor then counts as looked at all the time.
+// focus, and to keep its title, which the monitor's own replaces, to be put
+// back on leaving. A terminal that does not know a request ignores it; one
+// that never reports the focus leaves the monitor counting as looked at all
+// the time.
 const (
-	MonitorEnter = "\x1b[?1004h"
-	MonitorLeave = "\x1b[?1004l"
+	MonitorEnter = "\x1b[22;0t\x1b[?1004h"
+	MonitorLeave = "\x1b[?1004l\x1b[23;0t"
 )
 
 // MsgMonitor is a reading. Full is false for one made without the
@@ -26,8 +28,10 @@ type MsgMonitor struct {
 	Full bool
 }
 
-// Monitor is the monitor's screen: the table of a reading, scrolled. Like
-// the picker's Model it reads nothing itself.
+// Monitor is the monitor's screen: the table of a reading, with a cursor
+// row, scrolled down and across. The mark, where a session is and its name
+// stay on the left; the other columns scroll. Like the picker's Model it
+// reads nothing itself.
 type Monitor struct {
 	W, H   int
 	Colour bool
@@ -41,15 +45,62 @@ type Monitor struct {
 	// says.
 	Viewed *atomic.Bool
 
-	snap *monitor.Snapshot
-	full bool
-	top  int // the first row of the table shown
+	snap   *monitor.Snapshot
+	full   bool
+	cur    int // the cursor's row of the table (not counting its heading)
+	top    int // the first row of the table shown
+	left   int // the first column shown after the frozen part
+	order  []string
+	hidden map[string]bool
+
+	settings bool // the list of columns is open
+	setCur   int
 }
 
 func NewMonitor() *Monitor {
 	m := &Monitor{Viewed: &atomic.Bool{}, Xterm: map[string]int{}, Fast: 5 * time.Second, Slow: 15 * time.Minute}
 	m.Viewed.Store(true)
+	m.SetColumns(nil, nil)
 	return m
+}
+
+// SetColumns puts the columns in order, hiding those in hidden. A column
+// order leaves out comes after the others, in its own default place; what
+// is not a column is ignored. A nil order is the default.
+func (m *Monitor) SetColumns(order, hidden []string) {
+	m.order = monitor.CleanOrder(order)
+	for _, id := range monitor.ColumnIDs() {
+		if !slices.Contains(m.order, id) {
+			m.order = append(m.order, id)
+		}
+	}
+	m.hidden = map[string]bool{}
+	for _, id := range monitor.CleanOrder(hidden) {
+		m.hidden[id] = true
+	}
+}
+
+// Columns are the columns in their order, and those hidden.
+func (m *Monitor) Columns() (order, hidden []string) {
+	order = slices.Clone(m.order)
+	hidden = []string{}
+	for _, id := range m.order {
+		if m.hidden[id] {
+			hidden = append(hidden, id)
+		}
+	}
+	return order, hidden
+}
+
+// view is how the table is laid out now.
+func (m *Monitor) view() monitor.View {
+	var shown []string
+	for _, id := range m.order {
+		if !m.hidden[id] {
+			shown = append(shown, id)
+		}
+	}
+	return monitor.View{Width: m.W, Order: shown, Left: m.left}
 }
 
 // minMonitorRows is the title, the table's heading, one row of it and the
@@ -64,7 +115,7 @@ func (m *Monitor) rows() []monitor.Row {
 	if m.snap == nil {
 		return nil
 	}
-	return monitor.Rows(*m.snap, m.W)
+	return monitor.Rows(*m.snap)
 }
 
 func (m *Monitor) Update(msg any) Action {
@@ -77,11 +128,23 @@ func (m *Monitor) Update(msg any) Action {
 		// A reading without transcripts does not take the place of one
 		// with: the numbers it lacks would blink out.
 		if t.Full || !m.full {
+			// The cursor stays on what it was on (a session that has
+			// ended takes it to the row now in its place).
+			key := ""
+			if rows := m.rows(); m.cur < len(rows) {
+				key = rows[m.cur].Key
+			}
 			m.snap, m.full = &t.Snap, t.Full
+			for i, r := range m.rows() {
+				if key != "" && r.Key == key {
+					m.cur = i
+					break
+				}
+			}
 		}
 	case term.Key:
 		switch {
-		case t.Type == term.KeyCtrlC, t.Type == term.KeyEsc, t.Type == term.KeyRune && t.Rune == 'q':
+		case t.Type == term.KeyCtrlC:
 			return Action{Kind: ActQuit}
 		case t.Type == term.KeyFocusIn:
 			// Looked at again: what is shown may be a quarter of an hour
@@ -90,32 +153,174 @@ func (m *Monitor) Update(msg any) Action {
 			return Action{Kind: ActRefresh}
 		case t.Type == term.KeyFocusOut:
 			m.Viewed.Store(false)
+		case m.settings:
+			return m.settingsKey(t)
+		case t.Type == term.KeyEsc, t.Type == term.KeyRune && t.Rune == 'q':
+			return Action{Kind: ActQuit}
+		case t.Type == term.KeyRune && (t.Rune == 's' || t.Rune == 'c'):
+			m.settings, m.setCur = true, 0
 		case t.Type == term.KeyRune && t.Rune == 'r', t.Type == term.KeyCtrlR:
 			return Action{Kind: ActRefresh}
 		case t.Type == term.KeyUp, t.Type == term.KeyRune && t.Rune == 'k':
-			m.top--
+			m.cur--
 		case t.Type == term.KeyDown, t.Type == term.KeyRune && t.Rune == 'j':
-			m.top++
+			m.cur++
 		case t.Type == term.KeyPgUp:
-			m.top -= m.room()
+			m.cur -= max(m.room()-1, 1)
 		case t.Type == term.KeyPgDn, t.Type == term.KeyRune && t.Rune == ' ':
-			m.top += m.room()
-		case t.Type == term.KeyHome:
-			m.top = 0
-		case t.Type == term.KeyEnd:
-			m.top = math.MaxInt32
+			m.cur += max(m.room()-1, 1)
+		case t.Type == term.KeyHome, t.Type == term.KeyRune && t.Rune == 'g':
+			m.cur = 0
+		case t.Type == term.KeyEnd, t.Type == term.KeyRune && t.Rune == 'G':
+			m.cur = 1 << 30
+		case t.Type == term.KeyLeft, t.Type == term.KeyRune && t.Rune == 'h':
+			m.left--
+		case t.Type == term.KeyRight, t.Type == term.KeyRune && t.Rune == 'l':
+			m.left++
 		}
 	}
-	// The table's heading is its first row and is always shown.
-	m.top = max(0, min(m.top, len(m.rows())-1-m.room()))
+	m.clamp()
 	return Action{}
 }
 
+// clamp keeps the cursor on a row, the rows shown around it, and the
+// columns from scrolling past the last.
+func (m *Monitor) clamp() {
+	n := len(m.rows())
+	m.cur = max(0, min(m.cur, n-1))
+	room := max(m.room(), 1)
+	if m.cur < m.top {
+		m.top = m.cur
+	}
+	if m.cur >= m.top+room {
+		m.top = m.cur - room + 1
+	}
+	m.top = max(0, min(m.top, n-room))
+	m.left = max(0, min(m.left, m.view().MaxLeft()))
+	m.setCur = max(0, min(m.setCur, len(m.order)-1))
+}
+
+// settingsKey is a key while the list of columns is open.
+func (m *Monitor) settingsKey(k term.Key) Action {
+	moveBy := func(d int) {
+		to := m.setCur + d
+		if to < 0 || to >= len(m.order) {
+			return
+		}
+		m.order[m.setCur], m.order[to] = m.order[to], m.order[m.setCur]
+		m.setCur = to
+	}
+	changed := true
+	switch {
+	case k.Type == term.KeyEsc, k.Type == term.KeyEnter, k.Type == term.KeyRune && (k.Rune == 's' || k.Rune == 'c' || k.Rune == 'q'):
+		m.settings, changed = false, false
+	case k.Type == term.KeyUp, k.Type == term.KeyRune && k.Rune == 'k':
+		m.setCur, changed = m.setCur-1, false
+	case k.Type == term.KeyDown, k.Type == term.KeyRune && k.Rune == 'j':
+		m.setCur, changed = m.setCur+1, false
+	case k.Type == term.KeyRune && (k.Rune == '-' || k.Rune == '[' || k.Rune == 'K'), k.Type == term.KeyLeft:
+		moveBy(-1)
+	case k.Type == term.KeyRune && (k.Rune == '+' || k.Rune == '=' || k.Rune == ']' || k.Rune == 'J'), k.Type == term.KeyRight:
+		moveBy(1)
+	case k.Type == term.KeyRune && (k.Rune == ' ' || k.Rune == 'x'):
+		id := m.order[m.setCur]
+		m.hidden[id] = !m.hidden[id]
+	case k.Type == term.KeyRune && k.Rune == '0':
+		m.SetColumns(nil, nil)
+	default:
+		changed = false
+	}
+	m.clamp()
+	if !changed {
+		return Action{}
+	}
+	return Action{Kind: ActColumns}
+}
+
 func (m *Monitor) style(code string) styler {
-	if !m.Colour {
+	if !m.Colour || code == "" {
 		return plain
 	}
 	return func(s string) string { return sgr(code, s) }
+}
+
+// totals are the running sessions' counts and what they use together.
+func (m *Monitor) totals() (running, busy, waiting int, cpu float64, mem int64) {
+	if m.snap == nil {
+		return
+	}
+	for _, s := range m.snap.Sessions {
+		running++
+		switch s.Status {
+		case "busy":
+			busy++
+		case "waiting":
+			waiting++
+		}
+		if s.CPUPercent != nil {
+			cpu += *s.CPUPercent
+		}
+		mem += s.MemoryBytes
+	}
+	return
+}
+
+// Title is the terminal's title while the monitor is shown: its figures,
+// for a window or tab that is not the one looked at.
+func (m *Monitor) Title() string {
+	if m.snap == nil {
+		return "claude monitor"
+	}
+	running, busy, waiting, cpu, mem := m.totals()
+	t := fmt.Sprintf("claude monitor: %d running, %d busy", running, busy)
+	if waiting > 0 {
+		t += fmt.Sprintf(", %d waiting", waiting)
+	}
+	return t + fmt.Sprintf(", %.0f%% CPU, %s", cpu, monitor.Bytes(mem))
+}
+
+// line draws one row of the table, the cursor's reversed.
+func (m *Monitor) line(r monitor.Row, v monitor.View, cursor bool) string {
+	base := ""
+	switch r.Kind {
+	case "account":
+		base = "1"
+		if n := m.Xterm[r.Account]; n > 0 {
+			base = fmt.Sprintf("38;5;%d;1", n)
+		}
+	case "profile":
+		base = "1"
+	case "chrome":
+		if r.Dim {
+			base = "2"
+		}
+	case "session":
+		switch {
+		case r.Alert:
+			base = "31;1"
+		case !r.Busy:
+			base = "2"
+		}
+	case "note":
+		base = "2"
+	}
+	segs := r.Line(v)
+	if cursor && !m.Colour && len(segs) > 0 && strings.HasPrefix(segs[0].Text, " ") {
+		// Without colours the cursor is a mark of its own.
+		segs[0].Text = ">" + segs[0].Text[1:]
+	}
+	var b strings.Builder
+	for _, s := range segs {
+		code := s.Code
+		if code == "" || (r.Alert && r.Kind == "session") {
+			code = base
+		}
+		if cursor {
+			code = strings.TrimPrefix(code+";7", ";")
+		}
+		b.WriteString(m.style(code)(s.Text))
+	}
+	return b.String()
 }
 
 func (m *Monitor) View() []string {
@@ -124,6 +329,11 @@ func (m *Monitor) View() []string {
 		return nil
 	}
 	lines := make([]string, 0, h)
+	blank := func() {
+		for len(lines) < h-1 {
+			lines = append(lines, strings.Repeat(" ", w))
+		}
+	}
 	if w < monitor.MinWidth || h < minMonitorRows {
 		lines = append(lines, term.Fit(fmt.Sprintf("Too small: %dx%d, needs %dx%d. q quits.", w, h, monitor.MinWidth, minMonitorRows), w))
 		for len(lines) < h {
@@ -131,17 +341,52 @@ func (m *Monitor) View() []string {
 		}
 		return lines[:h]
 	}
+	lines = append(lines, m.style("1")(m.titleLine()))
+	if m.settings {
+		return m.settingsView(lines)
+	}
+	v := m.view()
+	lines = append(lines, m.style("2")(monitor.Head(v)))
+	rows := m.rows()
+	for i := m.top; i < len(rows) && len(lines) < h-1; i++ {
+		lines = append(lines, m.line(rows[i], v, i == m.cur))
+	}
+	blank()
+	// The footer says what fits: what is past the edges before the keys,
+	// and how to leave before the rest of them.
+	more := ""
+	if below := len(rows) - m.top - m.room(); below > 0 {
+		more += fmt.Sprintf("   %d more below", below)
+	}
+	if left, right := v.Hidden(); left > 0 || right > 0 {
+		more += fmt.Sprintf("   columns ◀%d %d▶", left, right)
+	}
+	foot := " q quit"
+	for _, keys := range []string{" ↑↓ rows  ←→ columns  s settings  r read now  q quit" + more,
+		" ↑↓ ←→  s settings  r read  q quit" + more, " ↑↓ ←→ s r q" + more, " q quit" + more} {
+		if term.Width(keys) <= w {
+			foot = keys
+			break
+		}
+	}
+	lines = append(lines, m.style("2")(term.Fit(foot, w)))
+	return lines
+}
+
+// titleLine is the first line: the monitor's name, and on the right how
+// many run, when it was read and how often it is.
+func (m *Monitor) titleLine() string {
+	w := m.W
 	every, seen := m.Fast, "viewed"
 	if !m.Viewed.Load() {
 		every, seen = m.Slow, "not viewed"
 	}
 	title, right := " claude-profile monitor", "starting "
 	if m.snap != nil {
-		busy := 0
-		for _, s := range m.snap.Sessions {
-			if s.Status == "busy" {
-				busy++
-			}
+		running, busy, _, _, _ := m.totals()
+		installed := ""
+		if m.snap.Installed != "" {
+			installed = "claude " + m.snap.Installed + "   "
 		}
 		// Each part has its width whatever it says, so that a reading
 		// moves nothing. On a narrow terminal the parts on the left go
@@ -151,7 +396,7 @@ func (m *Monitor) View() []string {
 		if !m.full {
 			reading = term.Fit("reading transcripts…", 23)
 		}
-		parts := []string{reading, fmt.Sprintf("%3d running, %3d busy   ", len(m.snap.Sessions), busy),
+		parts := []string{reading, installed, fmt.Sprintf("%3d running, %3d busy   ", running, busy),
 			m.snap.TakenAt.Format("15:04:05") + "   ", "every " + term.Fit(shortDuration(every)+" ("+seen+")", 16) + " "}
 		for len(parts) > 1 && term.Width(title)+1+term.Width(strings.Join(parts, "")) > w {
 			parts = parts[1:]
@@ -166,39 +411,28 @@ func (m *Monitor) View() []string {
 	if gap < 1 {
 		right, gap = "", w-term.Width(title)
 	}
-	lines = append(lines, m.style("1")(term.Fit(title+strings.Repeat(" ", gap)+right, w)))
-	rows := m.rows()
-	if len(rows) == 0 {
-		rows = []monitor.Row{{Kind: "head", Text: strings.Repeat(" ", w)}}
-	}
-	lines = append(lines, m.style("2")(rows[0].Text))
-	body := rows[1:]
-	for i := m.top; i < len(body) && len(lines) < h-1; i++ {
-		r := body[i]
-		text := r.Text
-		switch r.Kind {
-		case "account":
-			code := "1"
-			if n := m.Xterm[r.Account]; n > 0 {
-				code = fmt.Sprintf("38;5;%d;1", n)
-			}
-			text = m.style(code)(text)
-		case "profile":
-			text = m.style("1")(text)
-		case "session":
-			// The mark is the third character; it alone says busy, and
-			// the whole row says trouble.
-			runes := []rune(text)
-			mark, rest := string(runes[:3]), string(runes[3:])
-			switch {
-			case r.Alert:
-				text = m.style("31;1")(text)
-			case r.Busy:
-				text = m.style("32")(mark) + rest
-			default:
-				text = mark + m.style("2")(rest)
-			}
-		case "note":
+	return term.Fit(title+strings.Repeat(" ", gap)+right, w)
+}
+
+// settingsView is the list of columns, to put in order and show or hide.
+func (m *Monitor) settingsView(lines []string) []string {
+	w, h := m.W, m.H
+	lines = append(lines, m.style("2")(term.Fit(" Columns, left to right after where and the name:", w)))
+	room := max(h-3, 1)
+	top := max(0, min(m.setCur-room/2, len(m.order)-room))
+	for i := top; i < len(m.order) && len(lines) < h-1; i++ {
+		c, _ := monitor.ColumnByID(m.order[i])
+		box := "[x]"
+		if m.hidden[c.ID] {
+			box = "[ ]"
+		}
+		text := term.Fit(fmt.Sprintf("  %s %-8s %s", box, c.Head, c.About), w)
+		switch {
+		case i == m.setCur && m.Colour:
+			text = m.style("7")(text)
+		case i == m.setCur:
+			text = ">" + text[1:]
+		case m.hidden[c.ID]:
 			text = m.style("2")(text)
 		}
 		lines = append(lines, text)
@@ -206,22 +440,15 @@ func (m *Monitor) View() []string {
 	for len(lines) < h-1 {
 		lines = append(lines, strings.Repeat(" ", w))
 	}
-	// The footer says what fits: how much is below before the keys, and
-	// how to leave before the rest of them.
-	more := ""
-	if hidden := len(body) - m.top - m.room(); hidden > 0 {
-		more = fmt.Sprintf("   %d more below", hidden)
-	}
-	foot := " q quit"
-	for _, keys := range []string{" ↑↓ PgUp PgDn scroll   r read now   q quit" + more, " ↑↓ scroll   r read   q quit" + more,
-		" ↑↓  r  q quit" + more, " q quit" + more} {
+	foot := " q done"
+	for _, keys := range []string{" ↑↓ choose  -/+ move left/right  space show/hide  0 default  Esc done",
+		" ↑↓  -/+ move  space show  0 default  Esc", " -/+ space 0 Esc"} {
 		if term.Width(keys) <= w {
 			foot = keys
 			break
 		}
 	}
-	lines = append(lines, m.style("2")(term.Fit(foot, w)))
-	return lines
+	return append(lines, m.style("2")(term.Fit(foot, w)))
 }
 
 // shortDuration is 5s, 15m, 2h.

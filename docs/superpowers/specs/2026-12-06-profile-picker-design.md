@@ -844,7 +844,8 @@ is one.
 
 Every running session with what it uses, on a screen that is read again
 every 5 seconds while it is looked at and every 15 minutes while it is
-not; `--once` and `--json` print one reading. It only reads.
+not; `--once` and `--json` print one reading. It reads, and changes only
+its own columns file and, in tmux, its window's name.
 
 ### Decided with the owner (7 December 2026)
 
@@ -859,9 +860,32 @@ not; `--once` and `--json` print one reading. It only reads.
   looked at. Nothing is stored; there is no history. A CPU rate is the
   difference between two readings held in memory.
 - **A session with no scope of its own is shown**, with its processes
-  added up from `/proc` and marked `no limit`. That is every session of
+  added up from `/proc` and a memory limit of `-`. That is every session of
   `default` (Claude Desktop's) and any started as plain `claude`.
 - **Grouped by account, then profile**, as the picker and `list` are.
+
+### Decided with the owner (8 December 2026)
+
+- **More per session:** the Claude Code version, marked when it is not
+  the one installed; remote control as one character in colour (on,
+  failed, none), failed meaning the account's `.claude.json` records
+  remote control's login as failed (`bridgeOauthDead…`) until a time
+  still to come, since whether a connection is up cannot be read
+  locally; the Chrome it may drive, from claude-chrome's grant, marked
+  when selected; and a row for each Chrome `config.json` names that runs
+  or that a session may drive, with its usage.
+- **`WHERE` is the tmux session and `index:name`**, and sits on the left
+  with the mark and the name, which never scroll.
+- **A cursor row** that the arrow and page keys move, so that they do
+  something on a terminal tall enough for every row; it will also be
+  where a later "go to this window" acts.
+- **`←` `→` scroll the other columns** one at a time instead of the
+  narrower terminal dropping them, and **a settings list (`s`)** orders,
+  shows and hides them, kept in the state directory.
+- **The terminal's title** has the figures, and the tmux window is
+  named `claude monitor` when tmux names it itself.
+- One column of space on the left; no task limit (the threads alone);
+  `waiting` in yellow.
 
 ### Approaches
 
@@ -906,14 +930,42 @@ not; `--once` and `--json` print one reading. It only reads.
 - **The first screen** is a reading without transcripts, which takes a
   quarter of a second; the full one replaces it, and a quick one never
   replaces a full one.
-- **The table** (`monitor.Rows`) has every cell at a fixed width and
-  fits itself to the width it is given (`layoutFor`): all of it from 98
-  columns, the name taking what is over; below that `WHERE`, `PEAK`,
-  `AGENTS`, `CTX`, `MODEL` with `OUT`, `TASKS/MAX` and the state word go
-  one at a time, to 33 columns at the least. `internal/tui.Monitor`
-  scrolls and colours it, shortens its title and footer the same way,
-  and draws again on every change of size (the loop's `SIGWINCH`), with
-  the scroll position kept inside the table.
+- **The table** (`monitor.Rows`) is rows of cells by column ID
+  (`monitor.Columns`); `Row.Line` lays one out in a `View` (the width,
+  the columns shown in their order, and how far it is scrolled): the
+  frozen part (a space, the mark, `WHERE` and the name) and then the
+  whole columns that fit from `Left`, each cell at its column's width.
+  When every column fits and nothing is scrolled, the name has what is
+  over; otherwise it has 28 columns, less on a narrow terminal, with
+  room always left for the widest column (55 columns at the least).
+  Each piece carries an SGR code where the cell says something (waiting,
+  an outdated version, remote control, a selected Chrome, memory near
+  its limit); `internal/tui.Monitor` adds the row's own and the cursor's
+  reverse, and draws again on every change of size, with the cursor's
+  row kept on the screen.
+- **Versions, remote control and Chromes.** The installed version is
+  `claude --version`, asked by `internal/cli` at most once a minute.
+  Remote control's failure is read from the profile's `.claude.json`
+  (`profile.GlobalJSON`), parsed again only when its size or time
+  changes: it is half a megabyte. Grants are `state.Paths.LoadGrant`,
+  read only. Chromes are `config.json`'s, found running with
+  `chromeproc.Browsers`, their numbers their scope's when every process
+  in it is the Chrome's (`onlyTree`), else their process tree's; two
+  names for one user-data-dir are one Chrome, counted under the first.
+- **The cursor** is kept by the row's `Key` (a session's ID, a
+  profile's or a Chrome's name) from one reading to the next, and by its
+  place when that row has gone.
+- **Columns kept** are `{"columns", "hidden"}` in
+  `$XDG_STATE_HOME/claude-profile/monitor.json`, written whole and
+  renamed into place when the settings change them; a column it does not
+  name comes after the others, and one it names that does not exist is
+  ignored, so another version's file is read.
+- **The terminal's title** is written by the loop (`RunScreen`) for a
+  screen that has a `Title()`, when it changes, between `ESC [ 22 ; 0 t`
+  and `ESC [ 23 ; 0 t`, which keep and give back the one before. **The
+  tmux window** is renamed only when `#{automatic-rename}` is on, and
+  given back to tmux on leaving only when it still has the monitor's
+  name.
 - **The timer** is in `internal/cli/monitor.go`: it looks at the wait
   again every second, so losing the focus lengthens it and getting it
   back (or `r`) ends it.
@@ -936,8 +988,12 @@ not; `--once` and `--json` print one reading. It only reads.
 
 - No history, and so no view of usage over hours.
 - Suspended sessions are not listed: they use nothing.
-- Nothing can be done to a session from the monitor (go to it, stop it).
-- A Chrome's scope is counted in its profile's slice, not shown as a row.
+- Nothing can be done to a session from the monitor (go to it, stop it),
+  though the cursor is where it would be done.
+- Whether a remote-control connection is up now: only a failed login is
+  recorded locally.
+- A Chrome that `config.json` does not name (one started by hand) has no
+  row.
 - CPU limits (`CPUQuota`) are in the JSON but not in the table.
 
 ## claude-fleet-status

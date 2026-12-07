@@ -213,16 +213,21 @@ and removes nothing through a directory of the profile that is a link
 (`plainParents`), because a hand-made profile may link `skills/` to the
 base's. Keep the tests that compare the base before and after.
 
-The monitor is beside the pipeline as well, and only reads.
-`internal/monitor` makes a reading (`Take`): each running session's CPU,
-memory and tasks from its scope's cgroup, or from its processes when it
-has no scope of its own, and its tokens from its transcript, read
-incrementally (a first reading of many long transcripts takes seconds:
+The monitor is beside the pipeline as well, and reads: it writes only
+the order of its columns (`monitor.json` in the state directory) and, in
+tmux, names its window. `internal/monitor` makes a reading (`Take`):
+each running session's CPU, memory and tasks from its scope's cgroup, or
+from its processes when it has no scope of its own, its version, remote
+control and Chrome grant, each Chrome `config.json` names, and its
+tokens from its transcript, read incrementally (a first reading of many long transcripts takes seconds:
 keep the reader free of per-line copies and JSON parsing of records that
 are not counted). `internal/tui.Monitor` is its screen, on the same
 terminal loop as the picker (`tui.RunScreen`), and
 `internal/cli/monitor.go` has the timer: every 5 s while the terminal
-reports the focus, every 15 minutes while it does not.
+reports the focus, every 15 minutes while it does not. Its table's left
+part (mark, where, name) never scrolls; the other columns do (`View`).
+Try it by hand only in a private tmux server with `XDG_STATE_HOME` set to
+a scratch directory: its settings write the real columns file otherwise.
 
 `migrate` is beside the pipeline, not in it: it starts no Claude. It moves or
 forks one session's files between two profiles (`internal/migrate`: plan,

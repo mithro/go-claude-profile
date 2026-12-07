@@ -110,6 +110,9 @@ const (
 	// the picker stays. Nothing typed before that question is drawn may
 	// answer it: the loop drops it (see run).
 	ActAsk
+	// ActColumns: the monitor only. Its columns were put in another order
+	// or shown or hidden (Monitor.Columns), to be kept; it stays.
+	ActColumns
 )
 
 // Action is one request from the picker.
@@ -134,7 +137,7 @@ type Action struct {
 
 // Stays reports whether the picker goes on after the action.
 func (a Action) Stays() bool {
-	return a.Kind == ActNone || a.Kind == ActSetChrome || a.Kind == ActRefresh || a.Kind == ActAsk
+	return a.Kind == ActNone || a.Kind == ActSetChrome || a.Kind == ActRefresh || a.Kind == ActAsk || a.Kind == ActColumns
 }
 
 // Messages: data that arrived.
