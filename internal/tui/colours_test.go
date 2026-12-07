@@ -306,3 +306,36 @@ func TestColoursTooSmall(t *testing.T) {
 		t.Errorf("a terminal of no size: %q", got)
 	}
 }
+
+// View changes nothing: the cursor and the scroll position are set by
+// Update, on a key and on a resize alike.
+func TestColoursViewChangesNothing(t *testing.T) {
+	m := testColours(30)
+	pressColours(m, term.KeyEnd)
+	for _, size := range []MsgResize{{80, 24}, {80, 10}, {40, 5}, {80, 40}, {80, 9}} {
+		m.Update(size)
+		before := *m
+		first := strings.Join(m.View(), "\n")
+		if *m.snapshot() != *before.snapshot() {
+			t.Errorf("%dx%d: View changed the list from %+v to %+v", size.W, size.H, before.snapshot(), m.snapshot())
+		}
+		if again := strings.Join(m.View(), "\n"); again != first {
+			t.Errorf("%dx%d: a second View differs", size.W, size.H)
+		}
+		if m.small() {
+			continue
+		}
+		// The cursor is on the screen without a key being pressed.
+		if !strings.Contains(first, "30/30") || !strings.Contains(first, "colour 29") {
+			t.Errorf("%dx%d: the cursor's colour is not on the screen:\n%s", size.W, size.H, first)
+		}
+	}
+	// A list made with the cursor far down shows it at once.
+	m = NewColours("me@example.com", testColours(40).Choices, 39)
+	if view := strings.Join(m.View(), "\n"); !strings.Contains(view, "colour 39") {
+		t.Errorf("the first View lacks the cursor's colour:\n%s", view)
+	}
+}
+
+// snapshot is what of the list View could change.
+func (m *Colours) snapshot() *[4]int { return &[4]int{m.W, m.H, m.sel, m.off} }

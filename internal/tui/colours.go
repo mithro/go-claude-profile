@@ -69,7 +69,22 @@ func NewColours(account string, choices []ColourChoice, current int) *Colours {
 	if current > 0 && current < len(choices) {
 		m.sel = current
 	}
+	m.scroll()
 	return m
+}
+
+// scroll keeps the cursor on a colour and on the screen. Update ends with
+// it, after a key and after a resize alike, so that View changes nothing.
+func (m *Colours) scroll() {
+	rows := m.listRows()
+	m.sel = max(0, min(len(m.Choices)-1, m.sel))
+	m.off = max(0, min(m.off, len(m.Choices)-rows))
+	if m.sel < m.off {
+		m.off = m.sel
+	}
+	if m.sel >= m.off+rows {
+		m.off = m.sel - rows + 1
+	}
 }
 
 // Chosen is the colour the cursor is on: the one chosen, once Update has
@@ -94,8 +109,11 @@ func (m *Colours) Update(msg any) Action {
 	case MsgResize:
 		m.W, m.H = t.W, t.H
 	case term.Key:
-		return m.key(t)
+		act := m.key(t)
+		m.scroll()
+		return act
 	}
+	m.scroll()
 	return Action{}
 }
 
@@ -136,11 +154,11 @@ func (m *Colours) key(k term.Key) Action {
 			m.sel = last
 		}
 	}
-	m.sel = max(0, min(last, m.sel))
 	return Action{}
 }
 
-// View is the screen: exactly H lines of exactly W columns each.
+// View is the screen: exactly H lines of exactly W columns each. It
+// changes nothing of the model.
 func (m *Colours) View() []string {
 	blank := strings.Repeat(" ", max(0, m.W))
 	out := make([]string, 0, max(0, m.H))
@@ -154,15 +172,6 @@ func (m *Colours) View() []string {
 		return out[:max(0, m.H)]
 	}
 	rows := m.listRows()
-	// The cursor stays on the screen.
-	m.sel = max(0, min(len(m.Choices)-1, m.sel))
-	m.off = max(0, min(m.off, len(m.Choices)-rows))
-	if m.sel < m.off {
-		m.off = m.sel
-	}
-	if m.sel >= m.off+rows {
-		m.off = m.sel - rows + 1
-	}
 
 	account := term.Printable(m.Account)
 	second := blank
