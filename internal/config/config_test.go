@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -546,5 +547,126 @@ func TestTheREADMEQuotesTheComment(t *testing.T) {
 	}
 	if want := `  "_comment": ` + strconv.Quote(ManagedComment) + ","; !strings.Contains(string(readme), want) {
 		t.Errorf("README.md does not have the line:\n%s", want)
+	}
+}
+
+// TestValidProfileName holds each rule of a profile's name with a name that
+// passes and one that fails.
+func TestValidProfileName(t *testing.T) {
+	long := strings.Repeat("a", 242)
+	for name, want := range map[string]string{
+		// What was valid before @ and . were allowed stays valid.
+		"work": "", "my-work": "", "w": "", "0": "", "9lives": "", "a--b": "", "work-": "", "default": "",
+		"old-20251011-170244": "",
+		// An account's address.
+		"me@example.com": "", "first.last@example.com": "", "me@mail.example.co.uk": "", "me@localhost": "",
+		"my-name@my-host.example.com": "", "a.b.c@d": "",
+		// The characters.
+		"":                   "use lower-case letters",
+		"Work":               "use lower-case letters",
+		"Me@example.com":     "use lower-case letters",
+		"me@Example.com":     "use lower-case letters",
+		"my_work":            "use lower-case letters",
+		"me+tag@example.com": "use lower-case letters",
+		"my work":            "use lower-case letters",
+		"a/b":                "use lower-case letters",
+		"me@example.com/x":   "use lower-case letters",
+		"wörk":               "use lower-case letters",
+		"work\n":             "use lower-case letters",
+		// The first character is a letter or a digit.
+		"-work":         "use lower-case letters",
+		".work":         "use lower-case letters",
+		".":             "use lower-case letters",
+		"..":            "use lower-case letters",
+		"@example.com":  "use lower-case letters",
+		".me@example.c": "use lower-case letters",
+		// Neither . nor @ is last, or beside another.
+		"me@example.com.":   "use lower-case letters",
+		"me@":               "use lower-case letters",
+		"me@example..com":   "use lower-case letters",
+		"me..x@example.com": "use lower-case letters",
+		"me.@example.com":   "use lower-case letters",
+		"me@.example.com":   "use lower-case letters",
+		"me@@example.com":   "use lower-case letters",
+		// One @ at most.
+		"me@example.com@x": "more than one @",
+		"a@b@c":            "more than one @",
+		// A dot only in an address: a backup of a profile's directory is
+		// not a profile.
+		"work.bak":    "a dot is only allowed in an email address",
+		"old.2025":    "a dot is only allowed in an email address",
+		"example.com": "a dot is only allowed in an email address",
+		"a.b":         "a dot is only allowed in an email address",
+		// Reserved.
+		"tmp": "is reserved",
+		// The slice's unit name, claude-<escaped name>.slice, is at most
+		// 255 bytes; a dash and an @ are four bytes each when escaped.
+		long:                              "",
+		long + "a":                        "too long",
+		long[:238] + "-":                  "",
+		long[:238] + "-a":                 "too long",
+		"a@" + long[:237]:                 "",
+		"a@" + long[:238]:                 "too long",
+		strings.Repeat("a-", 48) + "aa":   "",
+		strings.Repeat("a-", 48) + "aaaa": "too long",
+	} {
+		err := ValidProfileName(name)
+		switch {
+		case want == "" && err != nil:
+			t.Errorf("ValidProfileName(%q) = %v, want it valid", name, err)
+		case want != "" && (err == nil || !strings.Contains(err.Error(), want)):
+			t.Errorf("ValidProfileName(%q) = %v, want an error containing %q", name, err, want)
+		}
+	}
+}
+
+// TestNamesThatAreNotProfiles: a Chrome, a purpose and a setup keep their
+// own rule (their names are in directory names and records other programs
+// read); only a profile's name takes an address.
+func TestNamesThatAreNotProfiles(t *testing.T) {
+	if err := ValidChromeName("me@example.com"); err == nil {
+		t.Error("ValidChromeName(me@example.com) = nil")
+	}
+	for name, tc := range map[string]struct{ body, want string }{
+		"chrome":  {`{"chromes": {"me@example.com": {"account": "me@example.com"}}}`, `invalid Chrome name "me@example.com"`},
+		"purpose": {`{"chromes": {"docs": {"account": "me@example.com", "purpose": "docs@example.com"}}}`, `invalid purpose "docs@example.com"`},
+		"setup":   {`{"setups": {"me@example.com": {"from": "clean"}}}`, `invalid setup name "me@example.com"`},
+	} {
+		if _, err := Load(writeConfig(t, tc.body), "/home/u"); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want it to contain %q", name, err, tc.want)
+		}
+	}
+}
+
+// TestLoadProfileNamedAfterAccount: every key of config.json that takes a
+// profile's name takes one that is an address, and a config (a launcher's
+// name) may have an @ too.
+func TestLoadProfileNamedAfterAccount(t *testing.T) {
+	f, err := Load(writeConfig(t, `{
+		"profiles": {"me@example.com": {"account": "me@example.com", "slice_limits": {"MemoryMax": "8G"}}},
+		"ignore_profiles": ["old@example.com"],
+		"extra_profiles": {"far@example.com": "~/elsewhere"},
+		"setups": {"mine": {"from": "me@example.com"}},
+		"configs": {"claude-me@example.com": {"profile": "me@example.com"}}
+	}`), "/home/u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Profiles["me@example.com"].SliceLimits["MemoryMax"]; got != "8G" {
+		t.Errorf("slice limit = %q", got)
+	}
+	if got := f.Configs["claude-me@example.com"].Profile; got != "me@example.com" {
+		t.Errorf("config's profile = %q", got)
+	}
+	if got := f.ConfiguredLimits(); !slices.Equal(got, []string{"profiles.me@example.com.slice_limits"}) {
+		t.Errorf("ConfiguredLimits = %q", got)
+	}
+	for name, body := range map[string]string{
+		"config starting with @": `{"configs": {"@work": {"profile": "work"}}}`,
+		"config with a slash":    `{"configs": {"a/b@c": {"profile": "work"}}}`,
+	} {
+		if _, err := Load(writeConfig(t, body), "/home/u"); err == nil || !strings.Contains(err.Error(), "invalid config name") {
+			t.Errorf("%s: err = %v", name, err)
+		}
 	}
 }
