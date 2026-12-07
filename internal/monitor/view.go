@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/mithro/go-claude-profile/internal/config"
 	"github.com/mithro/go-claude-profile/internal/sessions"
 	"github.com/mithro/go-claude-profile/internal/term"
 )
@@ -465,10 +466,11 @@ func Rows(snap Snapshot) []Row {
 	}
 	for _, account := range accounts {
 		var body []Row
-		// The account's own profile first: the one named as the account.
+		// The account's own profile first: the one named as the account,
+		// in either spelling of the address (config.SameName).
 		for _, own := range []bool{true, false} {
 			for _, p := range snap.Profiles {
-				if p.Account != account || p.Reserved || (account != "" && p.Profile == account) != own {
+				if p.Account != account || p.Reserved || (account != "" && config.SameName(p.Profile, account)) != own {
 					continue
 				}
 				mark := ""

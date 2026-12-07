@@ -820,3 +820,21 @@ func TestTakeMarksTheReservedProfile(t *testing.T) {
 		t.Errorf("slices: %+v", snap.Profiles)
 	}
 }
+
+// The account's own profile may be on disk under the dashed spelling of
+// the address (config.SameName): it is first, and marked, all the same.
+func TestTheDashedOwnProfileIsFirst(t *testing.T) {
+	snap := Snapshot{Profiles: []Slice{
+		{Profile: "alpha", Account: "work@example.com", Present: true},
+		{Profile: "work-example-com", Account: "work@example.com", Present: true},
+		{Profile: "work-example.com", Account: "work@example.com", Present: true}, // not its other spelling
+	}}
+	all := View{Width: 200, Order: ColumnIDs()}
+	var got []string
+	for _, r := range Rows(snap) {
+		got = append(got, strings.TrimRight(r.Text(all), " "))
+	}
+	if len(got) < 4 || !strings.HasPrefix(got[1], " ⌂ work-example-com  (") || !strings.HasPrefix(got[2], " alpha  (") || !strings.HasPrefix(got[3], " work-example.com  (") {
+		t.Errorf("rows:\n%q", got)
+	}
+}
