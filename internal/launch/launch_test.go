@@ -119,6 +119,7 @@ func TestBuildPassesArgsUnchanged(t *testing.T) {
 		{"-p", "fix the bug"},
 		{"--resume", "abc"},
 		{"--", "fix the bug"},
+		{"", "x"},
 		nil,
 	} {
 		for name, c := range map[string]*config.Config{"config": cfg, "no config": nil} {
