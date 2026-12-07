@@ -137,6 +137,10 @@ type Launcher struct {
 	// SeedColour writes Chrome's seed-colour theme and takes the theme
 	// extension out of the profile, for profiles that cannot take it.
 	SeedColour bool
+
+	// prepared holds the user-data-dirs this Start prepared for a launch
+	// (prepare), and so did to each all that a stop and start would.
+	prepared map[string]bool
 }
 
 // Defaults fills unset timings and sizes with the Python's.

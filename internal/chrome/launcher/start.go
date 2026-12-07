@@ -24,6 +24,7 @@ var mcpList = mcp.ListDevices
 // Start makes the Chrome name (default: the session's first) run and work,
 // then grants it to the calling session and prints its deviceId.
 func (l *Launcher) Start(name string, o CreateOptions) error {
+	l.prepared = map[string]bool{}
 	account, err := l.SessionAccount()
 	if err != nil {
 		return err
@@ -287,13 +288,20 @@ func (l *Launcher) report(c Chrome, st *state.State, dev string) error {
 	}
 	th := l.themeStatus(c)
 	l.say("%s: DISPLAY=:%d theme: %s", c.Name, st.Display, th)
-	if th == theme.Missing && !l.SeedColour {
+	if th == theme.Missing && !l.SeedColour && !l.prepared[c.Dest] {
 		// start installs the theme only while the Chrome is stopped: this
-		// one was started before that (by an older claude-chrome), lost
-		// the theme's files, or had another theme picked in it.
-		l.warn("%s does not have its colour theme; `claude-chrome start` installs it when it starts the Chrome, so "+
-			"`claude-chrome stop %s` and start it again (ask the user first: other sessions may be using it)",
-			c.Name, c.Name)
+		// one was running already, started before that (by an older
+		// claude-chrome), without its theme's files, or with another theme
+		// picked in it since. A Chrome this run started itself is not told
+		// to restart: installTheme has said why it has no theme, and
+		// another start would end the same way.
+		if _, _, err := l.writeTheme(c); err != nil {
+			l.warn("%s does not have its colour theme, and it cannot be installed: %v", c.Name, err)
+		} else {
+			l.warn("%s does not have its colour theme; `claude-chrome start` installs it when it starts the Chrome, so "+
+				"`claude-chrome stop %s` and start it again (ask the user first: other sessions may be using it)",
+				c.Name, c.Name)
+		}
 	}
 	l.say("deviceId=%s", dev)
 	return nil

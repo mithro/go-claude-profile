@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/mithro/go-claude-profile/internal/chrome/state"
+	"github.com/mithro/go-claude-profile/internal/chrome/sys"
 	"github.com/mithro/go-claude-profile/internal/chrome/theme"
 	"github.com/mithro/go-claude-profile/internal/colour"
 	"github.com/mithro/go-claude-profile/internal/config"
@@ -239,6 +240,49 @@ func TestThemeStatus(t *testing.T) {
 		w.working("work")
 		if !strings.Contains(w.out.String(), "theme: missing") || !strings.Contains(w.err.String(), "could not write the theme extension") {
 			t.Errorf("out %s\nerr %s", w.out.String(), w.err.String())
+		}
+		// This start has just started it: stopping it and starting it
+		// again would give the same.
+		if e := w.err.String(); strings.Contains(e, "claude-chrome stop") || strings.Contains(e, "does not have its colour theme") {
+			t.Errorf("advice to stop a Chrome that was just started:\n%s", e)
+		}
+	})
+	t.Run("a running Chrome without it is not told to restart when the theme cannot be written", func(t *testing.T) {
+		w := newWorld(t)
+		w.working("work")
+		os.WriteFile(filepath.Join(w.chrome("work").Dest, "Default", "Preferences"), []byte(`{}`), 0o600)
+		os.RemoveAll(w.l.Paths.ThemesDir())
+		os.WriteFile(w.l.Paths.ThemesDir(), []byte("in the way"), 0o600)
+		if err := w.start("work", CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		e := w.err.String()
+		if !strings.Contains(w.out.String(), "theme: missing") || strings.Contains(e, "claude-chrome stop") ||
+			!strings.Contains(e, "cannot be installed") || !strings.Contains(e, w.l.Paths.ThemesDir()) {
+			t.Errorf("out %s\nerr %s", w.out.String(), e)
+		}
+	})
+	t.Run("a Chrome that start had to restart is not told to restart", func(t *testing.T) {
+		w := newWorld(t)
+		pid := w.working("work")
+		w.broken["work"], w.hung = true, true
+		after := w.exec.AfterSpawn
+		w.exec.AfterSpawn = func(c sys.Cmd, p int) {
+			after(c, p)
+			if slices.Contains(c.Argv, "scope-exec") {
+				w.broken["work"], w.hung = false, false
+			}
+		}
+		os.RemoveAll(w.l.Paths.ThemesDir())
+		os.WriteFile(w.l.Paths.ThemesDir(), []byte("in the way"), 0o600)
+		if err := w.start("work", CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if w.l.running(w.chrome("work")).Chrome == pid {
+			t.Fatal("it was not restarted")
+		}
+		if e := w.err.String(); strings.Contains(e, "claude-chrome stop") || !strings.Contains(e, "could not write the theme extension") {
+			t.Errorf("%s", e)
 		}
 	})
 }

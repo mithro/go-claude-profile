@@ -590,6 +590,13 @@ to replace `nested_chrome.py --cdp/--port` and `cdp_eval.py`.
     claude-chrome, or with another theme picked in it): the theme comes
     with a stop and start. It also warns when the theme's files cannot be
     written; the Chrome then runs in Chrome's own colours.
+  - The advice to stop and start is given only when that would help: for a
+    Chrome that was running before this `start` and that this `start` did
+    not itself launch or restart, and only when the theme's files can be
+    written (`start` writes them to find out; otherwise it says the theme
+    cannot be installed, and why). A Chrome this `start` launched gets the
+    one warning that says why it has no theme: stopping it would end a
+    working Chrome and give the same result.
 - **Fallback:** `start --seed-colour`, for a profile that can't take the
   extension, writes the seed-colour prefs (`browser.theme.user_color2`)
   instead, giving muted colours. The extension's registration is then

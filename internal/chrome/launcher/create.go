@@ -178,6 +178,10 @@ func (l *Launcher) installTheme(c Chrome) error {
 
 // prepare writes, while c's Chrome is stopped, everything a start needs.
 func (l *Launcher) prepare(c Chrome) error {
+	if l.prepared == nil {
+		l.prepared = map[string]bool{}
+	}
+	l.prepared[c.Dest] = true
 	if err := prep.DropSession(c.Dest); err != nil {
 		return err
 	}

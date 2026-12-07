@@ -280,6 +280,7 @@ No Python equivalent: there the theme was Chrome's seed colour.
 | `status` says `theme: missing` when the theme's manifest or directory is gone | launcher `TestThemeStatus/the theme's files are gone` |
 | a running Chrome without its theme is told to stop and start, not to Load unpacked | launcher `TestThemeStatus/a running Chrome that was started without it…` |
 | theme files that cannot be written are a warning; the Chrome starts | launcher `TestThemeStatus/theme files that cannot be written…` |
+| review fix: the advice to stop and start is given only when it would help: not for a Chrome this `start` launched or restarted (it has the one warning that says why), and not when the theme's files cannot be written (it says the theme cannot be installed) | launcher `TestThemeStatus/theme files that cannot be written…` (no stop advice), `…/a running Chrome without it is not told to restart when the theme cannot be written`, `…/a Chrome that start had to restart is not told to restart` |
 | `--seed-colour` writes the seed colour and takes the extension out; the next start without it puts it back | launcher `TestSeedColourInsteadOfTheTheme`; prep `TestRemoveTheme`, `TestHardenPrefs/seed colour only when asked` |
 | a real Chrome draws its frame in the theme's colour after a first start, takes the registration as its own (fills it in, writes `pack` and the cache), and shows a changed colour at the next start | `live`: `TestLive/Chrome shows the account's colour`, `…/Chrome took the theme as its own`, `…/a changed colour shows at the next start` |
 

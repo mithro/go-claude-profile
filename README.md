@@ -1172,9 +1172,11 @@ to a grant file holds a lock on the directory's `.lock`.
   extension is touched.
   `theme: missing` is left for a Chrome that is running and was started
   without the theme, or had another theme picked in it (`claude-chrome
-  stop NAME`, then start it again), and for one whose theme files are
-  gone or could not be written (`start` warns, and the Chrome runs in
-  Chrome's own colours).
+  stop NAME`, then start it again: `start` says so, unless the theme's
+  files cannot be written, when a restart would not help and it says that
+  instead), and for one whose theme files are gone or could not be written
+  (`start` warns once, with the reason, and the Chrome runs in Chrome's
+  own colours).
   `start --seed-colour` uses Chrome's own seed colour instead, which Chrome
   turns into a muted palette, for a profile that cannot take the
   extension: the extension is then taken out of the profile (Chrome would
