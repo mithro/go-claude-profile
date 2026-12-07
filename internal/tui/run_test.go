@@ -14,6 +14,7 @@ import (
 	"unsafe"
 
 	"github.com/mithro/go-claude-profile/internal/sessions"
+	"github.com/mithro/go-claude-profile/internal/term"
 )
 
 // pty is a pseudo-terminal: Run gets the terminal's side, and the test
@@ -24,6 +25,7 @@ type pty struct {
 	tty    *os.File
 	mu     sync.Mutex
 	out    bytes.Buffer
+	read   int // how much of out asked has read
 }
 
 func ioctl(fd uintptr, req uintptr, arg unsafe.Pointer) error {
@@ -482,5 +484,311 @@ func TestRunLeavesASignalIgnoredAtTheStartIgnored(t *testing.T) {
 		if after := p.termios(); after != before {
 			t.Errorf("%v: the terminal was not put back", c.sig)
 		}
+	}
+}
+
+// How long asked waits for a question that does not come. The picker
+// draws a question and opens it for input within the same turn of its
+// loop as the key that brought it up, so a terminal that has been sent
+// nothing for askQuiet is not about to be sent the mark; askLimit is for
+// a picker that keeps drawing without ever opening.
+const (
+	askQuiet = 3 * time.Second
+	askLimit = 20 * time.Second
+)
+
+// asked waits until the terminal has been sent the question and, after
+// it, the mark that the answer may be typed (inputOpen). It reads on from
+// the mark the call before it stopped at, so a question that was on the
+// screen once already is waited for again.
+//
+// A picker that does not ask fails the test, with what it showed
+// instead. That is known at once where there is something to see: the
+// next mark opens another screen (keys typed ahead were taken), or the
+// picker has left. Only a picker that neither opens nor leaves is waited
+// for, and then for askQuiet of silence, not for a fixed time: a loaded
+// machine that is still drawing is not failed for being slow.
+func (p *pty) asked(question string) {
+	p.t.Helper()
+	if why := p.awaitAsked(question); why != "" {
+		p.t.Fatalf("the terminal was never asked %q: %s", question, why)
+	}
+}
+
+func (p *pty) awaitAsked(question string) (why string) {
+	start := time.Now()
+	last, size := start, -1
+	for ; ; time.Sleep(2 * time.Millisecond) {
+		p.mu.Lock()
+		all := p.out.String()
+		p.mu.Unlock()
+		if len(all) != size {
+			last, size = time.Now(), len(all)
+		}
+		out := all[p.read:]
+		for {
+			drawn, rest, ok := strings.Cut(out, inputOpen)
+			if !ok {
+				break
+			}
+			p.read += len(out) - len(rest)
+			out = rest
+			if strings.HasSuffix(drawn, "\x1b[?1049h") {
+				continue // enterScreen hides the cursor too: not the mark
+			}
+			if strings.Contains(drawn, question) {
+				return ""
+			}
+			return "it opened this for input instead:\n" + lastFrame(drawn)
+		}
+		switch {
+		case strings.Contains(out, leaveScreen):
+			return "the picker left first, having shown:\n" + lastFrame(out)
+		case time.Since(last) > askQuiet:
+			return fmt.Sprintf("nothing was opened for input, and the terminal was sent nothing more for %v. It shows:\n%s", askQuiet, lastFrame(out))
+		case time.Since(start) > askLimit:
+			return fmt.Sprintf("nothing was opened for input in %v. It shows:\n%s", askLimit, lastFrame(out))
+		}
+	}
+}
+
+// lastFrame is the text of the last frame in what the terminal was sent,
+// without its escape sequences and its empty lines: what a person would
+// see there.
+func lastFrame(out string) string {
+	if i := strings.LastIndex(out, "\x1b[H"); i >= 0 {
+		out = out[i:]
+	}
+	var lines []string
+	for _, l := range strings.Split(ansiRE.ReplaceAllString(out, ""), "\r\n") {
+		if l = strings.TrimRight(l, " "); l != "" {
+			lines = append(lines, "\t"+l)
+		}
+	}
+	if len(lines) == 0 {
+		return "\t(nothing)"
+	}
+	return strings.Join(lines, "\n")
+}
+
+func runMigrateOn(p *pty, m *Migrate) <-chan ran {
+	done := make(chan ran, 1)
+	go func() {
+		act, err := RunMigrate(p.tty, m, make(chan any))
+		done <- ran{act, err}
+	}()
+	return done
+}
+
+// A question of migrate's picker is answered only by keys typed after it
+// was drawn: what was typed before the picker came up is discarded, and of
+// keys that arrive together those after the one that brings the next
+// question up are discarded too. Keys that arrive together and stay
+// within a question all count.
+func TestRunMigrateAnswersAQuestionOnlyWithWhatIsTypedAfterItIsDrawn(t *testing.T) {
+	p := openPty(t)
+	before := p.termios()
+	m := migrateModel("", "", false, false, false)
+	// Typed ahead, before the program reads anything: enough Enters and a
+	// way to Yes for every question there is.
+	p.typed("\r\r\r\r\x1b[B\r")
+	done := runMigrateOn(p, m)
+	p.asked("Migrate a session from which profile?")
+	// Down and Enter together choose work; the rest answers nothing.
+	p.typed("\x1b[B\r" + "\r\r\r\x1b[B\r")
+	p.asked("Which session of work?")
+	p.typed("1\n1\n1\nm\ny\n")
+	p.asked("Migrate it to which profile?")
+	p.typed("some text\rmore\rand more\rfour\rfly away\r")
+	p.asked("Copy it there, or move it?")
+	// Back, and whatever came with it is dropped as well.
+	p.typed("\x1b[D" + "\r\r\x1b[B\r")
+	p.asked("Migrate it to which profile?")
+	p.typed("q")
+	r := p.ended(done)
+	if r.err != nil || r.act.Kind != ActQuit {
+		t.Errorf("RunMigrate = %+v, %v; want a quit", r.act, r.err)
+	}
+	if m.step != stepTo || m.From != "work" || m.session != "id-new" {
+		t.Errorf("the picker was left at question %d, from %q, session %q", m.step, m.From, m.session)
+	}
+	if after := p.termios(); after != before {
+		t.Error("the terminal was not put back as it was")
+	}
+	// Pastes are asked for marked, and no longer once the picker has gone.
+	p.shown(enterScreen + term.PasteOn)
+	p.shown(term.PasteOff + leaveScreen)
+}
+
+// At the go-ahead nothing typed ahead, typed as text or pasted says yes:
+// only Enter on Yes does, typed after the go-ahead is drawn.
+func TestRunMigrateTakesAYesOnlyFromEnterOnYes(t *testing.T) {
+	toGoAhead := func(t *testing.T) (*pty, *Migrate, <-chan ran) {
+		p := openPty(t)
+		m := migrateModel("work", "other", true, false, false)
+		done := runMigrateOn(p, m)
+		p.asked("Which session of work?")
+		p.typed("\r" + "\x1b[B\r") // the way to Yes, too early
+		p.asked("Move this session?")
+		return p, m, done
+	}
+	for name, typed := range map[string]string{
+		"y":                  "y\r",
+		"prose":              "fly away\r",
+		"j":                  "j\r",
+		"a paste of the way": "\x1b[200~\x1b[B\r\x1b[201~\r",
+		"a paste of y":       "\x1b[200~y\ry\x1b[201~y\r",
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, _, done := toGoAhead(t)
+			p.typed(typed)
+			if r := p.ended(done); r.err != nil || r.act.Kind != ActQuit {
+				t.Errorf("RunMigrate = %+v, %v; want a quit", r.act, r.err)
+			}
+		})
+	}
+	for name, typed := range map[string][]string{
+		"down and Enter together": {"\x1b[B\r"},
+		"down, then Enter":        {"\x1b[B", "\r"},
+		"around a paste":          {"\x1b[B", "\x1b[200~n\rq\x03\x1b[201~", "\r"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, m, done := toGoAhead(t)
+			for _, s := range typed {
+				p.typed(s)
+				time.Sleep(20 * time.Millisecond) // a read each, mostly: either way it is a yes
+			}
+			if r := p.ended(done); r.err != nil || r.act.Kind != ActMigrate {
+				t.Fatalf("RunMigrate = %+v, %v; want the migration", r.act, r.err)
+			}
+			if from, s, to, move := m.Chosen(); from != "work" || s.ID != "id-new" || to != "other" || !move {
+				t.Errorf("chosen: %s %s %s move=%v", from, s.ID, to, move)
+			}
+		})
+	}
+}
+
+// The profile picker is as it was: it asks for no marked pastes, and keys
+// typed before it came up are taken (Enter, Enter repeats the last choice).
+func TestRunLeavesTheProfilePickersInputAlone(t *testing.T) {
+	p := openPty(t)
+	p.typed("q") // before the picker is up
+	done := make(chan ran, 1)
+	go func() {
+		act, err := Run(p.tty, testModel("default"), make(chan any), nil)
+		done <- ran{act, err}
+	}()
+	if r := p.ended(done); r.err != nil || r.act.Kind != ActQuit {
+		t.Errorf("Run = %+v, %v; want quit", r.act, r.err)
+	}
+	p.shown(leaveScreen)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if out := p.out.String(); strings.Contains(out, term.PasteOn) || strings.Contains(out, term.PasteOff) {
+		t.Errorf("the profile picker asked for marked pastes: %q", out)
+	}
+}
+
+// unread is what the terminal holds that nothing has read: what the next
+// program to read it (the shell) would be given.
+func (p *pty) unread() string {
+	p.t.Helper()
+	fd := int(p.tty.Fd())
+	var set syscall.FdSet
+	word := int(unsafe.Sizeof(set.Bits[0])) * 8
+	set.Bits[fd/word] |= 1 << (uint(fd) % uint(word))
+	var tv syscall.Timeval
+	n, err := syscall.Select(fd+1, &set, nil, nil, &tv)
+	if err != nil {
+		p.t.Fatalf("select: %v", err)
+	}
+	if n == 0 {
+		return ""
+	}
+	buf := make([]byte, 8192)
+	n, err = syscall.Read(fd, buf)
+	if err != nil {
+		p.t.Fatalf("reading what was left: %v", err)
+	}
+	return string(buf[:n])
+}
+
+// What is typed into migrate's picker and not taken by it is nobody
+// else's either: when the picker leaves, what the terminal still holds
+// unread is discarded. A paste on a terminal that does not mark pastes
+// arrives as typing; with a q in it the picker leaves, and the lines
+// after the q would otherwise be the shell's next commands.
+func TestRunMigrateLeavesNothingUnreadOnTheTerminal(t *testing.T) {
+	for name, last := range map[string]string{
+		"left with q":          "q",
+		"left at the go-ahead": "\r",
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := openPty(t)
+			before := p.termios()
+			m := migrateModel("work", "other", true, false, false)
+			done := runMigrateOn(p, m)
+			p.asked("Which session of work?")
+			p.typed("\r")
+			p.asked("Move this session?")
+			// Far more than the picker reads at once after the key that
+			// ends it: the rest is still in the terminal when it leaves.
+			p.typed(last + strings.Repeat("rm -rf ./everything\r", 60))
+			if r := p.ended(done); r.err != nil || r.act.Kind != ActQuit {
+				t.Fatalf("RunMigrate = %+v, %v; want a quit", r.act, r.err)
+			}
+			if after := p.termios(); after != before {
+				t.Error("the terminal was not put back as it was")
+			}
+			if left := p.unread(); left != "" {
+				t.Errorf("the terminal was left holding %d bytes for the next program to read: %.60q…", len(left), left)
+			}
+		})
+	}
+}
+
+// The profile picker does not ask for marked pastes, but it reads the
+// terminal through the same decoder as migrate's picker. On a terminal
+// that another program left in bracketed-paste mode, a paste arrives
+// marked all the same, and then its line ends and control keys are no
+// keys: before migrate's picker, the marks were two unknown sequences and
+// what was between them was typed, an Enter that launches included. The
+// printing characters of the paste are still keys here (Model does not
+// look at Key.Paste): a pasted q quits.
+func TestRunProfilePickerTakesNoKeyFromAMarkedPastesLineEnds(t *testing.T) {
+	p := openPty(t)
+	stayed := make(chan ActionKind, 8)
+	done := runOn(p, testModel("default"), func(a Action) { stayed <- a.Kind })
+	// Enter, Ctrl-C, Ctrl-D, Escape and an arrow, pasted; then Ctrl-R
+	// typed, which the picker stays open for and says so.
+	p.typed("\x1b[200~\r\n\x03\x04\x1b\x1b[B\x1b[201~" + "\x12")
+	select {
+	case kind := <-stayed:
+		if kind != ActRefresh {
+			t.Errorf("after the paste the picker did %v, want the refresh typed after it", kind)
+		}
+	case r := <-done:
+		t.Fatalf("a marked paste ended the picker: %+v, %v", r.act, r.err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the key typed after the paste was never taken")
+	}
+	p.typed("\x1b[200~q\x1b[201~")
+	if r := p.ended(done); r.err != nil || r.act.Kind != ActQuit {
+		t.Errorf("Run = %+v, %v; want the quit of a pasted q", r.act, r.err)
+	}
+}
+
+// Nothing typed into the profile picker is discarded, when it comes up
+// (see the test above) or when it leaves: what it did not read is left on
+// the terminal, as it always was. Only migrate's picker flushes.
+func TestRunProfilePickerLeavesWhatItDidNotReadOnTheTerminal(t *testing.T) {
+	p := openPty(t)
+	done := runOn(p, testModel("default"), nil)
+	p.typed("q" + strings.Repeat("echo next\r", 120))
+	if r := p.ended(done); r.err != nil || r.act.Kind != ActQuit {
+		t.Fatalf("Run = %+v, %v; want quit", r.act, r.err)
+	}
+	if left := p.unread(); !strings.Contains(left, "echo next") {
+		t.Errorf("the profile picker discarded what was typed after its q: %q is left", left)
 	}
 }

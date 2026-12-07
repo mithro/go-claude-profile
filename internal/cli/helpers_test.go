@@ -33,7 +33,7 @@ type fixture struct {
 	// through Deps.Run prints, by the first words of its command line.
 	chdirs []string
 	runOut map[string]string
-	tty    string // the answers to migrate's questions; "" means there is no terminal
+	tty    string // what OpenTTY gives to read, which is no terminal; "" means it fails
 }
 
 var errExecRecorded = errors.New("exec recorded")

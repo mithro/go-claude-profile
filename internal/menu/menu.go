@@ -1,20 +1,17 @@
-// Package menu is the profiles grouped by account, as list
-// prints them and the picker shows them; the numbered questions migrate
-// asks on the terminal; and what the picker remembers between runs.
+// Package menu is the profiles grouped by account, as list prints them
+// and the pickers show them, and what the profile picker remembers
+// between runs. It asks nothing and reads no terminal.
 package menu
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -88,10 +85,6 @@ func (g Group) Title() string {
 	return g.Style + g.Heading + "\x1b[0m"
 }
 
-// ErrCancelled is returned when the user quits one of the questions asked
-// in lines: migrate's.
-var ErrCancelled = errors.New("cancelled")
-
 // Build groups the profiles by account: logged-in accounts (sorted), then
 // config.json's pinned accounts that have no profile, then "not logged in".
 func Build(profiles []profile.Profile, cfg *config.File) []Group {
@@ -155,54 +148,6 @@ func newEntry(account string) Entry {
 		label += " for " + account
 	}
 	return Entry{Label: label, Item: Item{Kind: KindNew, Account: account}}
-}
-
-// Choose prints the groups to w, each entry with a number, and reads a
-// choice from br. note, if any, is printed above them. A reserved entry is
-// printed without a number and cannot be chosen.
-func Choose(groups []Group, br *bufio.Reader, w io.Writer, note string) (Item, error) {
-	if note != "" {
-		fmt.Fprintln(w, note)
-	}
-	var items []Item
-	for _, g := range groups {
-		fmt.Fprintln(w, g.Title())
-		for _, e := range g.Entries {
-			if e.Reserved {
-				fmt.Fprintf(w, "       %s\n", e.Label)
-				continue
-			}
-			items = append(items, e.Item)
-			fmt.Fprintf(w, "  %3d) %s\n", len(items), e.Label)
-		}
-	}
-	for {
-		fmt.Fprintf(w, "Choose 1-%d, q to quit: ", len(items))
-		line, err := br.ReadString('\n')
-		ans := strings.TrimSpace(line)
-		if ans == "" || ans == "q" {
-			return Item{}, ErrCancelled // EOF or a read error is not a choice either
-		}
-		if n, convErr := strconv.Atoi(ans); convErr == nil && n >= 1 && n <= len(items) {
-			return items[n-1], nil
-		}
-		fmt.Fprintf(w, "%q is not a choice.\n", ans)
-		if err != nil {
-			return Item{}, ErrCancelled
-		}
-	}
-}
-
-// Prompt asks a question and returns the trimmed answer; an empty answer
-// cancels.
-func Prompt(br *bufio.Reader, w io.Writer, question string) (string, error) {
-	fmt.Fprint(w, question)
-	line, _ := br.ReadString('\n')
-	ans := strings.TrimSpace(line)
-	if ans == "" {
-		return "", ErrCancelled
-	}
-	return ans, nil
 }
 
 // StatePath is where the picker's last choice is remembered. A relative

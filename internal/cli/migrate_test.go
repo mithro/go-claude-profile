@@ -112,7 +112,7 @@ func TestMigrateRefusals(t *testing.T) {
 		{"no mode", nil, []string{"--to", "home", sid}, exitUsage, "--move or --copy"},
 		{"both modes", nil, []string{"--move", "--copy", "--to", "home", sid}, exitUsage, "--move or --copy"},
 		{"no destination", nil, []string{"--move", sid}, exitUsage, "--to"},
-		{"no session", nil, []string{"--move", "--to", "home"}, exitUsage, "usage:"},
+		{"no session", nil, []string{"--move", "--to", "home"}, exitUsage, "a session must be named: the session picker cannot open (stdin is not a terminal). Use claude-profile migrate --move --to home SESSION-UUID|SESSION-NAME"},
 		{"unknown destination", nil, []string{"--move", "--to", "nope", sid}, exitUsage, `no profile named "nope"`},
 		{"unknown source", nil, []string{"--move", "--from", "nope", "--to", "home", sid}, exitUsage, `no profile named "nope"`},
 		{"unknown session", nil, []string{"--move", "--to", "home", sid2}, exitFail, "no session"},

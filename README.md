@@ -137,7 +137,7 @@ make build      # ./claude-profile and ./claude-chrome
 | `claude-profile settings [--path] PROFILE` | Open the profile's `settings.json` in `$VISUAL` or `$EDITOR` (split into words as a shell would, so a path with a space may be quoted; no shell is run); `--path` prints where it is. |
 | `claude-profile list [--json]` | Accounts, profiles and their config directories, then the [configs](#configs) a profile can be made from (the two built in, then `config.json`'s), each with its base. Warns on stderr when limits set in `config.json` cannot take effect (the slice units are not set up, or `claude` is not claude-profile); the output and exit status are unchanged. |
 | `claude-profile which [--json] <session-uuid \| session-name \| pid>` | The profile, config directory and account that own a session or a running Claude. |
-| `claude-profile migrate [--move \| --copy] [--to P] [--from P] [--dry-run] [--json] [session-uuid \| session-name]` | Move a session to another profile (never into `default`), or fork it there; with no session, pick everything from menus (see [Migrating a session](#migrating-a-session)). |
+| `claude-profile migrate [--move \| --copy] [--to P] [--from P] [--dry-run] [--json] [session-uuid \| session-name]` | Move a session to another profile (never into `default`), or fork it there; with no session, choose it and whatever else was not given in a full-screen picker, or, where that cannot open, a usage error (exit 2) that says what to give (see [Migrating a session](#migrating-a-session)). |
 | `claude-profile new [--account EMAIL] [--config NAME] NAME` | Create `~/.claude-NAME`, give it a config (the one named NAME when there is one, in `config.json` or the built-in `clean`, else `default`, unless `--config` names another: see [Configs](#configs)) and run Claude's own login in it, for `--account`, else for the account `config.json` already gives the profile (`profiles.NAME.account`), else for the config's `account`. An `--account` that is not an email address, or a config that does not exist, is a usage error. |
 | `claude-profile apply [--config NAME] [--dry-run] PROFILE` | Bring a profile to its config, or to `--config NAME`, which is then recorded for it. `--dry-run` prints what would change, with the diffs, and changes nothing (exit 1 when there is something to do). See [Configs](#configs). |
 | `claude-profile setup install \| status \| uninstall` | Per-user files: slice units and the temp-dir cleanup rule (and the removal of an earlier version's launcher symlinks that name neither a profile nor a config). |
@@ -291,6 +291,8 @@ claude-profile: a profile must be named: the profile picker cannot open (stdin i
   with `CLAUDE_PROFILE_MENU=plain`. It is gone: the variable does nothing
   now, and a script that answered the menu (`echo 2 | claude-profile`)
   names the profile instead (`claude-profile run --profile work`).
+  `migrate`'s numbered questions are gone the same way: see
+  [Migrating a session](#migrating-a-session).
 
 #### What "used last" is
 
@@ -484,31 +486,106 @@ A session lives in the profile it was started in. `migrate` carries it to
 another one, to continue it on that profile's account:
 
 ```
-claude-profile migrate                                  # pick from menus
+claude-profile migrate                                  # choose in a picker
 claude-profile migrate --move --to work ac-issues       # by name
 claude-profile migrate --copy --to work 0b1f…-…         # by session ID
 claude-profile run -- --resume ac-issues                # now launches in work
 ```
 
-With no session named, `migrate` asks on the terminal: the profile to take
-a session from, which of its sessions, the profile to put it in, and
-whether to move or copy. Then it shows what it is about to do and asks for
-a go-ahead. `--from`, `--to`, `--move` and `--copy` each answer their
-question in advance.
+With no session named, `migrate` shows a full-screen picker, one list
+after another: the profile to take a session from, which of its sessions,
+the profile to put it in, and whether to copy or move (the cursor starts
+on `Copy`). Then it shows what it is about to do and asks for a go-ahead,
+with the cursor on `No`. `--from`, `--to`, `--move` and `--copy` each
+answer their question in advance, and with `--dry-run` no go-ahead is
+asked for.
+
+The session list, shortened (the real one fills the terminal):
 
 ```
-Sessions in default, newest first (1029)
-    1) 2026-12-05 20:13  ~/src/chrome-rewrite-bitly      Chrome extension to fix bit.ly links            5.1 MiB  running (PID 16535)
-    2) 2026-12-05 14:42  ~/local                         claude hook startup failure                     4.2 MiB
-    3) 2026-12-01 19:22  …rees/nested-chrome-scrub-sync  "Test of a safety hook on my machine. Load …  447.8 KiB
-Number, Enter for more, text to filter, q to quit:
+ claude-profile migrate
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Which session of default? (newest first)
+ from default
+
+   last written     directory                session  (1029)                            size
+ ▸ 2026-12-05 20:13 …rc/chrome-rewrite-bitly ~ Chrome extension to fix bit.ly lin…   5.1 MiB running
+   2026-12-05 14:42 ~/local                  claude-hook-startup-failure             4.2 MiB
+   2026-12-01 19:22 …ested-chrome-scrub-sync "Test of a safety hook on my machine… 447.8 KiB
+── ↓ 1026 more ─────────────────────────────────────────────────────────────────────────────────────
+ ↑↓ PgUp PgDn move  Enter choose  / filter  ← back  q quit: nothing is changed
 ```
 
-Each row is when the session was last written, the directory it worked in,
-its name (else Claude Code's title for it, else its last prompt) and its
-transcript's size. Enter shows the next 20; any text narrows the list to
-the rows containing it (`/text` if the text is a number, `/` alone to show
-all again). A running session is listed but cannot be picked.
+Each row is when the session was last written, the directory it worked in
+(dropped in a narrow terminal), its name (else Claude Code's title for it,
+after a `~`, else its last prompt), its transcript's size, and `running`.
+The directory and the name are read from the transcripts while the list is
+up, and show `·` until they are known.
+
+- `↑` `↓` (or `j` `k`), PgUp, PgDn, Home and End move; Enter chooses; `←`
+  (or `h`) goes back to the question before.
+- `/` filters the sessions by what their rows, IDs and project directories
+  contain; Esc clears the filter.
+- A running session is listed but cannot be chosen, nor a profile without
+  sessions: the bottom line says why.
+- A profile given with `--to` is not offered as the one to take from.
+- `--from X --to X` is a usage error (exit 2), with or without a terminal.
+- **Only Enter on `Yes` goes ahead.** At the go-ahead the cursor is on
+  `No`, with `Yes` below it: `↓`, End or PgDn moves it to `Yes` (`↑`, Home
+  and PgUp leave it on `No`, or take it back there), and Enter agrees.
+  There is no `y`, and `j` and `k` do nothing there: no letter says yes or
+  moves the cursor to it, so no text can. `n`, Enter on `No`, and leaving
+  do not go ahead.
+- **A question is answered only by what is typed after it is drawn.** The
+  key that answers a question is the last one taken of what arrived with
+  it: whatever was typed or pasted ahead (before the picker came up, or
+  before the next question was on the screen) is discarded, not kept for
+  that question. So answers typed all at once answer one question, and a
+  line of text pasted into the picker cannot walk through it. Keys that
+  stay within a question (`↓` `↓` Enter) all count, however fast.
+- **A paste is not keys.** The picker asks the terminal to mark what is
+  pasted (bracketed paste). Marked text chooses nothing and leaves
+  nothing; while the filter is being typed its printing characters go
+  into the filter. A terminal that does not mark pastes delivers them as
+  typing, which the two rules above are for.
+- **What the picker did not take, nothing else gets.** When it leaves,
+  what was typed or pasted into it and not yet read is discarded, as it
+  is between questions: a paste the terminal did not mark, with a `q` in
+  it, does not leave its remaining lines for the shell to run. (What the
+  terminal delivers only after the picker has gone is the shell's, as
+  ever.)
+- **Leaving changes nothing.** `q`, Esc and Ctrl-C leave at any question,
+  as does the terminal hanging up. Like leaving the profile picker, it
+  prints nothing and exits 1.
+- `default` (reserved for Claude Desktop) is offered as
+  where to take a session from, never as where to put one.
+
+The picker is for someone at a terminal, by the same test as
+[the profile picker](#the-picker): stdin is a terminal, there is a
+controlling terminal, and `TERM` is set and not `dumb`. Anywhere else
+(a script, a hook, cron, `echo 1 | claude-profile migrate`) a `migrate`
+that names no session asks nothing, reads no terminal and changes nothing.
+It is a usage error (exit 2) that gives what is missing, the reason, the
+command line that gives it all (with what was given filled in), and the
+profiles a session can be put in:
+
+```
+claude-profile: a session must be named, with --move or --copy and --to PROFILE: the session picker cannot open (stdin is not a terminal). Use claude-profile migrate --move|--copy --to PROFILE SESSION-UUID|SESSION-NAME (profiles: personal, work; sessions: claude-profile sessions --state all)
+claude-profile: a session must be named: the session picker cannot open (stdin is not a terminal). Use claude-profile migrate --copy --to work --from personal SESSION-UUID|SESSION-NAME (profiles: personal, work; sessions: claude-profile sessions --state all)
+```
+
+- A `migrate` that names its session with `--move` or `--copy` and `--to`
+  asks nothing and needs no terminal: scripts use that form. Nothing stands
+  in for the go-ahead there, and nothing is needed: the go-ahead belongs to
+  the picker, and a command line that names the session and says `--move`
+  has said it.
+- **Upgrading.** `migrate` used to ask numbered questions on the
+  controlling terminal, also when stdin was not one. They are gone. A
+  script that answered them now gives the session and the flags; a person
+  at a terminal gets the picker, and chooses with the arrow keys and Enter
+  where a number was typed. The old answers typed into the picker
+  (`1`, Enter, `1`, Enter, …, `y`, Enter) do nothing: at most they choose
+  the first row of the one list that is on the screen.
 
 - **`--move`** keeps the session ID. Everything is copied to the destination
   first and removed from the source only once that succeeded, so a failure

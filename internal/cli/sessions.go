@@ -10,6 +10,7 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode"
 
 	"github.com/mithro/go-claude-profile/internal/colour"
 	"github.com/mithro/go-claude-profile/internal/config"
@@ -17,6 +18,7 @@ import (
 	"github.com/mithro/go-claude-profile/internal/profile"
 	"github.com/mithro/go-claude-profile/internal/resume"
 	"github.com/mithro/go-claude-profile/internal/sessions"
+	"github.com/mithro/go-claude-profile/internal/term"
 	"github.com/mithro/go-claude-profile/internal/tmux"
 	"github.com/mithro/go-claude-profile/internal/usage"
 )
@@ -632,6 +634,21 @@ func cmdResume(args []string, d Deps) int {
 	}
 	return launchClaude(d, launchOpts{profile: hit.Profile, window: *window, dir: dir,
 		args: []string{"--resume", hit.SessionID}})
+}
+
+// printable is s as one line of plain text. Titles, prompts and paths come
+// from the transcript, and may hold anything: escape sequences would be
+// obeyed by the terminal.
+func printable(s string) string { return term.Line(s) }
+
+// unprintable reports whether r is something a terminal may act on or
+// hide rather than draw: a control character, or anything else that is
+// neither a printing character nor white space. That takes in every
+// format character, so those that turn the direction of the text after
+// them (U+202E and the like) and the zero-width ones. It is the rule of
+// term.Line, for a writer that keeps the line breaks.
+func unprintable(r rune) bool {
+	return unicode.IsControl(r) || !unicode.IsPrint(r) && !unicode.IsSpace(r)
 }
 
 // plainArgs is args with every string made one line of plain text.

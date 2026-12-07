@@ -105,6 +105,11 @@ const (
 	ActSettings   // open Profile's settings
 	ActSetChrome  // make Chrome the default of Profile; the picker stays
 	ActRefresh    // load everything again; the picker stays
+	ActMigrate    // migrate's picker only: everything is chosen (Migrate.Chosen)
+	// ActAsk: migrate's picker only. Another question is now the one shown;
+	// the picker stays. Nothing typed before that question is drawn may
+	// answer it: the loop drops it (see run).
+	ActAsk
 )
 
 // Action is one request from the picker.
@@ -129,7 +134,7 @@ type Action struct {
 
 // Stays reports whether the picker goes on after the action.
 func (a Action) Stays() bool {
-	return a.Kind == ActNone || a.Kind == ActSetChrome || a.Kind == ActRefresh
+	return a.Kind == ActNone || a.Kind == ActSetChrome || a.Kind == ActRefresh || a.Kind == ActAsk
 }
 
 // Messages: data that arrived.
@@ -761,23 +766,30 @@ func (m *Model) shortcut(c rune, r Row, onProfile bool) Action {
 
 // edit applies a key to the line being typed; done is true for Enter.
 func (m *Model) edit(k term.Key) (done, cancelled bool) {
+	m.input, done, cancelled = editLine(m.input, k)
+	return done, cancelled
+}
+
+// editLine applies a key to a line being typed, and returns the line;
+// done is true for Enter, cancelled for Esc.
+func editLine(input string, k term.Key) (line string, done, cancelled bool) {
 	switch k.Type {
 	case term.KeyEnter:
-		return true, false
+		return input, true, false
 	case term.KeyEsc:
-		return false, true
+		return input, false, true
 	case term.KeyBackspace:
-		if r := []rune(m.input); len(r) > 0 {
-			m.input = string(r[:len(r)-1])
+		if r := []rune(input); len(r) > 0 {
+			input = string(r[:len(r)-1])
 		}
 	case term.KeyCtrlU:
-		m.input = ""
+		input = ""
 	case term.KeyRune:
-		if len(m.input) < 200 {
-			m.input += string(k.Rune)
+		if len(input) < 200 {
+			input += string(k.Rune)
 		}
 	}
-	return false, false
+	return input, false, false
 }
 
 func (m *Model) keyName(k term.Key) Action {

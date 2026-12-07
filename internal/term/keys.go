@@ -1,6 +1,10 @@
 package term
 
-import "unicode/utf8"
+import (
+	"bytes"
+	"unicode"
+	"unicode/utf8"
+)
 
 // KeyType says which key was pressed.
 type KeyType int
@@ -36,7 +40,20 @@ const (
 type Key struct {
 	Type KeyType
 	Rune rune
+	// Paste: the character was not typed. The terminal sent it between the
+	// marks of a bracketed paste (see Decoder), and it is always a KeyRune:
+	// nothing pasted is Enter, Escape or any other key.
+	Paste bool
 }
+
+// What a terminal in bracketed paste mode sends before and after what is
+// pasted into it. PasteOn asks for that mode and PasteOff ends it.
+const (
+	PasteOn  = "\x1b[?2004h"
+	PasteOff = "\x1b[?2004l"
+)
+
+var pasteStart, pasteEnd = []byte("\x1b[200~"), []byte("\x1b[201~")
 
 // csiKeys are the final bytes (and the ~ codes) of the escape sequences
 // terminals send for the keys the picker uses.
@@ -46,8 +63,9 @@ var csiTilde = map[string]KeyType{"1": KeyHome, "7": KeyHome, "4": KeyEnd, "8": 
 // Parse decodes input that is known to be whole: an ESC that ends it is
 // the Escape key itself.
 func Parse(buf []byte) []Key {
-	keys, rest := parse(buf)
-	return append(keys, flush(rest)...)
+	var d Decoder
+	keys := d.Feed(buf)
+	return append(keys, d.Flush()...)
 }
 
 // flush is what the start of a sequence that was never finished stands
@@ -66,12 +84,75 @@ func flush(rest []byte) []Key {
 // sequence, or the bytes of one character, may arrive in two reads (a slow
 // link does that): Feed keeps an unfinished end back, and the reader calls
 // Flush when nothing more has come for a moment.
-type Decoder struct{ pending []byte }
+//
+// What a terminal in bracketed paste mode sends between its two marks was
+// pasted, not typed, and none of it is a key: its printing characters come
+// out as runes marked Paste, and everything else in it (a line's end, an
+// escape sequence) comes out as nothing.
+type Decoder struct {
+	pending []byte
+	paste   bool // between the two marks of a paste
+}
 
 // Feed adds what one read returned and returns the keys that are whole.
 func (d *Decoder) Feed(b []byte) []Key {
-	keys, rest := parse(append(d.pending, b...))
-	d.pending = append([]byte(nil), rest...)
+	buf := append(d.pending, b...)
+	d.pending = nil
+	var keys []Key
+	for {
+		if d.paste {
+			end := bytes.Index(buf, pasteEnd)
+			if end < 0 {
+				keep := unfinishedPaste(buf)
+				keys = append(keys, pasted(buf[:len(buf)-keep])...)
+				d.pending = append([]byte(nil), buf[len(buf)-keep:]...)
+				return keys
+			}
+			keys = append(keys, pasted(buf[:end])...)
+			buf, d.paste = buf[end+len(pasteEnd):], false
+			continue
+		}
+		start := bytes.Index(buf, pasteStart)
+		if start < 0 {
+			typed, rest := parse(buf)
+			d.pending = append([]byte(nil), rest...)
+			return append(keys, typed...)
+		}
+		// What is before the mark is whole: the mark is not its rest.
+		typed, rest := parse(buf[:start])
+		keys = append(append(keys, typed...), flush(rest)...)
+		buf, d.paste = buf[start+len(pasteStart):], true
+	}
+}
+
+// unfinishedPaste is how many bytes at the end of buf, which is inside a
+// paste, cannot be judged yet: the start of the mark that ends the paste,
+// or the first bytes of a character.
+func unfinishedPaste(buf []byte) int {
+	for n := min(len(pasteEnd)-1, len(buf)); n > 0; n-- {
+		if bytes.HasPrefix(pasteEnd, buf[len(buf)-n:]) {
+			return n
+		}
+	}
+	for n := 1; n < utf8.UTFMax && n <= len(buf); n++ {
+		if tail := buf[len(buf)-n:]; utf8.RuneStart(tail[0]) {
+			if !utf8.FullRune(tail) {
+				return n
+			}
+			break
+		}
+	}
+	return 0
+}
+
+// pasted is the printing characters of buf, each marked as pasted.
+func pasted(buf []byte) []Key {
+	var keys []Key
+	for _, r := range string(buf) {
+		if r != utf8.RuneError && unicode.IsPrint(r) {
+			keys = append(keys, Key{Type: KeyRune, Rune: r, Paste: true})
+		}
+	}
 	return keys
 }
 
@@ -79,11 +160,26 @@ func (d *Decoder) Feed(b []byte) []Key {
 func (d *Decoder) Pending() bool { return len(d.pending) > 0 }
 
 // Flush returns what the kept-back bytes stand for now that no more came.
+// Inside a paste nothing is a key, and a pause is only a pause: the bytes
+// are kept for their rest (the other half of the mark that ends the
+// paste, or of a character), however long it takes. EndPaste drops them.
 func (d *Decoder) Flush() []Key {
+	if d.paste {
+		return nil
+	}
 	keys := flush(d.pending)
 	d.pending = nil
 	return keys
 }
+
+// Pasting reports whether the mark that starts a paste was read and the
+// one that ends it was not yet.
+func (d *Decoder) Pasting() bool { return d.paste }
+
+// EndPaste ends a paste whose end never came: what is read from here on
+// is typed again. A terminal that stopped in the middle of a paste would
+// otherwise leave no key working, the ones that leave included.
+func (d *Decoder) EndPaste() { d.paste, d.pending = false, nil }
 
 // parse decodes buf and returns as rest an end that may be the start of a
 // longer sequence: a lone ESC, an escape sequence without its final byte,
