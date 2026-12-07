@@ -801,7 +801,10 @@ func (m *Model) keyName(k term.Key) Action {
 			return Action{Kind: ActNewProfile, Account: m.row().Account, Name: name, Window: m.Window, WindowChoice: m.Window}
 		}
 		// The name stays in the input: Esc in the chooser goes back to it.
-		m.newName, m.mode, m.ssel = name, modeConfig, 0
+		// The chooser starts on the config that has the profile's name:
+		// the one new gives it without being told.
+		m.newName, m.mode = name, modeConfig
+		m.ssel = max(0, slices.IndexFunc(m.Configs, func(c Config) bool { return c.Name == name }))
 	}
 	return Action{}
 }

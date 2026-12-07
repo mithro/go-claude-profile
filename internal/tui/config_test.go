@@ -75,6 +75,26 @@ func TestConfigChooserEscGoesBackToTheName(t *testing.T) {
 	}
 }
 
+// The chooser starts on the config named after the profile, when there is
+// one: that is the config new gives it without being told.
+func TestConfigChooserStartsOnTheProfilesOwn(t *testing.T) {
+	m := configModel()
+	press(m, '+', "work", term.KeyEnter)
+	if s := screen(m); !strings.Contains(s, symCursor+" work") {
+		t.Errorf("the cursor is not on work:\n%s", s)
+	}
+	checkSize(t, m, "the config chooser on the profile's own")
+	if act := press(m, term.KeyEnter); act.Kind != ActNewProfile || act.Name != "work" || act.Config != "work" {
+		t.Errorf("Enter: %+v", act)
+	}
+	// Another name starts at the top, as before.
+	m = configModel()
+	press(m, '+', "worker", term.KeyEnter)
+	if act := press(m, term.KeyEnter); act.Config != "default" {
+		t.Errorf("Enter for worker: %+v", act)
+	}
+}
+
 // Without configs the name alone makes the profile, as before.
 func TestNewProfileWithoutConfigs(t *testing.T) {
 	m := testModel("")
