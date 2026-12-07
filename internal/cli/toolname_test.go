@@ -260,3 +260,24 @@ func TestNoProfileUnderAReservedNameSaysWhy(t *testing.T) {
 		t.Errorf("CLAUDE_PROFILE=nope claude: exit %d, stderr %q", code, f.errb)
 	}
 }
+
+// A directory ~/.claude-profile-x is a profile under a name it may have,
+// given in extra_profiles, as ~/.claude-tmp always could be: that is how
+// it is kept where it is (Upgrading in the README). It is listed under
+// that name and launched in.
+func TestAReservedDirectoryIsAProfileThroughExtraProfiles(t *testing.T) {
+	f := newFixture(t)
+	f.profile("default", "me@example.com")
+	dir := f.profile("profile-x", "x@example.com")
+	f.config(`{"extra_profiles": {"px": "~/.claude-profile-x"}}`)
+	if code := f.run("claude-profile", "list"); code != exitOK || !strings.Contains(f.out.String(), "px") || !strings.Contains(f.out.String(), "x@example.com") {
+		t.Errorf("list: exit %d:\n%s%s", code, f.out, f.errb)
+	}
+	for _, argv := range [][]string{{"claude-profile", "run", "--profile", "px"}, {"claude-px"}} {
+		f.execs = nil
+		f.run(argv[0], argv[1:]...)
+		if len(f.execs) != 1 || envOf(f.execs[0].env)["CLAUDE_CONFIG_DIR"] != dir || envOf(f.execs[0].env)["CLAUDE_PROFILE"] != "px" {
+			t.Errorf("%q: execs %+v; stderr %s", argv, f.execs, f.errb)
+		}
+	}
+}
