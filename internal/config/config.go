@@ -95,7 +95,7 @@ type Config struct {
 }
 
 // managedComment is the "_comment" key, which only the top level has: the
-// warning the writer puts first in the file (ManagedComment). Its text is
+// note the writer puts first in the file (ManagedComment). Its text is
 // not kept, so a config is the same with it and without it.
 type managedComment struct{}
 

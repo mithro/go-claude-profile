@@ -102,7 +102,7 @@ func TestCustomizeAndStatus(t *testing.T) {
 	}
 }
 
-// claude-chrome reads the config.json claude-profile writes: the warning
+// claude-chrome reads the config.json claude-profile writes: the note
 // at its top is accepted, and a _comment anywhere else is still an unknown
 // key.
 func TestConfigWithTheManagedComment(t *testing.T) {

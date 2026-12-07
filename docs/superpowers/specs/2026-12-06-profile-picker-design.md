@@ -505,7 +505,8 @@ is what a person types (issue #24). So:
 ### Writing config.json
 
 `chrome PROFILE CHROME` and the picker's `c` are the first things that
-write `config.json`; `new` and `apply` (setups) write it the same way.
+write `config.json`; `new`, the picker's "+ new" and `apply` (setups)
+write it the same way.
 Most of its keys still have no command and are written by hand. The change keeps
 every key and the order of the keys at every level, replaces only
 `profiles.<p>.chromes` (the chosen Chrome first, the others the profile
@@ -517,11 +518,22 @@ key that is there twice in one object is refused (loading would use the
 last, an edit would change the first), and a field spelt in another case
 (`"Profiles"`, which loading accepts) is the key that is changed. The layout is
 normalised (two-space indentation, a list of plain values on one line).
+There is no lock: a write replaces the whole file with what it read a
+moment before plus its one change. An edit saved by hand between the
+read and the rename is lost, and an editor that had the file open and
+saves its older text afterwards undoes the command's change; the README
+tells the person editing to save before and reload after.
 
-Every write also puts a warning first in the file (issue #29): the key
-`"_comment"`, with one fixed text (`config.ManagedComment`) saying the
-file is managed by claude-profile, should not be modified by hand, and
-which command to use. JSON has no comments, and `//` lines would stop
+Every write also puts a note first in the file (issue #29): the key
+`"_comment"`, with one fixed text (`config.ManagedComment`). The text
+says that claude-profile writes the file, and rewrites its layout with
+the comment first whenever a command changes a setting; that a setting
+with a command is changed with the command; that the other keys are
+edited by hand; and that the README says which are which. It names no
+key and no command, so it stays true as commands are added, and it does
+not say the file must not be edited: most keys have no command (the
+first text said so, and a file that holds it gets the present text at
+the next write). JSON has no comments, and `//` lines would stop
 `jq` and other tools reading the file, so it is a key. A `_comment`
 already in the file, in any place, with any text, in any case, is
 replaced by that one first key; no other key moves. The exception is a
