@@ -148,6 +148,30 @@ func TestBrokenConfigStopsCommands(t *testing.T) {
 	}
 }
 
+// A config.json from before name_arg was removed stops every command, and
+// says what to do about it.
+func TestConfigWithNameArgIsRefused(t *testing.T) {
+	f := newFixture(t)
+	f.profile("work", "w@example.com")
+	f.config(`{"configs": {"claude-ac": {"profile": "work", "name_arg": {"env": "AC_SESSION", "prefix": "ac-"}}}}`)
+	msg := filepath.Join(f.home, ".config", "claude-profile", "config.json") +
+		": configs.claude-ac.name_arg: this key was removed: a launcher now passes every argument to Claude unchanged." +
+		" Delete the key, and name a session as with claude: --name NAME"
+	want := "claude-profile: " + msg + "\n"
+	for _, argv := range [][]string{{"claude-ac", "issues"}, {"claude-profile", "run", "--config", "claude-ac"}, {"claude-profile", "list"}} {
+		if got := f.run(argv[0], argv[1:]...); got != exitUsage || f.errb.String() != want {
+			t.Errorf("%q: exit %d, stderr:\n got %q\nwant %q", argv, got, f.errb.String(), want)
+		}
+		if len(f.execs) != 0 {
+			t.Errorf("%q: started %+v", argv, f.execs)
+		}
+	}
+	// doctor reports a config it cannot load as one of its checks.
+	if got := f.run("claude-profile", "doctor"); got != exitFail || !strings.Contains(f.out.String(), msg) {
+		t.Errorf("doctor: exit %d, stdout %q, want it to contain %q", got, f.out.String(), msg)
+	}
+}
+
 // bareFixture: me@ has home; w@ has work and its configs. The picker's
 // rows: home, new for me@, work, claude-ac (variables and PATH), claude-bl
 // (require_env), claude-w, new for w@, new.
