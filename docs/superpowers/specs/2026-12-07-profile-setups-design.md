@@ -221,11 +221,9 @@ For each profile with a recorded setup, one check `profile NAME setup
 
 - `settings.json`: the expected content (computed now, from the base as
   it is now) against the profile's, compared as JSON values, key order
-  ignored, one line per differing top-level key (per entry inside
-  `enabledPlugins`). Values are shortened to 60 columns and passed
-  through `term.Printable`.
-- `CLAUDE.md`: missing, extra, a symlink, or different content (one
-  line; the content is not printed).
+  ignored, reported per differing top-level key (per entry inside
+  `enabledPlugins`).
+- `CLAUDE.md`: missing, extra, a symlink, or different content.
 - links: missing, pointing elsewhere, or dangling; and a symlink in
   `skills/`, `agents/`, `commands/` or `output-styles/` that is not
   expected.
@@ -233,6 +231,17 @@ For each profile with a recorded setup, one check `profile NAME setup
   installed.
 - MCP servers: missing or different. Extra servers are a `note`.
 - the setup or its base no longer exists.
+
+**The diff is shown when it is short** (asked for by the owner, 7
+December 2026). For a settings key the two values are pretty-printed as
+JSON, for `CLAUDE.md` the two files are taken as they are, and each
+pair is compared line by line into a unified diff (`-` the profile's,
+`+` what the setup expects, 3 lines of context). A diff of at most 20
+lines is printed under the difference, indented, every line through
+`term.Printable`. A longer one is replaced by one line with its counts
+(`12 lines removed, 30 added`). `apply --dry-run` always prints every
+diff whole. The line diff is written here (longest common subsequence;
+the inputs are small): no dependency is added.
 
 `--setups=fail` (the default) makes any difference a failed check, so
 `doctor` exits 1. `warn` prints the same lines as `warn` and does not
