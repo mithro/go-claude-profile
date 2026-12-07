@@ -49,8 +49,9 @@ type launchOpts struct {
 const launcherPrefix = "claude-"
 
 // runLauncher is the program under any name but its own. Every argument is
-// Claude's. Under claude-XXX the profile is XXX; under any other name
-// (claude, cc) it is worked out: selectProfile.
+// Claude's. Under claude-XXX the profile is XXX, made first from the config
+// XXX when there is no such profile (makeNamedProfile); under any other
+// name (claude, cc) it is worked out: selectProfile.
 func runLauncher(name string, args []string, d Deps) int {
 	xxx, named := strings.CutPrefix(name, launcherPrefix)
 	if !named {
@@ -70,23 +71,47 @@ func runLauncher(name string, args []string, d Deps) int {
 		return fail(d, err)
 	}
 	if _, ok := profile.Find(w.profiles, xxx); !ok {
-		return fail(d, w.noProfileNamedBy(name, xxx))
+		if err := makeNamedProfile(d, w, name, xxx); err != nil {
+			return fail(d, err)
+		}
 	}
 	return launchIn(d, w, launchOpts{profile: xxx, named: true, args: args})
 }
 
-// noProfileNamedBy is the refusal of a launcher named claude-XXX when there
-// is no profile XXX.
-func (w *world) noProfileNamedBy(launcher, name string) error {
+// makeNamedProfile makes the profile a launcher named claude-XXX is for,
+// when there is none: from the config XXX, as claude-profile new XXX does
+// (createProfile, which logs it in), and only for someone at a terminal,
+// who is told first. Anywhere else, and when there is no config XXX
+// either, it is a usage error and nothing is made. After it w holds the
+// new profile.
+func makeNamedProfile(d Deps, w *world, launcher, name string) error {
 	if slices.Contains(w.cfg.IgnoreProfiles, name) {
 		return usage.Errorf("run as %s: profile %q is in ignore_profiles in config.json", launcher, name)
 	}
-	names := strings.Join(profileNames(usableProfiles(w.profiles)), ", ")
-	if names == "" {
-		names = "none yet"
+	if _, ok := w.cfg.ConfigNamed(name); !ok {
+		names := strings.Join(profileNames(usableProfiles(w.profiles)), ", ")
+		if names == "" {
+			names = "none yet"
+		}
+		return usage.Errorf("run as %s: no profile %s and no config %s (profiles: %s; configs: %s). Make the profile with %s new %s",
+			launcher, name, name, names, strings.Join(w.cfg.ConfigNames(), ", "), toolName, name)
 	}
-	return usage.Errorf("run as %s: no profile %s and no config %s (profiles: %s; configs: %s). Make the profile with %s new %s",
-		launcher, name, name, names, strings.Join(w.cfg.ConfigNames(), ", "), toolName, name)
+	// What new would refuse is refused before anyone is told that a
+	// profile is being made: default, which names ~/.claude, and a
+	// directory that is in the way.
+	if err := checkNewProfile(w, name); err != nil {
+		return usage.Errorf("run as %s: no profile %s, and none can be made from the config %s: %v", launcher, name, name, err)
+	}
+	// The picker's rule for someone being there to ask: the login that
+	// follows is theirs to do.
+	tty, why := pickerTerminal(d)
+	if tty == nil {
+		return usage.Errorf("run as %s: no profile %s. It is made from the config %s only at a terminal (%s): make it with %s new %s",
+			launcher, name, name, why, toolName, name)
+	}
+	tty.Close()
+	fmt.Fprintf(d.Stderr, "%s: no profile %s: making it from the config %s, as %s new %s does\n", toolName, name, name, toolName, name)
+	return createProfile(d, w, name, "", "")
 }
 
 func cmdRun(args []string, d Deps) int {

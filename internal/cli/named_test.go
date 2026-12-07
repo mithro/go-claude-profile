@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -177,4 +178,187 @@ func treeOf(t *testing.T, dir string) []string {
 		t.Fatal(err)
 	}
 	return out
+}
+
+const newConfigFile = `{"configs": {"new": {"from": "clean", "account": "new@example.com", "settings": {"model": "opus"}}, "full": {"from": "default"}}}`
+
+// claude-XXX with no profile XXX and a config XXX, typed at a terminal:
+// one line says so, the profile is made as claude-profile new XXX makes it
+// (logged in with the config's account, given the config, both recorded),
+// and Claude is started in it with the arguments given. The default
+// profile, which the config is worked out from, is only read.
+func TestALauncherMakesItsMissingProfileFromTheConfigOfItsName(t *testing.T) {
+	for name, tc := range map[string]struct {
+		login string
+		model any
+	}{
+		"new":   {"auth login --claudeai --email new@example.com", "opus"},
+		"clean": {"auth login --claudeai", nil}, // the built-in config
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, c, _ := configsFixture(t)
+			f.config(newConfigFile)
+			before := f.desktop()
+			args := []string{"--model", "sonnet", "-p", "fix the bug"}
+			f.terminalRun(filepath.Join(f.home, "bin", "claude-"+name), args...)
+			if len(f.execs) != 1 {
+				t.Fatalf("%d execs; stderr %s", len(f.execs), f.errb)
+			}
+			said := "claude-profile: no profile " + name + ": making it from the config " + name + ", as claude-profile new " + name + " does\n"
+			if !strings.HasPrefix(f.errb.String(), said) {
+				t.Errorf("stderr does not start with %q:\n%s", said, f.errb)
+			}
+			if len(c.calls) == 0 || c.calls[0] != tc.login {
+				t.Errorf("claude was run as %q, want first %q", c.calls, tc.login)
+			}
+			if got := f.recordedConfig(name); got != name {
+				t.Errorf("profiles.%s.config = %q", name, got)
+			}
+			if got, want := f.recordedAccount(name), strings.TrimPrefix(strings.TrimPrefix(tc.login, "auth login --claudeai"), " --email "); got != want {
+				t.Errorf("profiles.%s.account = %q, want %q", name, got, want)
+			}
+			dir := filepath.Join(f.home, ".claude-"+name)
+			var model any
+			if _, err := os.Stat(filepath.Join(dir, "settings.json")); err == nil {
+				model = readJSON(t, filepath.Join(dir, "settings.json"))["model"]
+			}
+			if model != tc.model {
+				t.Errorf("model = %v, want %v", model, tc.model)
+			}
+			if after := f.desktop(); !maps.Equal(before, after) {
+				t.Errorf("the default profile changed")
+			}
+			// The launch is the one run --profile makes in the profile.
+			made := f.execs[0]
+			i := slices.Index(made.argv, "--")
+			if want := append([]string{filepath.Join(f.bin, "claude")}, args...); i < 0 || !slices.Equal(made.argv[i+1:], want) {
+				t.Errorf("argv %q, want … -- %q", made.argv, want)
+			}
+			if env := envOf(made.env); env["CLAUDE_PROFILE"] != name || env["CLAUDE_CONFIG_DIR"] != dir {
+				t.Errorf("started in %q (%q)", env["CLAUDE_PROFILE"], env["CLAUDE_CONFIG_DIR"])
+			}
+			_, again, stderr := f.lastExec("claude-profile", append([]string{"run", "--profile", name, "--"}, args...)...)
+			if !slices.Equal(again.argv, made.argv) || !slices.Equal(again.env, made.env) {
+				t.Errorf("exec:\n got %+v\nrun --profile: %+v (%s)", made, again, stderr)
+			}
+			// The next time the profile is there: nothing is made or said.
+			c.calls = nil
+			if _, _, stderr := f.lastExec("claude-"+name, args...); len(c.calls) != 0 || strings.Contains(stderr, "making") {
+				t.Errorf("the second launch ran %q and said %q", c.calls, stderr)
+			}
+		})
+	}
+}
+
+// Without someone at a terminal nothing is made: a usage error that names
+// the command that makes the profile.
+func TestALauncherMakesNoProfileWithoutATerminal(t *testing.T) {
+	for name, tc := range map[string]struct {
+		where func(f *fixture, p *terminal)
+		why   string
+	}{
+		"no terminal at all": {func(f *fixture, p *terminal) {}, "stdin is not a terminal"},
+		"stdin is a pipe, the terminal is there": {func(f *fixture, p *terminal) {
+			f.d.OpenTTY = p.open
+		}, "stdin is not a terminal"},
+		"stdin is a terminal, there is no controlling terminal": {func(f *fixture, p *terminal) {
+			f.d.StdinTTY = func() bool { return true }
+		}, "there is no terminal"},
+		"TERM is dumb": {func(f *fixture, p *terminal) {
+			f.d.StdinTTY = func() bool { return true }
+			f.d.OpenTTY = p.open
+			f.d.Env["TERM"] = "dumb"
+		}, "TERM is dumb"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, c, _ := configsFixture(t)
+			f.config(newConfigFile)
+			f.d.Env["TERM"] = "xterm-256color"
+			tc.where(f, openTerminal(t))
+			before := treeOf(t, f.home)
+			for _, args := range [][]string{nil, {"-p", "hi"}} {
+				code, e, stderr := f.lastExec("claude-new", args...)
+				want := "claude-profile: run as claude-new: no profile new. It is made from the config new only at a terminal (" + tc.why + "): make it with claude-profile new new\n"
+				if code != exitUsage || e.path != "" || stderr != want {
+					t.Errorf("%q: exit %d, exec %+v, stderr:\n got %q\nwant %q", args, code, e, stderr, want)
+				}
+			}
+			if len(c.calls) != 0 {
+				t.Errorf("claude was run: %q", c.calls)
+			}
+			if after := treeOf(t, f.home); !slices.Equal(before, after) {
+				t.Errorf("the home directory changed:\n was %q\n now %q", before, after)
+			}
+		})
+	}
+}
+
+// When the profile cannot be made the launch does not happen, and the exit
+// status is the one claude-profile new gives for the same failure.
+func TestALauncherStartsNothingWhenItsProfileIsNotMade(t *testing.T) {
+	for name, tc := range map[string]struct {
+		launcher, fail string
+		left           bool // the profile is there afterwards
+	}{
+		"the login fails or is abandoned": {"new", "auth login", false},
+		"a step of the config fails":      {"full", "plugin install", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, c, _ := configsFixture(t)
+			f.config(newConfigFile)
+			c.fail[tc.fail] = true
+			before := f.desktop()
+			code := f.terminalRun("claude-"+tc.launcher, "-p", "hi")
+			stderr := f.errb.String()
+			if len(f.execs) != 0 {
+				t.Errorf("something was started: %+v", f.execs)
+			}
+			_, err := os.Lstat(filepath.Join(f.home, ".claude-"+tc.launcher))
+			if left := err == nil; left != tc.left {
+				t.Errorf("the profile directory: %v; stderr %s", err, stderr)
+			}
+			if after := f.desktop(); !maps.Equal(before, after) {
+				t.Errorf("the default profile changed")
+			}
+			// The same failure of new, in a fixture of its own.
+			g, gc, _ := configsFixture(t)
+			g.config(newConfigFile)
+			gc.fail[tc.fail] = true
+			if want := g.run("claude-profile", "new", tc.launcher); code != want || code == exitOK {
+				t.Errorf("exit %d, new's is %d; stderr %s", code, want, stderr)
+			}
+		})
+	}
+}
+
+// What claude-profile new refuses to make is refused before anyone is told
+// that a profile is being made, at a terminal too: default names
+// ~/.claude, and a directory may be in the way.
+func TestALauncherDoesNotMakeWhatNewRefuses(t *testing.T) {
+	for name, tc := range map[string]struct {
+		launcher, want string
+	}{
+		"default":                {"claude-default", `no profile default, and none can be made from the config default: profile name "default" is reserved`},
+		"a directory in the way": {"claude-new", "no profile new, and none can be made from the config new: "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.profile("work", "w@example.com")
+			f.config(newConfigFile)
+			f.write(filepath.Join(f.home, ".claude-new", "notes.txt"), "mine", 0o644)
+			c := &fakeClaude{f: f, fail: map[string]bool{}}
+			f.d.Run = c.run
+			before := treeOf(t, f.home)
+			code := f.terminalRun(tc.launcher)
+			if code != exitUsage || len(f.execs) != 0 || len(c.calls) != 0 {
+				t.Errorf("exit %d, execs %+v, claude ran %q", code, f.execs, c.calls)
+			}
+			if !strings.Contains(f.errb.String(), tc.want) || strings.Contains(f.errb.String(), "making it") {
+				t.Errorf("stderr = %q, want %q", f.errb, tc.want)
+			}
+			if after := treeOf(t, f.home); !slices.Equal(before, after) {
+				t.Errorf("the home directory changed:\n was %q\n now %q", before, after)
+			}
+		})
+	}
 }
