@@ -262,6 +262,8 @@ func cmdShow(args []string, d Deps) int {
 	}
 	settings := out.Settings
 	switch {
+	case out.SettingsTarget != "" && !out.SettingsExists:
+		settings += " -> " + out.SettingsTarget + " (missing)"
 	case out.SettingsTarget != "":
 		settings += " -> " + out.SettingsTarget + " (shared)"
 	case !out.SettingsExists:
@@ -274,14 +276,16 @@ func cmdShow(args []string, d Deps) int {
 	on, off := out.Counts()
 	say("\nplugins (%d on, %d off):\n", on, off)
 	for _, pl := range out.Plugins {
-		note := pl.Version
+		state, note := pl.State, pl.Version
 		switch {
+		case pl.Setting != "":
+			state, note = "?", "settings.json says "+pl.Setting+", not true or false"
 		case pl.State == inventory.Installed:
 			note = "installed, not switched on in settings.json"
 		case !pl.Installed && pl.State == inventory.Enabled:
 			note = "not installed yet"
 		}
-		say("  %-9s %s  %s\n", pl.State, pl.ID, note)
+		say("  %-9s %s  %s\n", state, pl.ID, note)
 	}
 	say("\nskills in the profile's skills directory (%d):\n", len(out.Skills))
 	for _, s := range out.Skills {

@@ -105,3 +105,79 @@ func TestReadEmptyAndBroken(t *testing.T) {
 		t.Errorf("broken settings: %+v", inv)
 	}
 }
+
+// A value in enabledPlugins that is neither true nor false says nothing
+// about on or off: the plugin is not passed off as switched off.
+func TestReadAPluginSetToSomethingThatIsNotABoolean(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, ".claude-x")
+	write(t, filepath.Join(dir, "settings.json"), `{"enabledPlugins": {"a@m": true, "b@m": false,
+		"list@m": ["1.0",  "2.0"], "word@m": "yes", "null@m": null,
+		"long@m": {"some": "object that is much longer than anything that fits in a cell of the list"}},
+		"model": "opus"}`)
+	write(t, filepath.Join(dir, "plugins", "installed_plugins.json"), `{"plugins": {"list@m": [{"version": "3"}]}}`)
+	inv := Read(profile.Profile{Name: "x", Dir: dir}, home)
+	got := map[string]Plugin{}
+	for _, p := range inv.Plugins {
+		got[p.ID] = p
+	}
+	if p := got["a@m"]; p.State != Enabled || p.Setting != "" {
+		t.Errorf("true: %+v", p)
+	}
+	if p := got["b@m"]; p.State != Disabled || p.Setting != "" {
+		t.Errorf("false: %+v", p)
+	}
+	for id, want := range map[string]string{"list@m": `["1.0","2.0"]`, "word@m": `"yes"`, "null@m": "null",
+		"long@m": `{"some":"object that is much longer tha…`} {
+		if p := got[id]; p.Setting != want || p.State != Disabled || len([]rune(p.Setting)) > 40 {
+			t.Errorf("%s: %+v, want the setting %s", id, p, want)
+		}
+	}
+	if p := got["list@m"]; !p.Installed || p.Version != "3" {
+		t.Errorf("the store's entry is lost: %+v", p)
+	}
+	// Counted neither on nor off.
+	if on, off := inv.Counts(); on != 1 || off != 1 {
+		t.Errorf("Counts = %d, %d; want 1, 1", on, off)
+	}
+	// The rest of the file is read, and each one is named in a note.
+	if inv.Model != "opus" || len(inv.Notes) != 4 {
+		t.Fatalf("model %q, notes %q", inv.Model, inv.Notes)
+	}
+	if want := `settings.json: enabledPlugins sets list@m to ["1.0","2.0"], which is neither true nor false`; inv.Notes[0] != want {
+		t.Errorf("note:\n got %s\nwant %s", inv.Notes[0], want)
+	}
+}
+
+// A settings.json that is a link to a file that is not there: the link is
+// what there is to say, not "not created yet".
+func TestReadSettingsLinkedToNothing(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, ".claude-x")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gone := filepath.Join(home, "dot-claude", "settings.json")
+	if err := os.Symlink(gone, filepath.Join(dir, "settings.json")); err != nil {
+		t.Fatal(err)
+	}
+	inv := Read(profile.Profile{Name: "x", Dir: dir}, home)
+	if inv.SettingsTarget != gone || inv.SettingsExists || len(inv.Notes) != 0 {
+		t.Errorf("a link to nothing: target %q exists %v notes %q", inv.SettingsTarget, inv.SettingsExists, inv.Notes)
+	}
+	// A relative link is one from the profile's directory.
+	if err := os.Remove(filepath.Join(dir, "settings.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../dot-claude/settings.json", filepath.Join(dir, "settings.json")); err != nil {
+		t.Fatal(err)
+	}
+	if inv := Read(profile.Profile{Name: "x", Dir: dir}, home); inv.SettingsTarget != gone || inv.SettingsExists {
+		t.Errorf("a relative link to nothing: target %q exists %v", inv.SettingsTarget, inv.SettingsExists)
+	}
+	// Once the file is there it is a shared settings file as before.
+	write(t, gone, `{"model": "opus"}`)
+	if inv := Read(profile.Profile{Name: "x", Dir: dir}, home); inv.SettingsTarget != gone || !inv.SettingsExists || inv.Model != "opus" {
+		t.Errorf("the link's file exists: %+v", inv)
+	}
+}

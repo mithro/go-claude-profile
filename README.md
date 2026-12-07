@@ -934,11 +934,15 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
   `unset`), `plugins` (a list of `{"id", "state", "installed"}` and
   `version` when installed; `state` is `enabled`, `disabled`, or
   `installed` for one in the profile's store that its settings do not
-  mention), `skills` (the skills in the profile's own `skills`
+  mention; one the settings set to something that is neither `true` nor
+  `false` is `disabled` here, with a note that names it, and is shown as
+  `?` with that value in the text and in the picker), `skills` (the
+  skills in the profile's own `skills`
   directory), `mcp_servers` (`{"name", "type"}`, the ones set for every
   project) and `marketplaces`, all always present; and `color`,
   `settings_target` (when `settings.json` is a symlink: settings shared
-  with another profile), `model` and `notes` (what could not be read)
+  with another profile; with `settings_exists` false, a link to a file
+  that is not there), `model` and `notes` (what could not be read)
   when there is something to say.
 - `claude-profile migrate --json …` prints one object: `action` (`move` or
   `copy`), `dry_run`, `from` and `to` (profile names), `source_session_id`,
