@@ -503,7 +503,9 @@ matches or, when it matches none, the nearest:
 note  profile work has no setup recorded, so it is not checked: it matches default; record that with claude-profile apply --setup default work
 ```
 
-`apply --setup NAME` gives it one; where the profile matches, that
+Where it matches several, they are all named and the choice is yours. A
+profile that is not logged in is only said to be so (`apply` refuses
+it). `apply --setup NAME` gives it one; where the profile matches, that
 changes nothing but `config.json`. A note never fails `doctor`, and
 `--setups=skip` leaves these out too.
 

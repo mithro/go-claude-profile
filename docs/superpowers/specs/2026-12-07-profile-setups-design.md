@@ -77,7 +77,12 @@ profile with `default`, `clean` and each of the config's setups, in that
 order, and names those it matches (with the `apply --setup` that records
 the first) or, when there is none, the one with the fewest differences
 (with the `apply --dry-run --setup` that shows them). A setup that does
-not resolve, or is made from the profile itself, is passed over. The `default` profile cannot have a
+not resolve, or is made from the profile itself, is passed over. With
+several matches no one command is given: which setup the profile keeps
+to from then on is the user's choice. A profile that is not logged in is
+not compared (`apply` would refuse it), and one that cannot be compared
+with any setup is reported with the error. Each setup is resolved once
+for the whole run. The `default` profile cannot have a
 setup (it is the base).
 
 ### What a base gives

@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"os"
@@ -1160,7 +1161,6 @@ func TestDoctorReportsProfilesWithNoSetup(t *testing.T) {
 	before := f.desktop()
 	lines := func(args ...string) (out []string, code int) {
 		code = f.run("claude-profile", append([]string{"doctor"}, args...)...)
-		_ = code
 		for _, l := range strings.Split(f.out.String(), "\n") {
 			if strings.Contains(l, "has no setup recorded") {
 				out = append(out, l)
@@ -1202,5 +1202,38 @@ func TestDoctorReportsProfilesWithNoSetup(t *testing.T) {
 	}
 	if got, _ := lines(); len(got) != 2 || strings.Contains(strings.Join(got, ""), "bare") {
 		t.Errorf("after apply: %q", got)
+	}
+}
+
+// The cases with no single command to give: a profile that is not logged
+// in, one that matches several setups, one a setup is made from, and one
+// that cannot be read.
+func TestDoctorNoSetupOddCases(t *testing.T) {
+	f, _, _ := setupsFixture(t)
+	f.config(`{"setups": {"fromwork": {"from": "work"}, "gone": {"from": "~/nowhere"}}}`)
+	for _, args := range [][]string{{"new", "work"}, {"new", "--setup", "fromwork", "child"}, {"new", "broken"}} {
+		if code := f.run("claude-profile", args...); code != exitOK {
+			t.Fatalf("%v: exit %d: %s", args, code, f.errb)
+		}
+	}
+	f.config(`{"setups": {"fromwork": {"from": "work"}, "gone": {"from": "~/nowhere"}}}`)
+	f.profile("out", "")
+	f.write(filepath.Join(f.home, ".claude-broken", "settings.json"), `{"model": `, 0o644)
+	bad := filepath.Join(f.home, ".claude-broken", "skills")
+	os.RemoveAll(bad)
+	f.write(bad, "a file where a directory belongs", 0o644)
+	f.run("claude-profile", "doctor")
+	out := f.out.String()
+	pre := "note  profile %s has no setup recorded, so it is not checked: "
+	for _, want := range []string{
+		fmt.Sprintf(pre+"it is not logged in, and can be given one only when it is\n", "out"),
+		// work is what fromwork is made from: it is not said to match it.
+		fmt.Sprintf(pre+"it matches default; record that with claude-profile apply --setup default work\n", "work"),
+		fmt.Sprintf(pre+"it matches default and fromwork; record the one it is to keep to with claude-profile apply --setup NAME child\n", "child"),
+		fmt.Sprintf(pre+"it matches none, and is nearest to ", "broken"),
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("doctor does not say %q:\n%s", want, out)
+		}
 	}
 }

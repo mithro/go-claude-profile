@@ -511,25 +511,40 @@ func doctorSetups(d Deps, w *world, mode string) (failed bool) {
 // are notes whatever the mode: nothing says what such a profile should
 // hold, so nothing is wrong with it.
 func doctorNoSetup(d Deps, w *world) {
-	names := []string{config.SetupDefault, config.SetupClean}
-	for _, name := range w.cfg.SetupNames() {
-		if !slices.Contains(names, name) {
-			names = append(names, name)
+	// Each setup is worked out once, not once for each profile.
+	type resolved struct {
+		name string
+		e    *setups.Expected
+	}
+	var all []resolved
+	for _, name := range w.cfg.SetupNames() { // default, clean, then the config's
+		if e, err := w.resolveSetup(name); err == nil {
+			all = append(all, resolved{name, e})
 		}
 	}
 	for _, p := range w.profiles {
 		if p.Reserved() || w.cfg.Profiles[p.Name].Setup != "" {
 			continue
 		}
+		note := func(format string, a ...any) {
+			fmt.Fprintf(d.Stdout, "note  profile %s has no setup recorded, so it is not checked: %s\n",
+				p.Name, term.Printable(fmt.Sprintf(format, a...)))
+		}
+		if p.Account == "" {
+			// apply refuses it, so there is no command to give yet.
+			note("it is not logged in, and can be given one only when it is")
+			continue
+		}
 		var matches []string
 		nearest, fewest := "", 0
-		for _, name := range names {
-			e, err := w.resolveSetup(name)
-			if err != nil || ownBase(e, p) {
+		var failed error
+		for _, s := range all {
+			if ownBase(s.e, p) {
 				continue
 			}
-			diffs, err := setups.Diff(e, setupDir(w, p))
+			diffs, err := setups.Diff(s.e, setupDir(w, p))
 			if err != nil {
+				failed = err
 				continue
 			}
 			wrong := 0
@@ -540,23 +555,26 @@ func doctorNoSetup(d Deps, w *world) {
 			}
 			switch {
 			case wrong == 0:
-				matches = append(matches, name)
+				matches = append(matches, s.name)
 			case nearest == "" || wrong < fewest:
-				nearest, fewest = name, wrong
+				nearest, fewest = s.name, wrong
 			}
 		}
-		var what string
 		switch {
-		case len(matches) > 0:
-			what = fmt.Sprintf("it matches %s; record that with %s apply --setup %s %s",
-				strings.Join(matches, " and "), toolName, matches[0], p.Name)
+		case len(matches) == 1:
+			note("it matches %s; record that with %s apply --setup %s %s", matches[0], toolName, matches[0], p.Name)
+		case len(matches) > 1:
+			// Which one it should follow from here on is the user's to say.
+			note("it matches %s; record the one it is to keep to with %s apply --setup NAME %s",
+				strings.Join(matches, " and "), toolName, p.Name)
 		case nearest != "":
-			what = fmt.Sprintf("it matches none, and is nearest to %s (%s); %s apply --dry-run --setup %s %s shows them",
+			note("it matches none, and is nearest to %s (%s); %s apply --dry-run --setup %s %s shows them",
 				nearest, countOf(fewest, "difference"), toolName, nearest, p.Name)
+		case failed != nil:
+			note("it cannot be compared with a setup: %v", failed)
 		default:
-			what = fmt.Sprintf("give it one with %s apply --setup NAME %s", toolName, p.Name)
+			note("give it one with %s apply --setup NAME %s", toolName, p.Name)
 		}
-		fmt.Fprintf(d.Stdout, "note  profile %s has no setup recorded, so it is not checked: %s\n", p.Name, term.Printable(what))
 	}
 }
 
