@@ -138,7 +138,7 @@ func TestDoctorClaudeCommand(t *testing.T) {
 			[]string{"ok    claude command "}, []string{"warn", "FAIL"}},
 		"bypassed, default limits only": {`{}`, false, false, exitOK,
 			[]string{"warn  claude command: ", "/bin/claude " + bypass + "; to fix, put a symlink named claude to ",
-				", or start sessions with claude-profile (the profile menu), claude-profile run or a config's command"}, []string{"FAIL"}},
+				", or start sessions with claude-profile (the profile picker), claude-profile run or a config's command"}, []string{"FAIL"}},
 		"bypassed by ~/.local/bin/claude": {`{}`, false, true, exitOK,
 			[]string{"ok    claude binary ", "/home/.local/bin/claude\n", "warn  claude command: ", "/home/.local/bin/claude " + bypass}, []string{"FAIL"}},
 		"bypassed, slice_limits": {`{"profiles": {"default": {"slice_limits": {"MemoryMax": "20G"}}}}`, false, false, exitFail,

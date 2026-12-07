@@ -62,26 +62,23 @@ func TestBuild(t *testing.T) {
 func TestChoose(t *testing.T) {
 	groups := Build(fixture())
 	cases := []struct {
-		input, def string
-		want       string // item key, or "cancel"
+		input string
+		want  string // item key, or "cancel"
 	}{
-		{"2\n", "", "config:claude-ac"},
+		{"2\n", "config:claude-ac"},
 		// The default profile is reserved and has no number: 5 is the entry
 		// after it, 7 is fresh, 8 the last.
-		{"\n", "profile:fresh", "profile:fresh"},
-		{"x\n0\n99\n7\n", "", "profile:fresh"},
-		{"5\n", "", "new:me@example.com"},
-		{"9\n8\n", "", "new:"},
-		{"q\n", "", "cancel"},
-		{"", "", "cancel"},
-		{"", "profile:fresh", "cancel"}, // EOF must not pick the default
-		// A remembered choice that is reserved now is not what Enter chooses.
-		{"\n", "profile:default", "cancel"},
-		{"\n", "", "cancel"},
+		{"x\n0\n99\n7\n", "profile:fresh"},
+		{"5\n", "new:me@example.com"},
+		{"9\n8\n", "new:"},
+		{"q\n", "cancel"},
+		{"", "cancel"},
+		{"junk", "cancel"}, // EOF after what is not a choice
+		{"\n", "cancel"},
 	}
 	for _, tc := range cases {
 		var out bytes.Buffer
-		item, err := Choose(groups, bufio.NewReader(strings.NewReader(tc.input)), &out, "Session x exists in several profiles.", tc.def)
+		item, err := Choose(groups, bufio.NewReader(strings.NewReader(tc.input)), &out, "Migrate it to which profile?")
 		got := item.Key()
 		if errors.Is(err, ErrCancelled) {
 			got = "cancel"
@@ -89,24 +86,16 @@ func TestChoose(t *testing.T) {
 			t.Fatalf("input %q: %v", tc.input, err)
 		}
 		if got != tc.want {
-			t.Errorf("input %q def %q: got %s, want %s\n%s", tc.input, tc.def, got, tc.want, out.String())
+			t.Errorf("input %q: got %s, want %s\n%s", tc.input, got, tc.want, out.String())
 		}
-		if !strings.HasPrefix(out.String(), "Session x exists in several profiles.\n") {
+		if !strings.HasPrefix(out.String(), "Migrate it to which profile?\n") {
 			t.Errorf("note not printed first: %q", out.String())
 		}
 	}
 }
 
-func TestChooseShowsDefault(t *testing.T) {
-	var out bytes.Buffer
-	Choose(Build(fixture()), bufio.NewReader(strings.NewReader("q\n")), &out, "", "profile:fresh")
-	if !strings.Contains(out.String(), "  7) fresh") || !strings.Contains(out.String(), "Choose 1-8 [7], q to quit: ") {
-		t.Errorf("menu = %q", out.String())
-	}
-}
-
 // The profile reserved for Claude Desktop, and a config that names it, are
-// printed without a number, and no number or default chooses them.
+// printed without a number, and no number chooses them.
 func TestChooseReserved(t *testing.T) {
 	ps, cfg := fixture()
 	cfg.Configs["claude-desktop"] = config.Config{Profile: "default"}
@@ -123,7 +112,7 @@ func TestChooseReserved(t *testing.T) {
 		t.Fatalf("reserved entries = %q, want %q", reserved, want)
 	}
 	var out bytes.Buffer
-	if _, err := Choose(groups, bufio.NewReader(strings.NewReader("q\n")), &out, "", "profile:default"); !errors.Is(err, ErrCancelled) {
+	if _, err := Choose(groups, bufio.NewReader(strings.NewReader("q\n")), &out, ""); !errors.Is(err, ErrCancelled) {
 		t.Fatalf("err = %v", err)
 	}
 	want := `c@example.com
@@ -146,22 +135,12 @@ Choose 1-8, q to quit: `
 	}
 	// Every number chooses something that is not reserved.
 	for n := 1; n <= 8; n++ {
-		item, err := Choose(groups, bufio.NewReader(strings.NewReader(fmt.Sprintf("%d\n", n))), &bytes.Buffer{}, "", "")
+		item, err := Choose(groups, bufio.NewReader(strings.NewReader(fmt.Sprintf("%d\n", n))), &bytes.Buffer{}, "")
 		if err != nil {
 			t.Fatalf("%d: %v", n, err)
 		}
 		if item.Profile == "default" || item.Config == "claude-desktop" {
 			t.Errorf("%d chose the reserved %s", n, item.Key())
-		}
-	}
-	for _, def := range []string{"profile:default", "config:claude-desktop"} {
-		out.Reset()
-		item, err := Choose(groups, bufio.NewReader(strings.NewReader("\n")), &out, "", def)
-		if !errors.Is(err, ErrCancelled) {
-			t.Errorf("Enter with the remembered %s chose %s (%v)", def, item.Key(), err)
-		}
-		if strings.Contains(out.String(), "[") {
-			t.Errorf("a default is offered for %s:\n%s", def, out.String())
 		}
 	}
 }
@@ -177,20 +156,20 @@ func TestPrompt(t *testing.T) {
 	}
 }
 
-func TestLast(t *testing.T) {
+func TestState(t *testing.T) {
 	home := t.TempDir()
 	path := StatePath(map[string]string{}, home)
 	if path != filepath.Join(home, ".local", "state", "claude-profile", "last.json") {
 		t.Errorf("StatePath = %q", path)
 	}
-	if got := LoadLast(path); got != "" {
-		t.Errorf("LoadLast before save = %q", got)
+	if got := LoadState(path); got.Last != "" || got.Did == nil {
+		t.Errorf("LoadState before save = %+v", got)
 	}
-	if err := SaveLast(path, "config:claude-ac"); err != nil {
+	if err := SaveState(path, State{Last: "config:claude-ac"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := LoadLast(path); got != "config:claude-ac" {
-		t.Errorf("LoadLast = %q", got)
+	if got := LoadState(path).Last; got != "config:claude-ac" {
+		t.Errorf("Last = %q", got)
 	}
 	if got := StatePath(map[string]string{"XDG_STATE_HOME": "/s"}, home); got != "/s/claude-profile/last.json" {
 		t.Errorf("StatePath(XDG) = %q", got)

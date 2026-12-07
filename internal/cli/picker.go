@@ -136,7 +136,7 @@ func runningChromes(d Deps, w *world) map[string]bool {
 	return out
 }
 
-// pickerRows turns the menu's groups into the picker's left pane.
+// pickerRows turns the groups into the picker's left pane.
 func pickerRows(w *world) []tui.Row {
 	warnings := map[string]string{}
 	for _, p := range w.profiles {

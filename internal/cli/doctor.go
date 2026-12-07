@@ -302,7 +302,7 @@ func claudeCommand(d Deps, w *world, limits []string) (line string, bad bool) {
 			"put a symlink named claude to %s in a directory on PATH, ahead of %s where a login shell's PATH has it",
 			d.Self, filepath.Dir(cmd))
 	}
-	msg += fmt.Sprintf(", or start sessions with %[1]s (the profile menu), %[1]s run or a config's command", toolName)
+	msg += fmt.Sprintf(", or start sessions with %[1]s (the profile picker), %[1]s run or a config's command", toolName)
 	if len(limits) > 0 {
 		return msg, true
 	}

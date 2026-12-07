@@ -49,13 +49,13 @@ func TestOnlyProfiles(t *testing.T) {
 	// Kept, the reserved profile has a number and is what it chooses: a
 	// session may be taken out of it.
 	var out bytes.Buffer
-	item, err := Choose(OnlyProfiles(Build(fixture()), "", true, nil), bufio.NewReader(strings.NewReader("2\n")), &out, "", "")
+	item, err := Choose(OnlyProfiles(Build(fixture()), "", true, nil), bufio.NewReader(strings.NewReader("2\n")), &out, "")
 	if err != nil || item.Key() != "profile:default" || !strings.Contains(out.String(), "  2) default ") {
 		t.Errorf("chose %s (%v) from:\n%s", item.Key(), err, out.String())
 	}
 	// Left out, no number reaches it.
 	out.Reset()
-	item, err = Choose(OnlyProfiles(Build(fixture()), "", false, nil), bufio.NewReader(strings.NewReader("2\n")), &out, "", "")
+	item, err = Choose(OnlyProfiles(Build(fixture()), "", false, nil), bufio.NewReader(strings.NewReader("2\n")), &out, "")
 	if err != nil || item.Key() != "profile:fresh" || strings.Contains(out.String(), "default") {
 		t.Errorf("chose %s (%v) from:\n%s", item.Key(), err, out.String())
 	}
