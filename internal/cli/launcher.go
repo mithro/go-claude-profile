@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bufio"
 	"cmp"
 	"errors"
 	"flag"
@@ -35,7 +34,7 @@ type launchOpts struct {
 	invoked string // the name the program was invoked as
 	profile string // run --profile
 	config  string // run --config
-	menu    bool   // bare claude-profile: always ask, ignoring CLAUDE_PROFILE
+	bare    bool   // claude-profile with no command: always ask, ignoring CLAUDE_PROFILE
 	window  string // run --window: "", here or new
 	dir     string // the directory to start in; "" for the current one
 	args    []string
@@ -127,8 +126,8 @@ func launchClaude(d Deps, o launchOpts) int {
 	if err != nil {
 		return fail(d, err)
 	}
-	// A menu choice is remembered only once it makes a launch: a config
-	// that cannot start must not become Enter's default.
+	// A choice made in the picker is remembered only once it makes a
+	// launch: a config that cannot start must not be where it next starts.
 	window, dir := cmp.Or(sel.window, o.window), cmp.Or(sel.dir, o.dir)
 	remember := func() {
 		if sel.remember == "" {
@@ -175,8 +174,8 @@ func launchClaude(d Deps, o launchOpts) int {
 }
 
 // selection is what a launch runs: the profile, the config ("" for none),
-// the arguments for Claude, the menu item's key to remember once the
-// launch is built ("" when the menu was not used), and whether the profile
+// the arguments for Claude, the key of the picker's row to remember once
+// the launch is built ("" when the picker was not used), and whether the profile
 // is the inherited CLAUDE_PROFILE (the environment is then passed on as it
 // is).
 type selection struct {
@@ -195,11 +194,11 @@ type selection struct {
 
 // selectProfile applies the spec's order: run --profile/--config, a config
 // named like the invoked name, the profile owning a --resume session, an
-// inherited CLAUDE_PROFILE, then the menu. Bare claude-profile goes straight
-// to the menu. stripped is the environment without the parent session's
-// config (launch.StripInherited), for the menu's NAME question.
+// inherited CLAUDE_PROFILE, then the picker. Bare claude-profile goes
+// straight to the picker. stripped is the environment without the parent
+// session's config (launch.StripInherited), for the picker's NAME question.
 func selectProfile(d Deps, w *world, o launchOpts, stripped map[string]string) (selection, error) {
-	if o.menu {
+	if o.bare {
 		return chooseInteractively(d, w, o, stripped, "")
 	}
 	sel, note, err := selectNonInteractive(d, w, o)
@@ -209,8 +208,8 @@ func selectProfile(d Deps, w *world, o launchOpts, stripped map[string]string) (
 	return chooseInteractively(d, w, o, stripped, note)
 }
 
-// selectNonInteractive is selectProfile without the menu: a selection, or
-// one with no profile and a note to show above the menu when the menu must
+// selectNonInteractive is selectProfile without the picker: a selection, or
+// one with no profile and a note to show in the picker when the picker must
 // choose.
 func selectNonInteractive(d Deps, w *world, o launchOpts) (_ selection, note string, err error) {
 	profName, cfgName := o.profile, o.config
@@ -248,7 +247,7 @@ func selectNonInteractive(d Deps, w *world, o launchOpts) (_ selection, note str
 		}
 		if inherited := d.Env["CLAUDE_PROFILE"]; inherited != "" {
 			// An inherited default (a session Claude Desktop or a bare
-			// claude started) chooses nothing: the menu asks.
+			// claude started) chooses nothing: the picker asks.
 			switch p, ok := profile.Find(w.profiles, inherited); {
 			case ok && !p.Reserved():
 				return selection{profile: inherited, args: o.args, inherited: true}, "", nil
@@ -302,63 +301,30 @@ func hitOwners(hits []resume.Hit) []string {
 	return owners
 }
 
-// chooseInteractively shows the menu. A name_arg config that would still
-// need its NAME (none in o.args, its variable not set) asks for it, and the
-// NAME goes in front of the arguments.
+// chooseInteractively shows the picker, when it can be shown: stdin is a
+// terminal and so is the picker's own. Otherwise nothing is asked: the
+// profile has to be named, and that is the caller's mistake.
 func chooseInteractively(d Deps, w *world, o launchOpts, stripped map[string]string, note string) (selection, error) {
-	tty, err := d.OpenTTY()
-	if err != nil {
+	tty, why := pickerTerminal(d)
+	if tty == nil {
 		names := strings.Join(profileNames(usableProfiles(w.profiles)), ", ")
 		if names == "" {
 			names = "none yet: make one with " + toolName + " new NAME"
 		}
-		msg := fmt.Sprintf("no profile selected and no terminal for the menu; use %s run --profile NAME (profiles: %s)",
-			toolName, names)
-		if o.menu {
-			msg = fmt.Sprintf("no terminal for the profile menu; use %s run --profile NAME or --config NAME, see %s help (profiles: %s)",
-				toolName, toolName, names)
+		// Bare claude-profile is not helped by CLAUDE_PROFILE: run is.
+		how := "set CLAUDE_PROFILE=NAME"
+		if o.bare {
+			how = "CLAUDE_PROFILE=NAME " + toolName + " run"
 		}
+		msg := fmt.Sprintf("a profile must be named: the profile picker cannot open (%s). Use %s run --profile NAME, or %s (profiles: %s)",
+			why, toolName, how, names)
 		if note != "" {
 			msg = note + " " + msg
 		}
 		return selection{}, usage.Errorf("%s", msg)
 	}
 	defer tty.Close()
-	if f, ok := tty.(*os.File); ok && wantPicker(d, f) {
-		return pick(d, w, o, stripped, note, f)
-	}
-	br := bufio.NewReader(tty)
-	statePath := menu.StatePath(d.Env, w.home)
-	groups := menu.Build(w.profiles, w.cfg)
-	if colourOn(d, d.Stderr) {
-		menu.Colourise(groups, w.xterm)
-	}
-	item, err := menu.Choose(groups, br, d.Stderr, note, menu.LoadLast(statePath))
-	if err != nil {
-		return selection{}, err
-	}
-	if item.Kind == menu.KindNew {
-		name, err := menu.Prompt(br, d.Stderr, "Name for the new profile: ")
-		if err != nil {
-			return selection{}, err
-		}
-		if err := createProfile(d, w, stripped, name, item.Account, config.SetupDefault); err != nil {
-			return selection{}, err
-		}
-		item = menu.Item{Kind: menu.KindProfile, Profile: name}
-	}
-	args := o.args
-	if item.Kind == menu.KindConfig {
-		c := w.cfg.Configs[item.Config]
-		if launch.NeedsName(stripped, &c, args) {
-			name, err := menu.Prompt(br, d.Stderr, fmt.Sprintf("NAME for %s (%s=%sNAME): ", item.Config, c.NameArg.Env, c.NameArg.Prefix))
-			if err != nil {
-				return selection{}, err
-			}
-			args = append([]string{name}, args...)
-		}
-	}
-	return selection{profile: item.Profile, config: item.Config, args: args, remember: item.Key()}, nil
+	return pick(d, w, o, stripped, note, tty)
 }
 
 // syncSlices brings the slice units up to date and reloads systemd if any
@@ -458,7 +424,7 @@ func checkNewProfile(w *world, name string) error {
 
 // checkAccount says whether account can be new's --account: the email to
 // log the new profile in as. It is handed to claude as an argument. "" is
-// no account asked for. The menus' "+ new profile" is not checked: its
+// no account asked for. The picker's "+ new profile" is not checked: its
 // account is one config.json names, in whatever form it has there.
 func checkAccount(account string) error {
 	if account == "" {

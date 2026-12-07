@@ -33,7 +33,7 @@ type fixture struct {
 	// through Deps.Run prints, by the first words of its command line.
 	chdirs []string
 	runOut map[string]string
-	tty    string // menu answers; "" means there is no terminal
+	tty    string // the answers to migrate's questions; "" means there is no terminal
 }
 
 var errExecRecorded = errors.New("exec recorded")
@@ -87,6 +87,8 @@ func newFixture(t *testing.T) *fixture {
 			return nil
 		},
 		LookPath: func(name string) (string, error) { return "/usr/bin/" + name, nil },
+		// Stdin is not a terminal, as under go test: see pickerRun.
+		StdinTTY: func() bool { return false },
 		OpenTTY: func() (io.ReadCloser, error) {
 			if f.tty == "" {
 				return nil, errors.New("no terminal")

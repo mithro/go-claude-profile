@@ -26,10 +26,6 @@ import (
 	"github.com/mithro/go-claude-profile/internal/usage"
 )
 
-// MenuEnv, set to "plain", keeps the numbered menu where the full-screen
-// picker would be shown.
-const MenuEnv = "CLAUDE_PROFILE_MENU"
-
 const (
 	windowHere = tui.Here
 	windowNew  = tui.NewWindow
@@ -42,12 +38,28 @@ func validWindow(w string) error {
 	return nil
 }
 
-// wantPicker reports whether the full-screen picker can be shown on tty.
-func wantPicker(d Deps, tty *os.File) bool {
-	if d.Env[MenuEnv] == "plain" || d.Env["TERM"] == "" || d.Env["TERM"] == "dumb" {
-		return false
+// pickerTerminal is the terminal the full-screen picker is shown on, for
+// the caller to close; or nil, and why the picker cannot be shown. A
+// picker is for someone at a terminal: it is not put on the controlling
+// terminal of a program whose stdin is a pipe or a file.
+func pickerTerminal(d Deps) (tty *os.File, why string) {
+	switch {
+	case !d.StdinTTY():
+		return nil, "stdin is not a terminal"
+	case d.Env["TERM"] == "":
+		return nil, "TERM is not set"
+	case d.Env["TERM"] == "dumb":
+		return nil, "TERM is dumb"
 	}
-	return term.IsTerminal(int(tty.Fd()))
+	opened, err := d.OpenTTY()
+	if err != nil {
+		return nil, "there is no terminal"
+	}
+	if f, ok := opened.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+		return f, ""
+	}
+	opened.Close()
+	return nil, "there is no terminal"
 }
 
 // colourOn reports whether to colour what is written to w: only a
@@ -367,7 +379,7 @@ func pick(d Deps, w *world, o launchOpts, stripped map[string]string, note strin
 		w.cfg = newCfg // the launch below passes the profile's new Chromes on
 	}
 	if err != nil {
-		return selection{}, fmt.Errorf("the profile picker: %w (set %s=plain for the numbered menu)", err, MenuEnv)
+		return selection{}, fmt.Errorf("the profile picker: %w", err)
 	}
 	switch act.Kind {
 	case tui.ActLaunch, tui.ActResume:

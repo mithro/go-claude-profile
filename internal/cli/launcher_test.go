@@ -122,20 +122,20 @@ func TestNoSelectionWithoutTerminal(t *testing.T) {
 	}
 }
 
-func TestMenuChoiceIsRemembered(t *testing.T) {
+// Enter, Enter in the picker repeats the last choice: it starts on the row
+// chosen last.
+func TestThePickersChoiceIsRemembered(t *testing.T) {
 	f := newFixture(t)
 	f.profile("home", "me@example.com")
 	work := f.profile("work", "w@example.com")
-	// 1 home, 2 new for me@, 3 work, 4 new for w@, 5 new.
-	f.tty = "3\n"
-	f.run("claude-launch")
+	// The second profile, then a new session in it.
+	f.pickerRun("2n", "", "claude-launch")
 	if len(f.execs) != 1 || envOf(f.execs[0].env)["CLAUDE_CONFIG_DIR"] != work {
 		t.Fatalf("execs = %+v; stderr %s", f.execs, f.errb)
 	}
-	f.tty = "\n"
-	f.run("claude-launch")
+	f.pickerRun("\r\r", "", "claude-launch")
 	if len(f.execs) != 2 || envOf(f.execs[1].env)["CLAUDE_CONFIG_DIR"] != work {
-		t.Errorf("Enter did not repeat the last choice; stderr %s", f.errb)
+		t.Errorf("Enter, Enter did not repeat the last choice: %+v; stderr %s", f.execs, f.errb)
 	}
 }
 

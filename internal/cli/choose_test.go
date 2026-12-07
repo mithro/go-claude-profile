@@ -1,0 +1,169 @@
+package cli
+
+import (
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// mustName is the whole error of a launch that has to choose a profile
+// where the picker cannot open, for the reason why. bare is claude-profile
+// with no command, which an inherited CLAUDE_PROFILE does not choose for.
+func mustName(why, profiles string, bare bool) string {
+	how := "set CLAUDE_PROFILE=NAME"
+	if bare {
+		how = "CLAUDE_PROFILE=NAME claude-profile run"
+	}
+	return "a profile must be named: the profile picker cannot open (" + why + "). Use claude-profile run --profile NAME, or " +
+		how + " (profiles: " + profiles + ")\n"
+}
+
+// Nothing names a profile, and the picker cannot be shown: nothing is
+// asked and nothing is started. It is a usage error that says how to name
+// one, whatever the reason the picker cannot open.
+func TestAProfileThatMustBeChosenWithoutThePickerIsAUsageError(t *testing.T) {
+	launches := map[string][]string{
+		"bare":       {"claude-profile"},
+		"run":        {"claude-profile", "run"},
+		"run -- -p":  {"claude-profile", "run", "--", "-p", "hi"},
+		"a launcher": {"claude-launch"},
+		"claude -p":  {"claude", "-p", "hi"},
+	}
+	// Each reason is the only thing in the way: everything else the picker
+	// needs is there.
+	reasons := map[string]struct {
+		why   string
+		setup func(f *fixture, p *terminal)
+	}{
+		"stdin is not a terminal": {"stdin is not a terminal", func(f *fixture, p *terminal) {
+			f.d.StdinTTY = func() bool { return false }
+		}},
+		"no terminal": {"there is no terminal", func(f *fixture, p *terminal) {
+			f.d.OpenTTY = func() (io.ReadCloser, error) { return nil, errors.New("no such device or address") }
+		}},
+		"the terminal is a file": {"there is no terminal", func(f *fixture, p *terminal) {
+			f.d.OpenTTY = func() (io.ReadCloser, error) { return os.Open(os.DevNull) }
+		}},
+		"the terminal is not a file": {"there is no terminal", func(f *fixture, p *terminal) {
+			f.d.OpenTTY = func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("2\n")), nil }
+		}},
+		"TERM not set": {"TERM is not set", func(f *fixture, p *terminal) { delete(f.d.Env, "TERM") }},
+		"TERM dumb":    {"TERM is dumb", func(f *fixture, p *terminal) { f.d.Env["TERM"] = "dumb" }},
+		// The variable that used to ask for the numbered menu asks for
+		// nothing: here stdin is what is in the way.
+		"CLAUDE_PROFILE_MENU=plain": {"stdin is not a terminal", func(f *fixture, p *terminal) {
+			f.d.Env["CLAUDE_PROFILE_MENU"] = "plain"
+			f.d.StdinTTY = func() bool { return false }
+		}},
+	}
+	for lname, argv := range launches {
+		for rname, r := range reasons {
+			t.Run(lname+", "+rname, func(t *testing.T) {
+				f := newFixture(t)
+				f.profile("default", "me@example.com")
+				f.profile("home", "me@example.com")
+				f.profile("work", "w@example.com")
+				p := openTerminal(t)
+				f.d.Env["TERM"] = "xterm-256color"
+				f.d.StdinTTY = func() bool { return true }
+				f.d.OpenTTY = p.open
+				// What used to answer the numbered menu.
+				f.d.Stdin = strings.NewReader("2\n")
+				r.setup(f, p)
+				code := f.run(argv[0], argv[1:]...)
+				if code != exitUsage {
+					t.Errorf("exit %d, want %d", code, exitUsage)
+				}
+				// The reserved default is not one of the profiles to name.
+				if want := "claude-profile: " + mustName(r.why, "home, work", lname == "bare"); f.errb.String() != want {
+					t.Errorf("stderr:\n got %q\nwant %q", f.errb.String(), want)
+				}
+				if len(f.execs) != 0 || len(f.runs) != 0 {
+					t.Errorf("something was started: execs %+v, runs %q", f.execs, f.runs)
+				}
+				if got := p.screen(); got != "" {
+					t.Errorf("the terminal was written to: %q", got)
+				}
+				if _, err := os.Stat(filepath.Join(f.home, ".local", "state", "claude-profile", "last.json")); err == nil {
+					t.Error("a choice was remembered")
+				}
+			})
+		}
+	}
+}
+
+// A launch that names its profile needs no terminal of any kind.
+func TestANamedProfileNeedsNoTerminal(t *testing.T) {
+	for name, argv := range map[string][]string{
+		"run --profile":  {"claude-profile", "run", "--profile", "work"},
+		"run --config":   {"claude-profile", "run", "--config", "claude-w"},
+		"a launcher":     {"claude-w"},
+		"CLAUDE_PROFILE": {"claude", "-p", "hi"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			work := f.profile("work", "w@example.com")
+			f.config(`{"configs": {"claude-w": {"profile": "work"}}}`)
+			if name == "CLAUDE_PROFILE" {
+				f.d.Env["CLAUDE_PROFILE"] = "work"
+			}
+			opened := 0
+			f.d.OpenTTY = func() (io.ReadCloser, error) { opened++; return nil, errors.New("no terminal") }
+			f.run(argv[0], argv[1:]...)
+			if len(f.execs) != 1 || envOf(f.execs[0].env)["CLAUDE_CONFIG_DIR"] != work {
+				t.Fatalf("execs %+v; stderr %s", f.execs, f.errb)
+			}
+			if opened != 0 {
+				t.Errorf("the terminal was opened %d times", opened)
+			}
+		})
+	}
+}
+
+// What the launch found on the way is said first: a session no profile
+// has, one that several have.
+func TestAResumeThatFindsNoOneProfileSaysSoWithoutThePicker(t *testing.T) {
+	f := newFixture(t)
+	home := f.profile("home", "me@example.com")
+	work := f.profile("work", "w@example.com")
+	for _, dir := range []string{home, work} {
+		f.write(filepath.Join(dir, "projects", "-src", sid+".jsonl"), "{}\n", 0o600)
+	}
+	for id, note := range map[string]string{
+		sid2: `No profile has a session "` + sid2 + `".`,
+		sid:  `Session "` + sid + `" exists in several profiles: home, work.`,
+	} {
+		for _, argv := range [][]string{{"claude", "--resume", id}, {"claude-profile", "run", "--", "--resume", id}} {
+			code := f.run(argv[0], argv[1:]...)
+			if want := "claude-profile: " + note + " " + mustName("stdin is not a terminal", "home, work", false); code != exitUsage || f.errb.String() != want {
+				t.Errorf("%q: exit %d, stderr:\n got %q\nwant %q", argv, code, f.errb.String(), want)
+			}
+			if len(f.execs) != 0 {
+				t.Errorf("%q: started %+v", argv, f.execs)
+			}
+		}
+	}
+}
+
+// The variable that used to ask for the numbered menu changes nothing:
+// with a terminal the picker is shown, and no numbered list.
+func TestTheNumberedMenuCannotBeAskedFor(t *testing.T) {
+	f := newFixture(t)
+	f.profile("home", "me@example.com")
+	work := f.profile("work", "w@example.com")
+	f.d.Env["CLAUDE_PROFILE_MENU"] = "plain"
+	// The second profile, then a new session in it.
+	_, p := f.pickerRun("2n", "", "claude-profile")
+	if !p.pickerShown() {
+		t.Errorf("the picker was not shown; stderr %s", f.errb)
+	}
+	if strings.Contains(f.errb.String(), "Choose") || strings.Contains(p.screen(), "Choose 1-") {
+		t.Errorf("a numbered menu: stderr %q", f.errb.String())
+	}
+	if len(f.execs) != 1 || envOf(f.execs[0].env)["CLAUDE_CONFIG_DIR"] != work {
+		t.Errorf("execs %+v; stderr %s", f.execs, f.errb)
+	}
+}
