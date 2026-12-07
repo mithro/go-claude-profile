@@ -255,7 +255,16 @@ Order, so that a failure leaves the least behind:
    and give the two commands that finish the job.
    A login that ends without the profile being logged in stops here
    too, with the directory left, and the message gives the login
-   command and the `apply --config` that finish it.
+   command and the `apply --config` that finish it. So does a login
+   into another account than the one from step 1 (compared without
+   case; the owner, 8 December 2026: "After completing a login for a
+   profile, the tool should validate it actually logged into the right
+   account."): it is logged out again with `claude auth logout` in the
+   same directory, steps 4 and 5 are not done (nothing in
+   `config.json`), and `new` exits 1. The login command it gives has
+   `--claudeai --email` with the account expected. A logout that fails
+   is said, with the command to run by hand. See the claude-profile
+   spec, "Creating a profile".
 4. Add MCP servers, then marketplaces and plugins. Progress goes to
    stderr, one line per item.
 5. Record `profiles.<name>.config` in `config.json`, and with it

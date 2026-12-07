@@ -199,8 +199,26 @@ there overwrote its login and settings. So `default` is reserved:
 2. Creates `~/.claude-<name>` with mode 0700.
 3. Runs `claude auth login --claudeai [--email <email>]` with
    `CLAUDE_CONFIG_DIR` set to the new directory, on the user's terminal.
-4. Reads the resulting account. If `--account` was given and it differs,
-   prints a warning naming both.
+4. Reads the resulting account. When an account was expected
+   (`--account`, the picker's account, else `profiles.<name>.account`,
+   else the config's `account`) and it differs, compared without case,
+   it is an error, not a warning. The owner, 8 December 2026: "After
+   completing a login for a profile, the tool should validate it
+   actually logged into the right account." Nothing after the login is
+   done (no `config.json` record, no MCP servers or plugins, no launch;
+   exit 1 for `new`, the picker's `+` and `claude-XXX` alike); the
+   wrong login is undone with Claude Code's own `claude auth logout`,
+   run with the same `CLAUDE_CONFIG_DIR` (`wrongAccount`); the directory
+   stays, as after any login that wrote Claude's files. The error names
+   the profile, the account expected and the one logged in, and ends
+   with `howToFinish`: the login with `--claudeai --email ACCOUNT`, then
+   `apply --config`. If the logout fails, the error says so and gives
+   the logout command to run by hand. *(Coordinating session's calls:
+   the logout, keeping the directory; mine: the logout's output goes to
+   stderr with no stdin, and `howToFinish` adds `--claudeai --email`
+   only when there is an account, so the text without one is unchanged.)*
+   With no account expected, whatever the login gives is taken, and
+   named.
 
 ## Tool config
 
@@ -372,8 +390,11 @@ items should not update the last profile used any time").
   there are.
 - The profile exists, is not logged in, has no `profiles.XXX.config` and
   there is a config XXX (what `createProfile` leaves when the login fails
-  after Claude wrote its files): a warning with `howToFinish`'s text,
-  which is what `new` printed, and then the launch. A directory
+  after Claude wrote its files, or logged in to the wrong account and
+  was logged out): a warning with `howToFinish`'s text, which is what
+  `new` printed (its account is `profiles.XXX.account`, else the config
+  XXX's: an `--account` given to `new` is not recorded, so it cannot be
+  repeated here), and then the launch. A directory
   `~/.claude-XXX` that is not a profile (an interrupted login leaves one
   with only the config's files) is `checkNewProfile`'s refusal, for `new`
   and the launcher alike: it says to remove the directory and run `new`

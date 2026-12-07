@@ -169,7 +169,7 @@ make build      # ./claude-profile and ./claude-chrome
 | `claude-profile list [--json]` | Accounts, profiles and their config directories, then the [configs](#configs) a profile can be made from (the two built in, then `config.json`'s), each with its base. Warns on stderr when limits set in `config.json` cannot take effect (the slice units are not set up, or `claude` is not claude-profile); the output and exit status are unchanged. |
 | `claude-profile which [--json] <session-uuid \| session-name \| pid>` | The profile, config directory and account that own a session or a running Claude. |
 | `claude-profile migrate [--move \| --copy] [--to P] [--from P] [--dry-run] [--json] [session-uuid \| session-name]` | Move a session to another profile (never into `default`), or fork it there; with no session, choose it and whatever else was not given in a full-screen picker, or, where that cannot open, a usage error (exit 2) that says what to give (see [Migrating a session](#migrating-a-session)). |
-| `claude-profile new [--account EMAIL] [--config NAME] NAME` | Create `~/.claude-NAME`, give it a config (the one named NAME when there is one, in `config.json` or the built-in `clean`, else `default`, unless `--config` names another: see [Configs](#configs)) and run Claude's own login in it, for `--account`, else for the account `config.json` already gives the profile (`profiles.NAME.account`), else for the config's `account`. An `--account` that is not an email address, or a config that does not exist, is a usage error. |
+| `claude-profile new [--account EMAIL] [--config NAME] NAME` | Create `~/.claude-NAME`, give it a config (the one named NAME when there is one, in `config.json` or the built-in `clean`, else `default`, unless `--config` names another: see [Configs](#configs)) and run Claude's own login in it, for `--account`, else for the account `config.json` already gives the profile (`profiles.NAME.account`), else for the config's `account`. If the login ends in another account than that one (compared without case), `new` logs it out again (`claude auth logout`), records nothing, adds no MCP server or plugin and exits 1, naming both accounts and how to finish the profile: see [Configs](#configs). An `--account` that is not an email address, or a config that does not exist, is a usage error. |
 | `claude-profile apply [--config NAME] [--dry-run] PROFILE` | Bring a profile to its config, or to `--config NAME`, which is then recorded for it. `--dry-run` prints what would change, with the diffs, and changes nothing (exit 1 when there is something to do). See [Configs](#configs). |
 | `claude-profile setup install \| status \| uninstall` | Per-user files: slice units, the temp-dir cleanup rule, and one `claude-XXX` launcher symlink per profile and per config in `link_dir` (see [Once per user on each host](#once-per-user-on-each-host)). |
 | `claude-profile doctor [--configs=fail\|warn\|skip]` | Check that launching will work, that each profile matches its config (see [Configs](#configs); `--configs=warn` reports a difference without failing, `skip` leaves the check out), that `config.json` loads, that `setup install`'s files are there and current ("not set up" or "out of date"), that `claude` runs claude-profile (see [above](#make-claude-run-claude-profile)), and that each Chrome matches its profiles' accounts (with a warning for a Chrome whose account is neither in `accounts` nor logged in to any profile). |
@@ -205,7 +205,8 @@ XXX is anything a profile can be called, an address included
   `claude-profile new XXX` does (the config XXX, Claude's own login for
   the config's `account`, both recorded in `config.json`), and then starts
   Claude in it with the arguments given. If the profile is not made (the
-  login fails or is abandoned, or a step of the config fails) nothing is
+  login fails, is abandoned or ends in another account than the config's,
+  or a step of the config fails) nothing is
   started and the exit status is `new`'s. "At a terminal" is the picker's
   rule (stdin is a terminal, there is a controlling terminal, and `TERM`
   is set and not `dumb`), and stdout and stderr are terminals too: the
@@ -217,8 +218,10 @@ XXX is anything a profile can be called, an address included
   either, at a terminal too: the same usage error.
 - **A profile XXX that looks unfinished** (nobody is logged in to it, no
   config is recorded for it, and there is a config XXX: what a login that
-  failed part-way leaves) is started all the same, after a warning that
-  says how to finish it: log it in, then `claude-profile apply --config
+  failed part-way, or one into the wrong account, leaves) is started all
+  the same, after a warning that says how to finish it: log it in (for
+  the account `profiles.XXX.account` or the config XXX names, when one
+  does: `--claudeai --email ACCOUNT`), then `claude-profile apply --config
   XXX XXX` (`apply` refuses a profile that is not logged in), which
   records `profiles.XXX.config` in `config.json`; recording that by hand
   stops the warning too. Only the login recorded in `.claude.json`
@@ -350,7 +353,7 @@ a full-screen picker:
 | `s` | Open the profile's `settings.json` in `$VISUAL` or `$EDITOR`; the picker comes back when the editor closes. |
 | `c` | Choose the profile's default Chrome. One logged in as another account than the profile is shown in yellow, and choosing it says so. |
 | `p` | The profile's plugins (on, off, installed), skills, MCP servers and marketplaces. |
-| `+` | A new profile under the account the cursor is in: type its name, choose its [config](#configs) (the cursor starts on the config named after the profile when there is one, the built-in `clean` included, else on `default`, the first: where `new NAME` without `--config` lands; Esc goes back to the name), and Claude's login runs. A name that cannot be used is refused there, with the reason. When part of the config fails, the failures are printed and no session is started. |
+| `+` | A new profile under the account the cursor is in: type its name, choose its [config](#configs) (the cursor starts on the config named after the profile when there is one, the built-in `clean` included, else on `default`, the first: where `new NAME` without `--config` lands; Esc goes back to the name), and Claude's login runs, for the account. A name that cannot be used is refused there, with the reason. When part of the config fails, the failures are printed and no session is started. A login into another account than the one the profile is for is refused as `new` refuses it (logged out again, nothing recorded or added, no session, exit 1). |
 | `?` | Every key, and what each symbol means. |
 | `/` | Filter the sessions. |
 | Tab | Start sessions in this window, or in a new tmux window (remembered). |
@@ -1032,6 +1035,26 @@ after Claude Code wrote its own files, the directory is left with the
 config's files, and the message gives the two commands that finish the
 job (the login, then `apply --config`).
 
+If the login ends in another account than the one asked for (`--account`,
+the picker's account, `profiles.<name>.account` or the config's
+`account`; compared without case), nothing after the login is done:
+nothing is recorded in `config.json`, no MCP server, marketplace or
+plugin is added, no session starts, and `new` exits 1. The owner's
+words: "After completing a login for a profile, the tool should
+validate it actually logged into the right account." The wrong login is
+undone with Claude Code's own `claude auth logout` in the profile's
+directory, and the directory is left with what Claude Code and the
+config wrote. For example:
+
+```
+claude-profile: profile work logged in as me@example.com, not work@example.com, the account it is for: it is logged out again, nothing is recorded in config.json and its config's MCP servers and plugins are not added; ~/.claude-work is left as it is: log it in with CLAUDE_CONFIG_DIR=~/.claude-work claude auth login --claudeai --email work@example.com, then finish its config with claude-profile apply --config work work
+```
+
+(The message gives the full path.) If the logout fails, the message says
+so instead of "it is logged out again", with the command to run by hand
+(`CLAUDE_CONFIG_DIR=… claude auth logout`). With no account to expect,
+whatever account the login gives is the profile's, and `new` says which.
+
 **`doctor` compares** every profile that has a recorded config with what
 the config gives *now* (the base is read as it is today), and fails on any
 difference: a `settings.json` key (compared as JSON, key order ignored),
@@ -1156,7 +1179,7 @@ the command wrote.
 | `ignore_profiles` | Discovered profiles to hide. | none |
 | `extra_profiles` | Profiles outside `~/.claude-*`: name → directory. | none |
 | `session_limits` | Limits for every session's scope. | `MemoryHigh=6G`, `MemoryMax=8G`, `MemorySwapMax=2G`, `TasksMax=4096` |
-| `profiles.<name>.account` | The account this profile should be logged into; a mismatch is a warning. | none |
+| `profiles.<name>.account` | The account this profile should be logged into; a mismatch is a warning (a launch) or a failure (`doctor`), and `new` refuses a login into another. | none |
 | `profiles.<name>.config` | The [config](#configs) the profile was made from; `doctor` compares the profile with it. Written by `new` and `apply`. Not for `default`. | none (not checked) |
 | `configs.<name>` | A [config](#configs): `from` (required), `settings`, `plugins`, `claude_md`, `links`, `account`. The name is one a profile can have. | `default` and `clean` are built in |
 | `profiles.<name>.slice_limits` | Limits for all of the profile's sessions together. | none |
