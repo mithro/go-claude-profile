@@ -1,7 +1,7 @@
 package resume
 
 import (
-	"path/filepath"
+	"sort"
 	"strings"
 	"unicode"
 
@@ -38,44 +38,40 @@ type Titled struct {
 }
 
 // Generated lists the sessions of every profile that are known by a
-// generated title: those whose transcript has such a title and no name, read
-// as the list reads it (DescribeDeep). skip, when not nil, says which
-// sessions of which profiles are not wanted, before their transcripts are
-// read: the list shows a running session under the name its registry gives
-// it, whatever its transcript says. As in Lookup, a transcript belongs to
-// the profile whose directory really holds it, and counts once.
+// generated title: of the transcripts the list shows (List), those that have
+// such a title and no name, read as the list reads them (DescribeDeep).
+// skip, when not nil, says which sessions of which profiles are not wanted,
+// before their transcripts are read: the list shows a running session under
+// the name its registry gives it, whatever its transcript says. A transcript
+// counts once, and so does a session one profile holds two transcripts of
+// (the newer one's title is its title).
 func Generated(profiles []profile.Profile, skip func(profile, sessionID string) bool) ([]Titled, error) {
-	l := newLocator(profiles)
-	titles := map[[2]string]string{}
+	var out []Titled
+	seen := map[string]bool{}
+	have := map[[2]string]bool{}
 	for _, p := range profiles {
-		matches, err := filepath.Glob(filepath.Join(p.Dir, "projects", "*", "*.jsonl"))
+		list, err := List(profiles, p.Name)
 		if err != nil {
 			return nil, err
 		}
-		for _, m := range matches {
-			r, err := filepath.EvalSymlinks(m)
-			if err != nil || l.seen[r] {
+		for _, s := range list {
+			key := [2]string{p.Name, s.ID}
+			if seen[s.Transcript] || have[key] || (skip != nil && skip(p.Name, s.ID)) {
 				continue
 			}
-			l.seen[r] = true
-			id := strings.TrimSuffix(filepath.Base(r), ".jsonl")
-			owner := l.ownerOf(r, p.Name)
-			if skip != nil && skip(owner, id) {
-				continue
-			}
-			if info := DescribeDeep(r); info.Kind() == KindGenerated {
-				h := Hit{Profile: owner, SessionID: id, Transcript: r}
-				l.add(h)
-				if _, ok := titles[[2]string{h.Profile, id}]; !ok {
-					titles[[2]string{h.Profile, id}] = info.AITitle
-				}
+			seen[s.Transcript] = true
+			if info := DescribeDeep(s.Transcript); info.Kind() == KindGenerated {
+				have[key] = true
+				out = append(out, Titled{Hit: Hit{Profile: p.Name, SessionID: s.ID, Transcript: s.Transcript}, Title: info.AITitle})
 			}
 		}
 	}
-	var out []Titled
-	for _, h := range l.result() {
-		out = append(out, Titled{Hit: h, Title: titles[[2]string{h.Profile, h.SessionID}]})
-	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Profile != out[j].Profile {
+			return out[i].Profile < out[j].Profile
+		}
+		return out[i].SessionID < out[j].SessionID
+	})
 	return out, nil
 }
 

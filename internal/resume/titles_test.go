@@ -11,6 +11,7 @@ import (
 const (
 	idT1 = "cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee"
 	idT2 = "dddddddd-bbbb-cccc-dddd-eeeeeeeeeeee"
+	idT3 = "eeeeeeee-bbbb-cccc-dddd-eeeeeeeeeeee"
 )
 
 func aiTitle(name, id string) string {
@@ -52,6 +53,10 @@ func TestGenerated(t *testing.T) {
 	skipped := filepath.Join(work, "projects", "-x", idT1+".jsonl")
 	mkfile(t, skipped, lines(aiTitle("Fix the build", idT1)))
 	mkfile(t, filepath.Join(work, "sessions", "4242.json"), `{"pid":4242,"sessionId":"`+idT1+`","name":"runner"}`)
+	// A transcript that is no session's (the list shows only those named
+	// by a session ID), and one that is not a file.
+	mkfile(t, filepath.Join(work, "projects", "-x", "agent-abc123.jsonl"), lines(aiTitle("Fix the agent", idA)))
+	mkfile(t, filepath.Join(work, "projects", "-x", idT3+".jsonl", "file"), lines(aiTitle("Fix the directory", idT3)))
 	// Only a last prompt: nothing generated.
 	mkfile(t, filepath.Join(def, "projects", "-y", idT2+".jsonl"), `{"type":"last-prompt","lastPrompt":"Fix the login bug"}`+"\n")
 

@@ -535,3 +535,19 @@ func TestAStaleRegistryNameHidesNoTitle(t *testing.T) {
 		t.Errorf("a title behind a running session's name: started %q: %s", got, f.errb)
 	}
 }
+
+// A transcript the list does not show (its name is no session ID) is not
+// found by a title, and is not in the way of one that is shown.
+func TestATitleOfATranscriptTheListDoesNotShowIsNotMatched(t *testing.T) {
+	f, work := titleWorld(t)
+	f.write(filepath.Join(work, "projects", "-src-docs", "agent-abc123.jsonl"), `{"type":"ai-title","aiTitle":"Write the docs helper"}`+"\n", 0o644)
+	if code := f.run("claude-profile", "sessions", "--state", "all", "--limit", "0"); code != exitOK || strings.Contains(f.out.String(), "agent-abc123") || strings.Contains(f.out.String(), "docs helper") {
+		t.Fatalf("exit %d, listed:\n%s%s", code, f.out, f.errb)
+	}
+	if got := f.resumes("write"); got != sidDocs {
+		t.Errorf("resume write started %q, want %s: %s", got, sidDocs, f.errb)
+	}
+	if got := f.resumes("write the docs h"); got != "" || !strings.Contains(f.errb.String(), `no session "write the docs h" in any profile`) {
+		t.Errorf("a transcript that is not listed was resumed: %q: %s", got, f.errb)
+	}
+}

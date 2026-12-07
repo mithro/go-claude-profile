@@ -417,23 +417,32 @@ is what a person types (issue #24). So:
   in the registry file of a process that is gone names nothing, so
   titles are tried. A UUID is never tried as a title.
 - **Then titles** (`resume.Generated`, `resume.MatchTitle`): of the
-  sessions listed under a generated title (the transcript read as the
-  list reads it, `resume.DescribeDeep`: the last 256 KiB, and the last
-  8 MiB when those name nothing; no name there, and none in the registry
-  of a running session, which is where the list takes a running
-  session's name from: the registry file of a process that is gone
-  hides nothing), those whose title is NAME,
+  sessions listed under a generated title, those whose title is NAME,
   else those whose title starts with it. Case is ignored and each run of
-  white space is one space. A title is compared as it is shown, and the
-  two lists show it differently: the text of `sessions` is `term.Line`
-  of it (the rule `printable` in `internal/cli` always had, moved so
-  that the lookup calls the same function), the picker's cell
-  `term.Clean` and then `term.Printable`. NAME may match either; for the
-  cell, format characters (a zero-width space is drawn as nothing) are
-  left out of both sides, so what is read off the screen and what is
-  copied from it both match. `goto` tries only the running and suspended
+  white space is one space. `goto` tries only the running and suspended
   sessions' titles, so a past session with a like title is not in the
   way.
+- **The lookup sees what the list shows, no more and no less.** A title
+  that is listed and cannot be typed, or a session that is found and not
+  listed, is a bug. So the lookup is built from the list's own parts:
+  - the transcripts are those of `resume.List`, which the list is made
+    from: a file named by a session ID, in the profile whose directory
+    really holds it (an `agent-….jsonl` is no session);
+  - each is read with `resume.DescribeDeep`, as `sessions.Describe`
+    reads it: the last 256 KiB, and the last 8 MiB when those name
+    nothing;
+  - a session is left out when the list shows it under a name: one in
+    its transcript, or the one in the registry of a running session.
+    The registry file of a process that is gone names nothing in the
+    list, and hides no title here;
+  - a title is compared as it is shown, and the two lists show it
+    differently: the text of `sessions` is `term.Line` of it (the rule
+    `printable` in `internal/cli` always had, moved so that the lookup
+    calls the same function), the picker's cell `term.Clean` and then
+    `term.Printable`. NAME may match either; for the cell, format
+    characters (a zero-width space is drawn as nothing) are left out of
+    both sides, so what is read off the screen and what is copied from
+    it both match.
 - **More than one is refused** as a usage error (exit 2) that lists each
   match's ID, profile and title, each made one line of plain text
   (`printable`). Two exact matches are more than one.
