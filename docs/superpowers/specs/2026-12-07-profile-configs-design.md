@@ -82,8 +82,11 @@ an account.
 config named after a profile is that profile's config**: `new NAME`
 without `--config` uses the config NAME when there is one, in
 `config.json` or built in (so `new clean` uses `clean`; `default` cannot
-be a profile's name), and `default` when there is none. `--config` names
-another. A profile and a
+be a profile's name), else the config named after the account it is
+made for (`--account`, else `profiles.<name>.account`; issue #68, the
+owner, 8 December 2026: "Yes, account's config is the fallback"), and
+`default` when there is neither (`config.StartingConfig`). `--config`
+names another. A profile and a
 config sharing a name is the normal case, and nothing refuses it (this
 settles issue #22, which was about a profile and a launch preset). The
 picker's chooser starts on the config named after the new profile, by

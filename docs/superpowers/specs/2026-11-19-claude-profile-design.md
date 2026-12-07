@@ -151,7 +151,9 @@ there overwrote its login and settings. So `default` is reserved:
   it has copied out and verified. That is how sessions leave the
   profile.
 - It is still discovered and reported: `list`, `sessions`, `show`,
-  `which`, `doctor` and the picker show its account and its sessions,
+  `which`, `doctor` and the picker show its account and its sessions
+  (the picker and the monitor in a section of their own, first, since
+  issue #68),
   marked as reserved (`"reserved": true` in the JSON of `list`, `which`
   and `show`). It cannot be given a config (`profiles.default.config` is
   rejected when `config.json` is loaded), and `apply` refuses it.
@@ -193,8 +195,16 @@ there overwrote its login and settings. So `default` is reserved:
 
 ### Creating a profile
 
-`claude-profile new <name> [--account <email>]`:
+`claude-profile new <name> [--account <email>] [--config <config>]`:
 
+0. Without `--config`, the config is the one named `<name>`, else the
+   one named after its account (`--account`, else
+   `profiles.<name>.account`), else `default` (`config.StartingConfig`;
+   the account's config since issue #68, the owner, 8 December 2026:
+   "Yes, account's config is the fallback"). The picker's chooser starts
+   on the same one, and its row for an account's own profile not made
+   yet uses it. `claude-XXX` makes a missing profile only from the
+   config XXX (`2026-12-07-names-and-configs-design.md`, section 1).
 1. Refuses if the name is invalid, reserved or already exists.
 2. Creates `~/.claude-<name>` with mode 0700.
 3. Runs `claude auth login --claudeai [--email <email>]` with
@@ -533,7 +543,14 @@ removed, and that variable does nothing.
 - The groups the picker shows (`internal/menu.Build`): detected accounts,
   then pinned accounts with no profile, then "not logged in". Within a
   group: each profile, and "new profile
-  under this account". `list` prints the same groups.
+  under this account". `list` prints the same groups. The picker lays
+  them out differently (issue #68; the owner's decisions of 8 December
+  2026 are quoted in `2026-12-06-profile-picker-design.md`): Claude
+  Desktop's profile first, under a heading of its own, and not under its
+  account; each account's own profile (named as the account) first in
+  its account, marked `⌂`, or, where there is none and the address can
+  be a profile's name, a row that makes it. `list` and `list --json`
+  keep `menu.Build`'s order: their order is an interface.
 - The row used last is where the picker starts: this terminal's, else
   the machine's (stored in `$XDG_STATE_HOME/claude-profile/last.json`).
   Both are stored for every launch through `claude` or `claude-profile`

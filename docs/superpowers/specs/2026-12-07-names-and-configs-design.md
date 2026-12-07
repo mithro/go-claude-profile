@@ -252,6 +252,28 @@ decision 2)*:
   profile and a config sharing a name is the normal case, and nothing is
   refused.
 
+  *(changed by issue #68)* The owner, 8 December 2026, asked whether an
+  account's own config should come between: "Yes, account's config is
+  the fallback". So the order is the config XXX, then the config named
+  after the profile's account, then `default`. The account is the one
+  the profile is made for, as it is known before any config is read:
+  `--account`, else `profiles.XXX.account`; in the picker, the account
+  whose "+ new profile" it is, or whose own profile not made yet is
+  being made. The name is compared exactly (a config's name is a
+  profile's, so an address in upper case has none). One function says
+  it (`config.StartingConfig`), and `createProfile` and the picker's
+  chooser ask it.
+
+  *(the builder's call)* `claude-XXX` does not take the account's config:
+  a missing profile XXX with no config XXX is still the usage error of
+  section 1, even when `profiles.XXX.account` names an account that has
+  a config. Section 1 and decision 2 say the profile is made "using the
+  config with the same name", and `setup install` makes a `claude-XXX`
+  link for a config XXX, not for an account's, so the stricter rule is
+  kept; `new XXX` makes it from the account's config. For an account's
+  own profile the two agree: its name is the account's, so the config
+  XXX is the account's config.
+
 **Links.** `setup install` makes one `claude-XXX` link per profile and
 per config in `link_dir` (a config's link is how a profile that does not
 exist yet gets made), and removes links of its own that no longer have
