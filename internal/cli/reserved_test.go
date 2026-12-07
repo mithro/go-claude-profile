@@ -216,11 +216,13 @@ func TestThePickerStartsNothingInTheReservedProfile(t *testing.T) {
 		f.profile("work", "w@example.com")
 		return f
 	}
-	// The rows: default, new for me@, work, new for w@, new. top goes to
-	// the first of them from wherever it starts.
-	const top = "hkkkkkkk"
+	// The rows: default (in Claude Desktop's section, the line below it
+	// not one the cursor stops on), me@'s own not made yet, new for me@,
+	// w@'s own not made yet, work, new for w@, new. top goes to the first
+	// of them from wherever it starts.
+	const top = "hkkkkkkkkk"
 	started := map[string]string{}
-	for row, down := range map[string]string{"default": "", "work": "jj"} {
+	for row, down := range map[string]string{"default": "", "work": "jjjj"} {
 		// A new session here, one in a new window, and Enter twice.
 		for _, press := range []string{"n", "N", "\r\r"} {
 			for _, argv := range [][]string{{"claude-profile"}, {"claude-profile", "run"}, {"claude"}} {
@@ -750,8 +752,8 @@ func TestPickerRowsMarkTheReservedProfile(t *testing.T) {
 	for _, r := range pickerRows(w) {
 		got[r.Key()] = r.Reserved
 	}
-	want := map[string]bool{"": false, "profile:default": true, "new:me@example.com": false,
-		"profile:work": false, "new:b@example.com": false, "new:": false}
+	want := map[string]bool{"": false, "profile:default": true, "new:me@example.com": false, "make:me@example.com": false,
+		"profile:work": false, "new:b@example.com": false, "make:b@example.com": false, "new:": false}
 	if !maps.Equal(got, want) {
 		t.Errorf("reserved rows: %v, want %v", got, want)
 	}
