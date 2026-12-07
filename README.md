@@ -219,7 +219,12 @@ XXX is anything a profile can be called, an address included
   config is recorded for it, and there is a config XXX: what a login that
   failed part-way leaves) is started all the same, after a warning that
   says how to finish it: log it in, then `claude-profile apply --config
-  XXX XXX`. If the login was interrupted earlier still (Ctrl-C), what is
+  XXX XXX` (`apply` refuses a profile that is not logged in), which
+  records `profiles.XXX.config` in `config.json`; recording that by hand
+  stops the warning too. Only the login recorded in `.claude.json`
+  (`oauthAccount`) counts, so a profile that authenticates another way
+  is warned of until its config is recorded. A `.claude.json` that
+  cannot be read gets no warning (`doctor` says why). If the login was interrupted earlier still (Ctrl-C), what is
   left is `~/.claude-XXX` with only the config's files: not a profile, so
   `claude-XXX` and `claude-profile new XXX` both refuse (exit 2, "already
   exists and is not a profile"). Nothing takes that directory over:
@@ -788,8 +793,14 @@ Limits:
     `profile@example.com`): `~/.claude-tmp` is the temp directory, and
     the program is the tool under every name that starts
     `claude-profile`. A directory `~/.claude-tmp` or `~/.claude-profile…`
-    is not a profile, whatever it holds: it is not listed, not started
-    in, not offered in the picker, and left as it is. A name is also
+    is not a profile under that name, whatever it holds: it is not
+    listed, not started in, not offered in the picker, and left as it
+    is. (`extra_profiles` can make it one under another name: see
+    [Upgrading](#upgrading-launch-presets-and-setups).) Looked up by such a name (`run --profile`,
+    `show`, `apply`, `migrate --to`, an inherited `CLAUDE_PROFILE`), a
+    profile is said to be missing with the reason, and `doctor` notes
+    each `~/.claude-profile…` that holds `.claude.json` or
+    `.credentials.json`. A name is also
     refused when its slice's
     unit name would be longer than systemd's 255 bytes (242 for a name of
     letters and digits; a dash and an `@` count as four).
@@ -1399,11 +1410,33 @@ Edit the file by hand:
   `tmp` is, for a profile and for a config (`profile`, `profile-x`,
   `profiles`): `config.json` with one under `profiles`, `configs` or
   `extra_profiles` is refused (exit 2, naming the key and the name), and
-  a directory `~/.claude-profile…` is no longer a profile. Rename one
-  that exists: move the directory (`mv ~/.claude-profile-x
-  ~/.claude-NAME`, with no session running in it), rename the keys in
-  `config.json` by hand, and run `claude-profile setup install` and
-  `claude-profile doctor`.
+  a directory `~/.claude-profile…` is no longer a profile (`doctor`
+  notes each one that holds `.claude.json` or `.credentials.json`). For
+  one that exists, either:
+  - **Keep the directory where it is**, under a name a profile can
+    have: `{"extra_profiles": {"px": "~/.claude-profile-x"}}` makes it
+    the profile `px`. Nothing in it moves: only `config.json` changes.
+  - **Rename it**: move the directory (`mv ~/.claude-profile-x
+    ~/.claude-NAME`, with no session running in it), then:
+    - Claude Code records absolute paths inside the profile
+      (`plugins/installed_plugins.json`,
+      `plugins/known_marketplaces.json`), so its plugins and
+      marketplaces may need adding again.
+    - Run `claude-profile setup install` and `claude-profile doctor`.
+      The old slice unit file,
+      `~/.config/systemd/user/claude-profile\x2dx.slice` (under
+      `$XDG_CONFIG_HOME` when it is set; a dash is written `\x2d`),
+      stays behind, and is harmless.
+
+  Either way, rename the profile in `config.json` by hand wherever it
+  is named: as a key (`profiles`, `configs`, `extra_profiles`) and as a
+  value (`profiles.*.config`, `configs.*.from`, `ignore_profiles`). The
+  profiles made from a config whose `from` is that profile have links
+  into its directory (in `skills/`, `agents/`, `commands/`,
+  `output-styles/`): after a rename, `claude-profile apply` on each
+  brings them to the new place. Scripts that set `CLAUDE_PROFILE` to the
+  old name, or `CLAUDE_CONFIG_DIR` to the old directory, need changing
+  too.
 - **`claude-profile…` is the tool.** A file or link to claude-profile
   whose name starts `claude-profile` runs the commands, as
   `claude-profile` does; it is never a launcher.

@@ -155,11 +155,17 @@ a name that starts `claude-chrome-` is refused as `claude-chrome` is.
 Every name that starts with `profile` is reserved as `tmp` is (decision
 9), for profiles and configs, from one list that holds exact words and
 prefixes (`config.reservedNames`); a directory `~/.claude-profile…` is
-not a profile and is left as it is. A
+not a profile under that name and is left as it is (`extra_profiles` can
+make it one under another; what is said of one is in the claude-profile
+spec). A
 profile XXX that is
 not logged in and has no config recorded, with a config XXX there (what
 a failed login leaves), is launched after a warning that says how to
-finish it.
+finish it (log in, then `apply --config XXX XXX`) and that recording
+`profiles.XXX.config` stops it. A `.claude.json` that cannot be read
+gets no warning: it says nothing of a login. Only `oauthAccount` is
+read, so a profile that authenticates another way (an API key) cannot be
+told apart, and is warned of until its config is recorded.
 
 **`claude`.** The profile is, in order: the one profile that holds the
 session `--resume`/`-r` names; `CLAUDE_PROFILE`; otherwise the picker,

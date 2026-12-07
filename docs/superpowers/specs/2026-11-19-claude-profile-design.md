@@ -111,7 +111,20 @@ Out of scope, each a later spec:
     is refused later.
   - Every name that was valid before is valid, with the same directory,
     slice and records, except one so long that its slice name never
-    fitted systemd's limit (it could not be launched in a slice).
+    fitted systemd's limit (it could not be launched in a slice), and
+    one that starts with `profile` (reserved later, by the prefix). A
+    directory `~/.claude-profile…` is not a profile under that name,
+    whatever it holds; `extra_profiles` can make it one under another
+    (`{"px": "~/.claude-profile-x"}`). It is not silently missing:
+    `doctor` notes each one that holds `.claude.json` or
+    `.credentials.json` (`profile.Formers`), unless a profile has it as
+    its directory or `ignore_profiles` names it; a lookup of a profile
+    by a name `config.ValidProfileName` refuses (`run --profile`,
+    `show`, `apply`, `migrate --to`, …) adds its reason to "no profile
+    named" (`noProfile`), as does the note on an inherited
+    `CLAUDE_PROFILE` for a reserved name; and `doctor`, failing a
+    `config.json` that uses such a name as a key, points at Upgrading
+    in the README.
   - The name is only a name: it is not compared with the account the
     profile is logged in to.
   - A Chrome and a purpose keep `^[a-z0-9][a-z0-9-]*$`: a
