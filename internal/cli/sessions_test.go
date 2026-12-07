@@ -828,7 +828,7 @@ func TestAPickersChoiceInANewWindowIsRemembered(t *testing.T) {
 	f, _ := sessionWorld(t)
 	// default is reserved for Claude Desktop: work is the first profile
 	// to choose. A new session in it.
-	f.pickerRun("1n", "", "claude-profile", "run", "--window", "new")
+	f.pickerRun("1n", "claude-profile", "run", "--window", "new")
 	if len(f.execs) != 1 || f.execs[0].argv[3] != "new-window" {
 		t.Fatalf("no new window: %+v\n%s", f.execs, f.errb)
 	}
@@ -854,7 +854,7 @@ func TestAPickersChoiceTheNewWindowRefusesIsNotRemembered(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.write(filepath.Join(f.home, ".claude-tmp"), "in the way\n", 0o644)
-	f.pickerRun("1n", "", "claude-profile", "run", "--window", "new")
+	f.pickerRun("1n", "claude-profile", "run", "--window", "new")
 	if code := f.inNewWindow(); code == exitOK || len(f.execs) != 0 {
 		t.Errorf("the window: exit %d, execs %+v", code, f.execs)
 	}

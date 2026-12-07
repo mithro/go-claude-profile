@@ -135,43 +135,33 @@ func (p *terminal) open() (io.ReadCloser, error) {
 }
 
 // pickerRun runs the program on a terminal of its own, with stdin a
-// terminal too, and types on it: keys once the full-screen picker is up,
-// then answer (if not "") once the picker has given the screen back, for
-// the question asked after it. What the terminal was sent is in the
-// terminal returned.
+// terminal too, and types keys on it once the full-screen picker is up.
+// What the terminal was sent is in the terminal returned.
 //
 // The picker's loaders may outlive the run, so the run gets a copy of the
 // environment: the test may go on changing f.d.Env.
-func (f *fixture) pickerRun(keys, answer string, argv0 string, args ...string) (int, *terminal) {
+func (f *fixture) pickerRun(keys, argv0 string, args ...string) (int, *terminal) {
 	f.t.Helper()
-	if keys == "" && answer != "" {
-		// The answer is typed once the picker has gone, and with no key
-		// it does not go: nothing would be typed at all.
-		f.t.Fatalf("pickerRun: the answer %q with no keys for the picker would never be typed", answer)
-	}
 	p := openTerminal(f.t)
 	d := f.pickerDeps(p)
 	ended, typed := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(typed)
-		for _, step := range []struct{ after, text string }{{pickerUp, keys}, {pickerGone, answer}} {
-			if step.text == "" {
-				return
+		if keys == "" {
+			return
+		}
+		if !p.shown(pickerUp, ended) {
+			select {
+			case <-ended: // the program ended without its picker
+			default:
+				// Hanging up ends whatever is reading the terminal.
+				f.t.Errorf("the terminal was never sent %q: %q was not typed", pickerUp, keys)
+				p.master.Close()
 			}
-			if !p.shown(step.after, ended) {
-				select {
-				case <-ended: // the program ended without asking
-				default:
-					// Hanging up ends whatever is reading the terminal.
-					f.t.Errorf("the terminal was never sent %q: %q was not typed", step.after, step.text)
-					p.master.Close()
-				}
-				return
-			}
-			if _, err := p.master.WriteString(step.text); err != nil {
-				f.t.Errorf("typing %q: %v", step.text, err)
-				return
-			}
+			return
+		}
+		if _, err := p.master.WriteString(keys); err != nil {
+			f.t.Errorf("typing %q: %v", keys, err)
 		}
 	}()
 	f.out.Reset()

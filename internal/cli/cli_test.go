@@ -35,7 +35,7 @@ func TestNoArgumentsOpensThePicker(t *testing.T) {
 	work := f.profile("work", "w@example.com")
 	f.d.Env["CLAUDE_PROFILE"] = "home"
 	// The second profile, then a new session in it.
-	code, p := f.pickerRun("2n", "", "claude-profile")
+	code, p := f.pickerRun("2n", "claude-profile")
 	if code != exitFail {
 		t.Fatalf("exit %d, want the recorded exec's %d; stderr %s", code, exitFail, f.errb)
 	}
@@ -80,7 +80,7 @@ func TestRunTakesInheritedProfile(t *testing.T) {
 	f.profile("default", "me@example.com")
 	work := f.profile("work", "w@example.com")
 	f.d.Env["CLAUDE_PROFILE"] = "work"
-	code, p := f.pickerRun("q", "", "claude-profile", "run")
+	code, p := f.pickerRun("q", "claude-profile", "run")
 	if len(f.execs) != 1 || envOf(f.execs[0].env)["CLAUDE_CONFIG_DIR"] != work {
 		t.Fatalf("exit %d, execs = %+v; stderr %s", code, f.execs, f.errb)
 	}
@@ -208,13 +208,12 @@ func (f *fixture) lastChoice() string {
 	return menu.LoadState(menu.StatePath(f.d.Env, f.home)).Last
 }
 
-// bareMatches runs bare claude-profile, types keys in its picker and answer
-// to the question after it, and checks it execs what run with runArgs
-// execs.
-func (f *fixture) bareMatches(keys, answer string, runArgs ...string) {
+// bareMatches runs bare claude-profile, types keys in its picker, and
+// checks it execs what run with runArgs execs.
+func (f *fixture) bareMatches(keys string, runArgs ...string) {
 	f.t.Helper()
 	f.execs = nil
-	f.pickerRun(keys, answer, "claude-profile")
+	f.pickerRun(keys, "claude-profile")
 	if len(f.execs) != 1 {
 		f.t.Fatalf("bare with %q: %d execs; stderr %s", keys, len(f.execs), f.errb)
 	}
@@ -230,7 +229,7 @@ func (f *fixture) bareMatches(keys, answer string, runArgs ...string) {
 
 func TestNoArgumentsConfigEntry(t *testing.T) {
 	f := bareFixture(t)
-	f.bareMatches(keysClaudeW, "", "--config", "claude-w")
+	f.bareMatches(keysClaudeW, "--config", "claude-w")
 	if got := f.lastChoice(); got != "config:claude-w" {
 		t.Errorf("last choice = %q", got)
 	}
@@ -240,20 +239,20 @@ func TestNoArgumentsConfigEntry(t *testing.T) {
 // claude-profile or of run.
 func TestFailedChoiceNotRemembered(t *testing.T) {
 	for name, tc := range map[string]struct {
-		args         []string
-		keys, answer string
-		broke        func(f *fixture)
+		args  []string
+		keys  string
+		broke func(f *fixture)
 	}{
-		"bare, require_env unset": {nil, keysClaudeBL, "", nil},
-		"run, require_env unset":  {[]string{"run"}, keysClaudeBL, "", nil},
+		"bare, require_env unset": {nil, keysClaudeBL, nil},
+		"run, require_env unset":  {[]string{"run"}, keysClaudeBL, nil},
 		// What can still refuse a launch once it is built.
-		"bare, the temp directory cannot be made": {nil, keysWork, "", func(f *fixture) {
+		"bare, the temp directory cannot be made": {nil, keysWork, func(f *fixture) {
 			if err := os.RemoveAll(filepath.Join(f.home, ".claude-tmp")); err != nil {
 				f.t.Fatal(err)
 			}
 			f.write(filepath.Join(f.home, ".claude-tmp"), "in the way\n", 0o644)
 		}},
-		"bare, the slice units cannot be reloaded": {nil, keysWork, "", func(f *fixture) {
+		"bare, the slice units cannot be reloaded": {nil, keysWork, func(f *fixture) {
 			if err := os.RemoveAll(filepath.Join(f.home, ".config", "systemd")); err != nil {
 				f.t.Fatal(err)
 			}
@@ -269,7 +268,7 @@ func TestFailedChoiceNotRemembered(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := bareFixture(t)
 			delete(f.d.Env, "CLAUDE_PROFILE")
-			f.pickerRun(keysClaudeW, "", "claude-profile")
+			f.pickerRun(keysClaudeW, "claude-profile")
 			if got := f.lastChoice(); got != "config:claude-w" {
 				t.Fatalf("setup: last choice = %q; stderr %s", got, f.errb)
 			}
@@ -277,7 +276,7 @@ func TestFailedChoiceNotRemembered(t *testing.T) {
 			if tc.broke != nil {
 				tc.broke(f)
 			}
-			got, p := f.pickerRun(tc.keys, tc.answer, "claude-profile", tc.args...)
+			got, p := f.pickerRun(tc.keys, "claude-profile", tc.args...)
 			if got == exitOK || len(f.execs) != 0 || !p.pickerShown() {
 				t.Errorf("exit %d, execs %v, the picker shown: %v", got, f.execs, p.pickerShown())
 			}
@@ -294,7 +293,7 @@ func TestQuittingThePickerStartsNothing(t *testing.T) {
 	for name, keys := range map[string]string{"q": "q", "Esc": "\x1b", "Ctrl-C": "\x03", "q in a profile": "2q"} {
 		t.Run(name, func(t *testing.T) {
 			f := bareFixture(t)
-			got, p := f.pickerRun(keys, "", "claude-profile")
+			got, p := f.pickerRun(keys, "claude-profile")
 			if got != exitFail || !p.pickerShown() {
 				t.Errorf("exit %d, want %d; the picker shown: %v", got, exitFail, p.pickerShown())
 			}
@@ -442,7 +441,7 @@ func TestNoArgumentsNewProfile(t *testing.T) {
 				f.parentSession()
 			}
 			loginArgv, loginEnv := f.fakeLogin()
-			f.pickerRun(keysNewFresh, "", "claude-profile")
+			f.pickerRun(keysNewFresh, "claude-profile")
 			f.checkLogin(*loginArgv, *loginEnv)
 			if len(f.execs) != 1 || envOf(f.execs[0].env)["CLAUDE_CONFIG_DIR"] != filepath.Join(f.home, ".claude-fresh") {
 				t.Fatalf("execs = %+v; stderr %s", f.execs, f.errb)
@@ -534,7 +533,7 @@ func TestChosenLaunchStripsParentConfig(t *testing.T) {
 			f.write(filepath.Join(f.home, ".claude-work", "projects", "-src", sid+".jsonl"), "{}\n", 0o644)
 			f.parentSession()
 			if tc.keys != "" {
-				f.pickerRun(tc.keys, "", tc.argv[0], tc.argv[1:]...)
+				f.pickerRun(tc.keys, tc.argv[0], tc.argv[1:]...)
 			} else {
 				f.run(tc.argv[0], tc.argv[1:]...)
 			}

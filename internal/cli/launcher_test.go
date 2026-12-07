@@ -129,11 +129,11 @@ func TestThePickersChoiceIsRemembered(t *testing.T) {
 	f.profile("home", "me@example.com")
 	work := f.profile("work", "w@example.com")
 	// The second profile, then a new session in it.
-	f.pickerRun("2n", "", "claude-launch")
+	f.pickerRun("2n", "claude-launch")
 	if len(f.execs) != 1 || envOf(f.execs[0].env)["CLAUDE_CONFIG_DIR"] != work {
 		t.Fatalf("execs = %+v; stderr %s", f.execs, f.errb)
 	}
-	f.pickerRun("\r\r", "", "claude-launch")
+	f.pickerRun("\r\r", "claude-launch")
 	if len(f.execs) != 2 || envOf(f.execs[1].env)["CLAUDE_CONFIG_DIR"] != work {
 		t.Errorf("Enter, Enter did not repeat the last choice: %+v; stderr %s", f.execs, f.errb)
 	}

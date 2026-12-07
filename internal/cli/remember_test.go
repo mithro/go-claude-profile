@@ -19,7 +19,7 @@ import (
 // expected, and nothing is typed.
 func (f *fixture) terminalRun(argv0 string, args ...string) int {
 	f.t.Helper()
-	code, p := f.pickerRun("", "", argv0, args...)
+	code, p := f.pickerRun("", argv0, args...)
 	if p.pickerShown() {
 		f.t.Errorf("%s %q: the picker was shown", argv0, args)
 	}
@@ -82,7 +82,7 @@ func TestALaunchFromATerminalIsRemembered(t *testing.T) {
 func TestEnterEnterRepeatsALaunchFromTheCommandLine(t *testing.T) {
 	f := rememberFixture(t)
 	f.terminalRun("claude-profile", "run", "--config", "claude-w")
-	f.pickerRun("\r\r", "", "claude-profile")
+	f.pickerRun("\r\r", "claude-profile")
 	if len(f.execs) != 2 {
 		t.Fatalf("execs = %+v; stderr %s", f.execs, f.errb)
 	}
