@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 
 	"github.com/mithro/go-claude-profile/internal/colour"
 )
@@ -181,6 +182,105 @@ func dropPack(pack string) error {
 		return err
 	}
 	return nil
+}
+
+// Unsafe is why a theme is not registered in a profile: Path, which Chrome
+// would load the extension from at every start, is not the user's alone.
+type Unsafe struct{ Path, Why string }
+
+func (u *Unsafe) Error() string { return u.Path + " " + u.Why }
+
+// owned checks that path (a directory, or else a regular file) belongs to
+// uid and that neither its group nor everyone can write to it. It does not
+// follow a link: path is one already resolved, or a file that must not be
+// a link.
+func owned(path string, uid int, dir bool) error {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if dir && !fi.IsDir() {
+		return &Unsafe{path, "is not a directory"}
+	}
+	if !dir && !fi.Mode().IsRegular() {
+		return &Unsafe{path, "is not a regular file"}
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != uid {
+		owner := "an unknown user"
+		if ok {
+			owner = fmt.Sprintf("user %d", st.Uid)
+		}
+		return &Unsafe{path, fmt.Sprintf("belongs to %s, not to user %d", owner, uid)}
+	}
+	switch fi.Mode().Perm() & 0o022 {
+	case 0o020:
+		return &Unsafe{path, "can be written by its group"}
+	case 0o002:
+		return &Unsafe{path, "can be written by everyone"}
+	case 0o022:
+		return &Unsafe{path, "can be written by its group and by everyone"}
+	}
+	return nil
+}
+
+// CheckDirs checks that themes, the directory the themes are made in, and
+// dir, one theme's own, are uid's alone: each, with symbolic links
+// resolved (as Chrome resolves the path it loads from), is a directory that
+// belongs to uid and that its group and everyone else cannot write to.
+// Otherwise the error is an *Unsafe.
+//
+// The directories above themes are not checked: they are the user's home
+// and data directories, which hold the Chrome profiles themselves.
+func CheckDirs(themes, dir string, uid int) error {
+	for _, d := range []string{themes, dir} {
+		real, err := filepath.EvalSymlinks(d)
+		if err != nil {
+			return err
+		}
+		if err := owned(real, uid, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Check is CheckDirs, and the same of dir's manifest.json, which must be a
+// regular file and not a link. It is what makes a theme fit to be
+// registered in a profile: Chrome reads the manifest of an unpacked
+// extension from its directory at every start, so whoever can write it, or
+// replace it, decides what the extension is, and a manifest that names a
+// script makes it one with code. Another file in the directory is not part
+// of the extension unless the manifest names it.
+func Check(themes, dir string, uid int) error {
+	if err := CheckDirs(themes, dir, uid); err != nil {
+		return err
+	}
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return err
+	}
+	return owned(filepath.Join(real, "manifest.json"), uid, false)
+}
+
+// Install writes m as the theme in dir, a directory of themes, and returns
+// what Resolve says of it, for registering it in a profile. It makes the
+// directories, and writes nothing into ones that are not uid's alone
+// (CheckDirs); the manifest it leaves is m and is uid's alone (Check), else
+// the error is an *Unsafe and the theme must not be registered.
+func Install(themes, dir string, m Manifest, uid int) (path, id string, err error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", "", err
+	}
+	if err := CheckDirs(themes, dir, uid); err != nil {
+		return "", "", err
+	}
+	if _, err := Write(dir, m); err != nil {
+		return "", "", err
+	}
+	if err := Check(themes, dir, uid); err != nil {
+		return "", "", err
+	}
+	return Resolve(dir)
 }
 
 // namePrefix starts the name of every theme claude-chrome makes.

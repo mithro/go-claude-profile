@@ -1177,6 +1177,14 @@ to a grant file holds a lock on the directory's `.lock`.
   instead), and for one whose theme files are gone or could not be written
   (`start` warns once, with the reason, and the Chrome runs in Chrome's
   own colours).
+  Chrome loads the theme from that directory as an extension at every
+  start, so `start` installs it only when the themes directory, the
+  theme's directory and its `manifest.json` belong to you and cannot be
+  written by their group or by everyone (and the manifest is a regular
+  file). Otherwise it warns with the path and what is wrong, takes the
+  theme out of the profile, and the Chrome runs in Chrome's own colours
+  (`theme: missing`) until that is put right (`chmod go-w PATH` if the
+  files are yours and as you left them) and it is started again.
   `start --seed-colour` uses Chrome's own seed colour instead, which Chrome
   turns into a muted palette, for a profile that cannot take the
   extension: the extension is then taken out of the profile (Chrome would

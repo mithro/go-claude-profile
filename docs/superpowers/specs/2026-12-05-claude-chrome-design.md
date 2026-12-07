@@ -568,6 +568,39 @@ to replace `nested_chrome.py --cdp/--port` and `cdp_eval.py`.
     it).
   - `adopt` itself writes nothing to the profile; `status` says
     `theme: missing` between `adopt` and the first `start`.
+- **Security: who may write the theme.** Chrome reads an unpacked
+  extension's manifest from its directory at every start, and `start`
+  registers that directory in every profile of the account with nobody
+  asked. Whoever can write `<themes>/<name>/manifest.json`, or replace it
+  or its directory, could therefore turn the "theme" into an extension
+  with code in each of those Chromes: a manifest that names a script. So
+  before it registers, at every start, `start` checks (`theme.Check`) that:
+  - the themes directory and the theme's own directory, each with symbolic
+    links resolved (Chrome resolves them too), are directories that belong
+    to the calling user and cannot be written by their group or by everyone;
+  - `manifest.json` in it is a regular file (not a link) that belongs to
+    the user and cannot be written by its group or by everyone.
+  The directories are checked before anything is written into them, and
+  all three again after the manifest is written. If one fails, `start`
+  does not register the theme, removes a registration left from before
+  (with `--seed-colour` or without), warns with the path and what is wrong
+  with it, and starts the Chrome in Chrome's own colours: `theme: missing`,
+  as when the theme's files cannot be written. Nothing is repaired: a
+  directory someone else could write may already hold what they wanted.
+  - The manifest that is registered is always the one `start` wrote: one
+    with other content is replaced (by renaming a new file over it) before
+    the check, and nobody else can write it afterwards.
+  - Other files in the directory are not part of the extension: Chrome
+    runs or loads a file of an extension only when the manifest names it,
+    and the manifest has `manifest_version`, `name`, `version`,
+    `description` and `theme.colors`, nothing else (theme `TestManifestKeys`).
+    A stray `background.js` does nothing. This was confirmed from the
+    manifest's content, not by an experiment with Chrome.
+  - Not checked: the directories above the themes directory (the user's
+    home and data directories, which hold the Chrome profiles themselves),
+    and `Cached Theme.pak`, which Chrome writes there itself.
+  - A running Chrome is not affected until its next `start`; `status` does
+    not make this check.
 - **A changed colour.** Chrome writes the colours it built from the
   manifest to `Cached Theme.pak` in the theme directory and reuses that
   file without reading the manifest again. So when `start` rewrites a

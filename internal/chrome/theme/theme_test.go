@@ -2,8 +2,12 @@ package theme
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -191,5 +195,137 @@ func TestMade(t *testing.T) {
 		if Made(dir) {
 			t.Errorf("a manifest %s", name)
 		}
+	}
+}
+
+// Install registers nothing that someone else could write: see Check.
+func TestInstallChecksWhoCanWrite(t *testing.T) {
+	uid := os.Getuid()
+	m, _ := NewManifest("me@example.invalid", colour.Palette[0])
+	setup := func(t *testing.T) (themes, dir string) {
+		themes = filepath.Join(t.TempDir(), "claude-chrome", "themes")
+		dir = filepath.Join(themes, "me-example-invalid")
+		path, id, err := Install(themes, dir, m, uid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p, i, _ := Resolve(dir); p != path || i != id || !Made(dir) {
+			t.Fatalf("%s %s", path, id)
+		}
+		return themes, dir
+	}
+	t.Run("what it makes is the user's alone", func(t *testing.T) {
+		themes, dir := setup(t)
+		for _, p := range []string{themes, dir, filepath.Join(dir, "manifest.json")} {
+			if fi, err := os.Stat(p); err != nil || fi.Mode().Perm()&0o022 != 0 {
+				t.Errorf("%s: %v %v", p, fi.Mode(), err)
+			}
+		}
+		if err := Check(themes, dir, uid); err != nil {
+			t.Error(err)
+		}
+	})
+	unsafe := func(t *testing.T, err error, path, why string) {
+		t.Helper()
+		var u *Unsafe
+		if !errors.As(err, &u) || u.Path != path || u.Why != why {
+			t.Errorf("got %v, want %s %s", err, path, why)
+		}
+	}
+	t.Run("another user's", func(t *testing.T) {
+		themes, dir := setup(t)
+		real, _ := filepath.EvalSymlinks(themes)
+		why := fmt.Sprintf("belongs to user %d, not to user %d", uid, uid+1)
+		unsafe(t, Check(themes, dir, uid+1), real, why)
+		_, _, err := Install(themes, dir, m, uid+1)
+		unsafe(t, err, real, why)
+	})
+	for name, tc := range map[string]struct {
+		mode os.FileMode
+		why  string
+	}{
+		"group":    {0o020, "can be written by its group"},
+		"everyone": {0o002, "can be written by everyone"},
+		"both":     {0o022, "can be written by its group and by everyone"},
+	} {
+		t.Run("writable by "+name, func(t *testing.T) {
+			themes, dir := setup(t)
+			real, _ := filepath.EvalSymlinks(dir)
+			for _, p := range []string{filepath.Dir(real), real, filepath.Join(real, "manifest.json")} {
+				fi, _ := os.Stat(p)
+				os.Chmod(p, fi.Mode().Perm()|tc.mode)
+				unsafe(t, Check(themes, dir, uid), p, tc.why)
+				_, _, err := Install(themes, dir, m, uid)
+				unsafe(t, err, p, tc.why)
+				os.Chmod(p, fi.Mode().Perm())
+				if err := Check(themes, dir, uid); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+	t.Run("a manifest that is a link, and a theme that is a file", func(t *testing.T) {
+		themes, dir := setup(t)
+		real, _ := filepath.EvalSymlinks(dir)
+		manifest := filepath.Join(real, "manifest.json")
+		os.Rename(manifest, filepath.Join(themes, "elsewhere.json"))
+		os.Symlink(filepath.Join(themes, "elsewhere.json"), manifest)
+		unsafe(t, Check(themes, dir, uid), manifest, "is not a regular file")
+		_, _, err := Install(themes, dir, m, uid)
+		unsafe(t, err, manifest, "is not a regular file")
+		os.RemoveAll(dir)
+		os.WriteFile(dir, nil, 0o644)
+		unsafe(t, Check(themes, dir, uid), real, "is not a directory")
+	})
+	t.Run("the directories are checked where their links lead", func(t *testing.T) {
+		root := t.TempDir()
+		realThemes, realDir := filepath.Join(root, "real-themes"), filepath.Join(root, "real-theme")
+		os.Mkdir(realThemes, 0o755)
+		os.Mkdir(realDir, 0o755)
+		themes := filepath.Join(root, "themes")
+		os.Symlink(realThemes, themes)
+		dir := filepath.Join(themes, "x")
+		os.Symlink(realDir, dir)
+		path, _, err := Install(themes, dir, m, uid)
+		if r, _ := filepath.EvalSymlinks(realDir); err != nil || path != r {
+			t.Fatalf("%s %v", path, err)
+		}
+		r, _ := filepath.EvalSymlinks(realDir)
+		os.Chmod(realDir, 0o775)
+		unsafe(t, Check(themes, dir, uid), r, "can be written by its group")
+		os.Chmod(realDir, 0o755)
+		rt, _ := filepath.EvalSymlinks(realThemes)
+		os.Chmod(realThemes, 0o777)
+		unsafe(t, Check(themes, dir, uid), rt, "can be written by its group and by everyone")
+	})
+	t.Run("nothing is written into a directory that fails", func(t *testing.T) {
+		themes := filepath.Join(t.TempDir(), "themes")
+		dir := filepath.Join(themes, "x")
+		os.MkdirAll(dir, 0o755)
+		os.Chmod(dir, 0o777)
+		if _, _, err := Install(themes, dir, m, uid); err == nil {
+			t.Fatal("no error")
+		}
+		if names, _ := os.ReadDir(dir); len(names) != 0 {
+			t.Errorf("%v", names)
+		}
+	})
+}
+
+// The manifest holds a theme and nothing else: no key through which Chrome
+// would run a file of the directory (background, content_scripts, ...).
+func TestManifestKeys(t *testing.T) {
+	m, _ := NewManifest("x", colour.Palette[0])
+	data, _ := json.Marshal(m)
+	var top map[string]json.RawMessage
+	json.Unmarshal(data, &top)
+	keys := slices.Sorted(maps.Keys(top))
+	if !slices.Equal(keys, []string{"description", "manifest_version", "name", "theme", "version"}) {
+		t.Errorf("manifest keys %v", keys)
+	}
+	var th map[string]json.RawMessage
+	json.Unmarshal(top["theme"], &th)
+	if len(th) != 1 || th["colors"] == nil {
+		t.Errorf("theme keys %v", th)
 	}
 }

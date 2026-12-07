@@ -2,6 +2,7 @@ package launcher
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -407,6 +408,107 @@ func TestThemeOfAnotherDirectoryIsRemoved(t *testing.T) {
 		data, _ := os.ReadFile(filepath.Join(w.chrome("work").Dest, "Default", "Preferences"))
 		if strings.Contains(string(data), `"oldtheme"`) || !strings.Contains(string(data), `"users":"u"`) {
 			t.Errorf("the hashes: %s", data)
+		}
+	})
+}
+
+// Chrome reads an unpacked extension's manifest from its directory at every
+// start, so whoever can write there decides what the "theme" is: with a
+// script named in the manifest it is an extension with code. A theme is
+// registered only from a directory, and with a manifest, that nobody but
+// the user can write.
+func TestThemeDirectoryIsOnlyTheUsers(t *testing.T) {
+	themes := func(w *world) string { return w.l.Paths.ThemesDir() }
+	manifest := func(w *world) string { return filepath.Join(w.accountTheme(), "manifest.json") }
+	for name, tc := range map[string]struct {
+		spoil func(w *world) (path string)
+		why   string
+	}{
+		"the themes directory can be written by the group": {func(w *world) string {
+			os.Chmod(themes(w), 0o775)
+			return themes(w)
+		}, "can be written by its group"},
+		"the theme's directory can be written by anyone": {func(w *world) string {
+			os.Chmod(w.accountTheme(), 0o777)
+			return w.accountTheme()
+		}, "can be written by its group and by everyone"},
+		"the manifest can be written by anyone else": {func(w *world) string {
+			os.Chmod(manifest(w), 0o646)
+			return manifest(w)
+		}, "can be written by everyone"},
+		"the manifest is a link": {func(w *world) string {
+			elsewhere := filepath.Join(w.root, "elsewhere.json")
+			os.Rename(manifest(w), elsewhere)
+			os.Symlink(elsewhere, manifest(w))
+			return manifest(w)
+		}, "is not a regular file"},
+		"the theme's directory is a link to one others can write": {func(w *world) string {
+			elsewhere := filepath.Join(w.root, "elsewhere")
+			os.Rename(w.accountTheme(), elsewhere)
+			os.Symlink(elsewhere, w.accountTheme())
+			os.Chmod(elsewhere, 0o775)
+			return elsewhere
+		}, "can be written by its group"},
+		"they are another user's": {func(w *world) string {
+			w.l.UID = os.Getuid() + 1
+			return themes(w)
+		}, fmt.Sprintf("belongs to user %d, not to user %d", os.Getuid(), os.Getuid()+1)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			pid := w.working("work")
+			w.installed("work", w.accountTheme())
+			w.l.Stop("work")
+			path := tc.spoil(w)
+			if err := w.start("work", CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			if now := w.l.running(w.chrome("work")).Chrome; now == 0 || now == pid {
+				t.Errorf("the Chrome was not started: %d", now)
+			}
+			// Not registered, and the registration of before is gone.
+			p := w.themePrefs("work")
+			if len(p.Extensions.Settings) != 0 || p.Extensions.Theme["id"] != nil {
+				t.Errorf("registered: %v %v", p.Extensions.Settings, p.Extensions.Theme)
+			}
+			e := w.err.String()
+			if !strings.Contains(w.out.String(), "theme: missing") || !strings.Contains(e, path+" "+tc.why) ||
+				!strings.Contains(e, "work keeps Chrome's own colours") || strings.Contains(e, "claude-chrome stop") {
+				t.Errorf("out %s\nerr %s", w.out.String(), e)
+			}
+		})
+	}
+	t.Run("a new Chrome too, and nothing is written into such a directory", func(t *testing.T) {
+		w := newWorld(t)
+		os.MkdirAll(themes(w), 0o755)
+		os.Mkdir(w.accountTheme(), 0o755)
+		os.Chmod(w.accountTheme(), 0o777)
+		w.working("work")
+		if exists(manifest(w)) || len(w.themePrefs("work").Extensions.Settings) != 0 {
+			t.Errorf("written or registered: %v", w.themePrefs("work").Extensions.Settings)
+		}
+		if !strings.Contains(w.err.String(), w.accountTheme()+" can be written by its group and by everyone") {
+			t.Errorf("%s", w.err.String())
+		}
+	})
+	t.Run("a link to a directory of the user's own is taken, and another file there is not part of the theme", func(t *testing.T) {
+		w := newWorld(t)
+		elsewhere := filepath.Join(w.root, "elsewhere")
+		os.MkdirAll(elsewhere, 0o755)
+		os.MkdirAll(themes(w), 0o755)
+		os.Symlink(elsewhere, w.accountTheme())
+		// A script is part of an extension only when the manifest names
+		// it, and the manifest is the one start writes.
+		os.WriteFile(filepath.Join(elsewhere, "background.js"), []byte("x"), 0o666)
+		os.WriteFile(manifest(w), []byte(`{"manifest_version": 3, "name": "x", "version": "1", "background": {"service_worker": "background.js"}}`), 0o644)
+		w.working("work")
+		w.installed("work", w.accountTheme())
+		if !theme.Made(w.accountTheme()) {
+			data, _ := os.ReadFile(manifest(w))
+			t.Errorf("the registered manifest is not the one claude-chrome writes: %s", data)
+		}
+		if strings.Contains(w.err.String(), "theme") {
+			t.Errorf("%s", w.err.String())
 		}
 	})
 }
