@@ -15,26 +15,26 @@ func envOf(env []string) map[string]string { return envMap(env) }
 
 var reload = []string{"systemctl", "--user", "daemon-reload"}
 
-func TestConfigSymlinkLaunchesInScope(t *testing.T) {
+// A launcher (the program under another name) starts Claude in a scope of
+// the profile's slice, with its arguments and nothing added.
+func TestLauncherLaunchesInScope(t *testing.T) {
 	f := newFixture(t)
 	f.profile("default", "me@example.com")
 	ws := f.profile("west-corp", "c@example.com")
-	f.config(`{"configs": {"claude-ac-coordinator": {"profile": "west-corp",
-		"args": ["--model", "fable", "--name", "ac-coord"],
-		"env": {"AC_SESSION": "ac-coord"}}}}`)
+	f.d.Env["CLAUDE_PROFILE"] = "west-corp"
 
 	if code := f.run("/home/u/bin/claude-ac-coordinator", "hello"); code != exitFail || len(f.execs) != 1 {
 		t.Fatalf("exit %d, %d execs; stderr %s", code, len(f.execs), f.errb)
 	}
 	want := []string{"/usr/bin/systemd-run", "--user", "--scope", "--collect", "--quiet", "--same-dir",
-		`--slice=claude-west\x2dcorp.slice`, "--description=Claude west-corp [claude-ac-coordinator]",
+		`--slice=claude-west\x2dcorp.slice`, "--description=Claude west-corp",
 		"-p", "MemoryHigh=6G", "-p", "MemoryMax=8G", "-p", "MemorySwapMax=2G", "-p", "TasksMax=4096",
-		"--", filepath.Join(f.bin, "claude"), "--model", "fable", "--name", "ac-coord", "hello"}
+		"--", filepath.Join(f.bin, "claude"), "hello"}
 	if got := f.execs[0].argv; !reflect.DeepEqual(got, want) {
 		t.Errorf("argv:\n got %q\nwant %q", got, want)
 	}
 	env := envOf(f.execs[0].env)
-	if env["CLAUDE_CONFIG_DIR"] != ws || env["AC_SESSION"] != "ac-coord" || env["TMPDIR"] != filepath.Join(f.home, ".claude-tmp") {
+	if env["CLAUDE_CONFIG_DIR"] != ws || env["CLAUDE_PROFILE"] != "west-corp" || env["TMPDIR"] != filepath.Join(f.home, ".claude-tmp") {
 		t.Errorf("env = %v", env)
 	}
 	if _, err := os.Stat(filepath.Join(f.home, ".claude-tmp")); err != nil {
@@ -56,11 +56,11 @@ func TestConfigSymlinkLaunchesInScope(t *testing.T) {
 func TestUsageErrorHasNoSideEffects(t *testing.T) {
 	f := newFixture(t)
 	f.profile("work", "me@example.com")
-	f.config(`{"configs": {"claude-r": {"profile": "work", "require_env": ["CP_TEST_REQUIRED"]}}}`)
+	// Nothing names a profile, and there is no terminal to ask on.
 	if code := f.run("/home/u/bin/claude-r", "hello"); code != exitUsage {
 		t.Fatalf("exit %d, want %d; stderr %s", code, exitUsage, f.errb)
 	}
-	if !strings.Contains(f.errb.String(), "CP_TEST_REQUIRED") {
+	if !strings.Contains(f.errb.String(), "a profile must be named") {
 		t.Errorf("stderr = %q", f.errb)
 	}
 	if len(f.runs) != 0 || len(f.execs) != 0 {
@@ -211,7 +211,7 @@ func TestFailedReloadRemovesUnitsAndRetries(t *testing.T) {
 	f.profile("default", "me@example.com")
 	ws := f.profile("west-corp", "c@example.com")
 	_ = ws
-	f.config(`{"configs": {"c1": {"profile": "west-corp"}}}`)
+	f.d.Env["CLAUDE_PROFILE"] = "west-corp"
 	unit := filepath.Join(f.home, ".config", "systemd", "user", `claude-west\x2dcorp.slice`)
 
 	f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {

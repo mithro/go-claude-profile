@@ -477,9 +477,6 @@ func (m *Model) leftPane(rows int) []string {
 			count(&l, m.snap != nil, c.Running, sym, running, symNone)
 			count(&l, m.snap != nil, c.Suspended, symSuspended, m.fg(cyan), "")
 			count(&l, m.snap != nil && m.installedKnown, c.Outdated, symOutdated, m.fg(yellow), "")
-		case RowConfig:
-			l.add(mark, bold)
-			l.add("    "+term.Fit(r.Config+" (config)", leftW-5), plain)
 		case RowNew:
 			l.add(mark, bold)
 			l.add("  "+term.Fit("+ new profile", leftW-3), dim)
@@ -525,9 +522,6 @@ func (m *Model) titleLine(w int, suffix string) string {
 	p := m.Profiles[r.Profile]
 	var l line
 	l.add(" "+r.Profile, m.xterm(p.Xterm, true))
-	if r.Kind == RowConfig {
-		l.add(" with config "+r.Config, bold)
-	}
 	l.add(suffix, bold)
 	l.add("  "+m.short(p.Dir), dim)
 	account := p.Account
@@ -621,9 +615,6 @@ func (m *Model) rightPane(w, rows int) []string {
 		where = "in a new tmux window"
 	}
 	d.add(where, dim)
-	if r.Detail != "" {
-		d.add("  · "+r.Detail, dim)
-	}
 	if r.Reserved {
 		d = nil
 		d.add("not here: reserved for Claude Desktop", m.fg(yellow))

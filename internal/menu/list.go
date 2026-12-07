@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// OnlyProfiles keeps the profile entries of groups: no configs, no "+ new
+// OnlyProfiles keeps the profile entries of groups: no "+ new
 // profile", not the profile named skip, and no group left empty. suffix, if
 // not nil, is appended to each label. A reserved profile is left out
 // unless reserved is true, and then it can be chosen: a session may be

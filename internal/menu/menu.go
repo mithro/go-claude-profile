@@ -1,4 +1,4 @@
-// Package menu is the profiles and configs grouped by account, as list
+// Package menu is the profiles grouped by account, as list
 // prints them and the picker shows them; the numbered questions migrate
 // asks on the terminal; and what the picker remembers between runs.
 package menu
@@ -29,15 +29,13 @@ type Kind int
 
 const (
 	KindProfile Kind = iota // launch in a profile
-	KindConfig              // launch with a config
 	KindNew                 // create a profile, then launch in it
 )
 
 // Item is one choice.
 type Item struct {
 	Kind    Kind
-	Profile string // KindProfile, KindConfig
-	Config  string // KindConfig
+	Profile string // KindProfile
 	Account string // KindNew: the account to log in as ("" for any)
 }
 
@@ -46,8 +44,6 @@ func (i Item) Key() string {
 	switch i.Kind {
 	case KindProfile:
 		return "profile:" + i.Profile
-	case KindConfig:
-		return "config:" + i.Config
 	default:
 		return "new:" + i.Account
 	}
@@ -58,7 +54,7 @@ type Entry struct {
 	Label string
 	Item  Item
 	// Reserved: the entry is shown but cannot be chosen (the profile
-	// reserved for Claude Desktop, and a config that names it).
+	// reserved for Claude Desktop).
 	Reserved bool
 }
 
@@ -117,7 +113,7 @@ func Build(profiles []profile.Profile, cfg *config.File) []Group {
 	for _, key := range slices.Sorted(maps.Keys(byAccount)) {
 		g := Group{Heading: display[key], Account: display[key]}
 		for _, p := range byAccount[key] {
-			g.Entries = append(g.Entries, profileEntries(p, cfg)...)
+			g.Entries = append(g.Entries, profileEntry(p))
 		}
 		g.Entries = append(g.Entries, newEntry(display[key]))
 		groups = append(groups, g)
@@ -133,13 +129,13 @@ func Build(profiles []profile.Profile, cfg *config.File) []Group {
 	}
 	g := Group{Heading: "not logged in"}
 	for _, p := range loggedOut {
-		g.Entries = append(g.Entries, profileEntries(p, cfg)...)
+		g.Entries = append(g.Entries, profileEntry(p))
 	}
 	g.Entries = append(g.Entries, newEntry(""))
 	return append(groups, g)
 }
 
-func profileEntries(p profile.Profile, cfg *config.File) []Entry {
+func profileEntry(p profile.Profile) Entry {
 	label := fmt.Sprintf("%-16s %s", p.Name, p.Dir)
 	if p.Mismatch() {
 		label += "  !! expected " + p.Expected
@@ -150,13 +146,7 @@ func profileEntries(p profile.Profile, cfg *config.File) []Entry {
 	if p.Reserved() {
 		label += "  (" + profile.ReservedNote + ")"
 	}
-	entries := []Entry{{Label: label, Item: Item{Kind: KindProfile, Profile: p.Name}, Reserved: p.Reserved()}}
-	for _, name := range cfg.ConfigNames() {
-		if cfg.Configs[name].Profile == p.Name {
-			entries = append(entries, Entry{Label: "  " + name + "  (config)", Item: Item{Kind: KindConfig, Profile: p.Name, Config: name}, Reserved: p.Reserved()})
-		}
-	}
-	return entries
+	return Entry{Label: label, Item: Item{Kind: KindProfile, Profile: p.Name}, Reserved: p.Reserved()}
 }
 
 func newEntry(account string) Entry {

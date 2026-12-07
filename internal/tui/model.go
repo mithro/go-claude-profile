@@ -27,7 +27,6 @@ type RowKind int
 const (
 	RowHeading RowKind = iota // an account; not selectable
 	RowProfile
-	RowConfig
 	RowNew // "+ new profile" for the account
 )
 
@@ -36,11 +35,9 @@ type Row struct {
 	Kind    RowKind
 	Text    string // RowHeading: the heading
 	Account string // the account the row is under; "" for "not logged in"
-	Profile string // RowProfile, RowConfig
-	Config  string // RowConfig
+	Profile string // RowProfile
 	Xterm   int    // the account's xterm-256 colour; 0 for none
 	Warn    string // RowProfile: what is wrong with it, if anything
-	Detail  string // RowConfig: what the config adds, e.g. its arguments
 	// Reserved: the profile is Claude Desktop's. Its row can be looked at
 	// (its sessions, its plugins) and going to a running session's window
 	// works; nothing is started, resumed or changed in it.
@@ -56,8 +53,6 @@ func (r Row) Key() string {
 	switch r.Kind {
 	case RowProfile:
 		return "profile:" + r.Profile
-	case RowConfig:
-		return "config:" + r.Config
 	case RowNew:
 		return "new:" + r.Account
 	}
@@ -103,7 +98,7 @@ type ActionKind int
 const (
 	ActNone ActionKind = iota
 	ActQuit
-	ActLaunch     // a new session in Profile (with Config)
+	ActLaunch     // a new session in Profile
 	ActResume     // resume Session
 	ActGoto       // go to the tmux window of Session
 	ActNewProfile // create profile Name for Account
@@ -116,7 +111,6 @@ const (
 type Action struct {
 	Kind    ActionKind
 	Profile string
-	Config  string
 	Session sessions.Session
 	Window  string // Here or NewWindow
 	// WindowChoice is what the Tab switch stands at: Window differs from
@@ -280,7 +274,7 @@ func New(rows []Row, profiles map[string]Profile, last string) *Model {
 			if !m.row().Reserved {
 				break
 			}
-			if (r.Kind == RowProfile || r.Kind == RowConfig) && !r.Reserved {
+			if r.Kind == RowProfile && !r.Reserved {
 				m.lsel = i
 			}
 		}
@@ -434,7 +428,7 @@ func (m *Model) jumpProfile(n int) bool {
 
 func (m *Model) launch(window string) Action {
 	r := m.row()
-	return Action{Kind: ActLaunch, Profile: r.Profile, Config: r.Config, Window: window, WindowChoice: m.Window, Remember: r.Key(), Did: DoNew}
+	return Action{Kind: ActLaunch, Profile: r.Profile, Window: window, WindowChoice: m.Window, Remember: r.Key(), Did: DoNew}
 }
 
 func (m *Model) otherWindow() string {
@@ -475,7 +469,7 @@ func (m *Model) activate() Action {
 		if m.refuseReserved(r) {
 			return Action{}
 		}
-		return Action{Kind: ActResume, Profile: r.Profile, Config: r.Config, Session: s, Window: m.Window, WindowChoice: m.Window, Remember: r.Key(), Did: DoResume}
+		return Action{Kind: ActResume, Profile: r.Profile, Session: s, Window: m.Window, WindowChoice: m.Window, Remember: r.Key(), Did: DoResume}
 	}
 	if s.Tmux == nil {
 		if s.State == sessions.Running {
@@ -614,7 +608,7 @@ func (m *Model) key(k term.Key) Action {
 
 func (m *Model) keyMain(k term.Key) Action {
 	r := m.row()
-	onProfile := r.Kind == RowProfile || r.Kind == RowConfig
+	onProfile := r.Kind == RowProfile
 	page := max(1, m.sessionRows()-1)
 	switch k.Type {
 	case term.KeyUp:

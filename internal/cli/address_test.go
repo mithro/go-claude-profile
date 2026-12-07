@@ -33,7 +33,7 @@ func TestLaunchProfileNamedAfterAccount(t *testing.T) {
 	}{
 		"--profile":      {"claude-profile", []string{"run", "--profile", addr, "--", "hello"}, "", "Claude " + addr, []string{"hello"}},
 		"CLAUDE_PROFILE": {"claude-launch", []string{"hello"}, addr, "Claude " + addr, []string{"hello"}},
-		"symlink":        {"/home/u/bin/claude-" + addr, []string{"hello"}, "", "Claude " + addr + " [claude-" + addr + "]", []string{"--model", "fable", "hello"}},
+		"symlink":        {"/home/u/bin/claude-" + addr, []string{"hello"}, addr, "Claude " + addr, []string{"hello"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
@@ -43,7 +43,6 @@ func TestLaunchProfileNamedAfterAccount(t *testing.T) {
 			if dir != filepath.Join(f.home, ".claude-me@example.com") {
 				t.Fatalf("dir = %q", dir)
 			}
-			f.config(`{"configs": {"claude-me@example.com": {"profile": "me@example.com", "args": ["--model", "fable"]}}}`)
 			if tc.env != "" {
 				f.d.Env["CLAUDE_PROFILE"] = tc.env
 			}
@@ -95,7 +94,7 @@ func TestLaunchProfileNamedAfterAccount(t *testing.T) {
 func TestNewProfileNamedAfterAccount(t *testing.T) {
 	f := newFixture(t)
 	f.profile("default", "desktop@example.com")
-	f.config(`{"link_dir": "~/bin", "configs": {"claude-me@example.com": {"profile": "me@example.com"}}}`)
+	f.config(`{"link_dir": "~/bin"}`)
 	f.fakeLogin()
 	if code := f.run("claude-profile", "new", addr); code != exitOK {
 		t.Fatalf("new: exit %d: %s", code, f.errb)
@@ -125,16 +124,12 @@ func TestNewProfileNamedAfterAccount(t *testing.T) {
 	}
 	var listed struct {
 		Profiles []struct{ Name, Dir string }
-		Configs  []struct{ Name, Profile string }
 	}
 	if err := json.Unmarshal(f.out.Bytes(), &listed); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.ContainsFunc(listed.Profiles, func(p struct{ Name, Dir string }) bool { return p.Name == addr && p.Dir == dir }) {
 		t.Errorf("list --json profiles = %+v", listed.Profiles)
-	}
-	if len(listed.Configs) != 1 || listed.Configs[0].Name != "claude-"+addr || listed.Configs[0].Profile != addr {
-		t.Errorf("list --json configs = %+v", listed.Configs)
 	}
 }
 

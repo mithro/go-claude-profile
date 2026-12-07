@@ -131,9 +131,6 @@ func buildList(w *world, procs []chromeproc.Process) listOutput {
 		out.Profiles = append(out.Profiles, profileOut{Name: p.Name, Dir: p.Dir, Default: p.Default, Reserved: p.Reserved(), Account: p.Account,
 			ExpectedAccount: p.Expected, LoggedIn: p.Account != "", Note: p.Note, Chromes: w.cfg.ProfileChromes(p.Name)})
 	}
-	for _, n := range w.cfg.ConfigNames() {
-		out.Configs = append(out.Configs, configOut{Name: n, Profile: w.cfg.Configs[n].Profile})
-	}
 	for _, n := range w.cfg.ChromeNames() {
 		c := w.cfg.Chromes[n]
 		co := chromeOut{Name: n, Kind: c.Kind(), Account: c.Account, Purpose: c.Purpose, Hosts: c.Hosts, Home: c.Home,

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"errors"
 	"io"
 	"maps"
@@ -148,59 +147,23 @@ func TestBrokenConfigStopsCommands(t *testing.T) {
 	}
 }
 
-// A config.json from before name_arg was removed stops every command, and
-// says what to do about it.
-func TestConfigWithNameArgIsRefused(t *testing.T) {
-	f := newFixture(t)
-	f.profile("work", "w@example.com")
-	f.config(`{"configs": {"claude-ac": {"profile": "work", "name_arg": {"env": "AC_SESSION", "prefix": "ac-"}}}}`)
-	msg := filepath.Join(f.home, ".config", "claude-profile", "config.json") +
-		": configs.claude-ac.name_arg: this key was removed: a launcher now passes every argument to Claude unchanged," +
-		" and no longer sets the key's env variable." +
-		" Delete the key, set that variable yourself if the session needs it," +
-		" and name a session as with claude: --name NAME"
-	want := "claude-profile: " + msg + "\n"
-	for _, argv := range [][]string{{"claude-ac", "issues"}, {"claude-profile", "run", "--config", "claude-ac"}, {"claude-profile", "list"}} {
-		if got := f.run(argv[0], argv[1:]...); got != exitUsage || f.errb.String() != want {
-			t.Errorf("%q: exit %d, stderr:\n got %q\nwant %q", argv, got, f.errb.String(), want)
-		}
-		if len(f.execs) != 0 {
-			t.Errorf("%q: started %+v", argv, f.execs)
-		}
-	}
-	// doctor reports a config it cannot load as one of its checks.
-	if got := f.run("claude-profile", "doctor"); got != exitFail || !strings.Contains(f.out.String(), msg) {
-		t.Errorf("doctor: exit %d, stdout %q, want it to contain %q", got, f.out.String(), msg)
-	}
-}
-
-// bareFixture: me@ has home; w@ has work and its configs. The picker's
-// rows: home, new for me@, work, claude-ac (variables and PATH), claude-bl
-// (require_env), claude-w, new for w@, new.
+// bareFixture: me@ has home; w@ has work. The picker's rows: home, new
+// for me@, work, new for w@, new. CLAUDE_PROFILE is inherited, as inside
+// a session of home.
 func bareFixture(t *testing.T) *fixture {
 	t.Helper()
 	f := newFixture(t)
 	f.profile("home", "me@example.com")
 	f.profile("work", "w@example.com")
-	// claude-ac's wrapper directory holds another claude, which a launch
-	// that chooses its own profile or config must not pick up from PATH.
-	f.write(filepath.Join(f.root, "wrap", "claude"), "#!/bin/sh\nexit 0\n", 0o755)
-	f.config(`{"configs": {
-		"claude-ac": {"profile": "work",
-			"env": {"AC_FLAG": "1"}, "path_prepend": ["` + filepath.Join(f.root, "wrap") + `"]},
-		"claude-bl": {"profile": "work", "require_env": ["BL_SESSION"]},
-		"claude-w": {"profile": "work", "args": ["--model", "opus"]}}}`)
 	f.d.Env["CLAUDE_PROFILE"] = "home"
 	return f
 }
 
 // What is typed in the picker of bareFixture for a new session in each
-// row: the second profile (work), back to the list, down to the row, n.
+// profile: its number, n.
 const (
-	keysWork     = "2n"
-	keysClaudeAC = "2hjn"
-	keysClaudeBL = "2hjjn"
-	keysClaudeW  = "2hjjjn"
+	keysHome = "1n"
+	keysWork = "2n"
 	// "+ new profile" for work's account, named fresh, with the setup the
 	// chooser starts on.
 	keysNewFresh = "2+fresh\r\r"
@@ -229,10 +192,10 @@ func (f *fixture) bareMatches(keys string, runArgs ...string) {
 	}
 }
 
-func TestNoArgumentsConfigEntry(t *testing.T) {
+func TestNoArgumentsProfileEntry(t *testing.T) {
 	f := bareFixture(t)
-	f.bareMatches(keysClaudeW, "--config", "claude-w")
-	if got := f.lastChoice(); got != "config:claude-w" {
+	f.bareMatches(keysWork, "--profile", "work")
+	if got := f.lastChoice(); got != "profile:work" {
 		t.Errorf("last choice = %q", got)
 	}
 }
@@ -245,10 +208,14 @@ func TestFailedChoiceNotRemembered(t *testing.T) {
 		keys  string
 		broke func(f *fixture)
 	}{
-		"bare, require_env unset": {nil, keysClaudeBL, nil},
-		"run, require_env unset":  {[]string{"run"}, keysClaudeBL, nil},
 		// What can still refuse a launch once it is built.
 		"bare, the temp directory cannot be made": {nil, keysWork, func(f *fixture) {
+			if err := os.RemoveAll(filepath.Join(f.home, ".claude-tmp")); err != nil {
+				f.t.Fatal(err)
+			}
+			f.write(filepath.Join(f.home, ".claude-tmp"), "in the way\n", 0o644)
+		}},
+		"run, the temp directory cannot be made": {[]string{"run"}, keysWork, func(f *fixture) {
 			if err := os.RemoveAll(filepath.Join(f.home, ".claude-tmp")); err != nil {
 				f.t.Fatal(err)
 			}
@@ -270,8 +237,8 @@ func TestFailedChoiceNotRemembered(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := bareFixture(t)
 			delete(f.d.Env, "CLAUDE_PROFILE")
-			f.pickerRun(keysClaudeW, "claude-profile")
-			if got := f.lastChoice(); got != "config:claude-w" {
+			f.pickerRun(keysHome, "claude-profile")
+			if got := f.lastChoice(); got != "profile:home" {
 				t.Fatalf("setup: last choice = %q; stderr %s", got, f.errb)
 			}
 			f.execs = nil
@@ -282,7 +249,7 @@ func TestFailedChoiceNotRemembered(t *testing.T) {
 			if got == exitOK || len(f.execs) != 0 || !p.pickerShown() {
 				t.Errorf("exit %d, execs %v, the picker shown: %v", got, f.execs, p.pickerShown())
 			}
-			if got := f.lastChoice(); got != "config:claude-w" {
+			if got := f.lastChoice(); got != "profile:home" {
 				t.Errorf("last choice = %q after a failed launch; stderr %s", got, f.errb)
 			}
 		})
@@ -417,26 +384,22 @@ func (f *fixture) fakeLogin() (loginArgv, loginEnv *[]string) {
 	return &la, &le
 }
 
-// checkLogin checks the login ran the claude from the original PATH, with
-// none of a parent claude-ac session's variables.
+// checkLogin checks the login ran claude in the new profile's directory,
+// with the caller's environment otherwise: its PATH, and whatever a
+// session it is run from had set, other than which profile it is in.
 func (f *fixture) checkLogin(argv, env []string) {
 	f.t.Helper()
 	if want := []string{filepath.Join(f.bin, "claude"), "auth", "login", "--claudeai", "--email", "w@example.com"}; !slices.Equal(argv, want) {
 		f.t.Fatalf("login argv = %q, want %q; stderr %s", argv, want, f.errb)
 	}
 	e := envOf(env)
-	for _, k := range []string{"AC_FLAG", "CLAUDE_PROFILE_CONFIG", "CLAUDE_PROFILE_SET"} {
-		if v, ok := e[k]; ok {
-			f.t.Errorf("login env %s = %q", k, v)
-		}
-	}
 	if e["PATH"] != f.bin || e["CLAUDE_CONFIG_DIR"] != filepath.Join(f.home, ".claude-fresh") {
 		f.t.Errorf("login env PATH = %q, CLAUDE_CONFIG_DIR = %q", e["PATH"], e["CLAUDE_CONFIG_DIR"])
 	}
 }
 
 func TestNoArgumentsNewProfile(t *testing.T) {
-	for name, inSession := range map[string]bool{"fresh": false, "inside a claude-ac session": true} {
+	for name, inSession := range map[string]bool{"fresh": false, "inside a session of work": true} {
 		t.Run(name, func(t *testing.T) {
 			f := bareFixture(t)
 			if inSession {
@@ -455,9 +418,9 @@ func TestNoArgumentsNewProfile(t *testing.T) {
 	}
 }
 
-// claude-profile new from inside a config's session is a fresh login, not a
-// continuation of the session.
-func TestNewInsideConfigSession(t *testing.T) {
+// claude-profile new from inside a session logs the new profile in, not
+// the session's.
+func TestNewInsideASession(t *testing.T) {
 	f := bareFixture(t)
 	f.parentSession()
 	loginArgv, loginEnv := f.fakeLogin()
@@ -467,32 +430,39 @@ func TestNewInsideConfigSession(t *testing.T) {
 	f.checkLogin(*loginArgv, *loginEnv)
 }
 
-// parentSession launches claude-ac and makes its environment the fixture's,
-// as inside that session.
+// parentSession launches a session of work and makes its environment the
+// fixture's, as inside that session, with a variable the session set for
+// itself.
 func (f *fixture) parentSession() map[string]string {
 	f.t.Helper()
 	f.execs = nil
-	f.run("claude-ac")
+	f.run("claude-profile", "run", "--profile", "work")
 	if len(f.execs) != 1 {
 		f.t.Fatalf("parent: stderr %s", f.errb)
 	}
 	penv := envOf(f.execs[0].env)
-	if penv["AC_FLAG"] != "1" || penv["PATH"] != filepath.Join(f.root, "wrap")+":"+f.bin {
-		f.t.Fatalf("parent env: AC_FLAG %q, PATH %q", penv["AC_FLAG"], penv["PATH"])
+	if penv["CLAUDE_PROFILE"] != "work" || penv["CLAUDE_CONFIG_DIR"] != filepath.Join(f.home, ".claude-work") {
+		f.t.Fatalf("parent env: CLAUDE_PROFILE %q, CLAUDE_CONFIG_DIR %q", penv["CLAUDE_PROFILE"], penv["CLAUDE_CONFIG_DIR"])
 	}
+	penv["SESSION_FLAG"] = "1"
 	f.d.Env = maps.Clone(penv)
 	f.execs = nil
 	return penv
 }
 
 // A launch that takes the inherited CLAUDE_PROFILE (a plain claude from a
-// hook, or run with nothing chosen) inherits the session's environment
-// unchanged, the records included.
-func TestInheritedProfileKeepsParentConfig(t *testing.T) {
+// hook, a launcher under any name, or run with nothing chosen) starts in
+// that profile, with the session's environment unchanged.
+func TestInheritedProfileKeepsTheEnvironment(t *testing.T) {
 	for name, argv := range map[string][]string{
-		"claude -p": {"claude", "-p", "hi"},
-		"run":       {"claude-profile", "run"},
-		"run -- -p": {"claude-profile", "run", "--", "-p", "hi"},
+		"claude -p":          {"claude", "-p", "hi"},
+		"a launcher's name":  {"claude-ac", "-p", "hi"},
+		"a profile's name":   {"claude-home", "-p", "hi"},
+		"run":                {"claude-profile", "run"},
+		"run -- -p":          {"claude-profile", "run", "--", "-p", "hi"},
+		"an absolute argv0":  {"/home/u/bin/claude-anything"},
+		"a name with an at":  {"claude-me@example.com"},
+		"the name of a link": {"cc"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := bareFixture(t)
@@ -501,11 +471,8 @@ func TestInheritedProfileKeepsParentConfig(t *testing.T) {
 			if len(f.execs) != 1 {
 				t.Fatalf("%d execs; stderr %s", len(f.execs), f.errb)
 			}
-			env := envOf(f.execs[0].env)
-			for _, k := range []string{"AC_FLAG", "PATH", "CLAUDE_PROFILE_CONFIG", "CLAUDE_PROFILE_SET"} {
-				if env[k] != penv[k] {
-					t.Errorf("%s = %q, want the parent's %q", k, env[k], penv[k])
-				}
+			if env := envOf(f.execs[0].env); !maps.Equal(env, penv) {
+				t.Errorf("env:\n got %v\nwant the parent's %v", env, penv)
 			}
 			if slices.Contains(f.execs[0].argv, "--name") {
 				t.Errorf("argv %q names a session", f.execs[0].argv)
@@ -514,25 +481,22 @@ func TestInheritedProfileKeepsParentConfig(t *testing.T) {
 	}
 }
 
-// A launch that chooses its own profile or config does not inherit what the
-// parent's config set, and finds claude on the PATH the parent started from.
-func TestChosenLaunchStripsParentConfig(t *testing.T) {
+// A launch that chooses its own profile, from inside another's session,
+// is in the chosen one: what says which profile the session is in is
+// replaced, and the rest of the environment is passed on as it is.
+func TestChosenLaunchReplacesParentProfile(t *testing.T) {
 	cases := map[string]struct {
-		keys   string // typed in the picker; "" for a launch that shows none
-		argv   []string
-		config string // CLAUDE_PROFILE_CONFIG wanted, "" for unset
+		keys string // typed in the picker; "" for a launch that shows none
+		argv []string
 	}{
-		"bare picker, profile":     {keysWork, []string{"claude-profile"}, ""},
-		"bare picker, same config": {keysClaudeAC, []string{"claude-profile"}, "claude-ac"},
-		"run --profile":            {"", []string{"claude-profile", "run", "--profile", "work"}, ""},
-		"run --config":             {"", []string{"claude-profile", "run", "--config", "claude-w"}, "claude-w"},
-		"launcher named claude-ac": {"", []string{"claude-ac", "child"}, "claude-ac"},
-		"resume lookup":            {"", []string{"claude", "--resume", sid}, ""},
+		"bare picker":   {keysHome, []string{"claude-profile"}},
+		"run --profile": {"", []string{"claude-profile", "run", "--profile", "home"}},
+		"resume lookup": {"", []string{"claude", "--resume", sid}},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			f := bareFixture(t)
-			f.write(filepath.Join(f.home, ".claude-work", "projects", "-src", sid+".jsonl"), "{}\n", 0o644)
+			f.write(filepath.Join(f.home, ".claude-home", "projects", "-src", sid+".jsonl"), "{}\n", 0o644)
 			f.parentSession()
 			if tc.keys != "" {
 				f.pickerRun(tc.keys, tc.argv[0], tc.argv[1:]...)
@@ -542,21 +506,15 @@ func TestChosenLaunchStripsParentConfig(t *testing.T) {
 			if len(f.execs) != 1 {
 				t.Fatalf("%d execs; stderr %s", len(f.execs), f.errb)
 			}
-			env := envOf(f.execs[0].env)
-			// Only claude-ac's own launches set AC_FLAG, PATH's wrapper
-			// directory and a record; claude-w sets nothing to record.
-			wrap := filepath.Join(f.root, "wrap")
-			wantPath, wantFlag, wantSet := f.bin, "", ""
-			if tc.config == "claude-ac" {
-				wantPath, wantFlag = wrap+":"+f.bin, "1"
-				b, _ := json.Marshal(map[string]any{"env": map[string]string{"AC_FLAG": "1"}, "path": wrap})
-				wantSet = string(b)
+			// The environment the launch was run in: the parent session's
+			// (pickerRun adds the terminal's own variables to it).
+			want := maps.Clone(f.d.Env)
+			if want["SESSION_FLAG"] != "1" || want["CLAUDE_PROFILE"] != "work" {
+				t.Fatalf("the launch was not run inside the session of work: %v", want)
 			}
-			for k, want := range map[string]string{"AC_FLAG": wantFlag, "PATH": wantPath,
-				"CLAUDE_PROFILE_CONFIG": tc.config, "CLAUDE_PROFILE_SET": wantSet} {
-				if got, ok := env[k]; got != want || (want == "" && ok) {
-					t.Errorf("%s = %q (set %v), want %q", k, got, ok, want)
-				}
+			want["CLAUDE_PROFILE"], want["CLAUDE_CONFIG_DIR"] = "home", filepath.Join(f.home, ".claude-home")
+			if env := envOf(f.execs[0].env); !maps.Equal(env, want) {
+				t.Errorf("env:\n got %v\nwant %v", env, want)
 			}
 			if !slices.Contains(f.execs[0].argv, filepath.Join(f.bin, "claude")) {
 				t.Errorf("argv %q does not run %s", f.execs[0].argv, filepath.Join(f.bin, "claude"))

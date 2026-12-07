@@ -28,7 +28,6 @@ func wideModel() *Model {
 		{Kind: RowHeading, Text: acct, Account: acct, Xterm: 208},
 		{Kind: RowProfile, Profile: cjk, Account: acct, Xterm: 208},
 		{Kind: RowProfile, Profile: accents + emoji, Account: acct, Xterm: 208},
-		{Kind: RowConfig, Profile: cjk, Config: jamo + cjk, Account: acct, Xterm: 208},
 		{Kind: RowNew, Account: acct, Xterm: 208},
 		{Kind: RowHeading, Text: "not logged in"},
 		{Kind: RowNew},
@@ -97,7 +96,6 @@ func TestEveryLineIsTheTerminalsWidthWithWideAndCombiningCharacters(t *testing.T
 	}{
 		{"the profiles", nil},
 		{"the second profile", []any{term.KeyDown}},
-		{"a config", []any{term.KeyDown}},
 		{"a new profile", []any{term.KeyDown}},
 		{"back on the first", []any{term.KeyHome}},
 		{"the sessions", []any{term.KeyEnter, term.KeyDown, term.KeyDown, term.KeyDown, term.KeyDown, term.KeyDown, term.KeyDown, term.KeyDown, term.KeyDown}},

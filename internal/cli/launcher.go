@@ -28,14 +28,13 @@ import (
 )
 
 func init() {
-	register(command{"run", "launch Claude: run [--profile P | --config C] [--] [claude args]", cmdRun})
+	register(command{"run", "launch Claude: run [--profile P] [--] [claude args]", cmdRun})
 	register(command{"new", "create a profile and log it in: new [--account EMAIL] NAME", cmdNew})
 }
 
 type launchOpts struct {
 	invoked string // the name the program was invoked as
 	profile string // run --profile
-	config  string // run --config
 	bare    bool   // claude-profile with no command: always ask, ignoring CLAUDE_PROFILE
 	window  string // run --window: "", here or new
 	dir     string // the directory to start in; "" for the current one
@@ -50,18 +49,14 @@ func cmdRun(args []string, d Deps) int {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(d.Stderr)
 	prof := fs.String("profile", "", "profile to launch in")
-	cfgName := fs.String("config", "", "config to launch with")
 	window := fs.String("window", "", "where to start: here (the default) or new, a new tmux window")
 	if code, ok := parseFlags(fs, args); !ok {
 		return code
 	}
-	if *prof != "" && *cfgName != "" {
-		return fail(d, usage.Errorf("give --profile or --config, not both"))
-	}
 	if err := validWindow(*window); err != nil {
 		return fail(d, err)
 	}
-	return launchClaude(d, launchOpts{invoked: toolName, profile: *prof, config: *cfgName, window: *window, args: fs.Args()})
+	return launchClaude(d, launchOpts{invoked: toolName, profile: *prof, window: *window, args: fs.Args()})
 }
 
 func launchClaude(d Deps, o launchOpts) int {
@@ -69,11 +64,7 @@ func launchClaude(d Deps, o launchOpts) int {
 	if err != nil {
 		return fail(d, err)
 	}
-	// From inside a config's session, a launch that chooses its own
-	// profile or config starts from the environment the parent started
-	// from; one that takes the inherited CLAUDE_PROFILE keeps it all.
-	stripped, stripWarning := launch.StripInherited(d.Env)
-	sel, err := selectProfile(d, w, o, stripped)
+	sel, err := selectProfile(d, w, o)
 	if errors.Is(err, errPickerQuit) {
 		return exitFail // said by the status alone: quitting is no error to print
 	}
@@ -83,27 +74,17 @@ func launchClaude(d Deps, o launchOpts) int {
 	if sel.instead != nil {
 		return sel.instead()
 	}
+	// The environment is passed on as it is: launch.Build sets what says
+	// which profile the session is in, and nothing else.
 	env := d.Env
-	if !sel.inherited {
-		env = stripped
-		if stripWarning != "" {
-			warn(d, "%s", stripWarning)
-		}
-	}
-	profName, cfgName := sel.profile, sel.config
-	p, ok := profile.Find(w.profiles, profName)
+	p, ok := profile.Find(w.profiles, sel.profile)
 	if !ok {
-		return fail(d, usage.Errorf("no profile named %q (see %s list)", profName, toolName))
+		return fail(d, usage.Errorf("no profile named %q (see %s list)", sel.profile, toolName))
 	}
 	// Every launch comes through here: whatever chose the profile, nothing
 	// is started in Claude Desktop's.
 	if p.Reserved() {
 		return fail(d, w.reserved(p, "starts nothing"))
-	}
-	var c *config.Config
-	if cfgName != "" {
-		cc := w.cfg.Configs[cfgName]
-		c = &cc
 	}
 	claude, err := launch.ResolveClaude(w.cfg.ClaudePath, env["PATH"], w.home, d.Self)
 	if err != nil {
@@ -120,19 +101,17 @@ func launchClaude(d Deps, o launchOpts) int {
 			return fail(d, fmt.Errorf("systemd-run: %w (set %s=1 to run without limits)", err, launch.NoCgroupEnv))
 		}
 	}
-	// Build first: usage errors (an unset required variable)
-	// are reported before any side effect.
 	plan, err := launch.Build(launch.Request{
-		Env: env, Profile: p, ConfigName: cfgName, Config: c, Args: sel.args,
+		Env: env, Profile: p, Args: sel.args,
 		Claude: claude, SystemdRun: systemdRun, TmpDir: w.cfg.TmpDir,
-		Limits:  w.cfg.SessionLimitsFor(p.Name, cfgName),
+		Limits:  w.cfg.SessionLimitsFor(p.Name, ""),
 		Chromes: w.cfg.ProfileChromes(p.Name),
 	})
 	if err != nil {
 		return fail(d, err)
 	}
 	// What Enter, Enter in the picker repeats is remembered only once
-	// nothing is left that can refuse the launch: a config that cannot
+	// nothing is left that can refuse the launch: a profile that cannot
 	// start must not be where the picker next starts. The path does not
 	// depend on the directory, which is changed before it is written: a
 	// relative XDG_STATE_HOME is ignored (menu.StatePath).
@@ -171,7 +150,7 @@ func launchClaude(d Deps, o launchOpts) int {
 		if sel.windowChoice != "" {
 			before = func() { record(func(st *menu.State) { st.Window = sel.windowChoice }) }
 		}
-		return launchInWindow(d, p.Name, cfgName, dir, sel.args, before)
+		return launchInWindow(d, p.Name, dir, sel.args, before)
 	}
 	if dir != "" {
 		if err := d.Chdir(dir); err != nil {
@@ -211,19 +190,17 @@ func atTerminal(d Deps) bool {
 	return true
 }
 
-// selection is what a launch runs: the profile, the config ("" for none),
-// the arguments for Claude, the key of the picker's row to remember once
-// nothing can refuse the launch ("" for a launch that named no profile: an
-// inherited CLAUDE_PROFILE), and whether the profile is the inherited
-// CLAUDE_PROFILE (the environment is then passed on as it is).
+// selection is what a launch runs: the profile, the arguments for Claude,
+// and the key of the picker's row to remember once nothing can refuse the
+// launch ("" for a launch that named no profile: an inherited
+// CLAUDE_PROFILE).
 type selection struct {
-	profile, config string
-	args            []string
-	remember        string
-	inherited       bool
-	// typed: the profile was named on the command line (run --profile or
-	// --config, a launcher named like a config, a session to resume), not
-	// chosen in the picker. It is remembered only at a terminal: atTerminal.
+	profile  string
+	args     []string
+	remember string
+	// typed: the profile was named on the command line (run --profile, a
+	// session to resume), not chosen in the picker. It is remembered only
+	// at a terminal: atTerminal.
 	typed bool
 	// From the picker: what was done there (a new session or a resume),
 	// where to start it, where its Tab switch stood, and the directory to
@@ -234,51 +211,34 @@ type selection struct {
 	instead func() int
 }
 
-// selectProfile applies the spec's order: run --profile/--config, a config
-// named like the invoked name, the profile owning a --resume session, an
-// inherited CLAUDE_PROFILE, then the picker. Bare claude-profile goes
-// straight to the picker. stripped is the environment without the parent
-// session's config (launch.StripInherited), for the programs the picker
-// runs: its loaders, and Claude's login in a profile it creates.
-func selectProfile(d Deps, w *world, o launchOpts, stripped map[string]string) (selection, error) {
+// selectProfile applies the spec's order: run --profile, the profile
+// owning a --resume session, an inherited CLAUDE_PROFILE, then the picker.
+// The name a launcher was run as chooses nothing. Bare claude-profile goes
+// straight to the picker.
+func selectProfile(d Deps, w *world, o launchOpts) (selection, error) {
 	if o.bare {
-		return chooseInteractively(d, w, o, stripped, "")
+		return chooseInteractively(d, w, o, "")
 	}
 	sel, note, err := selectNonInteractive(d, w, o)
 	if err != nil || sel.profile != "" {
 		return sel, err
 	}
-	return chooseInteractively(d, w, o, stripped, note)
+	return chooseInteractively(d, w, o, note)
 }
 
 // selectNonInteractive is selectProfile without the picker: a selection, or
 // one with no profile and a note to show in the picker when the picker must
 // choose.
 func selectNonInteractive(d Deps, w *world, o launchOpts) (_ selection, note string, err error) {
-	profName, cfgName := o.profile, o.config
+	profName := o.profile
 	// What the picker would remember of the same choice: the row, and
 	// whether a session was resumed in it.
-	chosen := func(p, c string) (selection, string, error) {
+	chosen := func(p string) (selection, string, error) {
 		item, did := menu.Item{Kind: menu.KindProfile, Profile: p}, tui.DoNew
-		if c != "" {
-			item = menu.Item{Kind: menu.KindConfig, Profile: p, Config: c}
-		}
 		if _, resuming := resume.Value(o.args); resuming {
 			did = tui.DoResume
 		}
-		return selection{profile: p, config: c, args: o.args, remember: item.Key(), did: did, typed: true}, "", nil
-	}
-	if cfgName == "" && o.invoked != toolName {
-		if _, ok := w.cfg.Configs[o.invoked]; ok {
-			cfgName = o.invoked
-		}
-	}
-	if cfgName != "" {
-		c, ok := w.cfg.Configs[cfgName]
-		if !ok {
-			return selection{}, "", usage.Errorf("no config named %q", cfgName)
-		}
-		profName = c.Profile
+		return selection{profile: p, args: o.args, remember: item.Key(), did: did, typed: true}, "", nil
 	}
 	if profName != "" {
 		p, ok := profile.Find(w.profiles, profName)
@@ -286,23 +246,20 @@ func selectNonInteractive(d Deps, w *world, o launchOpts) (_ selection, note str
 			return selection{}, "", usage.Errorf("no profile named %q (see %s list)", profName, toolName)
 		}
 		if p.Reserved() {
-			if cfgName != "" {
-				return selection{}, "", usage.Errorf("config %s names profile %s: %v", cfgName, p.Name, w.reserved(p, "starts nothing"))
-			}
 			return selection{}, "", w.reserved(p, "starts nothing")
 		}
 	}
 	v, resuming := resume.Value(o.args)
 	if !resuming {
 		if profName != "" {
-			return chosen(profName, cfgName)
+			return chosen(profName)
 		}
 		if inherited := d.Env["CLAUDE_PROFILE"]; inherited != "" {
 			// An inherited default (a session Claude Desktop or a bare
 			// claude started) chooses nothing: the picker asks.
 			switch p, ok := profile.Find(w.profiles, inherited); {
 			case ok && !p.Reserved():
-				return selection{profile: inherited, args: o.args, inherited: true}, "", nil
+				return selection{profile: inherited, args: o.args}, "", nil
 			case ok:
 				return selection{}, fmt.Sprintf("The inherited CLAUDE_PROFILE=%s is not used: that profile is %s.", inherited, profile.ReservedNote), nil
 			default:
@@ -335,9 +292,9 @@ func selectNonInteractive(d Deps, w *world, o launchOpts) (_ selection, note str
 		if len(owners) > 0 && !slices.Contains(owners, profName) {
 			return selection{}, "", usage.Errorf("session %s belongs to profile %s, not %s", v, strings.Join(owners, ", "), profName)
 		}
-		return chosen(profName, cfgName)
+		return chosen(profName)
 	case len(owners) == 1:
-		return chosen(owners[0], "")
+		return chosen(owners[0])
 	case len(owners) == 0:
 		return selection{}, fmt.Sprintf("No profile has a session %q.", v), nil
 	default:
@@ -359,7 +316,7 @@ func hitOwners(hits []resume.Hit) []string {
 // chooseInteractively shows the picker, when it can be shown: stdin is a
 // terminal and so is the picker's own. Otherwise nothing is asked: the
 // profile has to be named, and that is the caller's mistake.
-func chooseInteractively(d Deps, w *world, o launchOpts, stripped map[string]string, note string) (selection, error) {
+func chooseInteractively(d Deps, w *world, o launchOpts, note string) (selection, error) {
 	tty, why := pickerTerminal(d)
 	if tty == nil {
 		names := strings.Join(profileNames(usableProfiles(w.profiles)), ", ")
@@ -390,7 +347,7 @@ func chooseInteractively(d Deps, w *world, o launchOpts, stripped map[string]str
 		return selection{}, usage.Errorf("%s", msg)
 	}
 	defer tty.Close()
-	return pick(d, w, o, stripped, note, tty)
+	return pick(d, w, o, note, tty)
 }
 
 // syncSlices brings the slice units up to date and reloads systemd if any
@@ -453,15 +410,10 @@ func cmdNew(args []string, d Deps) int {
 	if err != nil {
 		return fail(d, err)
 	}
-	// A fresh login is not a continuation of the session it is run from.
-	env, warning := launch.StripInherited(d.Env)
-	if warning != "" {
-		warn(d, "%s", warning)
-	}
 	if err := checkAccount(*account); err != nil {
 		return fail(d, err)
 	}
-	if err := createProfile(d, w, env, name, *account, *setup); err != nil {
+	if err := createProfile(d, w, name, *account, *setup); err != nil {
 		return fail(d, err)
 	}
 	return exitOK
@@ -504,14 +456,13 @@ func checkAccount(account string) error {
 	return nil
 }
 
-// createProfile makes ~/.claude-<name> and runs Claude's own login in it,
-// with env (without a parent session's config: launch.StripInherited). No
-// credentials are copied from anywhere.
+// createProfile makes ~/.claude-<name> and runs Claude's own login in it.
+// No credentials are copied from anywhere.
 // It gives the profile the setup named setup: the files and links before
 // the login, so that a failure leaves the least behind, and the MCP servers
 // and plugins after it. errSetupIncomplete in the error means the profile
 // was made and logged in, and part of its setup failed: `apply` retries it.
-func createProfile(d Deps, w *world, env map[string]string, name, account, setup string) error {
+func createProfile(d Deps, w *world, name, account, setup string) error {
 	if err := checkNewProfile(w, name); err != nil {
 		return err
 	}
@@ -520,7 +471,7 @@ func createProfile(d Deps, w *world, env map[string]string, name, account, setup
 	if err != nil {
 		return err
 	}
-	claude, err := launch.ResolveClaude(w.cfg.ClaudePath, env["PATH"], w.home, d.Self)
+	claude, err := launch.ResolveClaude(w.cfg.ClaudePath, d.Env["PATH"], w.home, d.Self)
 	if err != nil {
 		return err
 	}
@@ -548,7 +499,7 @@ func createProfile(d Deps, w *world, env map[string]string, name, account, setup
 	if account != "" {
 		argv = append(argv, "--email", account)
 	}
-	env = maps.Clone(env)
+	env := maps.Clone(d.Env)
 	env["CLAUDE_CONFIG_DIR"] = dir
 	fmt.Fprintf(d.Stderr, "Logging in profile %s (%s)...\n", name, dir)
 	if err := d.Run(argv, launch.EnvList(env), d.Stdin, d.Stdout, d.Stderr); err != nil {

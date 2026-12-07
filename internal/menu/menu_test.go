@@ -27,11 +27,6 @@ func fixture() ([]profile.Profile, *config.File) {
 	}
 	cfg := &config.File{
 		Accounts: []config.Account{{Email: "w@example.com"}, {Email: "ME@example.com"}},
-		Configs: map[string]config.Config{
-			"claude-ac":             {Profile: "west-corp"},
-			"claude-ac-coordinator": {Profile: "west-corp"},
-			"claude-gone":           {Profile: "missing"},
-		},
 	}
 	return ps, cfg
 }
@@ -51,7 +46,7 @@ func TestBuild(t *testing.T) {
 		t.Errorf("headings = %q, want %q", headings, wantHeadings)
 	}
 	wantKeys := []string{
-		"profile:west-corp", "config:claude-ac", "config:claude-ac-coordinator", "new:c@example.com",
+		"profile:west-corp", "new:c@example.com",
 		"profile:default", "new:me@example.com",
 		"new:w@example.com",
 		"profile:fresh", "new:",
@@ -70,12 +65,12 @@ func TestChoose(t *testing.T) {
 		input string
 		want  string // item key, or "cancel"
 	}{
-		{"2\n", "config:claude-ac"},
-		// The default profile is reserved and has no number: 5 is the entry
-		// after it, 7 is fresh, 8 the last.
-		{"x\n0\n99\n7\n", "profile:fresh"},
-		{"5\n", "new:me@example.com"},
-		{"9\n8\n", "new:"},
+		{"1\n", "profile:west-corp"},
+		// The default profile is reserved and has no number: 3 is the entry
+		// after it, 5 is fresh, 6 the last.
+		{"x\n0\n99\n5\n", "profile:fresh"},
+		{"3\n", "new:me@example.com"},
+		{"7\n6\n", "new:"},
 		{"q\n", "cancel"},
 		{"", "cancel"},
 		{"junk", "cancel"}, // EOF after what is not a choice
@@ -99,12 +94,10 @@ func TestChoose(t *testing.T) {
 	}
 }
 
-// The profile reserved for Claude Desktop, and a config that names it, are
-// printed without a number, and no number chooses them.
+// The profile reserved for Claude Desktop is printed without a number, and
+// no number chooses it.
 func TestChooseReserved(t *testing.T) {
-	ps, cfg := fixture()
-	cfg.Configs["claude-desktop"] = config.Config{Profile: "default"}
-	groups := Build(ps, cfg)
+	groups := Build(fixture())
 	var reserved []string
 	for _, g := range groups {
 		for _, e := range g.Entries {
@@ -113,7 +106,7 @@ func TestChooseReserved(t *testing.T) {
 			}
 		}
 	}
-	if want := []string{"profile:default", "config:claude-desktop"}; !reflect.DeepEqual(reserved, want) {
+	if want := []string{"profile:default"}; !reflect.DeepEqual(reserved, want) {
 		t.Fatalf("reserved entries = %q, want %q", reserved, want)
 	}
 	var out bytes.Buffer
@@ -122,29 +115,26 @@ func TestChooseReserved(t *testing.T) {
 	}
 	want := `c@example.com
     1) west-corp        /h/.claude-west-corp  !! expected w@example.com
-    2)   claude-ac  (config)
-    3)   claude-ac-coordinator  (config)
-    4) + new profile for c@example.com
+    2) + new profile for c@example.com
 me@example.com
        default          /h/.claude  (reserved for Claude Desktop)
-         claude-desktop  (config)
-    5) + new profile for me@example.com
+    3) + new profile for me@example.com
 w@example.com  (no profile yet)
-    6) + new profile for w@example.com
+    4) + new profile for w@example.com
 not logged in
-    7) fresh            /h/.claude-fresh
-    8) + new profile
-Choose 1-8, q to quit: `
+    5) fresh            /h/.claude-fresh
+    6) + new profile
+Choose 1-6, q to quit: `
 	if out.String() != want {
 		t.Errorf("menu:\n got %q\nwant %q", out.String(), want)
 	}
 	// Every number chooses something that is not reserved.
-	for n := 1; n <= 8; n++ {
+	for n := 1; n <= 6; n++ {
 		item, err := Choose(groups, bufio.NewReader(strings.NewReader(fmt.Sprintf("%d\n", n))), &bytes.Buffer{}, "")
 		if err != nil {
 			t.Fatalf("%d: %v", n, err)
 		}
-		if item.Profile == "default" || item.Config == "claude-desktop" {
+		if item.Profile == "default" {
 			t.Errorf("%d chose the reserved %s", n, item.Key())
 		}
 	}
@@ -170,10 +160,10 @@ func TestState(t *testing.T) {
 	if got := LoadState(path); got.Last != "" || got.Did == nil {
 		t.Errorf("LoadState before save = %+v", got)
 	}
-	if err := SaveState(path, State{Last: "config:claude-ac"}); err != nil {
+	if err := SaveState(path, State{Last: "profile:work"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := LoadState(path).Last; got != "config:claude-ac" {
+	if got := LoadState(path).Last; got != "profile:work" {
 		t.Errorf("Last = %q", got)
 	}
 	if got := StatePath(map[string]string{"XDG_STATE_HOME": "/s"}, home); got != "/s/claude-profile/last.json" {
@@ -286,7 +276,7 @@ func TestUpdateStateTogether(t *testing.T) {
 	watchLock(t)
 	path := filepath.Join(t.TempDir(), "last.json")
 	for round := range 20 {
-		if err := SaveState(path, State{Last: "profile:old", Window: "new", Did: map[string]string{"profile:old": "resume", "config:old": "new"}}); err != nil {
+		if err := SaveState(path, State{Last: "profile:old", Window: "new", Did: map[string]string{"profile:old": "resume", "profile:other": "new"}}); err != nil {
 			t.Fatal(err)
 		}
 		const n = 8
@@ -306,7 +296,7 @@ func TestUpdateStateTogether(t *testing.T) {
 		close(start)
 		wg.Wait()
 		got := LoadState(path)
-		if len(got.Did) != n+2 || got.Did["profile:old"] != "resume" || got.Did["config:old"] != "new" || got.Window != "new" {
+		if len(got.Did) != n+2 || got.Did["profile:old"] != "resume" || got.Did["profile:other"] != "new" || got.Window != "new" {
 			t.Fatalf("round %d: last.json = %+v, want %d entries in did and the window kept", round, got, n+2)
 		}
 	}

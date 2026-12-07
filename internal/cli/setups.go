@@ -51,9 +51,8 @@ func setupDir(w *world, p profile.Profile) setups.Dir {
 // toolEnv is the environment Claude Code's own commands (plugin, mcp) are
 // run in for the profile in dir: not a continuation of the session this is
 // run from. `claude mcp add-json NAME -` refuses to read a definition from
-// stdin inside a session, so the session's own variables go too.
+// stdin inside a session, so the session's own variables go.
 func toolEnv(env map[string]string, dir string) []string {
-	env, _ = launch.StripInherited(env)
 	env = maps.Clone(env)
 	for k := range env {
 		if k == "CLAUDECODE" || strings.HasPrefix(k, "CLAUDE_CODE_") {
@@ -100,8 +99,7 @@ func applySetup(d Deps, w *world, dir setups.Dir, e *setups.Expected, dryRun boo
 	}
 
 	// The same claude, found the same way, as the login's.
-	stripped, _ := launch.StripInherited(d.Env)
-	claude, err := launch.ResolveClaude(w.cfg.ClaudePath, stripped["PATH"], w.home, d.Self)
+	claude, err := launch.ResolveClaude(w.cfg.ClaudePath, d.Env["PATH"], w.home, d.Self)
 	if err != nil {
 		return res, err
 	}

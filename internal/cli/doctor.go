@@ -98,16 +98,6 @@ func cmdDoctor(args []string, d Deps) int {
 	if doctorSetups(d, w, *setupsMode) {
 		failed = true
 	}
-	for _, name := range w.cfg.ConfigNames() {
-		var err error
-		c := w.cfg.Configs[name]
-		if p, ok := profile.Find(w.profiles, c.Profile); !ok {
-			err = fmt.Errorf("names profile %q, which does not exist", c.Profile)
-		} else if p.Reserved() {
-			err = fmt.Errorf("names profile %s, which is %s: it cannot be launched", c.Profile, profile.ReservedNote)
-		}
-		check("config "+name, err)
-	}
 	for _, name := range w.cfg.ChromeNames() {
 		c := w.cfg.Chromes[name]
 		check("chrome "+name+" ("+c.Account+")", checkChromeAccount(w, name, c))
@@ -302,7 +292,7 @@ func claudeCommand(d Deps, w *world, limits []string) (line string, bad bool) {
 			"put a symlink named claude to %s in a directory on PATH, ahead of %s where a login shell's PATH has it",
 			d.Self, filepath.Dir(cmd))
 	}
-	msg += fmt.Sprintf(", or start sessions with %[1]s (the profile picker), %[1]s run or a config's command", toolName)
+	msg += fmt.Sprintf(", or start sessions with %[1]s (the profile picker), %[1]s run", toolName)
 	if len(limits) > 0 {
 		return msg, true
 	}

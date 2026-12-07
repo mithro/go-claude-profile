@@ -19,7 +19,6 @@ func reservedRows(reserved bool) []Row {
 	return []Row{
 		{Kind: RowHeading, Text: "a@example.com", Account: "a@example.com", Xterm: 208},
 		{Kind: RowProfile, Profile: "default", Account: "a@example.com", Xterm: 208, Reserved: reserved},
-		{Kind: RowConfig, Profile: "default", Config: "claude-d", Account: "a@example.com", Xterm: 208, Reserved: reserved},
 		{Kind: RowProfile, Profile: "a", Account: "a@example.com", Xterm: 208},
 		{Kind: RowNew, Account: "a@example.com", Xterm: 208},
 		{Kind: RowHeading, Text: "b@example.com", Account: "b@example.com", Xterm: 141},
@@ -30,8 +29,8 @@ func reservedRows(reserved bool) []Row {
 	}
 }
 
-// reservedModel is three profiles, default (reserved when reserved is true,
-// with a config of it), a and b, with everything loaded: default has
+// reservedModel is three profiles, default (reserved when reserved is
+// true), a and b, with everything loaded: default has
 // defaultList's sessions.
 func reservedModel(last string, reserved bool) *Model {
 	profiles := map[string]Profile{
@@ -134,20 +133,6 @@ func TestReservedProfileShortcutsDoNothing(t *testing.T) {
 			}
 		}
 	}
-	// A config of the reserved profile is reserved with it.
-	m := reservedModel("", true)
-	press(m, term.KeyHome, term.KeyDown)
-	if r := m.row(); r.Kind != RowConfig || r.Config != "claude-d" {
-		t.Fatalf("not on the config: %+v", r)
-	}
-	for _, key := range []rune{'n', 'N'} {
-		if act := press(m, key); act != (Action{}) || m.note != reservedNoteText {
-			t.Errorf("%c on the reserved profile's config: %+v, note %q", key, act, m.note)
-		}
-	}
-	if act := press(m, term.KeyEnter, term.KeyEnter); act != (Action{}) || m.note != reservedNoteText {
-		t.Errorf("Enter Enter on the reserved profile's config: %+v, note %q", act, m.note)
-	}
 }
 
 func TestReservedProfileEnterDoesNothingButGoto(t *testing.T) {
@@ -244,13 +229,13 @@ func TestReservedProfileCanStillBeLookedAt(t *testing.T) {
 	checkSize(t, m, "filter")
 	// Moving works, onto it and off it, and R reloads.
 	m = onReserved(t)
-	press(m, term.KeyDown, term.KeyDown)
+	press(m, term.KeyDown)
 	if m.Selected() != "a" {
-		t.Errorf("Down Down from default is on %q", m.Selected())
+		t.Errorf("Down from default is on %q", m.Selected())
 	}
-	press(m, term.KeyUp, term.KeyUp)
+	press(m, term.KeyUp)
 	if m.Selected() != "default" || m.row().Kind != RowProfile {
-		t.Errorf("Up Up is on %+v", m.row())
+		t.Errorf("Up is on %+v", m.row())
 	}
 	if act := press(m, 'q'); act.Kind != ActQuit {
 		t.Errorf("q on the reserved row: %+v", act)
@@ -305,7 +290,7 @@ func TestReservedProfileIsDrawnWithoutADigit(t *testing.T) {
 	if len(plain) != len(lines) {
 		t.Fatalf("%d lines reserved, %d not", len(lines), len(plain))
 	}
-	for _, anchor := range []string{"claude-profile", "a@example.com", "default", "claude-d (config)", "+ new profile", "b@example.com",
+	for _, anchor := range []string{"claude-profile", "a@example.com", "default", "+ new profile", "b@example.com",
 		"New session", "Settings", "Chrome", "Plugins, skills, MCPs", "Remote control", "state", "session", "launch in:", "a's work"} {
 		r1, c1 := position(lines, anchor)
 		r2, c2 := position(plain, anchor)
@@ -359,7 +344,7 @@ func TestNewDoesNotStartOnTheReservedProfile(t *testing.T) {
 		"":                  "profile:a", // not the first row, which is reserved
 		"profile:gone":      "profile:a",
 		"profile:default":   "profile:a", // remembered from before it was reserved
-		"config:claude-d":   "profile:a",
+		"config:claude-d":   "profile:a", // a launch preset, from a last.json of before
 		"profile:b":         "profile:b",
 		"new:b@example.com": "new:b@example.com",
 	} {
@@ -370,12 +355,12 @@ func TestNewDoesNotStartOnTheReservedProfile(t *testing.T) {
 	}
 	// Not reserved, the first row and a remembered default are where it
 	// starts.
-	for last, want := range map[string]string{"": "profile:default", "profile:default": "profile:default", "config:claude-d": "config:claude-d"} {
+	for last, want := range map[string]string{"": "profile:default", "profile:default": "profile:default", "config:claude-d": "profile:default"} {
 		if got := New(reservedRows(false), nil, last).row().Key(); got != want {
 			t.Errorf("not reserved, last %q: starts on %q, want %q", last, got, want)
 		}
 	}
-	// The first row to start in may be a config.
+	// The first row to start in may be in another account.
 	rows := []Row{
 		{Kind: RowHeading, Text: "a@example.com"},
 		{Kind: RowProfile, Profile: "default", Reserved: true},

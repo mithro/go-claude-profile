@@ -467,31 +467,29 @@ func TestPickerRowsAndColours(t *testing.T) {
 	f.profile("work", "b@example.com")
 	f.profile("out", "")
 	f.config(`{"accounts": [{"email": "a@example.com", "color": {"light": "#eb6834", "dark": "#f07a4a", "xterm": 208}}, "pinned@example.com"],
-		"profiles": {"work": {"account": "other@example.com"}},
-		"configs": {"cfg": {"profile": "work"}}}`)
+		"profiles": {"work": {"account": "other@example.com"}}}`)
 	w, err := load(f.d)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var got []string
 	for _, r := range pickerRows(w) {
-		got = append(got, fmt.Sprintf("%d|%s|%s|%s|%s|%d|%s", r.Kind, r.Text, r.Account, r.Profile, r.Config, r.Xterm, r.Warn))
+		got = append(got, fmt.Sprintf("%d|%s|%s|%s|%d|%s", r.Kind, r.Text, r.Account, r.Profile, r.Xterm, r.Warn))
 	}
 	// The colours are the ones list --json reports for each account.
 	xb, xp := w.xterm("b@example.com"), w.xterm("pinned@example.com")
 	want := []string{
-		fmt.Sprintf("%d|a@example.com|a@example.com|||208|", tui.RowHeading),
-		fmt.Sprintf("%d||a@example.com|default||208|", tui.RowProfile),
-		fmt.Sprintf("%d||a@example.com|||208|", tui.RowNew),
-		fmt.Sprintf("%d|b@example.com|b@example.com|||%d|", tui.RowHeading, xb),
-		fmt.Sprintf("%d||b@example.com|work||%d|expected other@example.com", tui.RowProfile, xb),
-		fmt.Sprintf("%d||b@example.com|work|cfg|%d|", tui.RowConfig, xb),
-		fmt.Sprintf("%d||b@example.com|||%d|", tui.RowNew, xb),
-		fmt.Sprintf("%d|pinned@example.com|pinned@example.com|||%d|", tui.RowHeading, xp),
-		fmt.Sprintf("%d||pinned@example.com|||%d|", tui.RowNew, xp),
-		fmt.Sprintf("%d|not logged in||||0|", tui.RowHeading),
-		fmt.Sprintf("%d|||out||0|", tui.RowProfile),
-		fmt.Sprintf("%d|||||0|", tui.RowNew),
+		fmt.Sprintf("%d|a@example.com|a@example.com||208|", tui.RowHeading),
+		fmt.Sprintf("%d||a@example.com|default|208|", tui.RowProfile),
+		fmt.Sprintf("%d||a@example.com||208|", tui.RowNew),
+		fmt.Sprintf("%d|b@example.com|b@example.com||%d|", tui.RowHeading, xb),
+		fmt.Sprintf("%d||b@example.com|work|%d|expected other@example.com", tui.RowProfile, xb),
+		fmt.Sprintf("%d||b@example.com||%d|", tui.RowNew, xb),
+		fmt.Sprintf("%d|pinned@example.com|pinned@example.com||%d|", tui.RowHeading, xp),
+		fmt.Sprintf("%d||pinned@example.com||%d|", tui.RowNew, xp),
+		fmt.Sprintf("%d|not logged in|||0|", tui.RowHeading),
+		fmt.Sprintf("%d|||out|0|", tui.RowProfile),
+		fmt.Sprintf("%d||||0|", tui.RowNew),
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("rows:\n got %q\nwant %q", got, want)
@@ -656,18 +654,18 @@ func TestNewWindowLaunchRemembersOnlyWhenTmuxIsStarted(t *testing.T) {
 	remembered := 0
 	before := func() { remembered++ }
 	// Not in tmux: refused, nothing remembered, nothing run.
-	if code := launchInWindow(f.d, "work", "", "", nil, before); code != exitUsage || remembered != 0 || len(f.execs) != 0 {
+	if code := launchInWindow(f.d, "work", "", nil, before); code != exitUsage || remembered != 0 || len(f.execs) != 0 {
 		t.Fatalf("outside tmux: exit %d, remembered %d, execs %+v", code, remembered, f.execs)
 	}
 	f.d.Env["TMUX"] = "/sock,1,0"
 	// tmux cannot be found.
 	look := f.d.LookPath
 	f.d.LookPath = func(name string) (string, error) { return "", errors.New("not found") }
-	if code := launchInWindow(f.d, "work", "", "", nil, before); code == exitOK || remembered != 0 || len(f.execs) != 0 {
+	if code := launchInWindow(f.d, "work", "", nil, before); code == exitOK || remembered != 0 || len(f.execs) != 0 {
 		t.Fatalf("no tmux program: exit %d, remembered %d, execs %+v", code, remembered, f.execs)
 	}
 	f.d.LookPath = look
-	launchInWindow(f.d, "work", "", "", []string{"--resume", "x"}, before)
+	launchInWindow(f.d, "work", "", []string{"--resume", "x"}, before)
 	if remembered != 1 || len(f.execs) != 1 || f.execs[0].argv[3] != "new-window" {
 		t.Fatalf("in tmux: remembered %d, execs %+v", remembered, f.execs)
 	}
@@ -876,7 +874,7 @@ func TestCreateProfileUnderAnAccountThatIsNoEmail(t *testing.T) {
 	f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		return errors.New("login stopped here")
 	}
-	err = createProfile(f.d, w, f.d.Env, "fresh", "work", "default")
+	err = createProfile(f.d, w, "fresh", "work", "default")
 	if err == nil || strings.Contains(err.Error(), "not an email address") || !strings.Contains(err.Error(), "login") {
 		t.Errorf("err = %v, want the login's own failure", err)
 	}

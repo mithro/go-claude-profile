@@ -13,8 +13,7 @@ func TestListJSON(t *testing.T) {
 	f.profile("default", "me@example.com")
 	f.profile("work", "c@example.com")
 	f.profile("fresh", "")
-	f.config(`{"accounts": ["w@example.com"], "profiles": {"work": {"account": "w@example.com"}},
-		"configs": {"claude-w": {"profile": "work"}}}`)
+	f.config(`{"accounts": ["w@example.com"], "profiles": {"work": {"account": "w@example.com"}}}`)
 	if got := f.run("claude-profile", "list", "--json"); got != exitOK {
 		t.Fatalf("exit %d: %s", got, f.errb)
 	}
@@ -39,8 +38,8 @@ func TestListJSON(t *testing.T) {
 	if out.Profiles[1].LoggedIn {
 		t.Error("fresh is logged in")
 	}
-	if want := []configOut{{Name: "claude-w", Profile: "work"}}; !reflect.DeepEqual(out.Configs, want) {
-		t.Errorf("configs = %+v", out.Configs)
+	if out.Configs == nil || len(out.Configs) != 0 {
+		t.Errorf("configs = %#v, want an empty list", out.Configs)
 	}
 }
 
@@ -69,7 +68,7 @@ func TestListJSONKeys(t *testing.T) {
 	f := newFixture(t)
 	f.profile("default", "me@example.com")
 	f.profile("work", "c@example.com")
-	f.config(`{"profiles": {"work": {"account": "w@example.com"}}, "configs": {"claude-w": {"profile": "work"}}}`)
+	f.config(`{"profiles": {"work": {"account": "w@example.com"}}}`)
 	if got := f.run("claude-profile", "list", "--json"); got != exitOK {
 		t.Fatalf("exit %d: %s", got, f.errb)
 	}
@@ -89,10 +88,6 @@ func TestListJSONKeys(t *testing.T) {
 	slices.Sort(withExpected)
 	if got := keys(profs[1].(map[string]any)); !reflect.DeepEqual(got, withExpected) {
 		t.Errorf("work profile keys = %q, want %q", got, withExpected)
-	}
-	cfg := out["configs"].([]any)[0].(map[string]any)
-	if got, want := keys(cfg), []string{"name", "profile"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("config keys = %q, want %q", got, want)
 	}
 }
 

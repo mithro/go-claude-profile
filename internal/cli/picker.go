@@ -156,12 +156,6 @@ func pickerRows(w *world) []tui.Row {
 			switch e.Item.Kind {
 			case menu.KindProfile:
 				rows = append(rows, tui.Row{Kind: tui.RowProfile, Profile: e.Item.Profile, Account: g.Account, Xterm: x, Warn: warnings[e.Item.Profile], Reserved: e.Reserved})
-			case menu.KindConfig:
-				detail := ""
-				if args := w.cfg.Configs[e.Item.Config].Args; len(args) > 0 {
-					detail = "claude " + strings.Join(args, " ")
-				}
-				rows = append(rows, tui.Row{Kind: tui.RowConfig, Profile: e.Item.Profile, Config: e.Item.Config, Account: g.Account, Xterm: x, Detail: detail, Reserved: e.Reserved})
 			case menu.KindNew:
 				rows = append(rows, tui.Row{Kind: tui.RowNew, Account: e.Item.Account, Xterm: x})
 			}
@@ -283,7 +277,7 @@ var errPickerQuit = errors.New("the profile picker was quit")
 
 // pick shows the full-screen picker on tty and turns what the user asked
 // for into a selection.
-func pick(d Deps, w *world, o launchOpts, stripped map[string]string, note string, tty *os.File) (selection, error) {
+func pick(d Deps, w *world, o launchOpts, note string, tty *os.File) (selection, error) {
 	statePath := menu.StatePath(d.Env, w.home)
 	st := menu.LoadState(statePath)
 	m := tui.New(pickerRows(w), pickerProfiles(w), st.Last)
@@ -308,7 +302,7 @@ func pick(d Deps, w *world, o launchOpts, stripped map[string]string, note strin
 	// The loaders read a copy: choosing a Chrome replaces w.cfg below.
 	loaded := *w
 	cancel := make(chan struct{})
-	loadPicker(d, &loaded, stripped, m.Selected(), m.Load, msgs, done, cancel)
+	loadPicker(d, &loaded, d.Env, m.Selected(), m.Load, msgs, done, cancel)
 	var newCfg *config.File
 	send := func(msg any) {
 		go func() {
@@ -330,7 +324,7 @@ func pick(d Deps, w *world, o launchOpts, stripped map[string]string, note strin
 			close(cancel)
 			cancel = make(chan struct{})
 			m.Load++
-			loadPicker(d, &again, stripped, m.Selected(), m.Load, msgs, done, cancel)
+			loadPicker(d, &again, d.Env, m.Selected(), m.Load, msgs, done, cancel)
 			send(tui.MsgNote{Text: "Reloaded."})
 		case tui.ActSetChrome:
 			if p, _ := profile.Find(w.profiles, a.Profile); p.Reserved() {
@@ -388,7 +382,7 @@ func pick(d Deps, w *world, o launchOpts, stripped map[string]string, note strin
 	}
 	switch act.Kind {
 	case tui.ActLaunch, tui.ActResume:
-		sel := selection{profile: act.Profile, config: act.Config, args: o.args, remember: act.Remember, did: act.Did,
+		sel := selection{profile: act.Profile, args: o.args, remember: act.Remember, did: act.Did,
 			window: act.Window, windowChoice: act.WindowChoice}
 		if act.Kind == tui.ActResume {
 			// What the picker shows was read when it loaded: the session
@@ -405,7 +399,7 @@ func pick(d Deps, w *world, o launchOpts, stripped map[string]string, note strin
 		}
 		return sel, nil
 	case tui.ActNewProfile:
-		if err := createProfile(d, w, stripped, act.Name, act.Account, cmp.Or(act.Setup, config.SetupDefault)); err != nil {
+		if err := createProfile(d, w, act.Name, act.Account, cmp.Or(act.Setup, config.SetupDefault)); err != nil {
 			return selection{}, err
 		}
 		return selection{profile: act.Name, args: o.args, remember: menu.Item{Kind: menu.KindProfile, Profile: act.Name}.Key(),
@@ -423,14 +417,14 @@ func pick(d Deps, w *world, o launchOpts, stripped map[string]string, note strin
 }
 
 // launchInWindow opens a new tmux window that runs this program again for
-// the same profile, config and arguments. The window starts from tmux's
+// the same profile and arguments. The window starts from tmux's
 // own environment, so the new session inherits nothing from the session
 // the request came from.
 // before, unless nil, runs once nothing is left here that can refuse the
 // window, just before tmux replaces this process: there is no after to do
 // it in. The launch itself can still be refused in the window, and is
 // remembered there (launchClaude).
-func launchInWindow(d Deps, profileName, cfgName, dir string, args []string, before func()) int {
+func launchInWindow(d Deps, profileName, dir string, args []string, before func()) int {
 	socket, _, ok := tmux.Current(d.Env)
 	if !ok {
 		return fail(d, usage.Errorf("--window new needs tmux: this is not inside a tmux session"))
@@ -439,19 +433,11 @@ func launchInWindow(d Deps, profileName, cfgName, dir string, args []string, bef
 	if err != nil {
 		return fail(d, fmt.Errorf("tmux: %w", err))
 	}
-	cmd := []string{d.Self, "run"}
-	name := profileName
-	if cfgName != "" {
-		cmd = append(cmd, "--config", cfgName)
-		name = cfgName
-	} else {
-		cmd = append(cmd, "--profile", profileName)
-	}
-	cmd = append(append(cmd, "--"), args...)
+	cmd := append([]string{d.Self, "run", "--profile", profileName, "--"}, args...)
 	if dir == "" {
 		dir = d.Env["PWD"]
 	}
-	argv := tmux.NewWindow(socket, name, dir, cmd)
+	argv := tmux.NewWindow(socket, profileName, dir, cmd)
 	if before != nil {
 		before()
 	}
