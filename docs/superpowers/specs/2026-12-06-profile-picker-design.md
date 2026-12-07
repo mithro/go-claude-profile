@@ -139,7 +139,7 @@ environment.
    + new profile                  │   ● busy      1m 1         2.1.337     ⇄ ~/src/project-1    fix-the-build
                                   │   ◐ idle      6m 2         2.1.337       ~/src/project-2    write-the-docs
                                   │   ◐ idle      1d 3         2.1.332   ▲   ~/src/project-3    forgotten-session
-                                  │   ‖ susp     20h 5                       ~/src/project-5    A suspended refactor
+                                  │   ‖ susp     20h 5                       ~/src/project-5    ~ A suspended refactor
                                   │   ○           3h                         ~/src/untitled     "A session with no title…
 ──────────────────────────────────┴──────────────────────────────────────────────────────────────────────────
  ↑↓ move  Enter open  1-9 profile  n new session  + new profile  Tab window  ? keys and symbols  q quit
@@ -152,7 +152,9 @@ environment.
   than the installed one (`▲`).
 - **Right.** The highlighted profile: four actions, the remote-control
   line, and one list of its sessions: running (busy first, then by last
-  activity), suspended, past (newest first).
+  activity), suspended, past (newest first). A title Claude Code
+  generated has `~ ` before it, inside the label's cell (the cell is as
+  wide as it was); a name has nothing, a last prompt its quotes.
 - **Symbols** are single-column characters. True emoji are two columns in
   some terminals and one in others, which breaks the columns in tmux.
 - **Colours.** An account's is `38;5;<xterm>` with the index
@@ -386,13 +388,83 @@ fixed text before and after each kind of data arrives.
 | the right pane, `p` | `show [--json] PROFILE` |
 | `c` | `chrome PROFILE [CHROME]` |
 | `s` | `settings [--path] PROFILE` |
-| Enter on a past session | `resume [--window here\|new] SESSION` |
-| Enter on a running or suspended one | `goto SESSION\|PID` |
+| Enter on a past session | `resume [--window here\|new] SESSION` (an ID, a name or a generated title) |
+| Enter on a running or suspended one | `goto SESSION\|PID` (SESSION as for `resume`) |
 | `n`, `N`, Tab | `run [--window here\|new] …` |
 | `+` | `new [--account EMAIL] NAME` (existing) |
 
 `sessions --json` and `show --json` are interfaces (README, "For other
 tools").
+
+### Generated titles
+
+The list shows a session with no name under the title Claude Code
+generated (the transcript's `ai-title` record), and what the list shows
+is what a person types (issue #24). So:
+
+- **The kind of label is recorded.** `sessions.Session.LabelKind` is
+  `set` (a `custom-title` or `agent-name` record, or the registry's
+  `name`), `generated`, `prompt` or `none`. `sessions --json` has it as
+  `label_kind`, a new key: `label` is unchanged. The text of `sessions`
+  and the picker put `~ ` before a generated title, because such a title
+  changes as the session goes on and may stop matching.
+- **`resume NAME` and `goto NAME` try names first**, exactly as before:
+  any session with that name, in a transcript or in the registry of a
+  running session, and titles are not looked at (for `goto`, any
+  running or suspended session with that name: a past session's name
+  is nothing to go to, and does not keep a title from being tried). For `resume` that
+  includes a running session that has no transcript yet (started with
+  `--name`, nothing written): it is refused as running, and no other
+  session is resumed by a title that starts with its name. A name left
+  in the registry file of a process that is gone names nothing, so
+  titles are tried. A UUID is never tried as a title.
+- **Then titles** (`resume.Generated`, `resume.MatchTitle`): of the
+  sessions listed under a generated title, those whose title is NAME,
+  else those whose title starts with it. Case is ignored and each run of
+  white space is one space. `goto` tries only the running and suspended
+  sessions' titles, so a past session with a like title is not in the
+  way, and reads only their transcripts for a title (`resume.Generated`
+  is told which sessions to leave out before it reads one). The name
+  lookup before it still reads the last 256 KiB of every transcript, as
+  it always did.
+- **The lookup sees what the list shows, no more and no less.** A title
+  that is listed and cannot be typed, or a session that is found and not
+  listed, is a bug. So the lookup is built from the list's own parts:
+  - the transcripts are those of `resume.List`, which the list is made
+    from: a file named by a session ID, in the profile whose directory
+    really holds it (an `agent-….jsonl` is no session);
+  - each is read with `resume.DescribeDeep`, as `sessions.Describe`
+    reads it: the last 256 KiB, and the last 8 MiB when those name
+    nothing;
+  - a session is left out when the list shows it under a name: one in
+    its transcript, or the one in the registry of a running session.
+    The registry file of a process that is gone names nothing in the
+    list, and hides no title here;
+  - a title is compared as it is shown, and the two lists show it
+    differently: the text of `sessions` is `term.Line` of it (the rule
+    `printable` in `internal/cli` always had, moved so that the lookup
+    calls the same function), the picker's cell `term.Clean` and then
+    `term.Printable`. NAME may match either; for the cell, format
+    characters (a zero-width space is drawn as nothing) are left out of
+    both sides, so what is read off the screen and what is copied from
+    it both match. NAME is put through the same two functions as the
+    title, so the title as the transcript holds it, which is `label` in
+    `sessions --json`, matches too.
+- **The mark and the cut may be typed.** A title copied from a list
+  has `~ ` before it, and one wider than the picker's cell ends there
+  with `…`. When NAME matches no title as it is, it is tried without
+  the mark, then without the `…`, then without both (`matchTitle` in
+  `internal/cli`). As it is comes first, so a title that itself starts
+  with `~ ` or ends with `…` is found by what the list shows after its
+  mark. A name is never tried without them: names are listed without a
+  mark, and matched whole.
+- **More than one is refused** as a usage error (exit 2) that lists each
+  match's ID, profile and title, each made one line of plain text
+  (`printable`). Two exact matches are more than one.
+- **The reserved profile.** A match only the `default` profile holds is
+  refused as by ID. The same session held by another profile too is
+  resumed there. Another session in `default` with a matching title is a
+  second match: it is listed, not passed over.
 
 ### Writing config.json
 

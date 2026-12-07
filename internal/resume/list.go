@@ -106,8 +106,9 @@ const deepTailBytes = 8 << 20
 
 // DescribeDeep is Describe, looking further back (8 MiB) when the last
 // 256 KiB names nothing to call the session by: one long turn, a pasted file
-// or a large tool result, can fill that much on its own. It is for showing a
-// few sessions to a person, not for searching every transcript.
+// or a large tool result, can fill that much on its own. It is what the lists
+// show a session as, and so what a title typed from a list is looked up in
+// (Generated); a name is searched for in the last 256 KiB only (Names).
 func DescribeDeep(path string) Info {
 	info := Describe(path)
 	if info.Title+info.Agent+info.AITitle+info.LastPrompt != "" {

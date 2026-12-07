@@ -267,7 +267,7 @@ func loadPicker(d Deps, w *world, env map[string]string, first string, load int,
 					continue
 				}
 				sessions.Describe(&s)
-				if !send(tui.MsgDescribed{Profile: p.Name, ID: s.ID, Label: s.Label, Cwd: s.Cwd}) {
+				if !send(tui.MsgDescribed{Profile: p.Name, ID: s.ID, Label: s.Label, Cwd: s.Cwd, Kind: s.LabelKind}) {
 					return
 				}
 			}

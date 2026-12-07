@@ -65,6 +65,18 @@ func Clean(s string) string {
 	return b.String()
 }
 
+// Line is s as one line of plain text, for output that is not the screen's
+// cells: each control character and each character that is not drawn
+// becomes a space, and each run of white space one space.
+func Line(s string) string {
+	return strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || !unicode.IsPrint(r) && !unicode.IsSpace(r) {
+			return ' '
+		}
+		return r
+	}, s)), " ")
+}
+
 // Printable is s with nothing in it that a terminal would act on rather
 // than draw: each control character becomes a space, the characters that
 // change the direction of the text after them are dropped, and bytes that

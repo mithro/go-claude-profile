@@ -93,6 +93,15 @@ func TestClean(t *testing.T) {
 	}
 }
 
+func TestLine(t *testing.T) {
+	// A control character and a character that is not drawn are each a
+	// space, and so one space with the white space around them; a
+	// variation selector is a mark, and stays.
+	if got := Line("  a\tb\x1b[2J\nc\u200bd \u202e e\u2764\ufe0f "); got != "a b [2J c d e\u2764\ufe0f" {
+		t.Errorf("%q", got)
+	}
+}
+
 func TestNotATerminal(t *testing.T) {
 	f, err := os.Open(os.DevNull)
 	if err != nil {

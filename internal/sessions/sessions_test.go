@@ -351,3 +351,44 @@ func TestLiveFindsTheRenamedSessionsPaneOnTheRightServer(t *testing.T) {
 		t.Fatalf("an unrelated server's pane was taken: %+v", got[0].Tmux)
 	}
 }
+
+// Describe says what kind of label it found: a name that was set, the
+// title Claude Code generated, the last prompt, or nothing.
+func TestDescribeSaysTheKindOfLabel(t *testing.T) {
+	w := newWorld(t, "one")
+	now := time.Now()
+	record := func(id, line string) string {
+		path := filepath.Join(w.dir("one"), "projects", "-src", id+".jsonl")
+		w.write(path, line+"\n")
+		return path
+	}
+	cases := []struct {
+		s           Session
+		label, kind string
+	}{
+		{Session{ID: idA, Transcript: w.transcript("one", idA, "/src/a", "named", now)}, "named", "set"},
+		{Session{ID: idB, Transcript: record(idB, `{"type":"ai-title","aiTitle":"Fix the login bug"}`)}, "Fix the login bug", "generated"},
+		{Session{ID: idC, Transcript: record(idC, `{"type":"last-prompt","lastPrompt":"do it"}`)}, `"do it"`, "prompt"},
+		{Session{ID: idD, Transcript: record(idD, `{"type":"user"}`)}, "(untitled)", "none"},
+		// A session with no transcript: nothing to call it by.
+		{Session{ID: idD}, "", "none"},
+		// The registry's name is a name that was set, whatever the transcript says.
+		{Session{ID: idB, Label: "runner", LabelKind: "set", Transcript: record(idB, `{"type":"ai-title","aiTitle":"Fix the login bug"}`)}, "runner", "set"},
+	}
+	for _, c := range cases {
+		Describe(&c.s)
+		if c.s.Label != c.label || c.s.LabelKind != c.kind {
+			t.Errorf("%s: label %q kind %q, want %q %q", c.s.ID, c.s.Label, c.s.LabelKind, c.label, c.kind)
+		}
+	}
+	// Live: a registry entry with a name has a name that was set.
+	w.process(100, 1, "555", "claude")
+	w.registry("one", 100, `{"pid":100,"sessionId":"`+idA+`","procStart":"555","name":"alpha"}`)
+	w.process(101, 1, "556", "claude")
+	w.registry("one", 101, `{"pid":101,"sessionId":"`+idB+`","procStart":"556"}`)
+	for _, s := range Live(w.profiles, w.proc, nil) {
+		if want := map[string]string{idA: "set", idB: ""}[s.ID]; s.LabelKind != want {
+			t.Errorf("live %s: kind %q, want %q", s.ID, s.LabelKind, want)
+		}
+	}
+}

@@ -77,7 +77,7 @@ func load(m *Model) {
 	m.Update(MsgSessions{"work", nil})
 	m.Update(MsgSessions{"other", nil})
 	for _, s := range list {
-		m.Update(MsgDescribed{"default", s.ID, s.Label, s.Cwd})
+		m.Update(MsgDescribed{"default", s.ID, s.Label, s.Cwd, s.LabelKind})
 	}
 	for _, p := range []string{"default", "work", "other"} {
 		m.Update(MsgInventory{p, inventory.Inventory{Settings: "/home/u/.claude/settings.json", SettingsExists: true, RemoteControl: "on",
@@ -222,7 +222,7 @@ func TestNothingMovesAsDataArrives(t *testing.T) {
 	if !strings.Contains(lines[pastRow], symLoading) {
 		t.Errorf("the undescribed session's row has no placeholder: %q", lines[pastRow])
 	}
-	m.Update(MsgDescribed{"default", "id-past1", "yesterday's work", "/home/u/src/y"})
+	m.Update(MsgDescribed{"default", "id-past1", "yesterday's work", "/home/u/src/y", ""})
 	check("a description")
 	if got := rowOf("yesterday's work"); got != pastRow {
 		t.Errorf("the description appeared on row %d, not in its own row %d", got, pastRow)

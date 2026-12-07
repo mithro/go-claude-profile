@@ -29,9 +29,14 @@ func init() {
 	register(command{"show", "one profile's Chrome, remote control, plugins, skills and MCP servers: show [--json] PROFILE", cmdShow})
 	register(command{"chrome", "show or set a profile's default Chrome: chrome PROFILE [CHROME]", cmdChrome})
 	register(command{"settings", "open a profile's settings.json in $EDITOR: settings [--path] PROFILE", cmdSettings})
-	register(command{"resume", "resume a session in its profile, from its directory: resume [--window here|new] SESSION", cmdResume})
-	register(command{"goto", "go to the tmux window of a running or suspended session: goto SESSION|PID", cmdGoto})
+	register(command{"resume", "resume a session in its profile, from its directory, by ID, name or generated title: resume [--window here|new] SESSION", cmdResume})
+	register(command{"goto", "go to the tmux window of a running or suspended session, by ID, name or generated title: goto SESSION|PID", cmdGoto})
 }
+
+// generatedMark is put before a label that is a title Claude Code
+// generated, not a name the session was given: such a title changes as the
+// session goes on. The picker marks them the same way.
+const generatedMark = "~ "
 
 type sessionOut struct {
 	sessions.Session
@@ -158,8 +163,12 @@ func cmdSessions(args []string, d Deps) int {
 		}
 		// One line of plain text per cell: a tab or a newline in a
 		// directory's name would start a column or a row of its own.
+		label := dash(printable(s.Label))
+		if s.LabelKind == resume.KindGenerated {
+			label = generatedMark + label
+		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", plainArgs([]any{dash(s.Profile), state, active, win, version, remote,
-			s.ID, dash(printable(s.Cwd)), dash(printable(s.Label))})...)
+			s.ID, dash(printable(s.Cwd)), label})...)
 	}
 	tw.Flush()
 	return exitOK
@@ -383,13 +392,78 @@ func findActive(snap sessions.Snapshot, arg string) []sessions.Session {
 	return out
 }
 
+// listedByName says which sessions the list shows under a name that is not
+// in their transcript: the running ones whose registry names them. The
+// registry file of a process that is gone names nothing.
+func listedByName(snap sessions.Snapshot) func(profile, id string) bool {
+	named := map[[2]string]bool{}
+	for _, s := range snap.Live {
+		if s.Label != "" {
+			named[[2]string{s.Profile, s.ID}] = true
+		}
+	}
+	return func(profile, id string) bool { return named[[2]string{profile, id}] }
+}
+
+// activeUnnamed is the running and suspended sessions that the list shows
+// under what their transcript says, by profile and session ID: all but the
+// running ones whose registry names them. They are the only sessions goto
+// can find by a generated title, so the only ones whose transcripts it
+// reads for one.
+func activeUnnamed(snap sessions.Snapshot) map[[2]string]sessions.Session {
+	named := listedByName(snap)
+	out := map[[2]string]sessions.Session{}
+	for _, s := range slices.Concat(snap.Suspended, snap.Live) {
+		if !named(s.Profile, s.ID) {
+			out[[2]string{s.Profile, s.ID}] = s
+		}
+	}
+	return out
+}
+
+// matchTitle is the sessions of list that arg names by title
+// (resume.MatchTitle). A title copied from a list comes as the list shows
+// it: with the mark before it, and from the picker with "…" for its end
+// when it was wider than its cell. When arg matches nothing as it is, it is
+// tried without the mark, then without the "…", then without both. As it
+// is comes first, for a title that itself starts or ends so.
+func matchTitle(list []resume.Titled, arg string) []resume.Titled {
+	tries := []string{arg}
+	if rest, marked := strings.CutPrefix(strings.Join(strings.Fields(arg), " "), generatedMark); marked {
+		tries = append(tries, rest)
+	}
+	for _, t := range slices.Clone(tries) {
+		if rest, cut := strings.CutSuffix(strings.TrimSpace(t), "…"); cut {
+			tries = append(tries, rest)
+		}
+	}
+	for _, t := range tries {
+		if matches := resume.MatchTitle(list, t); len(matches) > 0 {
+			return matches
+		}
+	}
+	return nil
+}
+
+// ambiguousTitle is the refusal of a NAME that several sessions' generated
+// titles match: it lists them, so that one can be given by its ID. The
+// titles come from transcripts, and are printed as one line of plain text.
+func ambiguousTitle(arg string, matches []resume.Titled) error {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%q matches the generated titles of %d sessions: give the session ID", arg, len(matches))
+	for _, m := range matches {
+		fmt.Fprintf(&b, "\n  %s  %s  %s", printable(m.SessionID), dash(printable(m.Profile)), printable(m.Title))
+	}
+	return usage.Errorf("%s", b.String())
+}
+
 func cmdGoto(args []string, d Deps) int {
 	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
 		if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
-			fmt.Fprintf(d.Stdout, "usage: %s goto SESSION-UUID|SESSION-NAME|PID\n", toolName)
+			fmt.Fprintf(d.Stdout, "usage: %s goto SESSION-UUID|SESSION-NAME|GENERATED-TITLE|PID\n", toolName)
 			return exitOK
 		}
-		return fail(d, usage.Errorf("usage: %s goto SESSION-UUID|SESSION-NAME|PID", toolName))
+		return fail(d, usage.Errorf("usage: %s goto SESSION-UUID|SESSION-NAME|GENERATED-TITLE|PID", toolName))
 	}
 	w, err := load(d)
 	if err != nil {
@@ -408,6 +482,30 @@ func cmdGoto(args []string, d Deps) int {
 					}
 				}
 			}
+		}
+	}
+	if len(found) == 0 && !resume.IsUUID(args[0]) {
+		// No session has that name: the title Claude Code generated for
+		// one that is running or suspended, whole or its start. A past
+		// session's transcript is not read for its title.
+		active := activeUnnamed(snap)
+		titled, err := resume.Generated(w.profiles, func(profile, id string) bool {
+			_, ok := active[[2]string{profile, id}]
+			return !ok
+		})
+		if err != nil {
+			return fail(d, err)
+		}
+		var matches []resume.Titled
+		for _, t := range matchTitle(titled, args[0]) {
+			// A session two profiles hold a transcript of is one session.
+			if s := active[[2]string{t.Profile, t.SessionID}]; !slices.ContainsFunc(found, func(f sessions.Session) bool { return f.ID == s.ID }) {
+				found = append(found, s)
+				matches = append(matches, resume.Titled{Hit: resume.Hit{Profile: s.Profile, SessionID: s.ID}, Title: t.Title})
+			}
+		}
+		if len(matches) > 1 {
+			return fail(d, ambiguousTitle(args[0], matches))
 		}
 	}
 	switch len(found) {
@@ -431,7 +529,7 @@ func cmdResume(args []string, d Deps) int {
 		return code
 	}
 	if fs.NArg() != 1 || fs.Arg(0) == "" {
-		return fail(d, usage.Errorf("usage: %s resume [--window here|new] SESSION-UUID|SESSION-NAME", toolName))
+		return fail(d, usage.Errorf("usage: %s resume [--window here|new] SESSION-UUID|SESSION-NAME|GENERATED-TITLE", toolName))
 	}
 	if err := validWindow(*window); err != nil {
 		return fail(d, err)
@@ -474,9 +572,37 @@ func cmdResume(args []string, d Deps) int {
 	if slices.ContainsFunc(hits, func(h resume.Hit) bool { return !inReserved(h) }) {
 		hits = slices.DeleteFunc(hits, inReserved)
 	}
+	// A running session the argument names, by the name in its registry or
+	// by its PID: one that has written no transcript yet is among them.
+	live := findActive(sessions.Snapshot{Live: snap.Live}, arg)
+	if len(hits) == 0 && len(live) == 0 && !resume.IsUUID(arg) {
+		// No session has that name, past or running: the title Claude
+		// Code generated for one, whole or its start.
+		titled, err := resume.Generated(w.profiles, listedByName(snap))
+		if err != nil {
+			return fail(d, err)
+		}
+		all := matchTitle(titled, arg)
+		// Only the same session in another profile stands in for one in
+		// the reserved profile: another session with such a title is a
+		// second match.
+		var matches []resume.Titled
+		for _, t := range all {
+			if inReserved(t.Hit) && slices.ContainsFunc(all, func(o resume.Titled) bool { return o.SessionID == t.SessionID && !inReserved(o.Hit) }) {
+				continue
+			}
+			matches = append(matches, t)
+		}
+		if len(matches) > 1 {
+			return fail(d, ambiguousTitle(arg, matches))
+		}
+		for _, t := range matches {
+			hits = append(hits, t.Hit)
+		}
+	}
 	switch owners := hitOwners(hits); {
 	case len(hits) == 0:
-		if live := findActive(sessions.Snapshot{Live: snap.Live}, arg); len(live) == 1 && live[0].ID != "" {
+		if len(live) == 1 && live[0].ID != "" {
 			return refuse(live[0])
 		}
 		return fail(d, fmt.Errorf("no session %q in any profile (see %s sessions --state all)", arg, toolName))
