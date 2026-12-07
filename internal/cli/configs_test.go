@@ -1266,25 +1266,45 @@ func (f *fixture) recordedAccount(name string) string {
 	return cfg.Profiles[name].Account
 }
 
-// new without --config gives the profile the config that has its name, and
-// the default config when there is none; --config wins over the name.
+// new without --config gives the profile the config that has its name,
+// else the one that has its account's address (--account, else
+// profiles.<name>.account), and the default config when there is neither;
+// --config wins over both (issue #68).
 func TestNewUsesTheConfigNamedAfterTheProfile(t *testing.T) {
-	const file = `{"configs": {"fresh": {"from": "clean", "settings": {"model": "opus"}}, "me@example.com": {"from": "clean", "settings": {"model": "haiku"}}}}`
+	const file = `{"configs": {"fresh": {"from": "clean", "settings": {"model": "opus"}}, "me@example.com": {"from": "clean", "settings": {"model": "haiku"}}}`
+	const withAccount = `, "profiles": {"side": {"account": "me@example.com"}}`
 	for name, tc := range map[string]struct {
 		argv        []string
 		config, dir string
 		model       any
+		profiles    bool // config.json gives side the account me@example.com
 	}{
-		"the profile's name":    {[]string{"new", "fresh"}, "fresh", ".claude-fresh", "opus"},
-		"an account's address":  {[]string{"new", "me@example.com"}, "me@example.com", ".claude-me@example.com", "haiku"},
-		"no config of the name": {[]string{"new", "other"}, "default", ".claude-other", "sonnet"},
-		"--config wins":         {[]string{"new", "--config", "clean", "fresh"}, "clean", ".claude-fresh", nil},
-		"--config after":        {[]string{"new", "fresh", "--config", "default"}, "default", ".claude-fresh", "sonnet"},
+		"the profile's name":               {[]string{"new", "fresh"}, "fresh", ".claude-fresh", "opus", false},
+		"an account's address":             {[]string{"new", "me@example.com"}, "me@example.com", ".claude-me@example.com", "haiku", false},
+		"no config of the name":            {[]string{"new", "other"}, "default", ".claude-other", "sonnet", false},
+		"--config wins":                    {[]string{"new", "--config", "clean", "fresh"}, "clean", ".claude-fresh", nil, false},
+		"--config after":                   {[]string{"new", "fresh", "--config", "default"}, "default", ".claude-fresh", "sonnet", false},
+		"the account's config":             {[]string{"new", "--account", "me@example.com", "side"}, "me@example.com", ".claude-side", "haiku", false},
+		"the account in config.json":       {[]string{"new", "side"}, "me@example.com", ".claude-side", "haiku", true},
+		"the profile's name before":        {[]string{"new", "--account", "me@example.com", "fresh"}, "fresh", ".claude-fresh", "opus", false},
+		"an account with no config":        {[]string{"new", "--account", "work@example.com", "side"}, "default", ".claude-side", "sonnet", false},
+		"--config wins over the account's": {[]string{"new", "--account", "me@example.com", "--config", "default", "side"}, "default", ".claude-side", "sonnet", false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f, _, def := configsFixture(t)
+			f, c, def := configsFixture(t)
+			// The login goes to the account it is asked for: --account,
+			// else the one config.json gives the profile.
+			if i := slices.Index(tc.argv, "--account"); i >= 0 {
+				c.account = tc.argv[i+1]
+			} else if tc.profiles {
+				c.account = "me@example.com"
+			}
 			f.write(filepath.Join(def, "settings.json"), `{"model": "sonnet"}`, 0o644)
-			f.config(file)
+			if tc.profiles {
+				f.config(file + withAccount + "}")
+			} else {
+				f.config(file + "}")
+			}
 			before := f.desktop()
 			if code := f.run("claude-profile", tc.argv...); code != exitOK {
 				t.Fatalf("exit %d: %s", code, f.errb)

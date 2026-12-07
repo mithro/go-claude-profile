@@ -604,7 +604,7 @@ func cmdNew(args []string, d Deps) int {
 	fs := flag.NewFlagSet("new", flag.ContinueOnError)
 	fs.SetOutput(d.Stderr)
 	account := fs.String("account", "", "the account (email) to log in as")
-	configName := fs.String("config", "", "what the profile starts with: default, clean, or a config in config.json (without it: the config named NAME, clean included, else default)")
+	configName := fs.String("config", "", "what the profile starts with: default, clean, or a config in config.json (without it: the config named NAME, clean included, else the one named after its account, else default)")
 	if code, ok := parseFlags(fs, args); !ok {
 		return code
 	}
@@ -667,8 +667,9 @@ func checkNewProfile(w *world, name string) error {
 // It gives the profile the config named configName: the files and links
 // before the login, so that a failure leaves the least behind, and the MCP
 // servers and plugins after it. With no configName it is the config that
-// has the profile's name (a built-in one too), and the default one when
-// there is none. With no account the login is asked for the one
+// has the profile's name (a built-in one too), else the one that has its
+// account's address, else the default one (config.StartingConfig). With
+// no account the login is asked for the one
 // config.json already gives the profile (profiles.<name>.account), else
 // for the config's, which is then recorded as the profile's. A login into
 // another account than the one asked for is an error: wrongAccount.
@@ -681,11 +682,10 @@ func createProfile(d Deps, w *world, name, account, configName string) error {
 	if configName == "" {
 		// The built-in configs count, as in the picker's chooser: clean
 		// is the config of a profile called clean. (default cannot be a
-		// profile's name: checkNewProfile.)
-		configName = config.ConfigDefault
-		if _, ok := w.cfg.ConfigNamed(name); ok {
-			configName = name
-		}
+		// profile's name: checkNewProfile.) The account is the one the
+		// login is to be for, as it is known before the config is read:
+		// --account, else profiles.<name>.account.
+		configName = w.cfg.StartingConfig(name, cmp.Or(account, w.cfg.Profiles[name].Account))
 	}
 	// The whole config is worked out before anything is made.
 	e, err := w.resolveConfig(configName)

@@ -231,6 +231,12 @@ type Model struct {
 	// CheckName says what is wrong with a name for a new profile; "" for
 	// nothing. A name it refuses is not handed back as an action.
 	CheckName func(name string) string
+	// StartConfig is the config a new profile called name, for account
+	// ("" for none), starts with when none is chosen: where the chooser
+	// starts, and what the row of an account's own profile not made yet
+	// says it will use. nil: the config with the profile's name, else the
+	// first.
+	StartConfig func(name, account string) string
 
 	W, H int
 
@@ -816,10 +822,14 @@ func (m *Model) keyName(k term.Key) Action {
 			return Action{Kind: ActNewProfile, Account: m.row().Account, Name: name, Window: m.Window, WindowChoice: m.Window}
 		}
 		// The name stays in the input: Esc in the chooser goes back to it.
-		// The chooser starts on the config that has the profile's name:
-		// the one new gives it without being told.
+		// The chooser starts on the config new gives the profile without
+		// being told (StartConfig), else on the one with its name.
 		m.newName, m.mode = name, modeConfig
-		m.ssel = max(0, slices.IndexFunc(m.Configs, func(c Config) bool { return c.Name == name }))
+		start := name
+		if m.StartConfig != nil {
+			start = m.StartConfig(name, m.row().Account)
+		}
+		m.ssel = max(0, slices.IndexFunc(m.Configs, func(c Config) bool { return c.Name == start }))
 	}
 	return Action{}
 }

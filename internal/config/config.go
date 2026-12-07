@@ -407,6 +407,22 @@ func (f *File) ConfigNamed(name string) (Template, bool) {
 	return s, ok
 }
 
+// StartingConfig is the config a new profile called name starts with when
+// none is chosen: the config with the profile's name (a built-in one too),
+// else the config with its account's address (account, "" for none: the
+// one it is to log in as), else default. Every place that picks a config
+// for a new profile on its own asks this: new without --config, the
+// picker's chooser, which starts on it, and the picker's row for an
+// account's own profile not made yet.
+func (f *File) StartingConfig(name, account string) string {
+	for _, n := range []string{name, account} {
+		if _, ok := f.ConfigNamed(n); ok && n != "" {
+			return n
+		}
+	}
+	return ConfigDefault
+}
+
 // ConfigNames lists the configs: default, clean, then the file's by name.
 func (f *File) ConfigNames() []string {
 	return append([]string{ConfigDefault, ConfigClean}, slices.Sorted(maps.Keys(f.Configs))...)
