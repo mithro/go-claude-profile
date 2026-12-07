@@ -549,8 +549,7 @@ account's Chromes after its profiles:
   tmux session, then the window's index and name: `proj 3:monitor`) and
   **`NAME`**.
 - **A profile's row** is its systemd slice (`claude-<profile>.slice`):
-  everything started in it together, its Chromes included, against the
-  slice's limits. A profile with nothing running and no slice is left out.
+  everything started in it together, against the slice's limits. A profile with nothing running and no slice is left out.
 - **A session's row** is its own scope: CPU as a rate (100% is one whole
   CPU), memory now against `MemoryMax`, the most memory it has held
   (`PEAK`), and its threads (`TASKS`). The limits are read from the
@@ -581,7 +580,8 @@ account's Chromes after its profiles:
   not; `·` for none.
 - **A Chrome's row** (`◇`) is a Chrome named in `config.json` that is
   running, or that a session may drive: whether it runs, its CPU, memory
-  and threads (its own scope's, else its processes'), and how many
+  and threads (its scope's when nothing else runs in that scope, else its
+  processes'), and how many
   sessions may drive it and have selected it.
 - A session at 90% of its memory limit or more, or one in whose scope the
   kernel has killed a process for memory, is shown in red.
@@ -595,15 +595,16 @@ stays; the footer says how many columns are past each edge. The least is
 
 **The cursor** is the reversed row (`>` without colours): `↑` `↓` move it,
 `PgUp` `PgDn` a screen, `Home` `End` to the ends, and the rows shown
-follow it.
+follow it. A new reading leaves it on the same session (or profile, or
+Chrome), wherever that now is.
 
-**Settings** (`s`) list the columns: `↑` `↓` choose one, `-` and `+` (or
+**Settings** (`s` or `c`) list the columns: `↑` `↓` choose one, `-` and `+` (or
 `←` `→`) move it left and right, space shows or hides it, `0` puts the
 default back, and Esc, Enter, `s` or `q` close the list. The order and
 what is hidden are kept in `$XDG_STATE_HOME/claude-profile/monitor.json`
 (`~/.local/state/…`) for the next time, and `--once` uses them too, with
-as many columns as fit its width (the terminal's, or 120 when its output
-is not a terminal).
+as many columns as fit the terminal's width, or every one when its
+output is not a terminal.
 
 The screen is read again every 5 seconds while it is being looked at and
 every 15 minutes while it is not, and at once when it is looked at again.
@@ -1581,7 +1582,7 @@ Edit the file by hand:
   `label_kind` and `cwd` always; `pid`, `status`, `version`,
   `started_at`, `status_at`, `entrypoint`, `remote_session`, `tmux`,
   `tmux_ref`, `transcript`, `last_written` and `size` when known. It has
-  no `fresh`, `outdated` or `last_active`. And always: `account`;
+  no `fresh` or `last_active`. And always: `account`;
   `scope` (its systemd scope, `""` for none); `limited` (the scope is one
   claude-profile made, inside `claude.slice`); `scope_shared_with` (how
   many other sessions run in that scope); `usage_from` (`scope` when the
@@ -1604,7 +1605,7 @@ Edit the file by hand:
   profile) and the same usage keys and `limits` for the slice as a whole.
   Each of `chromes` is a Chrome `config.json` names: `name`, `account`,
   `user_data_dir`, `running`, `pid` (0 when not running), `scope`,
-  `usage_from`, the same usage keys as a session, `sessions` (how many
+  `usage_from` (`""` when not running), the same usage keys as a session, `sessions` (how many
   running sessions may drive it) and `selected` (how many of them have
   selected it).
 - `claude-profile sessions --json` prints `{"installed_version",

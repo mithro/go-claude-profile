@@ -893,8 +893,12 @@ its own columns file and, in tmux, its window's name.
   (`profile.GlobalJSON`), parsed again only when its size or time
   changes: it is half a megabyte. Grants are `state.Paths.LoadGrant`,
   read only. Chromes are `config.json`'s, found running with
-  `chromeproc.Browsers`, their numbers their scope's when it holds no
-  session, else their process tree's.
+  `chromeproc.Browsers`, their numbers their scope's when every process
+  in it is the Chrome's (`onlyTree`), else their process tree's; two
+  names for one user-data-dir are one Chrome, counted under the first.
+- **The cursor** is kept by the row's `Key` (a session's ID, a
+  profile's or a Chrome's name) from one reading to the next, and by its
+  place when that row has gone.
 - **Columns kept** are `{"columns", "hidden"}` in
   `$XDG_STATE_HOME/claude-profile/monitor.json`, written whole and
   renamed into place when the settings change them; a column it does not
