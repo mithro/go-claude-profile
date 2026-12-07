@@ -76,10 +76,17 @@ func runLauncher(name string, args []string, d Deps) int {
 	if err != nil {
 		return fail(d, err)
 	}
-	if _, ok := profile.Find(w.profiles, xxx); !ok {
+	p, ok := profile.Find(w.profiles, xxx)
+	if !ok {
 		if err := makeNamedProfile(d, w, name, xxx, args); err != nil {
 			return fail(d, err)
 		}
+	} else if _, isConfig := w.cfg.ConfigNamed(xxx); isConfig && !p.Reserved() && p.Account == "" && w.cfg.Profiles[xxx].Config == "" {
+		// What making it leaves when the login fails after Claude wrote
+		// its own files: a profile nobody is logged in to, with the
+		// config's files and no config recorded. It is started all the
+		// same, and whoever started it is told what new told them.
+		warn(d, "profile %s looks unfinished (it is not logged in, and no config is recorded for it): %s", xxx, howToFinish(p.Dir, xxx, xxx))
 	}
 	return launchIn(d, w, launchOpts{profile: xxx, named: true, args: args})
 }
@@ -581,8 +588,14 @@ func checkNewProfile(w *world, name string) error {
 	if slices.Contains(w.cfg.IgnoreProfiles, name) {
 		return usage.Errorf("profile %q is in ignore_profiles in config.json", name)
 	}
-	if _, err := os.Lstat(filepath.Join(w.home, ".claude-"+name)); err == nil {
-		return usage.Errorf("%s already exists", filepath.Join(w.home, ".claude-"+name))
+	dir := filepath.Join(w.home, ".claude-"+name)
+	if _, err := os.Lstat(dir); err == nil {
+		// Not a profile, or it would have been found: it has neither
+		// .claude.json nor .credentials.json. A new that was interrupted
+		// during the login (Ctrl-C) leaves one, holding only the config's
+		// files. Nothing takes it over.
+		return usage.Errorf("%s already exists and is not a profile (a %s new that was interrupted during the login leaves such a directory): remove it if nothing in it is to be kept, then run %s new %s",
+			dir, toolName, toolName, name)
 	}
 	return nil
 }
@@ -636,7 +649,7 @@ func createProfile(d Deps, w *world, name, account, configName string) error {
 	if err != nil {
 		return err
 	}
-	finish := fmt.Sprintf("log it in with CLAUDE_CONFIG_DIR=%s claude auth login, then finish its config with %s apply --config %s %s", dir, toolName, configName, name)
+	finish := howToFinish(dir, configName, name)
 	// takeBack removes what was made, and says what is left. When Claude
 	// has put files of its own there, everything stays, the config's files
 	// too: the profile is then one login and one apply from finished.
@@ -701,6 +714,13 @@ func createProfile(d Deps, w *world, name, account, configName string) error {
 			errConfigIncomplete, name, countOf(len(res.failures), "step"), configName, toolName, name)
 	}
 	return nil
+}
+
+// howToFinish says what finishes a profile that was made in dir and not
+// logged in: new says it of the profile it leaves, and a launcher named
+// after that profile says it again.
+func howToFinish(dir, configName, name string) string {
+	return fmt.Sprintf("log it in with CLAUDE_CONFIG_DIR=%s claude auth login, then finish its config with %s apply --config %s %s", dir, toolName, configName, name)
 }
 
 // errConfigIncomplete marks a profile that was made, with part of its config

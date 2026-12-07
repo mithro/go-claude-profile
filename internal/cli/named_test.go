@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"errors"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -420,6 +422,57 @@ func TestALauncherStartsNothingWhenItsProfileIsNotMade(t *testing.T) {
 	}
 }
 
+// A login that fails after Claude wrote its own files leaves the directory
+// as it is: a profile nobody is logged in to, with no config recorded. The
+// launcher starts Claude in it the next time, and says first what new
+// said when it left it: how to finish it.
+func TestALauncherSaysItsProfileLooksUnfinished(t *testing.T) {
+	f, c, _ := configsFixture(t)
+	f.config(newConfigFile)
+	dir := filepath.Join(f.home, ".claude-new")
+	finish := "log it in with CLAUDE_CONFIG_DIR=" + dir + " claude auth login, then finish its config with claude-profile apply --config new new"
+	f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
+		if len(argv) > 2 && argv[1] == "auth" {
+			if err := os.WriteFile(filepath.Join(envOf(env)["CLAUDE_CONFIG_DIR"], ".claude.json"), []byte("{}"), 0o600); err != nil {
+				return err
+			}
+			return errors.New("exit status 1")
+		}
+		return c.run(argv, env, stdin, stdout, stderr)
+	}
+	if code := f.terminalRun("claude-new", "-p", "hi"); code != exitFail || len(f.execs) != 0 {
+		t.Fatalf("the first run: exit %d, execs %+v; stderr %s", code, f.execs, f.errb)
+	}
+	if !strings.Contains(f.errb.String(), dir+" is left as it is: "+finish) {
+		t.Errorf("new's refusal does not say %q:\n%s", finish, f.errb)
+	}
+	for where, run := range map[string]func() int{
+		"at a terminal":      func() int { return f.terminalRun("claude-new", "-p", "hi") },
+		"without a terminal": func() int { return f.run("claude-new", "-p", "hi") },
+	} {
+		f.execs = nil
+		run()
+		if len(f.execs) != 1 || envOf(f.execs[0].env)["CLAUDE_PROFILE"] != "new" {
+			t.Fatalf("%s: execs %+v; stderr %s", where, f.execs, f.errb)
+		}
+		want := "claude-profile: warning: profile new looks unfinished (it is not logged in, and no config is recorded for it): " + finish + "\n"
+		if !strings.HasPrefix(f.errb.String(), want) {
+			t.Errorf("%s: stderr does not start with %q:\n%s", where, want, f.errb)
+		}
+	}
+	// Nothing is said of a profile that is logged in, of one with its
+	// config recorded, or of one that no config is named after.
+	f.profile("new", "new@example.com")
+	f.profile("plain", "")
+	f.profile("full", "")
+	f.config(`{"configs": {"new": {"from": "clean"}, "full": {"from": "default"}}, "profiles": {"full": {"config": "full"}}}`)
+	for _, launcher := range []string{"claude-new", "claude-plain", "claude-full"} {
+		if _, e, stderr := f.lastExec(launcher); e.path == "" || strings.Contains(stderr, "unfinished") {
+			t.Errorf("%s: exec %+v, stderr %s", launcher, e, stderr)
+		}
+	}
+}
+
 // What claude-profile new refuses to make is refused before anyone is told
 // that a profile is being made, at a terminal too: default names
 // ~/.claude, and a directory may be in the way.
@@ -428,7 +481,7 @@ func TestALauncherDoesNotMakeWhatNewRefuses(t *testing.T) {
 		launcher, want string
 	}{
 		"default":                {"claude-default", `no profile default, and none can be made from the config default: profile name "default" is reserved`},
-		"a directory in the way": {"claude-new", "no profile new, and none can be made from the config new: "},
+		"a directory in the way": {"claude-new", ".claude-new already exists and is not a profile (a claude-profile new that was interrupted during the login leaves such a directory): remove it if nothing in it is to be kept, then run claude-profile new new\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
