@@ -39,11 +39,33 @@ func (p Pane) Label(currentSession string) string {
 // Current is where this process runs: the server's socket and the pane,
 // from TMUX and TMUX_PANE. ok is false outside tmux.
 func Current(env map[string]string) (socket, pane string, ok bool) {
-	socket, _, _ = strings.Cut(env["TMUX"], ",")
-	if socket == "" {
+	socket, _, ok = Server(env)
+	if !ok {
 		return "", "", false
 	}
 	return socket, env["TMUX_PANE"], true
+}
+
+// Server is the tmux server this process runs under, from TMUX
+// (SOCKET,PID,SESSION): its socket and its pid, 0 when TMUX does not give
+// one. TMUX is read from the right, so a socket whose path has a comma in
+// it is whole. ok is false outside tmux.
+func Server(env map[string]string) (socket string, pid int, ok bool) {
+	v := env["TMUX"]
+	socket = v
+	if i := strings.LastIndex(v, ","); i >= 0 {
+		socket = v[:i]
+		if j := strings.LastIndex(v[:i], ","); j >= 0 {
+			socket = v[:j]
+			if n, err := strconv.Atoi(v[j+1 : i]); err == nil && n > 0 {
+				pid = n
+			}
+		}
+	}
+	if socket == "" {
+		return "", 0, false
+	}
+	return socket, pid, true
 }
 
 // Sockets lists the tmux servers' sockets: the one this process is in

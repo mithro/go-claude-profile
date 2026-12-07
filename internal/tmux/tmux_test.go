@@ -20,6 +20,31 @@ func TestCurrent(t *testing.T) {
 	}
 }
 
+// TMUX is SOCKET,PID,SESSION: it is read from the right, so a socket
+// whose path has a comma in it is whole.
+func TestServer(t *testing.T) {
+	for v, want := range map[string]struct {
+		socket string
+		pid    int
+	}{
+		"/tmp/tmux-1000/main,2542,0":   {"/tmp/tmux-1000/main", 2542},
+		"/home/u/a,b/tmux.sock,2542,3": {"/home/u/a,b/tmux.sock", 2542},
+		"/sock,x,0":                    {"/sock", 0},
+		"/sock":                        {"/sock", 0},
+	} {
+		s, pid, ok := Server(map[string]string{"TMUX": v})
+		if !ok || s != want.socket || pid != want.pid {
+			t.Errorf("Server(%q) = %q %d %v, want %q %d", v, s, pid, ok, want.socket, want.pid)
+		}
+		if s, _, _ := Current(map[string]string{"TMUX": v}); s != want.socket {
+			t.Errorf("Current(%q) socket = %q, want %q", v, s, want.socket)
+		}
+	}
+	if _, _, ok := Server(map[string]string{}); ok {
+		t.Error("outside tmux")
+	}
+}
+
 func TestSocketsListsOnlySockets(t *testing.T) {
 	// A socket's path is limited to about 100 bytes, so not t.TempDir().
 	base, err := os.MkdirTemp(".", "s")

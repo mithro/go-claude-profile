@@ -288,3 +288,14 @@ func TestNoTerminalToTellApart(t *testing.T) {
 		t.Errorf("Enter, Enter started in %q", got)
 	}
 }
+
+// A tmux socket whose path has a comma in it is the pane's key whole.
+func TestASocketWithACommaIsTheKeyWhole(t *testing.T) {
+	f := rememberFixture(t)
+	f.inPane(500, "777", "%1")
+	f.d.Env["TMUX"] = "/a,b/sock,500,0"
+	f.terminalRun("claude-profile", "run", "--profile", "work")
+	if st := f.state(); st.Terminals["tmux:/a,b/sock:%1"] == nil || st.Terminals["tmux:/a,b/sock:%1"].Guard != "500:777" {
+		t.Errorf("records = %v", st.Terminals)
+	}
+}

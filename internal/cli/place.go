@@ -27,9 +27,7 @@ import (
 // is used. Stdin is not checked to be a terminal here: atTerminal is.
 func terminalPlace(d Deps) menu.Place {
 	if socket, pane, ok := tmux.Current(d.Env); ok && pane != "" {
-		_, rest, _ := strings.Cut(d.Env["TMUX"], ",")
-		pidText, _, _ := strings.Cut(rest, ",")
-		if pid, err := strconv.Atoi(pidText); err == nil && pid > 0 {
+		if _, pid, _ := tmux.Server(d.Env); pid > 0 {
 			if g := processGuard(d.ProcRoot, pid); g != "" {
 				return menu.Place{Key: "tmux:" + socket + ":" + pane, Guard: g}
 			}
