@@ -87,16 +87,15 @@ func cmdMonitor(args []string, d Deps) int {
 		fmt.Fprintln(d.Stdout, string(data))
 		return exitOK
 	}
-	// The table is as wide as the terminal; not on one (a pipe, a file),
-	// it is 120 wide.
-	width := 120
+	// The columns the screen was left with: as many as fit a terminal,
+	// and all of them when not on one (a pipe, a file).
+	v := monitor.View{Order: shownColumns(loadMonitorColumns(statePath))}
+	v.Width = v.FullWidth()
 	if f, ok := d.Stdout.(interface{ Fd() uintptr }); ok {
 		if cols, _, err := term.Size(int(f.Fd())); err == nil && cols > 0 {
-			width = cols
+			v.Width = cols
 		}
 	}
-	// The columns the screen was left with, as many as fit.
-	v := monitor.View{Width: width, Order: shownColumns(loadMonitorColumns(statePath))}
 	fmt.Fprintln(d.Stdout, strings.TrimRight(monitor.Head(v), " "))
 	for _, row := range monitor.Rows(snap) {
 		fmt.Fprintln(d.Stdout, strings.TrimRight(row.Text(v), " "))
@@ -183,9 +182,10 @@ func monitorScreen(d Deps, w *world, read func(noTranscripts bool) monitor.Snaps
 			}
 		}
 	}
-	unname := nameTmuxWindow(d)
+	// Deferred: a panic in the screen ends it too, and the window gets
+	// its name back.
+	defer nameTmuxWindow(d)()
 	_, err := tui.RunScreen(tty, m, msgs, stay, tui.MonitorEnter, tui.MonitorLeave)
-	unname()
 	// The reader is not waited for: a reading in hand may take seconds,
 	// and it only reads.
 	close(done)

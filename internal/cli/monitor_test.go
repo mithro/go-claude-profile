@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -140,6 +141,10 @@ func TestMonitorOnce(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, f.errb)
 	}
 	head := strings.Split(f.out.String(), "\n")[0]
+	// Not on a terminal, every column shown is there, however wide.
+	if !strings.Contains(head, "CHROME") || !strings.Contains(head, "RC") {
+		t.Errorf("not every column: %q", head)
+	}
 	if strings.Contains(head, "STATE") || strings.Contains(head, "CPU") || !strings.Contains(head, "MODEL") || strings.Index(head, "MODEL") > strings.Index(head, "MEM/MAX") {
 		t.Errorf("the remembered columns: %q", head)
 	}
@@ -316,16 +321,23 @@ func TestMonitorWaitsLongerWhenNotViewed(t *testing.T) {
 // tmux on leaving unless someone named it meanwhile. Outside tmux nothing
 // is run.
 func TestMonitorNamesTheTmuxWindow(t *testing.T) {
+	in := map[string]string{"TMUX": "/s/default,1,0", "TMUX_PANE": "%3"}
+	unset := "tmux -S /s/default set-option -w -u -t %3 automatic-rename"
+	setOn := "tmux -S /s/default set-option -w -t %3 automatic-rename on"
 	for _, tc := range []struct {
-		name               string
-		env                map[string]string
-		auto, nameAtLeave  string
-		wantRename, wantOn bool
+		name                   string
+		env                    map[string]string
+		auto, own, nameAtLeave string
+		wantRename             bool
+		wantBack               string // the command that gives it back, "" for none
 	}{
-		{"tmux names it", map[string]string{"TMUX": "/s/default,1,0", "TMUX_PANE": "%3"}, "1", monitorWindowName, true, true},
-		{"named since", map[string]string{"TMUX": "/s/default,1,0", "TMUX_PANE": "%3"}, "1", "mine", true, false},
-		{"named by the person", map[string]string{"TMUX": "/s/default,1,0", "TMUX_PANE": "%3"}, "0", "", false, false},
-		{"not in tmux", map[string]string{}, "1", "", false, false},
+		// The window takes the global option: it is unset on the window
+		// again, so that a later global setting reaches it.
+		{"tmux names it", in, "1", "", monitorWindowName, true, unset},
+		{"tmux names it, set on the window", in, "1", "on", monitorWindowName, true, setOn},
+		{"named since", in, "1", "", "mine", true, ""},
+		{"named by the person", in, "0", "", "", false, ""},
+		{"not in tmux", map[string]string{}, "1", "", "", false, ""},
 	} {
 		var ran []string
 		d := Deps{Env: tc.env, Run: func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
@@ -333,6 +345,8 @@ func TestMonitorNamesTheTmuxWindow(t *testing.T) {
 			switch {
 			case slices.Contains(argv, "#{automatic-rename}"):
 				fmt.Fprintln(stdout, tc.auto)
+			case slices.Contains(argv, "show-options"):
+				fmt.Fprintln(stdout, tc.own)
 			case slices.Contains(argv, "#{window_name}"):
 				fmt.Fprintln(stdout, tc.nameAtLeave)
 			}
@@ -341,9 +355,14 @@ func TestMonitorNamesTheTmuxWindow(t *testing.T) {
 		restore := nameTmuxWindow(d)
 		renamed := slices.Contains(ran, "tmux -S /s/default rename-window -t %3 claude monitor")
 		restore()
-		on := slices.Contains(ran, "tmux -S /s/default set-option -w -t %3 automatic-rename on")
-		if renamed != tc.wantRename || on != tc.wantOn {
-			t.Errorf("%s: renamed %v, given back %v: %q", tc.name, renamed, on, ran)
+		back := ""
+		for _, r := range ran {
+			if strings.Contains(r, "set-option") {
+				back = r
+			}
+		}
+		if renamed != tc.wantRename || back != tc.wantBack {
+			t.Errorf("%s: renamed %v, given back with %q: %q", tc.name, renamed, back, ran)
 		}
 		if tc.env["TMUX"] == "" && len(ran) != 0 {
 			t.Errorf("%s: ran %q", tc.name, ran)
@@ -384,5 +403,40 @@ func TestMonitorKeepsItsColumns(t *testing.T) {
 	got := loadMonitorColumns(monitorStatePath(f.d.Env, f.home))
 	if len(got.Columns) == 0 || got.Columns[0] != "state" || strings.Join(got.Hidden, " ") != "state" {
 		t.Errorf("kept: %+v", got)
+	}
+}
+
+// A columns file that does not parse is no columns; one that cannot be
+// written is said on leaving, and leaves no temporary file behind.
+func TestMonitorColumnsFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "claude-profile", "monitor.json")
+	if err := saveMonitorColumns(path, monitorColumns{Columns: []string{"rc"}, Hidden: []string{}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadMonitorColumns(path); strings.Join(got.Columns, " ") != "rc" {
+		t.Errorf("read back: %+v", got)
+	}
+	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadMonitorColumns(path); got.Columns != nil || got.Hidden != nil {
+		t.Errorf("a file that does not parse: %+v", got)
+	}
+	if got := shownColumns(monitorColumns{Columns: []string{"gone", "rc"}, Hidden: []string{"cpu"}}); got[0] != "rc" || slices.Contains(got, "cpu") || slices.Contains(got, "gone") {
+		t.Errorf("shown: %v", got)
+	}
+	// The file's place is a directory: the rename fails.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(path, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveMonitorColumns(path, monitorColumns{}); err == nil {
+		t.Errorf("saved over a directory")
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "claude-profile", ".monitor-*")); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
 	}
 }

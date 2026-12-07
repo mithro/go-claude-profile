@@ -63,7 +63,11 @@ func saveMonitorColumns(path string, c monitorColumns) error {
 		os.Remove(tmp.Name())
 		return err
 	}
-	return os.Rename(tmp.Name(), path)
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		os.Remove(tmp.Name())
+		return err
+	}
+	return nil
 }
 
 // shownColumns are the columns in their remembered order, less the hidden.
@@ -146,14 +150,27 @@ func nameTmuxWindow(d Deps) (restore func()) {
 	if err != nil || auto != "1" {
 		return restore
 	}
+	// Whether the window has the option itself, or takes the global one:
+	// it is given back the same way, so that a later global setting
+	// still reaches it.
+	own, err := run("show-options", "-w", "-q", "-v", "-t", pane, "automatic-rename")
+	if err != nil {
+		return restore
+	}
 	if _, err := run("rename-window", "-t", pane, monitorWindowName); err != nil {
 		return restore
 	}
 	return func() {
 		// Back to tmux's own name, unless someone has named the window
 		// since.
-		if name, err := run("display-message", "-p", "-t", pane, "#{window_name}"); err == nil && name == monitorWindowName {
-			_, _ = run("set-option", "-w", "-t", pane, "automatic-rename", "on")
+		name, err := run("display-message", "-p", "-t", pane, "#{window_name}")
+		if err != nil || name != monitorWindowName {
+			return
+		}
+		if own == "" {
+			_, _ = run("set-option", "-w", "-u", "-t", pane, "automatic-rename")
+		} else {
+			_, _ = run("set-option", "-w", "-t", pane, "automatic-rename", own)
 		}
 	}
 }
