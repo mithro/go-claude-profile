@@ -1,7 +1,8 @@
 # Names, configs and "used last"
 
-Status: draft for the owner's approval, 7 December 2026. Nothing here is
-built yet. It covers issues #42, #43, #22 and the change to #26.
+Status: approved by the owner on 7 December 2026. It covers issues #42,
+#43, #22 and the change to #26, and is built in the three steps under
+"Order of work"; a part that is not built yet says so here until it is.
 
 ## Why
 
