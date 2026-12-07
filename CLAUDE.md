@@ -146,8 +146,8 @@ command with an empty `summary` is internal (`scope-exec`, `clipbridge`,
 `config` (load, reject unknown keys) → `profile` (discover `~/.claude` and
 `~/.claude-*`, read each one's account from its `.claude.json`) → a choice
 (`--profile`/`--config`, the symlink's name, `resume` looking a session up by
-UUID or name, `CLAUDE_PROFILE`, else the picker, or `menu` where there is no
-real terminal) → `launch` (the exact argv and
+UUID or name, `CLAUDE_PROFILE`, else the picker, or a usage error where
+stdin or the picker's terminal is not a terminal) → `launch` (the exact argv and
 environment) → `slice` + `managed` (the systemd slice unit files; a file that
 exists is rewritten only when its first line is the "Managed by
 claude-profile" marker) → exec. `setup` installs the per-user files;

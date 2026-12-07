@@ -348,7 +348,6 @@ failed, the failures and the `apply` command that retries them are
 printed and no session is started (a launch would wipe them off the
 screen); with no failures the session starts as today. The shared code
 therefore reports "created, with failures" apart from "not created".
-The numbered `menu` fallback uses the `default` setup without asking.
 
 The profile's detail pane shows its setup's name beside its settings
 line; `show --json` gains `"setup"` (always present, `""` when none).

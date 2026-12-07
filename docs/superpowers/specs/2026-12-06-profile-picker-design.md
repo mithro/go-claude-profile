@@ -49,10 +49,18 @@ profile's directory and three other tools.
 
 - A dependency. The module uses the standard library only, so the terminal
   handling (raw mode, key decoding, column widths) is `internal/term`.
-- A picker that must work for a launch to work. Without a real terminal,
-  with `TERM=dumb` or with `CLAUDE_PROFILE_MENU=plain`, the numbered menu
-  is shown as before, and every scripted use (`run --profile`, a config's
-  symlink, `--resume`) never reaches either.
+- A picker that must work for a launch to work. Every scripted use (`run
+  --profile`, a config's symlink, `--resume`, an inherited
+  `CLAUDE_PROFILE`) names its profile and never reaches it.
+- A picker, or any other question, for a program that is not at a
+  terminal. Decided by the owner on 7 December 2026 (issue #27): the
+  numbered menu that used to be shown without a real terminal, with
+  `TERM=dumb` or with `CLAUDE_PROFILE_MENU=plain` is removed, and "an
+  interactive menu should not be opening when stdin is not a terminal".
+  The picker opens only when stdin is a terminal, `TERM` is set and not
+  `dumb`, and `/dev/tty` is a terminal. Otherwise a launch that has to
+  ask which profile is a usage error (exit 2) that says how to name one;
+  see "The picker, or an error" in `2026-11-19-claude-profile-design.md`.
 - Guessing. A value that is not known yet is drawn as a dim `·`, never as
   a zero or a blank that could be read as an answer.
 
@@ -65,10 +73,11 @@ profile's directory and three other tools.
 2. **A terminal UI library** (bubbletea, tcell). Less code to write, but
    the module has no dependencies and the sibling tools (go-tmux-saver,
    go-claude-teleport) have no interactive UI library either. Rejected.
-3. **Keep the numbered menu and add columns to it.** Cheap, and it stays
-   as the fallback, but a list printed once cannot fill in as data loads,
-   cannot be moved through with arrows, and has no room for a profile's
-   sessions. It does not meet the goals.
+3. **Keep the numbered menu and add columns to it.** Cheap, but a list
+   printed once cannot fill in as data loads, cannot be moved through
+   with arrows, and has no room for a profile's sessions. It does not
+   meet the goals. (The menu stayed as the fallback at first, and was
+   removed on 7 December 2026: see "Anti-goals".)
 
 ## What a session's state means
 
@@ -387,8 +396,10 @@ is wanted is undecided; a note in that repository's README says so.
 - `internal/sessions`, `tmux`, `inventory`, `config`: fixture trees and a
   fake `/proc`.
 - `internal/cli`: each command through `Deps`, with a fake `tmux` and
-  `claude`. The numbered menu's tests are unchanged: they give the menu a
-  reader that is not a terminal.
+  `claude`. A launch that chooses in the picker is run through the real
+  picker on a pseudo-terminal, with keys typed on its other side
+  (`pickerRun`); the launches where it cannot open, each reason apart,
+  are checked for the usage error and for a terminal left untouched.
 - By hand, and by independent testers, in a private tmux server with a
   fake home and a fake `claude`. Two such testers found, among smaller
   things: unreadable session rows at 80 columns, a refused profile name
