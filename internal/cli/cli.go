@@ -116,7 +116,7 @@ func envMap(environ []string) map[string]string {
 }
 
 // RunMultiCall runs the program as invoked under argv0, by its base name.
-// Under its own name, or one that starts with it and a dash (a release's
+// Under any name that starts with claude-profile (its own, a release's
 // claude-profile-linux-amd64), it is the management command, and calls
 // itself claude-profile in what it prints. Under any other name it is a
 // launcher: of the profile XXX as claude-XXX, and of the profile it works

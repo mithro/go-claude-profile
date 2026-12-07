@@ -111,7 +111,7 @@ func ResolveClaude(configured, pathEnv, home, self string) (string, error) {
 			return "", usage.Errorf("claude_path %s is not an executable file", configured)
 		}
 		if r, err := filepath.EvalSymlinks(configured); err == nil && IsSelf(self)(r) {
-			return "", usage.Errorf("claude_path %s is claude-profile itself", configured)
+			return "", usage.Errorf("claude_path %s is claude-profile itself, or a file named like it", configured)
 		}
 		return configured, nil
 	}
@@ -132,7 +132,8 @@ func ResolveClaude(configured, pathEnv, home, self string) (string, error) {
 
 // IsSelf says whether a path, symlinks resolved, is claude-profile: self
 // (this program, resolved), a hard link to it under any name, or any file
-// named claude-profile. A copy under another name is not recognised: it
+// whose name starts with claude-profile (IsToolName). A copy under another
+// name is not recognised: it
 // would take comparing contents, and nothing installs one.
 func IsSelf(self string) func(r string) bool {
 	selfInfo, selfErr := os.Stat(self)

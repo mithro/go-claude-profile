@@ -47,10 +47,10 @@ const linkPrefix = "claude-"
 // LinkName is the name of the launcher link for a profile or a config
 // called name, and whether there is one. There is none where the link
 // would have a program's name, under which this program is no launcher
-// (claude-profile and claude-profile-…, which are the tool; claude-chrome
-// and claude-chrome-…, which only fail), or the temp directory's
-// (claude-tmp, which is no profile's): a profile called profile-x or
-// chrome is started with run --profile.
+// (every name that starts with claude-profile, which is the tool;
+// claude-chrome and claude-chrome-…, which only fail), or the temp
+// directory's (claude-tmp, which is no profile's): a profile called chrome
+// is started with run --profile.
 func LinkName(name string) (string, bool) {
 	link := linkPrefix + name
 	return link, !launch.IsToolName(link) && !IsChromeName(link) && link != "claude-tmp"
@@ -126,8 +126,8 @@ func RemoveLinks(dir, self string, keep []string, dryRun bool) (LinkResult, erro
 
 // ownLinks names, sorted, the links in dir that are SyncLinks' own: a
 // symlink that leads to self and is named claude-<something>, other than
-// the tool's own names (claude-profile, claude-profile-…: such a link is
-// a working spelling of the tool, and someone's). No record is kept of the links made, so this is the
+// the tool's own names (every name that starts with claude-profile: such
+// a link is a working spelling of the tool, and someone's). No record is kept of the links made, so this is the
 // whole rule: a file, a link to another program, and a link under any
 // other name are someone else's. A dir that does not exist has none.
 func ownLinks(dir, self string) ([]string, error) {
