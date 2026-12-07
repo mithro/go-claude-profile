@@ -155,7 +155,7 @@ func TestRunRefusesTheReservedProfile(t *testing.T) {
 // the picker asks.
 func TestInheritedReservedProfileIsNotTaken(t *testing.T) {
 	launches := map[string][]string{
-		"a launcher": {"claude-launch"},
+		"a launcher": {"claude"},
 		"claude -p":  {"claude", "-p", "hi"},
 		"run":        {"claude-profile", "run"},
 		"run -- -p":  {"claude-profile", "run", "--", "-p", "hi"},
@@ -223,7 +223,7 @@ func TestThePickerStartsNothingInTheReservedProfile(t *testing.T) {
 	for row, down := range map[string]string{"default": "", "work": "jj"} {
 		// A new session here, one in a new window, and Enter twice.
 		for _, press := range []string{"n", "N", "\r\r"} {
-			for _, argv := range [][]string{{"claude-profile"}, {"claude-profile", "run"}, {"claude-launch"}} {
+			for _, argv := range [][]string{{"claude-profile"}, {"claude-profile", "run"}, {"claude"}} {
 				f := setup(t)
 				before := f.desktop()
 				_, p := f.pickerRun(top+down+press+"q", argv[0], argv[1:]...)
@@ -280,7 +280,7 @@ func TestResumeOfASessionInTheReservedProfile(t *testing.T) {
 		"run -- --resume=":  {"claude-profile", "run", "--", "--resume=" + sid},
 		"run -- -r":         {"claude-profile", "run", "--", "-r", sid},
 		"claude --resume":   {"claude", "--resume", sid},
-		"launcher --resume": {"claude-launch", "--resume", sid, "--model", "opus"},
+		"launcher --resume": {"claude", "--resume", sid, "--model", "opus"},
 	}
 	for name, argv := range resumes {
 		t.Run(name+", only in default", func(t *testing.T) {

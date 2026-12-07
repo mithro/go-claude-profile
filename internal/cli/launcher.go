@@ -33,18 +33,60 @@ func init() {
 }
 
 type launchOpts struct {
-	profile string // run --profile
-	bare    bool   // claude-profile with no command: always ask, ignoring CLAUDE_PROFILE
-	window  string // run --window: "", here or new
-	dir     string // the directory to start in; "" for the current one
-	args    []string
+	profile string // run --profile, or the XXX of a launcher named claude-XXX
+	// named: the profile is the launcher's own name (claude-XXX). The
+	// arguments are then Claude's alone: a session they resume is not
+	// looked for in the profiles.
+	named  bool
+	bare   bool   // claude-profile with no command: always ask, ignoring CLAUDE_PROFILE
+	window string // run --window: "", here or new
+	dir    string // the directory to start in; "" for the current one
+	args   []string
 }
 
-// runLauncher is the program under any name but its own. The name chooses
-// nothing yet: claude-XXX meaning the profile XXX is step 2 of the names
-// design, which is where name gets its use.
+// launcherPrefix starts the name of a launcher that names its profile:
+// claude-XXX is the profile XXX.
+const launcherPrefix = "claude-"
+
+// runLauncher is the program under any name but its own. Every argument is
+// Claude's. Under claude-XXX the profile is XXX; under any other name
+// (claude, cc) it is worked out: selectProfile.
 func runLauncher(name string, args []string, d Deps) int {
-	return launchClaude(d, launchOpts{args: args})
+	xxx, named := strings.CutPrefix(name, launcherPrefix)
+	if !named {
+		return launchClaude(d, launchOpts{args: args})
+	}
+	// claude-chrome is the other program of this package: this one under
+	// its name (a link or a copy made by hand) is not it, and a profile
+	// called chrome is not what whoever typed it meant.
+	if name == "claude-chrome" {
+		return fail(d, usage.Errorf("this is %s run as %s, which is another program and not a launcher: for the profile chrome use %s run --profile chrome", toolName, name, toolName))
+	}
+	if err := config.ValidProfileName(xxx); err != nil {
+		return fail(d, usage.Errorf("run as %s, which names no profile: %v (a launcher is named claude-PROFILE; under a name that does not start with %s the profile is worked out)", term.Printable(name), err, launcherPrefix))
+	}
+	w, err := load(d)
+	if err != nil {
+		return fail(d, err)
+	}
+	if _, ok := profile.Find(w.profiles, xxx); !ok {
+		return fail(d, w.noProfileNamedBy(name, xxx))
+	}
+	return launchIn(d, w, launchOpts{profile: xxx, named: true, args: args})
+}
+
+// noProfileNamedBy is the refusal of a launcher named claude-XXX when there
+// is no profile XXX.
+func (w *world) noProfileNamedBy(launcher, name string) error {
+	if slices.Contains(w.cfg.IgnoreProfiles, name) {
+		return usage.Errorf("run as %s: profile %q is in ignore_profiles in config.json", launcher, name)
+	}
+	names := strings.Join(profileNames(usableProfiles(w.profiles)), ", ")
+	if names == "" {
+		names = "none yet"
+	}
+	return usage.Errorf("run as %s: no profile %s and no config %s (profiles: %s; configs: %s). Make the profile with %s new %s",
+		launcher, name, name, names, strings.Join(w.cfg.ConfigNames(), ", "), toolName, name)
 }
 
 func cmdRun(args []string, d Deps) int {
@@ -66,6 +108,12 @@ func launchClaude(d Deps, o launchOpts) int {
 	if err != nil {
 		return fail(d, err)
 	}
+	return launchIn(d, w, o)
+}
+
+// launchIn is the launch itself, in the world w: every launch comes
+// through here.
+func launchIn(d Deps, w *world, o launchOpts) int {
 	sel, err := selectProfile(d, w, o)
 	if errors.Is(err, errPickerQuit) {
 		return exitFail // said by the status alone: quitting is no error to print
@@ -213,10 +261,10 @@ type selection struct {
 	instead func() int
 }
 
-// selectProfile applies the spec's order: run --profile, the profile
-// owning a --resume session, an inherited CLAUDE_PROFILE, then the picker.
-// The name a launcher was run as chooses nothing. Bare claude-profile goes
-// straight to the picker.
+// selectProfile applies the spec's order: run --profile or the profile a
+// launcher is named after (claude-XXX), the profile owning a --resume
+// session, an inherited CLAUDE_PROFILE, then the picker. Bare
+// claude-profile goes straight to the picker.
 func selectProfile(d Deps, w *world, o launchOpts) (selection, error) {
 	if o.bare {
 		return chooseInteractively(d, w, o, "")
@@ -252,6 +300,11 @@ func selectNonInteractive(d Deps, w *world, o launchOpts) (_ selection, note str
 		}
 	}
 	v, resuming := resume.Value(o.args)
+	if o.named {
+		// claude-XXX is the profile XXX whatever the arguments say: a
+		// session that another profile holds is Claude's to report.
+		return chosen(profName)
+	}
 	if !resuming {
 		if profName != "" {
 			return chosen(profName)

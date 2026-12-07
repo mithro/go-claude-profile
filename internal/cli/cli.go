@@ -109,8 +109,10 @@ func envMap(environ []string) map[string]string {
 	return m
 }
 
-// RunMultiCall runs the program as invoked under argv0. Under its own name it
-// is the management command; under any other name it is a launcher.
+// RunMultiCall runs the program as invoked under argv0, by its base name.
+// Under its own name it is the management command; under any other name it
+// is a launcher: of the profile XXX as claude-XXX, and of the profile it
+// works out under any other name (claude, cc).
 func RunMultiCall(argv0 string, args []string, d Deps) int {
 	if name := filepath.Base(argv0); name != toolName {
 		return runLauncher(name, args, d)
@@ -159,7 +161,8 @@ func printHelp(w io.Writer) {
 		"(even inside a session), which needs a terminal, and starts what is\n"+
 		"chosen there.\n"+
 		"Invoked under another name (a symlink), it is a launcher: every\n"+
-		"argument goes to Claude, in the profile of the session --resume\n"+
+		"argument goes to Claude. As claude-XXX the profile is XXX. Under\n"+
+		"any other name (claude) it is the profile of the session --resume\n"+
 		"names, else CLAUDE_PROFILE's, else the one chosen in the picker.\n\n"+
 		"commands:\n")
 	cs := append([]command(nil), commands...)

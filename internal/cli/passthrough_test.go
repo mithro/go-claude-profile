@@ -9,17 +9,18 @@ import (
 // A launcher is claude with the profile chosen: the arguments it is given
 // are the arguments Claude gets, with nothing before them. None is taken
 // as a session's name, and --name and -n are Claude's. The same holds for
-// what follows the -- of claude-profile run.
+// what follows the -- of claude-profile run. A launcher named claude-XXX
+// is in the profile XXX, whatever CLAUDE_PROFILE it inherits.
 func TestLauncherPassesItsArgumentsUnchanged(t *testing.T) {
 	launchers := map[string]struct {
 		argv0   string
 		own     []string // claude-profile's own arguments, before the user's
 		profile string   // CLAUDE_PROFILE in the launcher's environment
 	}{
-		// The name chooses nothing: the profile is the inherited one.
-		"a launcher's name": {"claude-ac", nil, "work"},
-		"a profile's name":  {"claude-work", nil, "work"},
-		"claude":            {"claude", nil, "work"},
+		// A name that names no profile: the profile is the inherited one.
+		"a link's name":    {"cc", nil, "work"},
+		"claude":           {"claude", nil, "work"},
+		"a profile's name": {"claude-work", nil, "home"},
 		// run's own -- ends its flags; every argument after it is Claude's.
 		"run --profile": {"claude-profile", []string{"run", "--profile", "work", "--"}, "home"},
 		"run":           {"claude-profile", []string{"run", "--"}, "work"},

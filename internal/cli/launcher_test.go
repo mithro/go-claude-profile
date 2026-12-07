@@ -23,7 +23,7 @@ func TestLauncherLaunchesInScope(t *testing.T) {
 	ws := f.profile("west-corp", "c@example.com")
 	f.d.Env["CLAUDE_PROFILE"] = "west-corp"
 
-	if code := f.run("/home/u/bin/claude-ac-coordinator", "hello"); code != exitFail || len(f.execs) != 1 {
+	if code := f.run("/home/u/bin/cc", "hello"); code != exitFail || len(f.execs) != 1 {
 		t.Fatalf("exit %d, %d execs; stderr %s", code, len(f.execs), f.errb)
 	}
 	want := []string{"/usr/bin/systemd-run", "--user", "--scope", "--collect", "--quiet", "--same-dir",
@@ -47,7 +47,7 @@ func TestLauncherLaunchesInScope(t *testing.T) {
 		t.Errorf("no daemon-reload in %q", f.runs)
 	}
 	f.runs = nil
-	f.run("/home/u/bin/claude-ac-coordinator", "hello")
+	f.run("/home/u/bin/cc", "hello")
 	if len(f.runs) != 0 {
 		t.Errorf("second launch ran %q, want nothing (units unchanged)", f.runs)
 	}
@@ -57,7 +57,7 @@ func TestUsageErrorHasNoSideEffects(t *testing.T) {
 	f := newFixture(t)
 	f.profile("work", "me@example.com")
 	// Nothing names a profile, and there is no terminal to ask on.
-	if code := f.run("/home/u/bin/claude-r", "hello"); code != exitUsage {
+	if code := f.run("/home/u/bin/claude", "hello"); code != exitUsage {
 		t.Fatalf("exit %d, want %d; stderr %s", code, exitUsage, f.errb)
 	}
 	if !strings.Contains(f.errb.String(), "a profile must be named") {
@@ -80,7 +80,7 @@ func TestResumeSelectsOwningProfile(t *testing.T) {
 	work := f.profile("work", "c@example.com")
 	f.write(filepath.Join(work, "projects", "-src", sid+".jsonl"), "{}\n", 0o644)
 
-	f.run("claude-launch", "--resume", sid)
+	f.run("claude", "--resume", sid)
 	if len(f.execs) != 1 {
 		t.Fatalf("no exec; stderr %s", f.errb)
 	}
@@ -112,7 +112,7 @@ func TestNoSelectionWithoutTerminal(t *testing.T) {
 	f.profile("default", "me@example.com")
 	f.profile("home", "me@example.com")
 	f.profile("work", "c@example.com")
-	if code := f.run("claude-launch"); code != exitUsage {
+	if code := f.run("claude"); code != exitUsage {
 		t.Fatalf("exit %d, want %d", code, exitUsage)
 	}
 	// The default profile is reserved for Claude Desktop: it is not one of
@@ -129,11 +129,11 @@ func TestThePickersChoiceIsRemembered(t *testing.T) {
 	f.profile("home", "me@example.com")
 	work := f.profile("work", "w@example.com")
 	// The second profile, then a new session in it.
-	f.pickerRun("2n", "claude-launch")
+	f.pickerRun("2n", "claude")
 	if len(f.execs) != 1 || envOf(f.execs[0].env)["CLAUDE_CONFIG_DIR"] != work {
 		t.Fatalf("execs = %+v; stderr %s", f.execs, f.errb)
 	}
-	f.pickerRun("\r\r", "claude-launch")
+	f.pickerRun("\r\r", "claude")
 	if len(f.execs) != 2 || envOf(f.execs[1].env)["CLAUDE_CONFIG_DIR"] != work {
 		t.Errorf("Enter, Enter did not repeat the last choice: %+v; stderr %s", f.execs, f.errb)
 	}
@@ -144,7 +144,7 @@ func TestInheritedProfile(t *testing.T) {
 	f.profile("default", "me@example.com")
 	work := f.profile("work", "c@example.com")
 	f.d.Env["CLAUDE_PROFILE"] = "work"
-	f.run("claude-launch")
+	f.run("claude")
 	if len(f.execs) != 1 || envOf(f.execs[0].env)["CLAUDE_CONFIG_DIR"] != work {
 		t.Errorf("execs = %+v; stderr %s", f.execs, f.errb)
 	}
@@ -156,7 +156,7 @@ func TestInsideSliceExecsClaudeDirectly(t *testing.T) {
 	f.d.Env["CLAUDE_PROFILE"] = "work"
 	f.write(filepath.Join(f.root, "proc", "self", "cgroup"),
 		"0::/user.slice/user-1000.slice/user@1000.service/claude.slice/claude-work.slice/run-p1-i1.scope\n", 0o644)
-	f.run("claude-launch", "--continue")
+	f.run("claude", "--continue")
 	if len(f.execs) != 1 {
 		t.Fatalf("no exec; stderr %s", f.errb)
 	}

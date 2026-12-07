@@ -32,7 +32,7 @@ func TestLaunchProfileNamedAfterAccount(t *testing.T) {
 		passed []string // what Claude is given
 	}{
 		"--profile":      {"claude-profile", []string{"run", "--profile", addr, "--", "hello"}, "", "Claude " + addr, []string{"hello"}},
-		"CLAUDE_PROFILE": {"claude-launch", []string{"hello"}, addr, "Claude " + addr, []string{"hello"}},
+		"CLAUDE_PROFILE": {"claude", []string{"hello"}, addr, "Claude " + addr, []string{"hello"}},
 		"symlink":        {"/home/u/bin/claude-" + addr, []string{"hello"}, addr, "Claude " + addr, []string{"hello"}},
 	} {
 		t.Run(name, func(t *testing.T) {
