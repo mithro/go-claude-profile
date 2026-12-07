@@ -60,16 +60,22 @@ backgrounds) and xterm (an xterm-256 number, 16 to 255, for terminals).
   --clear       remove the colour; the account stays in "accounts"
 
 The colour reserved for accounts without one (xterm 243, #767676) is
-refused. An account that is in no profile and not in "accounts" is added to
-"accounts". A Chrome that is running keeps its theme until it is stopped and
-started again.
+refused, and so is a light or dark that looks like it (777777), and a hex
+value whose nearest xterm colour is 243 unless --xterm gives another.
+After -- every argument is ACCOUNT or VALUE. An account that is in no
+profile and not in "accounts" is added to "accounts". The picker and list
+show a new colour at once, the status line within half a minute, and a
+Chrome that is running keeps its theme until it is stopped and started
+again.
 `
 
 func cmdColour(args []string, d Deps) int {
-	for _, a := range args {
-		if a == "--" {
-			break
-		}
+	// After -- nothing is a flag: all of it is ACCOUNT and VALUE.
+	flags, after := args, []string(nil)
+	if i := colourTerminator(args); i >= 0 {
+		flags, after = args[:i], args[i+1:]
+	}
+	for _, a := range flags {
 		if a == "-h" || a == "--help" || a == "-help" {
 			fmt.Fprint(d.Stdout, colourHelp)
 			return exitOK
@@ -86,7 +92,7 @@ func cmdColour(args []string, d Deps) int {
 	clear := fs.Bool("clear", false, "")
 	// The flags may come before, between and after ACCOUNT and VALUE.
 	var pos []string
-	for rest := args; ; {
+	for rest := flags; ; {
 		if code, ok := parseFlags(fs, rest); !ok {
 			return code
 		}
@@ -96,12 +102,17 @@ func cmdColour(args []string, d Deps) int {
 		pos = append(pos, fs.Arg(0))
 		rest = fs.Args()[1:]
 	}
+	pos = append(pos, after...)
 	given := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
 	parts := given["light"] || given["dark"] || given["xterm"]
 	value := ""
 	if len(pos) == 2 {
-		value = pos[1]
+		// Trimmed as ACCOUNT is; an empty one is still a VALUE, and not
+		// a colour.
+		if value = strings.TrimSpace(pos[1]); value == "" {
+			return fail(d, notAColour("VALUE", pos[1]))
+		}
 	}
 	switch {
 	case len(pos) < 1 || len(pos) > 2:
@@ -288,6 +299,31 @@ func xtermValue(what, s string) (int, error) {
 	return n, nil
 }
 
+// notAColour is the error for a VALUE that is neither a hex colour nor a
+// number.
+func notAColour(what, s string) error {
+	return usage.Errorf("%s: %q is not a colour: give a hex value (six hex digits, as d75f00 or '#d75f00' in quotes: an unquoted # starts a comment in a shell) or an xterm-256 number, 16 to 255", what, s)
+}
+
+// colourTerminator is where in args the -- is that ends the flags, -1 when
+// there is none. A -- that is the value of --light, --dark or --xterm is
+// that flag's value (and refused as one), not the end of the flags.
+func colourTerminator(args []string) int {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			return i
+		}
+		switch strings.TrimPrefix(strings.TrimPrefix(a, "-"), "-") {
+		case "light", "dark", "xterm":
+			if strings.HasPrefix(a, "-") {
+				i++ // its value, whatever that is
+			}
+		}
+	}
+	return -1
+}
+
 // buildColour makes the whole colour the command line asks for. value is
 // VALUE, a hex colour or an xterm number, from which all three values are
 // made; light, dark and xterm are the flags, each of which (when given)
@@ -306,7 +342,7 @@ func buildColour(value, light, dark, xterm string, given map[string]bool, curren
 			return colour.FromXterm(n)
 		}
 		if !hexValueRE.MatchString(s) {
-			return colour.Colour{}, usage.Errorf("%s: %q is not a colour: give a hex value (six hex digits, as d75f00 or '#d75f00' in quotes: an unquoted # starts a comment in a shell) or an xterm-256 number, 16 to 255", what, s)
+			return colour.Colour{}, notAColour(what, s)
 		}
 		hex, err := hexValue(what, s)
 		if err != nil {

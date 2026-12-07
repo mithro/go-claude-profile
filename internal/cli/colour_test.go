@@ -75,6 +75,10 @@ func TestColourSetsFromOneValue(t *testing.T) {
 		// far enough from it.
 		"the grey above":     {[]string{"colour", "me@example.com", "244"}, colour.Colour{Light: "#808080", Dark: "#939393", Xterm: 244}},
 		"the grey below":     {[]string{"colour", "me@example.com", "242", "--dark", "909090"}, colour.Colour{Light: "#6c6c6c", Dark: "#909090", Xterm: 242}},
+		"VALUE in spaces":    {[]string{"colour", "me@example.com", " d75f00 "}, orange},
+		"a number in spaces": {[]string{"colour", "me@example.com", "93\n"}, xt93},
+		"after --":           {[]string{"colour", "--", "me@example.com", "93"}, xt93},
+		"flags, then --":     {[]string{"colour", "--dark", "aabbcc", "me@example.com", "--", "93"}, colour.Colour{Light: "#8700ff", Dark: "#aabbcc", Xterm: 93}},
 		"a made dark, given": {[]string{"colour", "me@example.com", "5e5e5e", "--dark", "8a8a8a"}, colour.Colour{Light: "#5e5e5e", Dark: "#8a8a8a", Xterm: 59}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -256,6 +260,13 @@ func TestColourRefusals(t *testing.T) {
 			"dark #767676 is reserved for accounts without a configured colour: an account shown in it would look like one that has no colour. Choose another colour, or give the value for dark backgrounds with --dark HEX\n"},
 		"a made dark is near": {[]string{"me@example.com", "59"},
 			"dark #777777 looks like #767676, the colour reserved for accounts without one: an account shown in it would look like one that has no colour. Choose another colour, or give the value for dark backgrounds with --dark HEX\n"},
+		"an empty VALUE": {[]string{"me@example.com", ""}, `VALUE: "" is not a colour`},
+		"a blank VALUE":  {[]string{"me@example.com", "  "}, `VALUE: "  " is not a colour`},
+		// After -- nothing is a flag.
+		"--clear after --":        {[]string{"--", "other@example.com", "--clear"}, `VALUE: "--clear" is not a colour`},
+		"--show after --":         {[]string{"other@example.com", "--", "--show"}, `VALUE: "--show" is not a colour`},
+		"a flag after --":         {[]string{"--", "me@example.com", "93", "--xterm", "94"}, "at most one colour"},
+		"-- as a flag's value":    {[]string{"me@example.com", "93", "--light", "--", "--clear"}, "--show and --clear each stand alone"},
 		"bad --light":             {[]string{"me@example.com", "93", "--light", "blue"}, `--light: "blue" is not a hex colour`},
 		"empty --dark":            {[]string{"me@example.com", "93", "--dark", ""}, `--dark: "" is not a hex colour`},
 		"--xterm a hex":           {[]string{"me@example.com", "93", "--xterm", "d75f00"}, `--xterm: "d75f00" is not an xterm-256 colour number`},
@@ -627,5 +638,27 @@ func TestColourListWithEveryColourTaken(t *testing.T) {
 	// One of them can still be given, with the warning that it is shared.
 	if code := f.run("claude-profile", "colour", "me@example.com", "196"); code != exitOK || !strings.Contains(f.errb.String(), "warning: a0@example.com has the same xterm colour (196)") {
 		t.Errorf("exit %d: %s", code, f.errb)
+	}
+}
+
+func TestColourTerminator(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want int
+	}{
+		{nil, -1},
+		{[]string{"a@example.com", "93"}, -1},
+		{[]string{"--", "a@example.com"}, 0},
+		{[]string{"a@example.com", "--", "--clear"}, 1},
+		{[]string{"--light", "--", "a@example.com"}, -1},
+		{[]string{"-dark", "--", "--", "a@example.com"}, 2},
+		{[]string{"--xterm=93", "--", "a@example.com"}, 1},
+		{[]string{"--show", "--", "a@example.com"}, 1},
+		{[]string{"light", "--"}, 1},
+		{[]string{"--", "--"}, 0},
+	} {
+		if got := colourTerminator(tc.args); got != tc.want {
+			t.Errorf("colourTerminator(%q) = %d, want %d", tc.args, got, tc.want)
+		}
 	}
 }
