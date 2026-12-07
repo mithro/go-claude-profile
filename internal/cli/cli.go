@@ -168,7 +168,6 @@ func printHelp(w io.Writer) {
 	fmt.Fprintf(w, "  %-10s %s\n  %-10s %s\n", "help", "show this help", "version", "print the version")
 }
 
-// fail prints err and returns the exit status for it.
 // fail prints err and returns the exit status for it. The message goes
 // through printableWriter, as warn's does: a session's ID, a tmux session's
 // name or a path in it comes from a file or from tmux.
