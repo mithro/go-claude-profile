@@ -9,12 +9,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/mithro/go-claude-profile/internal/config"
 	"github.com/mithro/go-claude-profile/internal/profile"
@@ -230,7 +233,10 @@ type State struct {
 	Window string            `json:"window,omitempty"`
 }
 
-// LoadState returns what is remembered; the zero State if nothing is.
+// LoadState returns what is remembered; the zero State if nothing is, or
+// if the file does not parse. SaveState never leaves half a file, so one
+// that does not parse was written by something else and holds nothing to
+// keep: the next update replaces it.
 func LoadState(path string) State {
 	var st State
 	if data, err := os.ReadFile(path); err == nil {
@@ -244,14 +250,102 @@ func LoadState(path string) State {
 	return st
 }
 
-// SaveState remembers st.
+// SaveState remembers st. The file is replaced, not written over (a
+// temporary file beside it, renamed into place), so a reader sees the
+// state before or the state after and never half of one. A file that
+// exists keeps its mode. To change what is remembered, use UpdateState.
 func SaveState(path string, st State) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	data, err := json.Marshal(st)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(data, '\n'), 0o600)
+	mode := fs.FileMode(0o600)
+	if fi, err := os.Stat(path); err == nil {
+		mode = fi.Mode().Perm()
+	}
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(append(data, '\n')); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+// UpdateState changes what is remembered: change gets the state as it is on
+// disk and alters it in place. The read, the change and the write are done
+// holding a lock (path + ".lock", beside the file), so that programs
+// started together each add to what the others wrote and none writes back
+// a state from before them. The lock is waited for only for lockWait:
+// after that nothing is changed and the error names the lock. change is
+// then not called.
+func UpdateState(path string, change func(st *State)) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	lock, err := lockState(path + ".lock")
+	if err != nil {
+		return err
+	}
+	defer lock.Close() // closing the file releases the lock
+	st := LoadState(path)
+	change(&st)
+	return SaveState(path, st)
+}
+
+// lockWait is how long UpdateState waits for another program's update,
+// which takes milliseconds: a launch is never held up for longer.
+// lockBusy is called each time the lock is found held (for the tests).
+var (
+	lockWait = time.Second
+	lockBusy = func() {}
+)
+
+// lockState takes the exclusive lock on the file at path, making it if it
+// is not there (it is never removed: removing it would let two hold "the"
+// lock on two files). It asks without waiting, again every few
+// milliseconds, so that a lock that is not released cannot hang a launch.
+func lockState(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|syscall.O_CLOEXEC, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	deadline := time.Now().Add(lockWait)
+	for {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return f, nil
+		}
+		if errors.Is(err, syscall.EINTR) {
+			continue
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			f.Close()
+			return nil, fmt.Errorf("lock %s: %w", path, err)
+		}
+		lockBusy()
+		if !time.Now().Before(deadline) {
+			f.Close()
+			return nil, fmt.Errorf("%s is held by another claude-profile", path)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }

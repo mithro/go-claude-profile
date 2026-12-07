@@ -300,7 +300,14 @@ Not remembered:
 - where sessions start: `--window` on the command line does not move the
   picker's Tab switch.
 
-If the file cannot be written, the launch goes on with a warning.
+The file is replaced whole each time (a temporary file renamed into
+place), and it is read, changed and written holding a lock,
+`last.json.lock` beside it: launchers started together, such as a script
+opening several tmux windows, each add their own entry and none loses
+another's. If the file cannot be written, or the lock is not free within
+a second, the launch goes on with a warning (`could not remember the
+choice`) and nothing is recorded for it. A `last.json` that does not
+parse is treated as empty and replaced by the next launch.
 
 Everything the picker shows and does is a command too:
 

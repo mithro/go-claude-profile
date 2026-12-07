@@ -305,6 +305,28 @@ window, just before tmux is started; the `run` that tmux starts in the
 new window has a terminal and writes the same again). A file that cannot
 be written is a warning, never a failed launch.
 
+Several launchers can be started at once (a script, or tmux-resurrect,
+opening windows that each run one), so the file has two rules, both in
+`internal/menu`:
+
+- `SaveState` replaces the file: a temporary file in the same directory,
+  synced, given the mode of the file it replaces (0600 for a new one) and
+  renamed into place. A reader sees the state before or the state after,
+  never a file cut short.
+- `UpdateState` is the only read-change-write, and it holds an exclusive
+  `flock` on `last.json.lock` beside the file from before the read until
+  after the rename. The lock file is never removed. The lock is asked for
+  without blocking, every 5 ms for at most one second: a launch is never
+  hung by it. When it is not had by then, nothing is read or written and
+  the launch goes on with the same warning as a file that cannot be
+  written (`could not remember the choice: … last.json.lock is held by
+  another claude-profile`).
+- A `last.json` that does not parse is treated as empty and replaced by
+  the next update, as before: since the file is only ever renamed into
+  place, such a file is not one of ours cut short, and there is nothing
+  in it that could be kept. The picker only reads the file, without the
+  lock.
+
 ### Nothing moves
 
 Every cell is cut or padded to a fixed number of columns before it is

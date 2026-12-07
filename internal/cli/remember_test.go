@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/mithro/go-claude-profile/internal/menu"
@@ -284,6 +285,35 @@ func TestALaunchGoesOnWhenItCannotBeRemembered(t *testing.T) {
 	}
 	if want := "claude-profile: warning: could not remember the choice: "; !strings.HasPrefix(f.errb.String(), want) {
 		t.Errorf("stderr = %q, want it to start %q", f.errb, want)
+	}
+}
+
+// Nor is a launch held up by the lock on last.json: when another program
+// holds it and does not let go, the launch goes on with the same warning,
+// and what was remembered stays.
+func TestALaunchGoesOnWhenTheStateIsLocked(t *testing.T) {
+	f := rememberFixture(t)
+	path := menu.StatePath(f.d.Env, f.home)
+	if err := menu.SaveState(path, menu.State{Last: "profile:home"}); err != nil {
+		t.Fatal(err)
+	}
+	held, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	f.terminalRun("claude-profile", "run", "--profile", "work")
+	if len(f.execs) != 1 {
+		t.Errorf("execs = %+v", f.execs)
+	}
+	if want := "claude-profile: warning: could not remember the choice: "; !strings.HasPrefix(f.errb.String(), want) || !strings.Contains(f.errb.String(), "last.json.lock") {
+		t.Errorf("stderr = %q, want it to start %q and name the lock", f.errb, want)
+	}
+	if st := f.state(); st.Last != "profile:home" {
+		t.Errorf("last.json = %+v", st)
 	}
 }
 

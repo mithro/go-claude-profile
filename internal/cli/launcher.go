@@ -141,15 +141,18 @@ func launchClaude(d Deps, o launchOpts) int {
 		if sel.remember == "" || (sel.typed && !atTerminal(d)) {
 			return
 		}
-		st := menu.LoadState(statePath)
-		st.Last = sel.remember
-		if sel.did != "" {
-			st.Did[sel.remember] = sel.did
-		}
-		if sel.windowChoice != "" {
-			st.Window = sel.windowChoice
-		}
-		if err := menu.SaveState(statePath, st); err != nil {
+		// Launchers started together (a script opening tmux windows)
+		// each add to what the others wrote: UpdateState.
+		err := menu.UpdateState(statePath, func(st *menu.State) {
+			st.Last = sel.remember
+			if sel.did != "" {
+				st.Did[sel.remember] = sel.did
+			}
+			if sel.windowChoice != "" {
+				st.Window = sel.windowChoice
+			}
+		})
+		if err != nil {
 			warn(d, "could not remember the choice: %v", err)
 		}
 	}
