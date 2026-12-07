@@ -139,6 +139,11 @@ func (p *terminal) open() (io.ReadCloser, error) {
 // environment: the test may go on changing f.d.Env.
 func (f *fixture) pickerRun(keys, answer string, argv0 string, args ...string) (int, *terminal) {
 	f.t.Helper()
+	if keys == "" && answer != "" {
+		// The answer is typed once the picker has gone, and with no key
+		// it does not go: nothing would be typed at all.
+		f.t.Fatalf("pickerRun: the answer %q with no keys for the picker would never be typed", answer)
+	}
 	p := openTerminal(f.t)
 	// Set for the runs after this one too: a test may compare what this
 	// one starts with what they start.
