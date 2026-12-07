@@ -4,7 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/mithro/go-claude-profile/internal/profile"
 )
@@ -179,5 +181,68 @@ func TestReadSettingsLinkedToNothing(t *testing.T) {
 	write(t, gone, `{"model": "opus"}`)
 	if inv := Read(profile.Profile{Name: "x", Dir: dir}, home); inv.SettingsTarget != gone || !inv.SettingsExists || inv.Model != "opus" {
 		t.Errorf("the link's file exists: %+v", inv)
+	}
+}
+
+// A relative link is one from the directory the link is in, which is not
+// the profile's directory as it is written when that is a link itself;
+// and of a chain of links, the one to say is the last, which is not there,
+// not the first, which is.
+func TestReadSettingsLinkedToNothingThroughOtherLinks(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := func(target, path string) {
+		t.Helper()
+		if err := os.Symlink(target, path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// ~/.claude-x -> ~/real/profiles/x, settings.json -> ../shared/settings.json
+	realDir := filepath.Join(home, "real", "profiles", "x")
+	if err := os.MkdirAll(realDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(home, ".claude-x")
+	link(realDir, dir)
+	link("../shared/settings.json", filepath.Join(realDir, "settings.json"))
+	inv := Read(profile.Profile{Name: "x", Dir: dir}, home)
+	if want := filepath.Join(home, "real", "profiles", "shared", "settings.json"); inv.SettingsTarget != want || inv.SettingsExists || len(inv.Notes) != 0 {
+		t.Errorf("a relative link in a linked profile directory:\n got %q (exists %v, notes %q)\nwant %q", inv.SettingsTarget, inv.SettingsExists, inv.Notes, want)
+	}
+
+	// settings.json -> a -> elsewhere/b -> missing (each relative to where
+	// its link is).
+	dir = filepath.Join(home, ".claude-y")
+	if err := os.MkdirAll(filepath.Join(dir, "elsewhere"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link("a", filepath.Join(dir, "settings.json"))
+	link("elsewhere/b", filepath.Join(dir, "a"))
+	link("missing", filepath.Join(dir, "elsewhere", "b"))
+	inv = Read(profile.Profile{Name: "y", Dir: dir}, home)
+	if want := filepath.Join(dir, "elsewhere", "missing"); inv.SettingsTarget != want || inv.SettingsExists || len(inv.Notes) != 0 {
+		t.Errorf("a chain of links:\n got %q (exists %v, notes %q)\nwant %q", inv.SettingsTarget, inv.SettingsExists, inv.Notes, want)
+	}
+
+	// Links in a circle lead nowhere, and reading them ends: it is said
+	// as something that could not be read.
+	dir = filepath.Join(home, ".claude-z")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link("a", filepath.Join(dir, "settings.json"))
+	link("b", filepath.Join(dir, "a"))
+	link("a", filepath.Join(dir, "b"))
+	done := make(chan Inventory, 1)
+	go func() { done <- Read(profile.Profile{Name: "z", Dir: dir}, home) }()
+	select {
+	case inv = <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Read does not end on links in a circle")
+	}
+	if inv.SettingsTarget != "" || len(inv.Notes) != 1 || !strings.Contains(inv.Notes[0], "settings.json: ") {
+		t.Errorf("links in a circle: target %q exists %v notes %q", inv.SettingsTarget, inv.SettingsExists, inv.Notes)
 	}
 }

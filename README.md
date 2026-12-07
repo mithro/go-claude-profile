@@ -942,7 +942,8 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
   project) and `marketplaces`, all always present; and `color`,
   `settings_target` (when `settings.json` is a symlink: settings shared
   with another profile; with `settings_exists` false, a link to a file
-  that is not there), `model` and `notes` (what could not be read)
+  that is not there, and the path is the one that is missing, also at
+  the end of several links), `model` and `notes` (what could not be read)
   when there is something to say.
 - `claude-profile migrate --json …` prints one object: `action` (`move` or
   `copy`), `dry_run`, `from` and `to` (profile names), `source_session_id`,

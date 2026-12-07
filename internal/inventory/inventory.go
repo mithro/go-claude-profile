@@ -77,6 +77,33 @@ func (inv Inventory) Counts() (enabled, disabled int) {
 	return enabled, disabled
 }
 
+// missingTarget is where link leads when that is nowhere: the path that
+// does not exist, which is the target of the last link of a chain and not
+// of the first one. A relative target is one from the directory its link
+// is really in, which is not the one in the link's path when a directory
+// in that path is a link itself. It is "" when link is not a link.
+func missingTarget(link string) string {
+	target := ""
+	// More links than a path may have when the kernel follows it: links
+	// in a circle end here, though the caller has no such path to ask
+	// about (following one fails with another error than "not there").
+	for range 255 {
+		next, err := os.Readlink(link)
+		if err != nil {
+			break
+		}
+		if !filepath.IsAbs(next) {
+			dir := filepath.Dir(link)
+			if real, err := filepath.EvalSymlinks(dir); err == nil {
+				dir = real
+			}
+			next = filepath.Join(dir, next)
+		}
+		target, link = next, next
+	}
+	return target
+}
+
 // Read reads p's inventory. home is the user's home directory (the default
 // profile's .claude.json is there, not in the profile's directory).
 func Read(p profile.Profile, home string) Inventory {
@@ -89,12 +116,7 @@ func Read(p profile.Profile, home string) Inventory {
 	} else if os.IsNotExist(err) {
 		// A link to a file that is not there: where it leads is still
 		// what there is to say, with SettingsExists false.
-		if target, err := os.Readlink(inv.Settings); err == nil {
-			if !filepath.IsAbs(target) {
-				target = filepath.Join(p.Dir, target)
-			}
-			inv.SettingsTarget = target
-		}
+		inv.SettingsTarget = missingTarget(inv.Settings)
 	}
 	var settings struct {
 		EnabledPlugins        map[string]json.RawMessage `json:"enabledPlugins"`
