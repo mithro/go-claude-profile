@@ -842,7 +842,7 @@ is one.
 
 ## Piece 3: `claude-profile monitor`
 
-Every running session with what it uses, on a screen that is read again
+Every running session with what it uses, and every suspended one, on a screen that is read again
 every 5 seconds while it is looked at and every 15 minutes while it is
 not; `--once` and `--json` print one reading. It reads, and changes only
 its own columns file and, in tmux, its window's name.
@@ -886,6 +886,10 @@ its own columns file and, in tmux, its window's name.
   named `claude monitor` when tmux names it itself.
 - One column of space on the left; no task limit (the threads alone);
   `waiting` in yellow.
+- **Suspended sessions are shown**, dimmed, with the state `suspended`:
+  the ones a `claude-resume` placeholder holds in a tmux pane, under
+  their profile after its running ones, counted in the profile's row and
+  the title apart from the running ones.
 
 ### Approaches
 
@@ -905,8 +909,13 @@ its own columns file and, in tmux, its window's name.
 
 ### How it is built
 
-- `internal/monitor` makes a `Snapshot` from the running sessions
-  (`sessions.Live`), a `/proc` root and a cgroup root. `Monitor` keeps,
+- `internal/monitor` makes a `Snapshot` from the running and the
+  suspended sessions (`sessions.Scan`: the panes are listed once for
+  both), a `/proc` root and a cgroup root. A suspended session has a
+  transcript (the profile is the one whose directory has it, as `Scan`
+  finds it; one in no profile is left out) but no process: its usage is
+  none (`usage_from` `""`), and its transcript is read and forgotten as a
+  running one's is. `Monitor` keeps,
   between readings, each cgroup's (or process tree's) CPU time for the
   rate, and how far each transcript has been read.
 - **Scope.** A session's cgroup is `/proc/<pid>/cgroup`. It is `limited`
