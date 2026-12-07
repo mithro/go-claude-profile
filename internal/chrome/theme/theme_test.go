@@ -101,7 +101,7 @@ func TestWriteAndStatus(t *testing.T) {
 		os.WriteFile(filepath.Join(udd, "Default", "Preferences"), b, 0o644)
 	}
 	write(map[string]any{"extensions": map[string]any{"theme": map[string]any{"id": "user_color_theme_id"}}})
-	if s, _ := Status(udd, id); s != Missing {
+	if s, _ := Status(udd, id); s != Seeded {
 		t.Errorf("seed theme: %s", s)
 	}
 	// Named as the theme in use, but not registered: Chrome shows its

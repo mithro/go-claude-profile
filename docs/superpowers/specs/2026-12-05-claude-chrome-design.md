@@ -624,6 +624,12 @@ to replace `nested_chrome.py --cdp/--port` and `cdp_eval.py`.
     else `theme: missing`. All three are needed: Chrome shows its default
     colours when the directory is gone, while the profile still names the
     theme, and for a theme that is only named.
+  - A profile without the theme whose `extensions.theme.id` is
+    `user_color_theme_id` has Chrome's seed colour, as `start
+    --seed-colour` leaves it: the three commands say
+    `theme: missing (seed colour)`, and `start` gives no advice to restart
+    it, with or without the flag (the flag is per invocation; the
+    Preferences say what the Chrome was started with).
   - A missing theme is a warning, not a failure. `start` warns for a
     running Chrome that it reuses without its theme (started by an older
     claude-chrome, or with another theme picked in it): the theme comes

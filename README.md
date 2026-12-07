@@ -1000,7 +1000,7 @@ and writes the same records, so it can take over the Python's Chromes (see
 | Command | What it does |
 |---|---|
 | `claude-chrome start [NAME]` | Makes NAME (default: the first of `CLAUDE_CHROMES`, else the session's account Chrome) run and work, grants it to the calling session and prints `deviceId=...`. Exit 0 ready, 1 refused (the message names the fix), 2 NEEDS USER. |
-| `claude-chrome status [NAME]` | The nested display, and each Chrome's process, scope, `deviceId`, `theme: ok\|missing`, host limit, whether this session holds a grant for it, and `profile="..."`, the Chrome profile name `start` gives it. |
+| `claude-chrome status [NAME]` | The nested display, and each Chrome's process, scope, `deviceId`, `theme: ok\|missing` (`missing (seed colour)` after `start --seed-colour`), host limit, whether this session holds a grant for it, and `profile="..."`, the Chrome profile name `start` gives it. |
 | `claude-chrome check [NAME]` | Validates a running Chrome again and refreshes the grant. |
 | `claude-chrome stop NAME` | Closes the Chrome as its X button does (pages run their unload handlers), then stops what is left. The nested display stays. |
 | `claude-chrome close-chrome [--dir DIR] NAME PID` | What the logout guard unit runs: closes NAME if it is still PID. With `--dir` (as the guard passes it) it needs no config.json entry. |
@@ -1189,8 +1189,10 @@ to a grant file holds a lock on the directory's `.lock`.
   turns into a muted palette, for a profile that cannot take the
   extension: the extension is then taken out of the profile (Chrome would
   use it and drop the seed colour; the theme's files are not written, so
-  this works when they cannot be), `status` says `theme: missing`, and
-  the next `start` without the flag installs the extension again.
+  this works when they cannot be), `start` and `status` say
+  `theme: missing (seed colour)`, and the next `start` without the flag
+  that finds the Chrome stopped installs the extension again. One that
+  finds it running leaves it as it is and does not advise a restart.
 - **Logout guard.** A user unit per Chrome
   (`claude-chrome-close-<pid>-<hash of its user-data-dir>`) that, at logout
   or shutdown, closes the Chrome gracefully before it and the desktop are
@@ -1470,7 +1472,9 @@ config.json has to describe each one exactly:
   claude-chrome.
 - **The theme reads `theme: missing`** for a Chrome that was already
   running: `start` installs the theme extension when it starts a Chrome,
-  so it comes with the next stop and start.
+  so it comes with the next stop and start. (`theme: missing (seed
+  colour)` is a Chrome started with `--seed-colour`, which has no theme
+  extension on purpose.)
 - **Turn the Python plugin's hooks off.** Its guard knows one Chrome per
   grant; claude-chrome's grants can hold several, so running both guards
   refuses calls one of them should allow.

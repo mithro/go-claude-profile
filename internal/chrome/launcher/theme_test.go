@@ -566,3 +566,30 @@ func TestCachedColoursThatCannotBeRemoved(t *testing.T) {
 		t.Errorf("out %s\nerr %s", w.out.String(), e)
 	}
 }
+
+// A Chrome started with --seed-colour has no theme extension on purpose:
+// a later start without the flag, which finds it running, does not advise
+// stopping it, and status says why the theme is missing.
+func TestSeedColourChromeIsNotToldToRestart(t *testing.T) {
+	w := newWorld(t)
+	w.l.SeedColour = true
+	w.working("work")
+	w.l.SeedColour = false // the flag is per invocation
+	if err := w.start("work", CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(w.out.String(), "theme: missing (seed colour)\n") || strings.Contains(w.err.String(), "theme") {
+		t.Errorf("out %s\nerr %s", w.out.String(), w.err.String())
+	}
+	if s := w.status("work"); !strings.Contains(s, "theme: missing (seed colour)") {
+		t.Errorf("%s", s)
+	}
+	// A theme that is missing for another reason is not called that.
+	w.editPrefs("work", func(prefs map[string]any) { delete(prefs, "extensions") })
+	if err := w.start("work", CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(w.out.String(), "theme: missing\n") || !strings.Contains(w.err.String(), "claude-chrome stop work") {
+		t.Errorf("out %s\nerr %s", w.out.String(), w.err.String())
+	}
+}

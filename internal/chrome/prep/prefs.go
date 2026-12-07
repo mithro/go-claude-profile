@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/mithro/go-claude-profile/internal/chrome/theme"
 	"github.com/mithro/go-claude-profile/internal/colour"
 )
 
@@ -64,7 +65,7 @@ func HardenPrefs(dir, dest string, purpose Purpose, seed *SeedColour) error {
 		put(prefs, 3, "browser", "theme", "color_variant2")
 		put(prefs, 2, "browser", "theme", "color_scheme2")
 		put(prefs, false, "browser", "theme", "is_grayscale2")
-		put(prefs, Obj{"id": "user_color_theme_id", "system_theme": 0}, "extensions", "theme")
+		put(prefs, Obj{"id": theme.SeedID, "system_theme": 0}, "extensions", "theme")
 	}
 	if err := os.MkdirAll(filepath.Join(dir, "Downloads"), 0o700); err != nil {
 		return err

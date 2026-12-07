@@ -294,7 +294,9 @@ func (l *Launcher) report(c Chrome, st *state.State, dev string) error {
 		// claude-chrome), without its theme's files, or with another theme
 		// picked in it since. A Chrome this run started itself is not told
 		// to restart: installTheme has said why it has no theme, and
-		// another start would end the same way.
+		// another start would end the same way. Nor is one that has
+		// Chrome's seed colour (theme.Seeded, not theme.Missing): it was
+		// started with --seed-colour, to be without the theme.
 		if _, _, err := l.writeTheme(c); err != nil {
 			l.warn("%s does not have its colour theme, and it cannot be installed: %v", c.Name, err)
 		} else {
@@ -310,14 +312,14 @@ func (l *Launcher) report(c Chrome, st *state.State, dev string) error {
 // themeStatus is whether c's profile uses its theme extension, and the
 // extension's files are there for Chrome to load: without them Chrome
 // starts in its default colours, with the profile still naming the theme.
+// A profile that has Chrome's seed colour instead is theme.Seeded.
 func (l *Launcher) themeStatus(c Chrome) string {
 	dir, _, _ := l.themeDir(c)
-	if !exists(filepath.Join(dir, "manifest.json")) {
-		return theme.Missing
-	}
-	id, err := theme.ExtensionID(dir)
-	if err != nil {
-		return theme.Missing
+	// No extension has the ID "": without the theme's files the answer is
+	// Missing or Seeded.
+	id := ""
+	if exists(filepath.Join(dir, "manifest.json")) {
+		id, _ = theme.ExtensionID(dir)
 	}
 	s, err := theme.Status(c.Dest, id)
 	if err != nil {

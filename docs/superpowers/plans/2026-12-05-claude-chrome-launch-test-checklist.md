@@ -286,6 +286,7 @@ No Python equivalent: there the theme was Chrome's seed colour.
 | `--seed-colour` writes the seed colour and takes the extension out; the next start without it puts it back | launcher `TestSeedColourInsteadOfTheTheme`; prep `TestRemoveTheme`, `TestHardenPrefs/seed colour only when asked` |
 | review fix: `--seed-colour` takes the extension out whether or not the theme's files can be written (it writes none, and warns of none) | launcher `TestSeedColourWhenTheThemeCannotBeWritten` |
 | review fix: Chrome's cached colours that cannot be removed are a warning of their own; the manifest is written and the theme registered, `theme: ok` | theme `TestStalePack`; launcher `TestCachedColoursThatCannotBeRemoved` |
+| review fix: a Chrome started with `--seed-colour` reads `theme: missing (seed colour)` in `start` and `status`, and a later `start` without the flag that finds it running gives no advice to restart; a theme missing for another reason still reads `theme: missing` with the advice | launcher `TestSeedColourChromeIsNotToldToRestart`; theme `TestWriteAndStatus` (`Seeded`) |
 | a real Chrome draws its frame in the theme's colour after a first start, takes the registration as its own (fills it in, writes `pack` and the cache), and shows a changed colour at the next start | `live`: `TestLive/Chrome shows the account's colour`, `…/Chrome took the theme as its own`, `…/a changed colour shows at the next start` |
 
 ## Live (`make test-chrome-live`)

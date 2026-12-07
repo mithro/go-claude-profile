@@ -362,17 +362,25 @@ func IDForPath(path string) string {
 	return string(out)
 }
 
+// SeedID is what a profile names as its theme in use when it has Chrome's
+// own colour theme, made from a seed colour (start --seed-colour writes
+// it), and no extension.
+const SeedID = "user_color_theme_id"
+
 // Theme states.
 const (
 	OK      = "ok"
 	Missing = "missing"
+	// Seeded is missing on purpose: the profile has Chrome's seed colour
+	// instead (SeedID), as start --seed-colour leaves it.
+	Seeded = "missing (seed colour)"
 )
 
 // Status is OK when the profile in udd (its Default profile) has the
 // extension with this ID registered and names it as the theme in use, else
-// Missing. Both are needed: Chrome shows its default colours for a theme
-// that is only named. It reads Preferences only, and does not look for the
-// extension's files.
+// Missing, or Seeded when it names Chrome's seed colour. Both are needed:
+// Chrome shows its default colours for a theme that is only named. It reads
+// Preferences only, and does not look for the extension's files.
 func Status(udd, id string) (string, error) {
 	data, err := os.ReadFile(filepath.Join(udd, "Default", "Preferences"))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -394,6 +402,9 @@ func Status(udd, id string) (string, error) {
 	}
 	if _, registered := prefs.Extensions.Settings[id]; registered && prefs.Extensions.Theme.ID == id {
 		return OK, nil
+	}
+	if prefs.Extensions.Theme.ID == SeedID {
+		return Seeded, nil
 	}
 	return Missing, nil
 }
