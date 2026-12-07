@@ -1048,7 +1048,9 @@ case.
   change those values of the colour the account already has and keep the
   others; for an account without a colour, the values not given are made
   from `--light`, else from `--xterm` (`--dark` alone is then an error).
-  They may be given before or after ACCOUNT and VALUE.
+  They may be given before or after ACCOUNT and VALUE. After `--` nothing
+  is a flag: every argument is ACCOUNT or VALUE. Space around VALUE is
+  dropped, as it is around ACCOUNT.
 - **The list** (no colour given, at a terminal: the same rule as for
   [the picker](#the-picker), which is stdin a terminal, `TERM` set and not
   `dumb`, and a terminal to open) is one screen of twelve colours, each
@@ -1059,12 +1061,18 @@ case.
   colour the account has, when it is one of them.
   - The twelve are xterm colours, each exactly what its number gives:
     196 red, 166 orange, 137 tan, 100 olive, 28 green, 30 teal, 32 blue,
-    27 royal blue, 93 violet, 171 orchid, 162 magenta and 132 mauve. They
-    are at least 35 apart from each other by the distance above (black to
-    white is 100), 30 from the reserved grey, and each has a contrast of
-    at least 3:1 with both black and white.
+    27 royal blue, 93 violet, 171 orchid, 162 magenta and 132 mauve. Their
+    `light` values, which are the xterm colours' own, are at least 35
+    apart from each other by the distance above (black to white is 100)
+    and 30 from the reserved grey, and each has a contrast of at least
+    3:1 with both black and white. Their `dark` values, made from those,
+    are at least 35 apart too, and at least 28 from the grey (tan's is
+    28.7).
   - A colour another account has (the same `xterm`, `light` or `dark`) is
     left out, and the list says how many were.
+  - When other accounts have all twelve, there is no list: the command
+    says so and exits 1, and a colour can still be given (`colour ACCOUNT
+    VALUE`).
   - With `NO_COLOR` set the list has no swatches and says so; the names
     and values are still there to choose by.
 - **`--show`** prints the email, where the colour comes from, and the
@@ -1072,7 +1080,9 @@ case.
   "dark", "xterm"}, "color_source"}`, the account's entry in `list
   --json`'s `account_details`, all keys always present. An account
   without a colour is shown with the reserved one (`color_source` is
-  `fallback`).
+  `fallback`). The email is spelt as `list` spells it, whatever was
+  typed: as a profile logged into the account has it, else as its entry
+  in `accounts` does.
 - **`--clear`** removes the `color`. The account stays in `accounts`, as
   its email alone, and has the reserved colour again. Clearing an account
   that has no colour changes nothing (exit 0).
@@ -1089,10 +1099,11 @@ case.
   two hex values only where `COLORTERM` is `truecolor` or `24bit`: any
   other swatch would not be the colour itself). On stderr where it was
   written, a warning that names another account with the same `xterm`,
-  `light` or `dark` (that is allowed), and a reminder: the picker, `list`
-  and the status line show the colour from now on, and a Chrome takes it
-  at its next start, so one that is running keeps its theme until
-  `claude-chrome stop NAME` and `claude-chrome start NAME`.
+  `light` or `dark` (that is allowed), and a reminder: the picker and
+  `list` show the colour at once and the status line within half a
+  minute (it caches the answer), and a Chrome takes it at its next
+  start, so one that is running keeps its theme until `claude-chrome stop
+  NAME` and `claude-chrome start NAME` (other sessions may be using it).
 - **Refusals**, all usage errors (exit 2) before anything is written:
   - a VALUE, `--light` or `--dark` that is not six hex digits, or a
     number that is not 16 to 255 (0 to 15 are the terminal's own colours,
@@ -1101,6 +1112,17 @@ case.
     whether given or made (`colour ACCOUNT 243` makes `light` `#767676`).
     A hex value whose nearest xterm colour is 243 (`777777`) is refused
     too, unless `--xterm` gives another number;
+  - a `light` or `dark` that looks like the reserved `#767676`: one less
+    than 3 from it by the distance above, which is `#6f6f6f` to `#7d7d7d`
+    among the greys (`colour ACCOUNT 777777 --xterm 100`, or `--light
+    777777` for an account that has a colour). The message says that the
+    value looks like the colour reserved for accounts without one. The
+    values of the xterm colours beside it (242 `#6c6c6c`, 244 `#808080`)
+    are about 4 away and are allowed. When it is the `dark` the command
+    made that is refused (`5e5e5e` makes `#767676`; 59, 240 and 241 make
+    one near it), the message says to give one with `--dark`. Only the
+    command refuses these: a `config.json` written by hand is refused the
+    reserved values alone;
   - an ACCOUNT that is not an email address (a profile's name gets the
     account to give instead);
   - `--show` or `--clear` with a colour or with each other, and `--json`

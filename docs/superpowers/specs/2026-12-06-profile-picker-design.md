@@ -597,6 +597,34 @@ Decided in the building, not by the owner:
   `--xterm N` as the way to keep the hex value. The writer
   (`config.SetAccountColour`) checks again, and the file is loaded before
   it replaces the old one, as for every write.
+- **A light or dark that looks like the reserved grey** is refused too
+  (review, 8 December 2026: `777777 --xterm 100` stored a grey that no
+  one could tell from the reserved one, while the xterm value was already
+  refused by nearness). "Looks like" is a CIELAB distance under
+  `colour.ReservedNear`, 3: above 2, about the least difference that is
+  seen and about where the greys beside `#767676` stop having 243 as
+  their nearest xterm colour, and under 3.95, the distance of xterm 244's
+  own `#808080` (242's `#6c6c6c` is at 4.01). 244 and 242 are allowed
+  indices, so the light values they make must be; a threshold of 5 would
+  have refused both. The dark value is made, not given, and three
+  indices make one inside the threshold (59, 240, 241; and `5e5e5e` makes
+  `#767676` itself): those are refused with `--dark HEX` offered as the
+  way to keep the rest. Both the command and `config.SetAccountColour`
+  apply the rule (`Colour.CheckNotNearReserved`). `config.Load` does not:
+  a file that loads today would stop loading, and every command with it,
+  over two values that are only hard to tell apart.
+- **The email printed** (by `--show`, `--show --json` and every message)
+  is the one `list --json` has for the account: a profile's spelling
+  before the `accounts` entry's. The file keeps the entry's own spelling.
+- **`--`** ends the flags for good: what follows is ACCOUNT and VALUE
+  only, though the flags may otherwise come anywhere. VALUE is trimmed as
+  ACCOUNT is, and an empty one is not a colour (it does not open the
+  list).
+- **The reminder** after a change says where the colour shows and when:
+  the picker and `list` at once, the status line within half a minute
+  (its script caches `list --json` for 30 seconds), a Chrome at its next
+  start, with the launcher's own caveat that other sessions may be using
+  the one to be stopped.
 - **An account that is in no profile and not in `accounts`** is allowed:
   `accounts` exists to show accounts that have no profile. The command
   says that it was added. An ACCOUNT that is not an email address is
@@ -610,12 +638,19 @@ Decided in the building, not by the owner:
   makes them) were picked from the colour cube by taking, one at a time,
   the colour farthest from those already taken, among those with a
   contrast of at least 3:1 with black and with white and at least 30 from
-  the reserved grey. They are at least 35 apart; the tests hold them to
-  all of that.
+  the reserved grey. They are at least 35 apart. All of that is of their
+  light values, the xterm colours' own, which is what they were picked
+  by. The dark values, made from those, are at least 35 apart too and at
+  least 28 from the grey (tan's is 28.7, under the 30 of the light
+  values), and have a contrast of at least 3:1 with black. The tests hold
+  both to their floors. When other accounts have all twelve the command
+  says so and exits 1.
 - **The list is its own model**, `tui.Colours`, beside the profile
   picker's `Model`, with its own action (`ActColour`), drawn by the same
-  loop (`run`, which `Run` and `RunColours` call), so it has the picker's
-  care of the terminal and of signals. Every cell has a fixed width.
+  loop (`RunScreen`, which `Run`, `RunColours` and the monitor call), so
+  it has the picker's care of the terminal and of signals. `Update` keeps
+  the cursor on the screen, on a key and on a resize; `View` changes
+  nothing. Every cell has a fixed width.
   Leaving it (`q`, Esc, Ctrl-C, or the terminal going away) changes
   nothing, prints nothing and exits 1, as leaving the picker does. With
   `NO_COLOR` it has no swatches and says so on its second line. The
