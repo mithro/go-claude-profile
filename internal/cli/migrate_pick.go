@@ -4,13 +4,13 @@ import (
 	"bufio"
 	"fmt"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/mithro/go-claude-profile/internal/menu"
 	"github.com/mithro/go-claude-profile/internal/migrate"
 	"github.com/mithro/go-claude-profile/internal/profile"
 	"github.com/mithro/go-claude-profile/internal/resume"
+	"github.com/mithro/go-claude-profile/internal/term"
 	"github.com/mithro/go-claude-profile/internal/usage"
 )
 
@@ -159,14 +159,7 @@ func sessionLine(s resume.Session, info resume.Info, home string, pid int) strin
 // printable is s as one line of plain text. Titles, prompts and paths come
 // from the transcript, and may hold anything: escape sequences would be
 // obeyed by the terminal.
-func printable(s string) string {
-	return strings.Join(strings.Fields(strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || !unicode.IsPrint(r) && !unicode.IsSpace(r) {
-			return ' '
-		}
-		return r
-	}, s)), " ")
-}
+func printable(s string) string { return term.Line(s) }
 
 // clipEnd shortens s to n characters, marking what was cut from its end.
 func clipEnd(s string, n int) string {

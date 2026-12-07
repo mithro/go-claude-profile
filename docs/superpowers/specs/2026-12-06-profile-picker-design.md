@@ -424,7 +424,14 @@ is what a person types (issue #24). So:
   session's name from: the registry file of a process that is gone
   hides nothing), those whose title is NAME,
   else those whose title starts with it. Case is ignored and each run of
-  white space is one space. `goto` tries only the running and suspended
+  white space is one space. A title is compared as it is shown, and the
+  two lists show it differently: the text of `sessions` is `term.Line`
+  of it (the rule `printable` in `internal/cli` always had, moved so
+  that the lookup calls the same function), the picker's cell
+  `term.Clean` and then `term.Printable`. NAME may match either; for the
+  cell, format characters (a zero-width space is drawn as nothing) are
+  left out of both sides, so what is read off the screen and what is
+  copied from it both match. `goto` tries only the running and suspended
   sessions' titles, so a past session with a like title is not in the
   way.
 - **More than one is refused** as a usage error (exit 2) that lists each

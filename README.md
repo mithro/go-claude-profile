@@ -342,7 +342,10 @@ claude-profile settings work                  # edit ~/.claude-work/settings.jso
   take such a title too, when no session has what was typed as its name:
   first the sessions whose title is exactly that, then those whose title
   starts with it; upper and lower case are the same, and so is any run
-  of spaces and one space. The `~ ` is not part of the title. One match
+  of spaces and one space. A title is compared as the lists show it, not
+  as the transcript holds it: where `sessions` prints a space for a
+  control character, a space is typed, and what the picker leaves out of
+  its cell is left out. The `~ ` is not part of the title. One match
   is used. More than one is a usage error (exit 2) that lists each
   session's ID, profile and title, for the ID to be given instead:
 

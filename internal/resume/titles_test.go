@@ -81,6 +81,11 @@ func TestMatchTitle(t *testing.T) {
 		{Hit: Hit{Profile: "b", SessionID: "3"}, Title: "Write  the\tdocs"},
 		{Hit: Hit{Profile: "b", SessionID: "4"}, Title: "write the docs"},
 		{Hit: Hit{Profile: "b", SessionID: "5"}, Title: "Résumé parser"},
+		// As the lists show it: sessions "Tidy up the repo", the picker
+		// "Tidy up\u200btherepo" (the character that turns the text round is
+		// dropped there) and "Star \u2b50 chart".
+		{Hit: Hit{Profile: "c", SessionID: "6"}, Title: "Tidy\x1b\x07up\u200bthe\u202erepo"},
+		{Hit: Hit{Profile: "c", SessionID: "7"}, Title: "Star \u2b50\ufe0f chart"},
 	}
 	cases := []struct {
 		value string
@@ -96,6 +101,15 @@ func TestMatchTitle(t *testing.T) {
 		{"login", nil}, // not a prefix
 		{"", nil},
 		{"   ", nil},
+		{"\u200b", nil},                         // nothing that can be seen is no start of every title
+		{"tidy up the repo", []string{"6"}},     // the text of sessions
+		{"Tidy up\u200btherepo", []string{"6"}}, // the picker's cell, copied
+		{"tidy uptherepo", []string{"6"}},       // and read off it
+		{"tidy upthe", []string{"6"}},
+		{"tidy up the r", []string{"6"}},
+		{"Star \u2b50\ufe0f chart", []string{"7"}},
+		{"star \u2b50 chart", []string{"7"}},
+		{"star \u2b50 c", []string{"7"}},
 	}
 	for _, c := range cases {
 		var got []string

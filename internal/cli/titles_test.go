@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -302,6 +303,22 @@ func TestGotoByGeneratedTitle(t *testing.T) {
 // sessions does.
 func TestPickerMarksAGeneratedTitle(t *testing.T) {
 	f, _ := titleWorld(t)
+	screen := f.pickerScreen()
+	for _, want := range []string{"~ Fix the login bug", "~ Write the docs", " past-one"} {
+		if !strings.Contains(screen, want) {
+			t.Errorf("no %q:\n%s", want, screen)
+		}
+	}
+	if strings.Contains(screen, "~ past-one") || strings.Contains(screen, "~ running-one") {
+		t.Errorf("a name is marked:\n%s", screen)
+	}
+}
+
+// pickerScreen is what the picker draws, 160 columns wide, with profile
+// work open and everything loaded.
+func (f *fixture) pickerScreen() string {
+	t := f.t
+	t.Helper()
 	w, err := load(f.d)
 	if err != nil {
 		t.Fatal(err)
@@ -325,14 +342,67 @@ func TestPickerMarksAGeneratedTitle(t *testing.T) {
 	for len(msgs) > 0 {
 		m.Update(<-msgs)
 	}
-	screen := strings.Join(m.View(), "\n")
-	for _, want := range []string{"~ Fix the login bug", "~ Write the docs", " past-one"} {
-		if !strings.Contains(screen, want) {
-			t.Errorf("no %q:\n%s", want, screen)
+	return strings.Join(m.View(), "\n")
+}
+
+// pickerLabel is the generated title the picker draws that starts with
+// start, as it is in the cell: without the mark and the cell's padding.
+func (f *fixture) pickerLabel(start string) string {
+	f.t.Helper()
+	screen := f.pickerScreen()
+	m := regexp.MustCompile(`~ (` + regexp.QuoteMeta(start) + `[^\x1b\n]*?) *(?:\x1b|\n|$)`).FindStringSubmatch(screen)
+	if m == nil {
+		f.t.Fatalf("the picker shows no title starting %q:\n%s", start, screen)
+	}
+	return m[1]
+}
+
+// What a list shows of a title is not always what the transcript holds:
+// the text of sessions and the picker's cell each make it one line of
+// plain text in their own way. What either shows names the session.
+func TestATitleIsFoundAsEachListShowsIt(t *testing.T) {
+	f, work := sessionWorld(t)
+	src := filepath.Join(f.root, "src")
+	// An escape and a zero-width space: sessions shows a space for each,
+	// the picker a space for the escape and nothing to see for the other.
+	f.generated(work, sidFix, filepath.Join(src, "fix"), "Fix\x1bthe\u200bbug", time.Hour)
+	// An emoji with its variation selector, which the picker drops.
+	f.generated(work, sidDocs, filepath.Join(src, "docs"), "Heart \u2764\ufe0f beat\nsecond line", 2*time.Hour)
+	if got := f.listed(sidFix); got != "~ Fix the bug" {
+		t.Fatalf("listed as %q", got)
+	}
+	if got := f.listed(sidDocs); got != "~ Heart \u2764\ufe0f beat second line" {
+		t.Fatalf("listed as %q", got)
+	}
+	inPicker := f.pickerLabel("Fix")
+	if inPicker != "Fix the\u200bbug" {
+		t.Fatalf("the picker shows %q", inPicker)
+	}
+	heart := f.pickerLabel("Heart")
+	if heart != "Heart \u2764 beat second line" {
+		t.Fatalf("the picker shows %q", heart)
+	}
+	for arg, want := range map[string]string{
+		"Fix the bug":                         sidFix, // as sessions prints it
+		inPicker:                              sidFix, // copied from the picker's cell
+		"fix thebug":                          sidFix, // read off the picker and typed
+		"fix th":                              sidFix,
+		"Heart \u2764\ufe0f beat second line": sidDocs,
+		heart:                                 sidDocs,
+		"heart \u2764 b":                      sidDocs,
+	} {
+		if got := f.resumes(arg); got != want {
+			t.Errorf("resume %q started %q, want %s: %s", arg, got, want, f.errb)
 		}
 	}
-	if strings.Contains(screen, "~ past-one") || strings.Contains(screen, "~ running-one") {
-		t.Errorf("a name is marked:\n%s", screen)
+	// goto compares the same way.
+	f.process(800, 1, "1", "bash")
+	f.process(801, 800, "2", "claude-resume "+sidFix)
+	f.runOut["tmux -S /sock list-panes"] += "%12:@11:5:800:main:fix\n"
+	for _, arg := range []string{"Fix the bug", inPicker, "fix thebug"} {
+		if got := f.selects(arg); !slices.Equal(got, []string{"main:@11"}) {
+			t.Errorf("goto %q selected %v: %s", arg, got, f.errb)
+		}
 	}
 }
 

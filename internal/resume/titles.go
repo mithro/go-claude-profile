@@ -3,8 +3,10 @@ package resume
 import (
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"github.com/mithro/go-claude-profile/internal/profile"
+	"github.com/mithro/go-claude-profile/internal/term"
 )
 
 // The kinds of label a session is listed under.
@@ -81,20 +83,39 @@ func Generated(profiles []profile.Profile, skip func(profile, sessionID string) 
 // white space one space.
 func foldTitle(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), " ")) }
 
+// unseen is s without the format characters, which a terminal draws as
+// nothing (a zero-width space, a soft hyphen): what is read off the screen
+// and typed has none, what is copied from it may have them.
+func unseen(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
 // MatchTitle is the sessions of list that value names by title: the ones
 // whose title is value, else the ones whose title starts with it. Case is
 // ignored. More than one is for the caller to refuse.
+//
+// A title is compared as the lists show it, not as the transcript holds it,
+// and the two lists differ: the text of sessions is term.Line of it, the
+// picker's cell term.Clean and then term.Printable (in term.Fit). Either
+// names the session, the cell's also without what cannot be seen in it.
 func MatchTitle(list []Titled, value string) []Titled {
-	want := foldTitle(value)
-	if want == "" {
+	want, wantCell := foldTitle(value), foldTitle(unseen(value))
+	if want == "" || wantCell == "" {
 		return nil
 	}
 	var exact, prefix []Titled
 	for _, t := range list {
-		switch title := foldTitle(t.Title); {
-		case title == want:
+		text := foldTitle(term.Line(t.Title))
+		cell := foldTitle(unseen(term.Printable(term.Clean(t.Title))))
+		switch {
+		case text == want || cell == wantCell:
 			exact = append(exact, t)
-		case strings.HasPrefix(title, want):
+		case strings.HasPrefix(text, want) || strings.HasPrefix(cell, wantCell):
 			prefix = append(prefix, t)
 		}
 	}
