@@ -115,13 +115,12 @@ func TestALauncherNamedAfterNoProfile(t *testing.T) {
 		argv0 string
 		want  []string
 	}{
-		"the other program":      {"claude-chrome", []string{"run as claude-chrome, which is another program"}},
-		"the temp directory":     {"/home/u/bin/claude-tmp", []string{"run as claude-tmp, which names no profile", `profile name "tmp" is reserved`}},
-		"nothing after the dash": {"claude-", []string{"run as claude-, which names no profile"}},
-		"capitals":               {"claude-Work", []string{"run as claude-Work, which names no profile", "invalid profile name"}},
-		"a dot":                  {"claude-work.bak", []string{"run as claude-work.bak, which names no profile"}},
-		"a release's file name":  {"claude-profile-linux-amd64", []string{"this is claude-profile under the name claude-profile-linux-amd64: rename the file to claude-profile, or run it through a link of that name\n"}},
-		"the tool and a suffix":  {"/home/u/bin/claude-profile-old", []string{"this is claude-profile under the name claude-profile-old: rename the file to claude-profile"}},
+		"the other program":           {"claude-chrome", []string{"this is claude-profile run as claude-chrome: claude-chrome is another program, and a name of its is not a launcher's. For a profile called chrome use claude-profile run --profile chrome\n"}},
+		"the other program's release": {"/home/u/claude-chrome-linux-amd64", []string{"this is claude-profile run as claude-chrome-linux-amd64: claude-chrome is another program", "For a profile called chrome-linux-amd64 use claude-profile run --profile chrome-linux-amd64"}},
+		"the temp directory":          {"/home/u/bin/claude-tmp", []string{"run as claude-tmp, which names no profile", `profile name "tmp" is reserved`}},
+		"nothing after the dash":      {"claude-", []string{"run as claude-, which names no profile"}},
+		"capitals":                    {"claude-Work", []string{"run as claude-Work, which names no profile", "invalid profile name"}},
+		"a dot":                       {"claude-work.bak", []string{"run as claude-work.bak, which names no profile"}},
 		"neither a profile nor a config": {"claude-nosuch", []string{
 			"run as claude-nosuch: no profile nosuch and no config nosuch (profiles: home, me@example.com, work; configs: default, clean, old, proj). Make the profile with claude-profile new nosuch"}},
 		// As run --profile says of one: it is not a profile.

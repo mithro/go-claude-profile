@@ -18,6 +18,7 @@ import (
 	"syscall"
 
 	"github.com/mithro/go-claude-profile/internal/config"
+	"github.com/mithro/go-claude-profile/internal/launch"
 	"github.com/mithro/go-claude-profile/internal/profile"
 	"github.com/mithro/go-claude-profile/internal/term"
 	"github.com/mithro/go-claude-profile/internal/tmpdir"
@@ -115,11 +116,13 @@ func envMap(environ []string) map[string]string {
 }
 
 // RunMultiCall runs the program as invoked under argv0, by its base name.
-// Under its own name it is the management command; under any other name it
-// is a launcher: of the profile XXX as claude-XXX, and of the profile it
-// works out under any other name (claude, cc).
+// Under its own name, or one that starts with it and a dash (a release's
+// claude-profile-linux-amd64), it is the management command, and calls
+// itself claude-profile in what it prints. Under any other name it is a
+// launcher: of the profile XXX as claude-XXX, and of the profile it works
+// out under any other name (claude, cc).
 func RunMultiCall(argv0 string, args []string, d Deps) int {
-	if name := filepath.Base(argv0); name != toolName {
+	if name := filepath.Base(argv0); !launch.IsToolName(name) {
 		return runLauncher(name, args, d)
 	}
 	return runManagement(args, d)

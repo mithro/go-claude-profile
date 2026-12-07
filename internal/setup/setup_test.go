@@ -52,6 +52,7 @@ func TestLinks(t *testing.T) {
 	// to another program, a file, a directory, a link that leads nowhere.
 	os.Symlink(self, j("claude"))
 	os.Symlink(self, j("claude-profile"))
+	os.Symlink(self, j("claude-profile-old")) // the tool under a longer name
 	os.Symlink(self, j("cc"))
 	os.Symlink(other, j("claude-other"))
 	os.WriteFile(j("claude-file"), []byte("#!/bin/sh\n"), 0o755)
@@ -96,8 +97,8 @@ func TestLinks(t *testing.T) {
 	if target, _ := os.Readlink(j("claude-new")); target != self {
 		t.Errorf("claude-new -> %q", target)
 	}
-	kept := []string{"cc", "claude", "claude-dangling", "claude-dir", "claude-file", "claude-mine", "claude-other", "claude-profile", "claude-work"}
-	if got, want := listing(), []string{"cc", "claude", "claude-dangling", "claude-dir", "claude-file", "claude-mine", "claude-new", "claude-ok", "claude-other", "claude-profile", "claude-work"}; !reflect.DeepEqual(got, want) {
+	kept := []string{"cc", "claude", "claude-dangling", "claude-dir", "claude-file", "claude-mine", "claude-other", "claude-profile", "claude-profile-old", "claude-work"}
+	if got, want := listing(), []string{"cc", "claude", "claude-dangling", "claude-dir", "claude-file", "claude-mine", "claude-new", "claude-ok", "claude-other", "claude-profile", "claude-profile-old", "claude-work"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("after SyncLinks the directory holds %q, want %q", got, want)
 	}
 	// A second run has nothing left to do.
@@ -131,7 +132,8 @@ func TestLinks(t *testing.T) {
 // or the temp directory's.
 func TestLinkName(t *testing.T) {
 	for name, want := range map[string]string{"work": "claude-work", "me@example.com": "claude-me@example.com", "default": "claude-default", "clean": "claude-clean",
-		"profile": "", "chrome": "", "tmp": ""} {
+		"profile": "", "chrome": "", "tmp": "", "profile-x": "", "profile-linux-amd64": "", "chrome-linux-amd64": "",
+		"profiles": "claude-profiles", "chromes": "claude-chromes"} {
 		if got, ok := LinkName(name); ok != (want != "") || ok && got != want {
 			t.Errorf("LinkName(%q) = %q, %v; want %q", name, got, ok, want)
 		}

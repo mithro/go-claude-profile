@@ -20,6 +20,7 @@ import (
 	"github.com/mithro/go-claude-profile/internal/menu"
 	"github.com/mithro/go-claude-profile/internal/profile"
 	"github.com/mithro/go-claude-profile/internal/resume"
+	"github.com/mithro/go-claude-profile/internal/setup"
 	"github.com/mithro/go-claude-profile/internal/slice"
 	"github.com/mithro/go-claude-profile/internal/term"
 	"github.com/mithro/go-claude-profile/internal/tmpdir"
@@ -57,17 +58,13 @@ func runLauncher(name string, args []string, d Deps) int {
 	if !named {
 		return launchClaude(d, launchOpts{args: args})
 	}
-	// The tool's own file under a longer name (a release's
-	// claude-profile-linux-amd64, a copy kept as claude-profile-old) is
-	// neither the tool nor the launcher of a profile called profile-….
-	if strings.HasPrefix(name, toolName+"-") {
-		return fail(d, usage.Errorf("this is %s under the name %s: rename the file to %s, or run it through a link of that name", toolName, term.Printable(name), toolName))
-	}
-	// claude-chrome is the other program of this package: this one under
-	// its name (a link or a copy made by hand) is not it, and a profile
-	// called chrome is not what whoever typed it meant.
-	if name == "claude-chrome" {
-		return fail(d, usage.Errorf("this is %s run as %s, which is another program and not a launcher: for the profile chrome use %s run --profile chrome", toolName, name, toolName))
+	// claude-chrome is the other program of this package, and a release's
+	// file of it is claude-chrome-linux-amd64: this one under such a name
+	// (a link or a copy made by hand) is not it, and a profile called
+	// chrome or chrome-… is not what whoever typed it meant.
+	if setup.IsChromeName(name) {
+		return fail(d, usage.Errorf("this is %s run as %s: claude-chrome is another program, and a name of its is not a launcher's. For a profile called %s use %s run --profile %s",
+			toolName, term.Printable(name), term.Printable(xxx), toolName, term.Printable(xxx)))
 	}
 	if err := config.ValidProfileName(xxx); err != nil {
 		return fail(d, usage.Errorf("run as %s, which names no profile: %v (a launcher is named claude-PROFILE; under a name that does not start with %s the profile is worked out)", term.Printable(name), err, launcherPrefix))

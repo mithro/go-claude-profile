@@ -71,3 +71,20 @@ func TestFindClaudeSkipsClaudeProfile(t *testing.T) {
 		t.Fatalf("FindClaude = %q, %v; want %q", got, err, real)
 	}
 }
+
+// claude-profile is the tool under any name that starts claude-profile-
+// too (a release's file as it was downloaded): a claude that leads to one
+// is not Claude Code.
+func TestIsToolName(t *testing.T) {
+	for name, want := range map[string]bool{
+		"claude-profile": true, "claude-profile-linux-amd64": true, "claude-profile-old": true, "claude-profile-": true,
+		"claude": false, "claude-profiles": false, "claude-work": false, "claude-chrome": false, "cc": false, "": false,
+	} {
+		if got := IsToolName(name); got != want {
+			t.Errorf("IsToolName(%q) = %v, want %v", name, got, want)
+		}
+		if got := IsClaudeProfile("/opt/x/" + name); got != want {
+			t.Errorf("IsClaudeProfile(/opt/x/%s) = %v, want %v", name, got, want)
+		}
+	}
+}

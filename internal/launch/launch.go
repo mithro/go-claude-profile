@@ -194,7 +194,15 @@ func FindClaude(pathEnv, home string, isExec, skip func(string) bool) (string, e
 
 // IsClaudeProfile says whether path (symlinks resolved) is claude-profile,
 // which a claude on PATH may be a link to but is not Claude Code.
-func IsClaudeProfile(path string) bool { return filepath.Base(path) == "claude-profile" }
+func IsClaudeProfile(path string) bool { return IsToolName(filepath.Base(path)) }
+
+// IsToolName says whether a file called name is claude-profile the tool
+// when it is run: claude-profile itself, or any name that starts
+// claude-profile- (a release's claude-profile-linux-amd64 as it was
+// downloaded). Under such a name the program is never a launcher.
+func IsToolName(name string) bool {
+	return name == "claude-profile" || strings.HasPrefix(name, "claude-profile-")
+}
 
 // EnvList turns an environment map into sorted K=V strings.
 func EnvList(m map[string]string) []string {

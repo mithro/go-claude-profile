@@ -59,7 +59,7 @@ func setupApply(d Deps, w *world, dryRun bool) int {
 	if err := d.CheckTmp(w.cfg.TmpDir, d.UID); err != nil {
 		return fail(d, usage.Errorf("%v", err))
 	}
-	names, keep := launcherLinks(w)
+	names, keep, unlinked := launcherLinks(w)
 	linksRead := true
 	if _, err := setup.SyncLinks(w.cfg.LinkDir, d.Self, nil, keep, true); err != nil {
 		warnLinksNotRead(d, w, err)
@@ -104,6 +104,18 @@ func setupApply(d Deps, w *world, dryRun bool) int {
 	report("not managed", links.Foreign)
 	report("kept", links.Kept)
 	reportRemovedLinks(d, removed, links.Removed)
+	if linksRead {
+		// Said, and no failure: there is nothing to mend.
+		for _, n := range unlinked {
+			link, _ := setup.LinkName(n)
+			program := toolName + " itself"
+			if setup.IsChromeName(link) {
+				program = "claude-chrome's"
+			}
+			fmt.Fprintf(d.Stdout, "%-12s %s (that name is %s: start %s with %s run --profile %s)\n",
+				"no link", filepath.Join(w.cfg.LinkDir, link), program, n, toolName, n)
+		}
+	}
 
 	if !dryRun && units.Changed() {
 		if err := reloadUnits(d, units.Written); err != nil {
@@ -131,8 +143,10 @@ func setupApply(d Deps, w *world, dryRun bool) int {
 
 // reportRemovedLinks lists the launcher links that were, or would be,
 // removed. One under a name no link is ever given (claude-chrome,
-// claude-tmp) goes even when a profile has the rest of the name, which is
-// not the rule for the others: so it says why.
+// claude-chrome-…, claude-tmp) goes even when a profile has the rest of
+// the name, which is not the rule for the others: so it says why. (A link
+// under one of the tool's names is not among them: it is the tool, and is
+// never setup's own.)
 func reportRemovedLinks(d Deps, status string, paths []string) {
 	for _, p := range paths {
 		note := ""
@@ -157,26 +171,32 @@ func warnLinksNotRead(d Deps, w *world, err error) {
 // reserved for Claude Desktop and one in ignore_profiles. There is none
 // for the two built-in configs either, unless a profile has the name:
 // every machine has them, and few want a profile called clean. And none
-// is ever named like a program (setup.LinkName).
+// is ever named like a program (setup.LinkName): unlinked are the profiles
+// and configs that get no link for that reason alone.
 //
 // keep are the links that are left as they are when they look like
 // setup's own (a symlink to this program named claude-<x>) and are not
 // among names: those where <x> is any profile or any config, the built-in
 // ones included. Someone made them, and they are named after something.
-func launcherLinks(w *world) (names, keep []string) {
-	add := func(to *[]string, name string) {
-		if link, ok := setup.LinkName(name); ok && !slices.Contains(*to, link) {
+func launcherLinks(w *world) (names, keep, unlinked []string) {
+	add := func(to *[]string, name string) bool {
+		link, ok := setup.LinkName(name)
+		if ok && !slices.Contains(*to, link) {
 			*to = append(*to, link)
 		}
+		return ok
 	}
-	for _, p := range usableProfiles(w.profiles) {
-		add(&names, p.Name)
-	}
+	wanted := profileNames(usableProfiles(w.profiles))
 	for _, n := range slices.Sorted(maps.Keys(w.cfg.Configs)) {
 		if p, ok := profile.Find(w.profiles, n); ok && p.Reserved() || slices.Contains(w.cfg.IgnoreProfiles, n) {
 			continue
 		}
-		add(&names, n)
+		wanted = append(wanted, n)
+	}
+	for _, n := range wanted {
+		if !add(&names, n) && !slices.Contains(unlinked, n) {
+			unlinked = append(unlinked, n)
+		}
 	}
 	for _, p := range w.profiles {
 		add(&keep, p.Name)
@@ -185,7 +205,7 @@ func launcherLinks(w *world) (names, keep []string) {
 		add(&keep, n)
 	}
 	keep = slices.DeleteFunc(keep, func(link string) bool { return slices.Contains(names, link) })
-	return names, keep
+	return names, keep, unlinked
 }
 
 // setupUninstall removes the slice units, the tmpfiles.d rule and the
@@ -194,7 +214,7 @@ func launcherLinks(w *world) (names, keep []string) {
 // config (launcherLinks' keep) stays. link_dir is looked at first, and one
 // that cannot be read is a warning, as in setupApply.
 func setupUninstall(d Deps, w *world) int {
-	_, keep := launcherLinks(w)
+	_, keep, _ := launcherLinks(w)
 	linksRead := true
 	if _, err := setup.RemoveLinks(w.cfg.LinkDir, d.Self, keep, true); err != nil {
 		warnLinksNotRead(d, w, err)
