@@ -262,10 +262,16 @@ characters in them become spaces, and characters that turn the text
 direction are dropped, before anything is drawn (`term.Printable`). In
 the text of `sessions` and `show` each value is made one line of plain
 text before it is put in its place, so a tab or a newline in a name is
-not a column or a row, and a writer below replaces any control character
-that is left. Every error message and warning goes through the same
-writer: it may name a session's ID or a tmux session, which come from a
-registry file and from tmux. Widths come from
+not a column or a row, and what is neither a printing character nor
+white space becomes a space: control characters, and every format
+character, so those that turn the text direction too. A writer below
+replaces with `?` anything of that kind that is left, but the newline.
+Every error message and warning goes through the same writer, by the same
+rule: it may name a session's ID or a tmux session, which come from a
+registry file and from tmux, and a direction override in one would show
+the command the message tells the user to run backwards. The rule takes
+the joiner of an emoji sequence (U+200D) with it; accents, other scripts
+and single emoji pass. Widths come from
 Unicode's East_Asian_Width (W and F are two columns): a width that is
 wrong by one moves every row below it. A frame is as many lines as the
 terminal has rows, each exactly the terminal's width by that measure,

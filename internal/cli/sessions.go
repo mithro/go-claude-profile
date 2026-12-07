@@ -10,7 +10,6 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
-	"unicode"
 
 	"github.com/mithro/go-claude-profile/internal/colour"
 	"github.com/mithro/go-claude-profile/internal/config"
@@ -645,16 +644,18 @@ func plainArgs(args []any) []any {
 	return out
 }
 
-// printableWriter writes text to a terminal with each control character but the
-// newline replaced by "?": a session's name and directory, a plugin's and
-// a skill's name come from files anyone may have written, and must not
-// reach the terminal as a control sequence. The JSON outputs need none of
-// this: JSON escapes them.
+// printableWriter writes text to a terminal with each character that
+// printable would not let through, but the newline, replaced by "?": a
+// session's ID, name and directory, a tmux session's name, a plugin's and
+// a skill's name come from files anyone may have written and from tmux,
+// and must not reach the terminal as a control sequence, nor turn the
+// direction of the text after them. The JSON outputs need none of this:
+// JSON escapes them.
 type printableWriter struct{ w io.Writer }
 
 func (p printableWriter) Write(b []byte) (int, error) {
 	clean := strings.Map(func(r rune) rune {
-		if r != '\n' && unicode.IsControl(r) {
+		if r != '\n' && unprintable(r) {
 			return '?'
 		}
 		return r
