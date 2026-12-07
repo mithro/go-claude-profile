@@ -164,8 +164,31 @@ func TestFindTakesThePaneTheSessionRunsIn(t *testing.T) {
 	if p, ok := Find([]Pane{sameB, sameA}, "main:@3.%5", holdsA); !ok || p.Socket != "/A" {
 		t.Errorf("the same name on two servers: %+v %v, want the pane on /A", p, ok)
 	}
-	// The process table says nothing: the named tmux session is believed.
-	if p, ok := Find([]Pane{onA, sameB}, "main:@3.%5", none); !ok || p.Socket != "/B" {
-		t.Errorf("nothing known of the processes: %+v %v, want the pane in the named session", p, ok)
+}
+
+// The server a session runs on may not be among those listed (its socket
+// is somewhere else, or it did not answer). Another server's tmux session
+// of the same name, with a window and a pane of the same small numbers,
+// is then not the session's pane: the name says nothing about the server.
+func TestFindTakesNoPaneOnTheNamesWordAlone(t *testing.T) {
+	wrong := Pane{Socket: "/B", Session: "main", WindowID: "@3", PaneID: "%5", PID: 20}
+	none := func(Pane) bool { return false }
+	if p, ok := Find([]Pane{wrong}, "main:@3.%5", none); ok {
+		t.Errorf("a pane the session's process is not in was taken for its name: %+v", p)
+	}
+	// The name still says which to ask about first, and which to take
+	// when nothing can be asked.
+	right := Pane{Socket: "/A", Session: "main", WindowID: "@3", PaneID: "%5", PID: 10}
+	renamed := Pane{Socket: "/C", Session: "was-main", WindowID: "@3", PaneID: "%5", PID: 30}
+	var asked []string
+	both := func(p Pane) bool {
+		asked = append(asked, p.Socket)
+		return p.PID != 20
+	}
+	if p, ok := Find([]Pane{renamed, wrong, right}, "main:@3.%5", both); !ok || p.Socket != "/A" || strings.Join(asked, " ") != "/B /A" {
+		t.Errorf("got %+v %v after asking about %v, want the pane on /A after /B", p, ok, asked)
+	}
+	if p, ok := Find([]Pane{renamed, wrong, right}, "main:@3.%5", nil); !ok || p.Socket != "/B" {
+		t.Errorf("with nothing to ask: %+v %v, want the first pane of that name", p, ok)
 	}
 }

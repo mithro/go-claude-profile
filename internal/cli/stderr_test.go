@@ -13,7 +13,6 @@ func TestErrorsCarryNoControlCharacterToTheTerminal(t *testing.T) {
 	f, work := sessionWorld(t)
 	id := "evil\x1b[2Jid\x07"
 	f.runOut["tmux -S /sock list-panes"] = "%4:@3:7:490:ma\x1b]0;x\x07in:build\n%1:@1:0:480:main:sh\n"
-	f.process(490, 1, "3", "bash")
 	f.process(700, 490, "7", "claude")
 	f.write(filepath.Join(work, "sessions", "700.json"), `{"pid":700,"sessionId":"evil\u001b[2Jid\u0007","procStart":"7","tmux":"old:@3.%4","name":"fresh-one","status":"idle"}`, 0o644)
 	check := func(what string, want ...string) {

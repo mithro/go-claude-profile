@@ -921,7 +921,8 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
   `session`, `window_id`, `window_index`, `window_name`, `pane_id`) for
   one in a tmux pane; `tmux_ref` (the registry's own
   `session:@window.%pane`) whenever the registry records one, which is
-  all there is when no server has that pane any more;
+  all there is when no tmux server that was found has that pane with the
+  session's process in it;
   `transcript`, `last_written`, `size` and `last_active`. Times are
   RFC 3339.
 - `claude-profile show --json <profile>` prints one object: `profile`,

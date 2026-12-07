@@ -69,7 +69,8 @@ func sessionWorld(t *testing.T) (*fixture, string) {
 	f.transcript(work, sidPast, filepath.Join(src, "past"), "past-one", time.Hour)
 	f.transcript(work, sidOld, filepath.Join(src, "old"), "old-one", 48*time.Hour)
 	f.transcript(work, sidSusp, filepath.Join(src, "susp"), "suspended-one", 2*time.Hour)
-	f.process(500, 1, "4242", "claude")
+	f.process(490, 1, "1", "bash") // pane %4, which the running session is in
+	f.process(500, 490, "4242", "claude")
 	f.write(filepath.Join(work, "sessions", "500.json"), `{"pid":500,"sessionId":"`+sidRun+`","cwd":"`+filepath.Join(src, "run")+`",
 		"procStart":"4242","version":"2.1.300","status":"busy","name":"running-one","tmux":"main:@3.%4","bridgeSessionId":"session_r",
 		"statusUpdatedAt":`+fmt.Sprint(time.Now().Add(-time.Minute).UnixMilli())+`}`, 0o644)

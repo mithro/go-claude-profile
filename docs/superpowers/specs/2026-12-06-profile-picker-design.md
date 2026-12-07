@@ -116,8 +116,12 @@ A registry entry's `tmux` names the session and pane but not the server,
 so the panes of every server in tmux's socket directory are listed, the
 one this process is in first. Window and pane IDs are small numbers each
 server counts for itself, so the pane taken is the one the session's
-process runs below; a pane in a tmux session of another name (it was
-renamed) is taken only on that evidence. The list is asked for with `:` between the
+process runs below, in the named tmux session or one of another name (it
+was renamed). A pane the process does not run below is never taken, not
+even in a tmux session of the same name: the session's server may be one
+that was not listed (a socket somewhere else, a server that did not
+answer), and the session then has no pane: `goto` says it is in no tmux
+window. The list is asked for with `:` between the
 fields and the window's name last: tmux prints a tab as `_` when the
 locale is not UTF-8, which made every pane unreadable from a bare
 environment.
