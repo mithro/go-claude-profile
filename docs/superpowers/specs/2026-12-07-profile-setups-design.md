@@ -85,21 +85,31 @@ From a profile or directory `B`:
    owner, 7 December 2026): each profile has its own, `doctor` compares
    it with the base's byte for byte, and `apply` replaces it. Missing in
    the base means the profile has none.
-3. **Other top-level symlinks of `B`** that point outside `B` (not
-   `settings.json` or `CLAUDE.md`): remade with the same absolute
-   target.
-4. **`skills/`, `agents/`, `commands/`, `output-styles/`**: each direct
+3. **`skills/`, `agents/`, `commands/`, `output-styles/`**: each direct
    entry is linked to the base's entry (target resolved), except
    `skills/synced`, which Claude Code manages per account.
-5. **MCP servers**: the top-level `mcpServers` object of
+4. **MCP servers**: the top-level `mcpServers` object of
    `B/.claude.json`.
 
 From `clean`: no `CLAUDE.md`, and a `settings.json` holding only the `statusLine` of the
 `default` profile's `settings.json` (or `{}` when it has none), and
 nothing else.
 
-Nothing else is taken from a base. In particular not `.claude.json`
-apart from `mcpServers`, not `.credentials.json`, not `plugins/`.
+Nothing else is taken from a base, whatever it holds and whether or not
+it is a symlink there. In particular not `.claude.json` apart from
+`mcpServers`, not `.credentials.json`, not `plugins/`, not `projects/`.
+Any other link a profile should have is named in the setup's `links`,
+whose keys must stay inside the profile.
+
+For the `default` profile, `B/.claude.json` is `~/.claude.json` when
+that is where Claude Code keeps it (`profile.GlobalJSON`).
+
+**A base that is not there.** When `~/.claude` does not exist, the
+`default` base is empty (`{}` settings, nothing else) and `new` says so
+in one line: a first profile can still be made. `default` being in
+`ignore_profiles` changes nothing here: the base is the directory. Any
+other base that does not exist is an error. `from: clean` is always the
+built-in, even if a profile is named `clean`.
 
 ### Plugins
 
@@ -129,6 +139,14 @@ marketplace add` and `claude plugin install` work with only
 what they write to `settings.json`; and how an installed plugin is
 recognised on disk (`plugins/installed_plugins.json`). If the commands
 cannot be driven this way, stop and bring it back to the owner.
+
+**What Claude Code's own commands change must not be a mismatch.** A
+profile straight out of `new` passes `doctor`. If the spike shows that
+installing a plugin, adding a marketplace, adding an MCP server or the
+login writes to `settings.json`, or stores an MCP server in another
+form (an added `type`, say), the expected state is computed to include
+exactly that, by a rule written down here. If no simple rule does it,
+stop and bring it back to the owner rather than ignoring keys.
 
 ### MCP servers
 
@@ -181,12 +199,18 @@ this exists gets a setup, and the repair for a failed `doctor`.
 - A link that exists and points elsewhere is replaced. A regular file
   or directory in a link's place is never replaced: it is reported and
   the exit status is 1.
+- In `skills/`, `agents/`, `commands/` and `output-styles/`, a symlink
+  that is not expected is removed (the base lost the entry, or the setup
+  changed). Regular files and directories there are the profile's own
+  and are left alone. A `CLAUDE.md` the setup does not give is removed,
+  kept as `CLAUDE.md.before-apply`.
 - Missing MCP servers are added; ones that differ are removed and added
   again; extra ones in the profile are left and reported by `doctor`
   only as a note.
 - Missing plugins are installed. Plugins installed but not enabled are
   left alone.
 - Refuses the `default` profile, and a profile that is not logged in.
+  With no recorded setup and no `--setup`, a usage error.
 - A profile with running sessions is not refused (Claude Code reads
   `settings.json` as it changes), but a line says how many are running.
 
@@ -202,7 +226,9 @@ For each profile with a recorded setup, one check `profile NAME setup
   through `term.Printable`.
 - `CLAUDE.md`: missing, extra, a symlink, or different content (one
   line; the content is not printed).
-- links: missing, pointing elsewhere, or dangling.
+- links: missing, pointing elsewhere, or dangling; and a symlink in
+  `skills/`, `agents/`, `commands/` or `output-styles/` that is not
+  expected.
 - plugins: enabled in the expected settings and installable, but not
   installed.
 - MCP servers: missing or different. Extra servers are a `note`.
@@ -227,7 +253,12 @@ changes). Enter creates; Esc goes back to the name. With only the two
 built-in setups the chooser is still shown. The chooser's rows have a
 fixed width and scroll like the Chrome chooser. `ActNewProfile` carries
 the setup's name; the work itself is `new`'s code, run after the picker
-has left the terminal, as the login is today.
+has left the terminal, as the login is today. When a plugin or MCP step
+failed, the failures and the `apply` command that retries them are
+printed and no session is started (a launch would wipe them off the
+screen); with no failures the session starts as today. The shared code
+therefore reports "created, with failures" apart from "not created".
+The numbered `menu` fallback uses the `default` setup without asking.
 
 The profile's detail pane shows its setup's name beside its settings
 line; `show --json` gains `"setup"` (always present, `""` when none).
