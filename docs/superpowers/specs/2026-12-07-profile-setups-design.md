@@ -263,7 +263,7 @@ pair is compared line by line into a unified diff (`-` the profile's,
 `+` what the setup expects, 3 lines of context). A diff of at most 20
 lines is printed under the difference, indented, every line through
 `term.Printable`. A longer one is replaced by one line with its counts
-(`12 lines removed, 30 added`). `apply --dry-run` always prints every
+(`12 lines removed, 30 lines added`). `apply --dry-run` always prints every
 diff whole. The line diff is written here (longest common subsequence;
 the inputs are small): no dependency is added.
 

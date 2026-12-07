@@ -19,6 +19,7 @@ import (
 	"github.com/mithro/go-claude-profile/internal/menu"
 	"github.com/mithro/go-claude-profile/internal/profile"
 	"github.com/mithro/go-claude-profile/internal/resume"
+	"github.com/mithro/go-claude-profile/internal/setups"
 	"github.com/mithro/go-claude-profile/internal/slice"
 	"github.com/mithro/go-claude-profile/internal/tmpdir"
 	"github.com/mithro/go-claude-profile/internal/usage"
@@ -340,7 +341,7 @@ func chooseInteractively(d Deps, w *world, o launchOpts, stripped map[string]str
 		if err != nil {
 			return selection{}, err
 		}
-		if err := createProfile(d, w, stripped, name, item.Account); err != nil {
+		if err := createProfile(d, w, stripped, name, item.Account, config.SetupDefault); err != nil {
 			return selection{}, err
 		}
 		item = menu.Item{Kind: menu.KindProfile, Profile: name}

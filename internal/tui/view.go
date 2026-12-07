@@ -196,6 +196,8 @@ func (m *Model) View() []string {
 		right = m.scrollPane(rw, rows, "", m.helpLines(rw))
 	case modeChrome:
 		right = m.chromePane(rw, rows)
+	case modeSetup:
+		right = m.setupPane(rw, rows)
 	default:
 		right = m.rightPane(rw, rows)
 	}
@@ -330,6 +332,8 @@ func (m *Model) footer() string {
 		help = []string{" ↑↓ PgUp PgDn scroll  Esc back"}
 	case m.mode == modeChrome:
 		help = []string{" ↑↓ move  Enter make it this profile's default Chrome  Esc back", " ↑↓ move  Enter make default  Esc back"}
+	case m.mode == modeSetup:
+		help = []string{" ↑↓ move  Enter make the profile with this setup and log it in  Esc back to the name", " ↑↓ move  Enter make it  Esc back"}
 	case m.row().Reserved:
 		help = []string{
 			" Reserved for Claude Desktop: nothing is started or changed here.  ↑↓ move  p plugins  / filter  ? help  q quit",
@@ -951,6 +955,40 @@ func (m *Model) scrollPane(w, rows int, suffix string, lines []string) []string 
 	end := min(len(lines), m.scroll+space)
 	m.rightUp, m.rightDown = m.scroll, len(lines)-end
 	return pad(append(out, lines[m.scroll:end]...), w, rows)
+}
+
+// setupPane is the chooser of what a new profile starts with. Each row
+// has the same widths whatever the setups are.
+func (m *Model) setupPane(w, rows int) []string {
+	out := []string{bold(term.Fit(" new profile "+m.newName+": what it starts with", w)), strings.Repeat(" ", w)}
+	nameW := 20
+	if w < 60 {
+		nameW = 12
+	}
+	var h line
+	h.add("   "+term.Fit("setup", nameW)+" what it gives", dim)
+	out = append(out, render(h, w, false))
+	// As many as fit between the heading and the three lines below, moved
+	// so that the selected one is among them.
+	fit := max(1, rows-len(out)-3)
+	first := max(0, min(m.ssel-fit+1, len(m.Setups)-fit))
+	last := min(len(m.Setups), first+fit)
+	m.rightUp, m.rightDown = first, len(m.Setups)-last
+	for i := first; i < last; i++ {
+		s := m.Setups[i]
+		var l line
+		if i == m.ssel {
+			l.add(" "+symCursor+" "+term.Fit(s.Name, nameW), bold)
+		} else {
+			l.add("   "+term.Fit(s.Name, nameW), plain)
+		}
+		l.add(" "+s.About, dim)
+		out = append(out, render(l, w, i == m.ssel))
+	}
+	out = append(out, strings.Repeat(" ", w),
+		dim(term.Fit(" The profile keeps its own copy of the settings: doctor says when it", w)),
+		dim(term.Fit(" differs from this setup, and apply brings it back.", w)))
+	return pad(out, w, rows)
 }
 
 func (m *Model) chromePane(w, rows int) []string {

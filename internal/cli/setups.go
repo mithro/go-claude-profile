@@ -19,6 +19,7 @@ import (
 	"github.com/mithro/go-claude-profile/internal/profile"
 	"github.com/mithro/go-claude-profile/internal/setups"
 	"github.com/mithro/go-claude-profile/internal/term"
+	"github.com/mithro/go-claude-profile/internal/tui"
 	"github.com/mithro/go-claude-profile/internal/usage"
 )
 
@@ -383,4 +384,42 @@ func doctorSetups(d Deps, w *world, mode string) (failed bool) {
 		}
 	}
 	return failed
+}
+
+// pickerSetups is what the picker offers a new profile: default first,
+// then clean, then config.json's by name, each with what it is.
+func pickerSetups(w *world) []tui.Setup {
+	out := []tui.Setup{
+		{Name: config.SetupDefault, About: "your usual: what ~/.claude has"},
+		{Name: config.SetupClean, About: "nothing but the status line"},
+	}
+	for _, name := range w.cfg.SetupNames() {
+		s, ok := w.cfg.Setups[name]
+		if !ok {
+			continue // a built-in, listed above
+		}
+		from := s.From
+		if s.FromDir() {
+			from = w.tilde(s.From)
+		}
+		about := "from " + from
+		var with []string
+		if n := len(s.Settings); n > 0 {
+			with = append(with, countOf(n, "setting"))
+		}
+		if n := len(s.Plugins); n > 0 {
+			with = append(with, countOf(n, "plugin"))
+		}
+		if s.ClaudeMD != "" {
+			with = append(with, "its own CLAUDE.md")
+		}
+		if n := len(s.Links); n > 0 {
+			with = append(with, countOf(n, "link"))
+		}
+		if len(with) > 0 {
+			about += ", with " + strings.Join(with, ", ")
+		}
+		out = append(out, tui.Setup{Name: name, About: about})
+	}
+	return out
 }

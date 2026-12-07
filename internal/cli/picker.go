@@ -271,6 +271,7 @@ func pick(d Deps, w *world, o launchOpts, stripped map[string]string, note strin
 	st := menu.LoadState(statePath)
 	m := tui.New(pickerRows(w), pickerProfiles(w), st.Last)
 	m.Chromes, m.Home, m.Title = pickerChromes(w), w.home, note
+	m.Setups = pickerSetups(w)
 	m.Colour = d.Env["NO_COLOR"] == ""
 	m.LastDid = st.Did
 	m.CheckName = func(name string) string {
@@ -397,7 +398,7 @@ func pick(d Deps, w *world, o launchOpts, stripped map[string]string, note strin
 		}
 		return sel, nil
 	case tui.ActNewProfile:
-		if err := createProfile(d, w, stripped, act.Name, act.Account); err != nil {
+		if err := createProfile(d, w, stripped, act.Name, act.Account, cmp.Or(act.Setup, config.SetupDefault)); err != nil {
 			return selection{}, err
 		}
 		return selection{profile: act.Name, args: o.args, remember: menu.Item{Kind: menu.KindProfile, Profile: act.Name}.Key(),
