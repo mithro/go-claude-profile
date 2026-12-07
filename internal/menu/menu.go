@@ -88,8 +88,8 @@ func (g Group) Title() string {
 	return g.Style + g.Heading + "\x1b[0m"
 }
 
-// ErrCancelled is returned when the user quits: the picker, or one of
-// migrate's questions.
+// ErrCancelled is returned when the user quits one of the questions asked
+// in lines: migrate's, or the NAME asked after the picker.
 var ErrCancelled = errors.New("cancelled")
 
 // Build groups the profiles by account: logged-in accounts (sorted), then

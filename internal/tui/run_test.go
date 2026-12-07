@@ -2,6 +2,7 @@ package tui
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -33,15 +34,20 @@ func ioctl(fd uintptr, req uintptr, arg unsafe.Pointer) error {
 
 func openPty(t *testing.T) *pty {
 	t.Helper()
-	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
+	// The master is opened non-blocking and never asked for its
+	// descriptor again (os.File.Fd would make it blocking): closing it
+	// then interrupts the read below and closes it at once, which hangs
+	// the terminal up. A blocking read would keep it open.
+	mfd, err := syscall.Open("/dev/ptmx", syscall.O_RDWR|syscall.O_NOCTTY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		t.Skipf("no pseudo-terminal here: %v", err)
 	}
+	master := os.NewFile(uintptr(mfd), "/dev/ptmx")
 	var unlock, n int32
-	if err := ioctl(master.Fd(), syscall.TIOCSPTLCK, unsafe.Pointer(&unlock)); err != nil {
+	if err := ioctl(uintptr(mfd), syscall.TIOCSPTLCK, unsafe.Pointer(&unlock)); err != nil {
 		t.Skipf("cannot unlock the pseudo-terminal: %v", err)
 	}
-	if err := ioctl(master.Fd(), syscall.TIOCGPTN, unsafe.Pointer(&n)); err != nil {
+	if err := ioctl(uintptr(mfd), syscall.TIOCGPTN, unsafe.Pointer(&n)); err != nil {
 		t.Skipf("cannot name the pseudo-terminal: %v", err)
 	}
 	tty, err := os.OpenFile(fmt.Sprintf("/dev/pts/%d", n), os.O_RDWR|syscall.O_NOCTTY, 0)
@@ -200,4 +206,45 @@ func TestRunEndsOnASignalWithTheTerminalPutBack(t *testing.T) {
 			t.Errorf("%v: the terminal was not put back", sig)
 		}
 	}
+}
+
+// The terminal going away (its other side closed: the window shut, the
+// connection lost) ends the picker as q does: there is nobody to tell.
+func TestRunEndsAsQuitWhenTheTerminalHangsUp(t *testing.T) {
+	p := openPty(t)
+	done := runOn(p, testModel("default"), nil)
+	if err := p.master.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if r := p.ended(done); r.err != nil || r.act.Kind != ActQuit {
+		t.Errorf("Run = %+v, %v; want quit and no error", r.act, r.err)
+	}
+}
+
+// A read of the terminal that fails for another reason is an error, which
+// the caller reports: it is not taken for the user quitting. Here the
+// terminal was opened for writing only, so the read of the key fails with
+// EBADF.
+func TestRunReturnsAFailedReadAsAnError(t *testing.T) {
+	p := openPty(t)
+	writeOnly, err := os.OpenFile(p.tty.Name(), os.O_WRONLY|syscall.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { writeOnly.Close() })
+	before := p.termios()
+	p.tty = writeOnly
+	done := runOn(p, testModel("default"), nil)
+	p.typed("j")
+	r := p.ended(done)
+	if !errors.Is(r.err, syscall.EBADF) || r.act.Kind != ActNone {
+		t.Errorf("Run = %+v, %v; want no action and an error that is EBADF", r.act, r.err)
+	}
+	if r.err != nil && !strings.Contains(r.err.Error(), "the terminal") {
+		t.Errorf("the error does not say what failed: %v", r.err)
+	}
+	if after := p.termios(); after != before {
+		t.Error("the terminal was not put back")
+	}
+	p.shown(leaveScreen)
 }

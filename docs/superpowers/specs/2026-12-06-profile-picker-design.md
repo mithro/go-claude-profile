@@ -195,7 +195,27 @@ widths.
 | / | filter the sessions by text |
 | Tab | start sessions in this window or a new tmux window (remembered) |
 | Ctrl-R | load everything again |
-| q, Ctrl-C | quit |
+| q, Ctrl-C | quit: no session is started, nothing is printed, exit status 1 |
+
+Quitting (`q`, Esc on the left pane, Ctrl-C; also the terminal hanging
+up, SIGTERM and SIGHUP) puts the terminal back, prints nothing and exits
+1: it is what was asked for, not an error to report, and the status
+alone tells a script that no session was started. What was last chosen
+is not changed. A non-zero status from the picker means that no Claude
+session was started in this window (once Claude is started in this
+window it has replaced the process, and the status is its own). It does
+not mean that nothing was done: `+` may have made a profile and run its
+login, `s` edited a `settings.json`, or `c` changed a default Chrome
+before the picker ended. Every other way the picker starts no session
+prints its reason. That includes the terminal failing while it
+is still there: a hang-up is a read of no bytes (or `EIO` from a read
+that meets the hang-up half done, followed at once by a read of no
+bytes), and any other error from reading or waiting for the terminal,
+`EIO` that stays included, is printed as `the profile picker: …` and
+exits 1. The
+NAME asked in a line after the picker, for a config that needs one, is
+not the picker: leaving it empty prints `cancelled` and exits 1, as
+`migrate`'s questions do.
 
 The bottom line lists the keys that do something where the cursor is,
 in the longest form that fits; `?` has all of them.

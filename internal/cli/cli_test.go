@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/mithro/go-claude-profile/internal/menu"
@@ -289,13 +290,25 @@ func TestFailedChoiceNotRemembered(t *testing.T) {
 	}
 }
 
+// Quitting is not a failure to report: nothing is printed, and the status
+// alone says that nothing was started.
 func TestQuittingThePickerStartsNothing(t *testing.T) {
-	for name, keys := range map[string]string{"q": "q", "Ctrl-C": "\x03", "q in a profile": "2q"} {
+	for name, keys := range map[string]string{"q": "q", "Esc": "\x1b", "Ctrl-C": "\x03", "q in a profile": "2q"} {
 		t.Run(name, func(t *testing.T) {
 			f := bareFixture(t)
 			got, p := f.pickerRun(keys, "", "claude-profile")
-			if got == exitOK || !p.pickerShown() {
-				t.Errorf("exit %d, the picker shown: %v", got, p.pickerShown())
+			if got != exitFail || !p.pickerShown() {
+				t.Errorf("exit %d, want %d; the picker shown: %v", got, exitFail, p.pickerShown())
+			}
+			if f.out.Len() != 0 || f.errb.Len() != 0 {
+				t.Errorf("printed: stdout %q, stderr %q", f.out.String(), f.errb.String())
+			}
+			// The terminal is given back, and nothing is written on it
+			// after that. What the program wrote may not have been read
+			// from the terminal's other side yet: wait for it.
+			gone := p.shown(pickerGone, nil)
+			if _, after, _ := strings.Cut(p.screen(), pickerGone); !gone || strings.Contains(after, "cancelled") {
+				t.Errorf("the screen given back: %v; after it: %q", gone, after)
 			}
 			if len(f.execs) != 0 {
 				t.Errorf("launched: execs %v", f.execs)
@@ -304,6 +317,95 @@ func TestQuittingThePickerStartsNothing(t *testing.T) {
 				t.Errorf("last choice = %q", got)
 			}
 		})
+	}
+}
+
+// The picker ending without a key is a quit too: the terminal hanging up
+// (its other side closed), and SIGTERM and SIGHUP, which the picker takes
+// while it is up. The picker runs in the test's own process, so that is
+// where the signals are sent.
+func TestThePickerEndingWithoutAKeyStartsNothing(t *testing.T) {
+	signalled := func(sig syscall.Signal) func(*terminal) {
+		return func(*terminal) {
+			if err := syscall.Kill(os.Getpid(), sig); err != nil {
+				t.Errorf("sending %v: %v", sig, err)
+			}
+		}
+	}
+	for name, end := range map[string]func(*terminal){
+		"hang-up": func(p *terminal) {
+			if err := p.master.Close(); err != nil {
+				t.Errorf("closing the terminal's other side: %v", err)
+			}
+		},
+		"SIGTERM": signalled(syscall.SIGTERM),
+		"SIGHUP":  signalled(syscall.SIGHUP),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := bareFixture(t)
+			p := openTerminal(t)
+			got := f.pickerRunThen(p, func() { end(p) }, "claude-profile")
+			if got != exitFail || !p.pickerShown() {
+				t.Errorf("exit %d, want %d; the picker shown: %v", got, exitFail, p.pickerShown())
+			}
+			if f.out.Len() != 0 || f.errb.Len() != 0 {
+				t.Errorf("printed: stdout %q, stderr %q", f.out.String(), f.errb.String())
+			}
+			// A terminal that is still there is given back, with nothing
+			// written on it after that.
+			if name != "hang-up" {
+				if !p.shown(pickerGone, nil) {
+					t.Error("the screen was not given back")
+				}
+				if _, after, _ := strings.Cut(p.screen(), pickerGone); after != "" {
+					t.Errorf("written after the screen was given back: %q", after)
+				}
+			}
+			if len(f.execs) != 0 {
+				t.Errorf("launched: execs %v", f.execs)
+			}
+			if got := f.lastChoice(); got != "" {
+				t.Errorf("last choice = %q", got)
+			}
+		})
+	}
+}
+
+// A read of the terminal that fails while the picker is up is not the user
+// quitting: it is reported. Here the terminal was opened for writing only,
+// so the read of the first key fails.
+func TestAFailedReadInThePickerIsReported(t *testing.T) {
+	f := bareFixture(t)
+	p := openTerminal(t)
+	writeOnly, err := os.OpenFile(p.tty.Name(), os.O_WRONLY|syscall.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { writeOnly.Close() })
+	p.tty = writeOnly
+	got := f.pickerRunThen(p, func() {
+		if _, err := p.master.WriteString("j"); err != nil {
+			t.Errorf("typing: %v", err)
+		}
+	}, "claude-profile")
+	if want := "claude-profile: the profile picker: read the terminal: bad file descriptor\n"; got != exitFail || f.errb.String() != want || f.out.Len() != 0 {
+		t.Errorf("exit %d, stdout %q, stderr %q; want exit %d and stderr %q", got, f.out.String(), f.errb.String(), exitFail, want)
+	}
+	if !p.shown(pickerGone, nil) {
+		t.Error("the screen was not given back")
+	}
+	if len(f.execs) != 0 || f.lastChoice() != "" {
+		t.Errorf("launched: execs %v; last choice %q", f.execs, f.lastChoice())
+	}
+}
+
+// The NAME asked after the picker is a question of its own: leaving it
+// empty is still reported.
+func TestEmptyNameAfterThePickerIsReported(t *testing.T) {
+	f := bareFixture(t)
+	got, _ := f.pickerRun(keysClaudeAC, "\n", "claude-profile")
+	if want := "claude-profile: cancelled\n"; got != exitFail || !strings.HasSuffix(f.errb.String(), want) || len(f.execs) != 0 {
+		t.Errorf("exit %d, execs %v, stderr %q, want it to end %q", got, f.execs, f.errb.String(), want)
 	}
 }
 

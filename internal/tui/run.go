@@ -16,6 +16,11 @@ import (
 // partWait is how long the first bytes of a key wait for the rest.
 const partWait = 50 * time.Millisecond
 
+// hangupTries is how many reads in a row may fail with EIO, a millisecond
+// apart, before EIO is taken for an error and not for a terminal that is
+// hanging up. A hang-up was seen to take at most two.
+const hangupTries = 100
+
 const (
 	enterScreen = "\x1b[?1049h\x1b[?25l\x1b[2J" // alternate screen, no cursor
 	leaveScreen = "\x1b[?25h\x1b[?1049l"
@@ -49,7 +54,8 @@ func Run(tty *os.File, m *Model, msgs <-chan any, stay func(Action)) (Action, er
 			_ = term.Restore(fd, old)
 		})
 	}
-	go readKeys(fd, keys, &stop, quit, readerDone)
+	var readErr error // set before keys is closed for a read that failed
+	go readKeys(fd, keys, &readErr, &stop, quit, readerDone)
 	// Also on a panic in Update or View: the terminal is put back before
 	// the panic's message is printed, so that it can be read.
 	defer restore()
@@ -91,6 +97,10 @@ func Run(tty *os.File, m *Model, msgs <-chan any, stay func(Action)) (Action, er
 		case ks, ok := <-keys:
 			if !ok {
 				restore()
+				if readErr != nil {
+					return Action{}, readErr
+				}
+				// The terminal has gone away: nobody is left to tell.
 				return Action{Kind: ActQuit}, nil
 			}
 			for _, k := range ks {
@@ -144,7 +154,14 @@ func Run(tty *os.File, m *Model, msgs <-chan any, stay func(Action)) (Action, er
 // rather than taking the next key press from whoever reads the terminal
 // after the picker. The start of a key's sequence waits partWait for its
 // rest before it is taken for what it is alone (an ESC for Escape).
-func readKeys(fd int, keys chan<- []term.Key, stop *atomic.Bool, quit <-chan struct{}, done chan<- struct{}) {
+//
+// It closes keys when the terminal can no longer be read. The terminal
+// having gone away (hung up: its other side was closed) leaves *failed
+// nil; that is a read of no bytes, or EIO from a read followed within
+// hangupTries reads by one of no bytes (a read that meets the hang-up
+// half done fails with EIO). Any other error from read or select is put
+// in *failed first, as is EIO that stays.
+func readKeys(fd int, keys chan<- []term.Key, failed *error, stop *atomic.Bool, quit <-chan struct{}, done chan<- struct{}) {
 	defer close(done)
 	buf := make([]byte, 256)
 	var dec term.Decoder
@@ -159,6 +176,7 @@ func readKeys(fd int, keys chan<- []term.Key, stop *atomic.Bool, quit <-chan str
 			return false
 		}
 	}
+	eio := 0 // reads in a row that failed with EIO
 	for !stop.Load() {
 		// The words of an FdSet and the fields of a Timeval are 32 bits
 		// wide on a 32-bit machine: neither is written with a fixed size.
@@ -181,6 +199,7 @@ func readKeys(fd int, keys chan<- []term.Key, stop *atomic.Bool, quit <-chan str
 			continue
 		}
 		if err != nil {
+			*failed = &os.PathError{Op: "wait for", Path: "the terminal", Err: err}
 			close(keys)
 			return
 		}
@@ -188,10 +207,19 @@ func readKeys(fd int, keys chan<- []term.Key, stop *atomic.Bool, quit <-chan str
 		if err == syscall.EINTR || err == syscall.EAGAIN {
 			continue
 		}
+		if err == syscall.EIO && eio < hangupTries {
+			eio++
+			time.Sleep(time.Millisecond)
+			continue
+		}
+		if err != nil {
+			*failed = &os.PathError{Op: "read", Path: "the terminal", Err: err}
+		}
 		if err != nil || n == 0 {
 			close(keys)
 			return
 		}
+		eio = 0
 		if !send(dec.Feed(buf[:n])) {
 			return
 		}
