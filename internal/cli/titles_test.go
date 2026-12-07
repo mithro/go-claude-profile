@@ -429,3 +429,39 @@ func TestANameOfARunningSessionWithoutATranscriptWinsOverATitle(t *testing.T) {
 		t.Errorf("resume %q started %q: %s", "deploy f", got, f.errb)
 	}
 }
+
+// The registry file of a process that is gone names nothing in the list,
+// and hides no title from resume and goto.
+func TestAStaleRegistryNameHidesNoTitle(t *testing.T) {
+	f, work := titleWorld(t)
+	// No process 701.
+	f.write(filepath.Join(work, "sessions", "701.json"), `{"pid":701,"sessionId":"`+sidDocs+`","procStart":"7","status":"idle","name":"old-name"}`, 0o644)
+	if got := f.listed(sidDocs); got != "~ Write the docs" {
+		t.Fatalf("listed as %q", got)
+	}
+	if got := f.resumes("write the docs"); got != sidDocs {
+		t.Errorf("resume by the title started %q: %s", got, f.errb)
+	}
+	// The stale name is no name: what was typed is still tried as a title.
+	f.write(filepath.Join(work, "sessions", "702.json"), `{"pid":702,"sessionId":"`+sidDocs+`","procStart":"7","status":"idle","name":"write"}`, 0o644)
+	if got := f.resumes("write"); got != sidDocs {
+		t.Errorf("resume by a title's start that is a stale name started %q: %s", got, f.errb)
+	}
+	// Suspended in a pane: goto finds it by the title too.
+	f.process(800, 1, "1", "bash")
+	f.process(801, 800, "2", "claude-resume "+sidDocs)
+	f.runOut["tmux -S /sock list-panes"] += "%12:@11:5:800:main:docs\n"
+	if got := f.selects("write the docs"); !slices.Equal(got, []string{"main:@11"}) {
+		t.Errorf("goto selected %v: %s", got, f.errb)
+	}
+	// A running session's name in its registry does hide the title, as
+	f.process(900, 1, "9", "claude")
+	f.write(filepath.Join(work, "sessions", "900.json"), `{"pid":900,"sessionId":"`+sidFix+`","procStart":"9","status":"idle","name":"live-name"}`, 0o644)
+	if got := f.listed(sidFix); got != "live-name" {
+		t.Fatalf("listed as %q", got)
+	}
+	// in the list: its whole title is now only the start of another's.
+	if got := f.resumes("Fix the login bug"); got != sidAgain {
+		t.Errorf("a title behind a running session's name: started %q: %s", got, f.errb)
+	}
+}

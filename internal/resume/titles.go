@@ -1,8 +1,6 @@
 package resume
 
 import (
-	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -39,28 +37,13 @@ type Titled struct {
 
 // Generated lists the sessions of every profile that are known by a
 // generated title: those whose transcript has such a title and no name, read
-// as the list reads it (DescribeDeep), and that have no name in a registry
-// of running sessions. As in Lookup, a transcript belongs to the profile whose directory really holds
-// it, and counts once.
-func Generated(profiles []profile.Profile) ([]Titled, error) {
+// as the list reads it (DescribeDeep). skip, when not nil, says which
+// sessions of which profiles are not wanted, before their transcripts are
+// read: the list shows a running session under the name its registry gives
+// it, whatever its transcript says. As in Lookup, a transcript belongs to
+// the profile whose directory really holds it, and counts once.
+func Generated(profiles []profile.Profile, skip func(profile, sessionID string) bool) ([]Titled, error) {
 	l := newLocator(profiles)
-	named := map[string]bool{}
-	for _, p := range profiles {
-		files, _ := filepath.Glob(filepath.Join(p.Dir, "sessions", "*.json"))
-		for _, f := range files {
-			data, err := os.ReadFile(f)
-			if err != nil {
-				continue
-			}
-			var e struct {
-				SessionID string `json:"sessionId"`
-				Name      string `json:"name"`
-			}
-			if json.Unmarshal(data, &e) == nil && e.Name != "" {
-				named[e.SessionID] = true
-			}
-		}
-	}
 	titles := map[[2]string]string{}
 	for _, p := range profiles {
 		matches, err := filepath.Glob(filepath.Join(p.Dir, "projects", "*", "*.jsonl"))
@@ -74,11 +57,12 @@ func Generated(profiles []profile.Profile) ([]Titled, error) {
 			}
 			l.seen[r] = true
 			id := strings.TrimSuffix(filepath.Base(r), ".jsonl")
-			if named[id] {
+			owner := l.ownerOf(r, p.Name)
+			if skip != nil && skip(owner, id) {
 				continue
 			}
 			if info := DescribeDeep(r); info.Kind() == KindGenerated {
-				h := Hit{Profile: l.ownerOf(r, p.Name), SessionID: id, Transcript: r}
+				h := Hit{Profile: owner, SessionID: id, Transcript: r}
 				l.add(h)
 				if _, ok := titles[[2]string{h.Profile, id}]; !ok {
 					titles[[2]string{h.Profile, id}] = info.AITitle

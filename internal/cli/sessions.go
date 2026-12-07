@@ -392,6 +392,19 @@ func findActive(snap sessions.Snapshot, arg string) []sessions.Session {
 	return out
 }
 
+// listedByName says which sessions the list shows under a name that is not
+// in their transcript: the running ones whose registry names them. The
+// registry file of a process that is gone names nothing.
+func listedByName(snap sessions.Snapshot) func(profile, id string) bool {
+	named := map[[2]string]bool{}
+	for _, s := range snap.Live {
+		if s.Label != "" {
+			named[[2]string{s.Profile, s.ID}] = true
+		}
+	}
+	return func(profile, id string) bool { return named[[2]string{profile, id}] }
+}
+
 // ambiguousTitle is the refusal of a NAME that several sessions' generated
 // titles match: it lists them, so that one can be given by its ID. The
 // titles come from transcripts, and are printed as one line of plain text.
@@ -434,7 +447,7 @@ func cmdGoto(args []string, d Deps) int {
 	if len(found) == 0 && !resume.IsUUID(args[0]) {
 		// No session has that name: the title Claude Code generated for
 		// one that is running or suspended, whole or its start.
-		titled, err := resume.Generated(w.profiles)
+		titled, err := resume.Generated(w.profiles, listedByName(snap))
 		if err != nil {
 			return fail(d, err)
 		}
@@ -524,7 +537,7 @@ func cmdResume(args []string, d Deps) int {
 	if len(hits) == 0 && len(live) == 0 && !resume.IsUUID(arg) {
 		// No session has that name, past or running: the title Claude
 		// Code generated for one, whole or its start.
-		titled, err := resume.Generated(w.profiles)
+		titled, err := resume.Generated(w.profiles, listedByName(snap))
 		if err != nil {
 			return fail(d, err)
 		}

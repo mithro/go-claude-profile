@@ -36,7 +36,8 @@ func TestInfoKind(t *testing.T) {
 }
 
 // Generated lists the sessions the list shows under a generated title: the
-// ones with no name of their own, in a transcript or in a registry.
+// ones with no name of their own in the transcript, but for those the
+// caller knows to be listed under another name.
 func TestGenerated(t *testing.T) {
 	home := t.TempDir()
 	work := filepath.Join(home, ".claude-work")
@@ -46,19 +47,30 @@ func TestGenerated(t *testing.T) {
 	mkfile(t, plain, lines(aiTitle("Old title", idA), padding(100), aiTitle("Fix the login bug", idA)))
 	// A name wins over the title: the list shows the name.
 	mkfile(t, filepath.Join(work, "projects", "-x", idB+".jsonl"), lines(aiTitle("Fix the logout bug", idB), title("my-name", idB)))
-	// So does a running session's name in the registry.
-	mkfile(t, filepath.Join(work, "projects", "-x", idT1+".jsonl"), lines(aiTitle("Fix the build", idT1)))
+	// So does a running session's name in the registry, which the caller
+	// knows: a registry file alone says nothing (the process may be gone).
+	skipped := filepath.Join(work, "projects", "-x", idT1+".jsonl")
+	mkfile(t, skipped, lines(aiTitle("Fix the build", idT1)))
 	mkfile(t, filepath.Join(work, "sessions", "4242.json"), `{"pid":4242,"sessionId":"`+idT1+`","name":"runner"}`)
 	// Only a last prompt: nothing generated.
 	mkfile(t, filepath.Join(def, "projects", "-y", idT2+".jsonl"), `{"type":"last-prompt","lastPrompt":"Fix the login bug"}`+"\n")
 
-	got, err := Generated(ps)
+	got, err := Generated(ps, func(profile, id string) bool { return profile == "work" && id == idT1 })
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []Titled{{Hit: Hit{Profile: "work", SessionID: idA, Transcript: resolved(t, plain)}, Title: "Fix the login bug"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Generated:\n got %+v\nwant %+v", got, want)
+	}
+	// Nothing skipped: the registry file hides nothing.
+	got, err = Generated(ps, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = append(want, Titled{Hit: Hit{Profile: "work", SessionID: idT1, Transcript: resolved(t, skipped)}, Title: "Fix the build"})
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Generated, nothing skipped:\n got %+v\nwant %+v", got, want)
 	}
 }
 

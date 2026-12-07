@@ -419,8 +419,10 @@ is what a person types (issue #24). So:
 - **Then titles** (`resume.Generated`, `resume.MatchTitle`): of the
   sessions listed under a generated title (the transcript read as the
   list reads it, `resume.DescribeDeep`: the last 256 KiB, and the last
-  8 MiB when those name nothing; no name there, none in a registry),
-  those whose title is NAME,
+  8 MiB when those name nothing; no name there, and none in the registry
+  of a running session, which is where the list takes a running
+  session's name from: the registry file of a process that is gone
+  hides nothing), those whose title is NAME,
   else those whose title starts with it. Case is ignored and each run of
   white space is one space. `goto` tries only the running and suspended
   sessions' titles, so a past session with a like title is not in the
