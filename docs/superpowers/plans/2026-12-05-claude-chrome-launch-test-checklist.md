@@ -288,6 +288,7 @@ No Python equivalent: there the theme was Chrome's seed colour.
 | review fix: Chrome's cached colours that cannot be removed are a warning of their own; the manifest is written and the theme registered, `theme: ok` | theme `TestStalePack`; launcher `TestCachedColoursThatCannotBeRemoved` |
 | review fix: a Chrome started with `--seed-colour` reads `theme: missing (seed colour)` in `start` and `status`, and a later `start` without the flag that finds it running gives no advice to restart; a theme missing for another reason still reads `theme: missing` with the advice | launcher `TestSeedColourChromeIsNotToldToRestart`; theme `TestWriteAndStatus` (`Seeded`) |
 | a real Chrome draws its frame in the theme's colour after a first start, takes the registration as its own (fills it in, writes `pack` and the cache), and shows a changed colour at the next start | `live`: `TestLive/Chrome shows the account's colour`, `…/Chrome took the theme as its own`, `…/a changed colour shows at the next start` |
+| review fix: a real Chrome whose profile also had another of claude-chrome's themes registered (another directory, another colour) comes up with only its own registered and in its own colour | `live`: `TestLive/a theme of another directory is no longer registered` |
 
 ## Live (`make test-chrome-live`)
 
@@ -299,7 +300,8 @@ logout guard unit. Checked: filtered bus and scope, no debugging port, the
 grant, the bridge both ways, the theme installed by `start` (the frame's
 colour read off a screenshot at the first start, with nothing done in
 chrome://extensions; what Chrome then wrote to Preferences, so the derived
-extension ID matches Chrome's; a colour changed while stopped), Load
+extension ID matches Chrome's; a colour changed while stopped; an old
+theme's registration removed), Load
 unpacked's chooser inside the nested display and not on the desktop,
 `theme: ok` after a graceful close, the guard unit
 removed with its Chrome and closing Chrome when stopped, and stop-display.

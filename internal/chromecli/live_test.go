@@ -39,6 +39,7 @@ import (
 	"github.com/mithro/go-claude-profile/internal/chrome/state"
 	"github.com/mithro/go-claude-profile/internal/chrome/sys"
 	"github.com/mithro/go-claude-profile/internal/chrome/theme"
+	"github.com/mithro/go-claude-profile/internal/colour"
 	"github.com/mithro/go-claude-profile/internal/x11"
 )
 
@@ -700,6 +701,26 @@ func TestLive(t *testing.T) {
 		prefs["extensions"] = ext
 	}
 	ext["ui"] = map[string]any{"developer_mode": true}
+	// And a theme of claude-chrome's from another directory, in another
+	// colour, still registered: what a purpose Chrome that lost its own
+	// colour, or a moved themes directory, leaves behind.
+	oldDir := filepath.Join(l.Paths.ThemesDir(), "purpose-old")
+	oldManifest, err := theme.NewManifest("old", colour.Colour{Light: "#c81e1e", Dark: "#961414", Xterm: 160})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := theme.Write(oldDir, oldManifest); err != nil {
+		t.Fatal(err)
+	}
+	oldPath, oldID, err := theme.Resolve(oldDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, _ := ext["settings"].(map[string]any)
+	if settings == nil {
+		t.Fatalf("no extensions.settings in %s", prefsPath)
+	}
+	settings[oldID] = map[string]any{"location": 4, "path": oldPath}
 	data, _ = json.Marshal(prefs)
 	os.WriteFile(prefsPath, data, 0o600)
 
@@ -719,6 +740,41 @@ func TestLive(t *testing.T) {
 		if !strings.Contains(out, "theme: "+theme.OK) {
 			t.Errorf("%s", out)
 		}
+	})
+
+	t.Run("a theme of another directory is no longer registered", func(t *testing.T) {
+		_, id, err := theme.Resolve(filepath.Join(l.Paths.ThemesDir(), theme.Slug(liveAccount)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var p struct {
+			Extensions struct {
+				Settings map[string]struct {
+					Location int    `json:"location"`
+					Path     string `json:"path"`
+				} `json:"settings"`
+				Theme map[string]any `json:"theme"`
+			} `json:"extensions"`
+		}
+		data, _ := os.ReadFile(prefsPath)
+		if err := json.Unmarshal(data, &p); err != nil {
+			t.Fatal(err)
+		}
+		var unpacked []string
+		for k, e := range p.Extensions.Settings {
+			if e.Location == 4 {
+				unpacked = append(unpacked, k)
+			}
+		}
+		t.Logf("unpacked extensions registered: %v; the theme in use: %v", unpacked, p.Extensions.Theme["id"])
+		if _, old := p.Extensions.Settings[oldID]; old || !slices.Equal(unpacked, []string{id}) || p.Extensions.Theme["id"] != id {
+			t.Errorf("want only the account's theme %s registered (the old one was %s)", id, oldID)
+		}
+		// The frame is the account's green, not the old theme's red.
+		if w.manifest().Theme.Colors["frame"] == oldManifest.Theme.Colors["frame"] {
+			t.Fatal("the test's two themes have one colour")
+		}
+		w.framed(t)
 	})
 
 	t.Run("the extension directory chooser opens inside the nested display", func(t *testing.T) {
