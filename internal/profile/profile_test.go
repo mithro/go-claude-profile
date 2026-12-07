@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/mithro/go-claude-profile/internal/config"
@@ -203,4 +204,105 @@ func TestInDesktop(t *testing.T) {
 			t.Errorf("InsideDesktop(%s) = %v, want %v", c.path, got, c.insideOnly)
 		}
 	}
+}
+
+// TestDiscoverNamedAfterAccount: a directory named with its account's
+// address is a profile, and what merely looks like one is not. A directory
+// is a profile under the rule that validates a name (config.ValidProfileName):
+// each one found here can be made by Create, and each one passed over cannot.
+func TestDiscoverNamedAfterAccount(t *testing.T) {
+	home := t.TempDir()
+	logged := account("me@example.com")
+	found := []string{
+		"first.last@example.com",
+		"me@example.com",
+		// A copy of such a profile is one too, as ~/.claude-work-bak is.
+		"me@example.com.bak",
+		"work",
+		"work-bak",
+	}
+	passed := []string{
+		"work.bak", "work.old", "old.2025", "work.2025-10-11", "work.orig", // copies of a profile
+		"me@example.com.", "me@example.com~", "me@example.com@host", "me@example..com", // not an address
+		"Me@example.com", "@example.com", ".me@example.com", ".hidden", "me@", "example.com",
+	}
+	for _, n := range append(slices.Clone(found), passed...) {
+		mkfile(t, filepath.Join(home, ".claude-"+n, ".claude.json"), logged)
+	}
+	// Not directories, and a directory that holds no login.
+	mkfile(t, filepath.Join(home, ".claude-x@example.com.json"), logged)
+	mkfile(t, filepath.Join(home, ".claude-y@example.com.lock"), "")
+	mkfile(t, filepath.Join(home, ".claude-empty@example.com", "unrelated"), "")
+	mkfile(t, filepath.Join(home, ".claude.json.backup"), logged)
+
+	got, err := Discover(home, &config.File{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, p := range got {
+		names = append(names, p.Name)
+		if p.Dir != filepath.Join(home, ".claude-"+p.Name) || p.Account != "me@example.com" {
+			t.Errorf("%s: dir %q, account %q", p.Name, p.Dir, p.Account)
+		}
+	}
+	if !slices.Equal(names, found) {
+		t.Fatalf("Discover = %q, want %q", names, found)
+	}
+	for _, n := range found {
+		if err := config.ValidProfileName(n); err != nil {
+			t.Errorf("found %q, which is not a name: %v", n, err)
+		}
+	}
+	for _, n := range passed {
+		if err := config.ValidProfileName(n); err == nil {
+			t.Errorf("passed over %q, which is a name", n)
+		}
+		if _, err := Create(t.TempDir(), n); err == nil {
+			t.Errorf("Create(%q) made a profile discovery passes over", n)
+		}
+	}
+
+	hidden, err := Discover(home, &config.File{IgnoreProfiles: []string{"me@example.com.bak"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := Find(hidden, "me@example.com.bak"); ok {
+		t.Error("ignore_profiles did not hide me@example.com.bak")
+	}
+}
+
+func TestCreateNamedAfterAccount(t *testing.T) {
+	home := t.TempDir()
+	dir, err := Create(home, "me@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dir != filepath.Join(home, ".claude-me@example.com") {
+		t.Errorf("dir = %q", dir)
+	}
+	if fi, err := os.Stat(dir); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Errorf("stat %s: %v, %v", dir, fi, err)
+	}
+	for _, bad := range []string{"..", ".", "me@example.com/..", "work.bak", "me@example.com."} {
+		if _, err := Create(home, bad); err == nil {
+			t.Errorf("Create(%q) = nil", bad)
+		}
+	}
+	if left := dirEntries(t, home); !slices.Equal(left, []string{".claude-me@example.com"}) {
+		t.Errorf("home holds %q", left)
+	}
+}
+
+func dirEntries(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
 }

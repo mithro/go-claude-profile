@@ -154,18 +154,57 @@ func (f *File) ConfiguredLimits() []string {
 }
 
 var (
-	profileNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
-	configNameRE  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	// plainNameRE is the name of a Chrome, a purpose and a setup, and what
+	// a profile's name was before it could be an account's address.
+	plainNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+	// profileNameRE adds @ and . to plainNameRE, each between two other
+	// characters: the first character is still a letter or a digit, and
+	// neither is last or beside another.
+	profileNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*(?:[.@][a-z0-9-]+)*$`)
+	configNameRE  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@-]*$`)
 )
 
-// ValidProfileName reports whether name may name a profile. "default" names
-// ~/.claude; "tmp" is reserved because ~/.claude-tmp is the temp directory.
+// maxEscapedProfileName is the longest a profile's name may be once
+// escaped for its slice: systemd takes a unit name of at most 255 bytes,
+// and the slice is "claude-" + the escaped name + ".slice". The directory
+// (~/.claude-<name>, at most 255 bytes) is then short enough too.
+const maxEscapedProfileName = 255 - len("claude-") - len(".slice")
+
+// ValidProfileName reports whether name may name a profile. Discovery
+// takes a directory ~/.claude-<name> as a profile under the same rule, so
+// what cannot be made is not found, and what is found is not refused
+// later. The rule:
+//
+//   - Lower-case letters, digits and dashes, starting with a letter or a
+//     digit. That keeps a name from being a hidden file, "." or "..", an
+//     option (-x) or a path, and from differing only in case from another.
+//   - An account's address too (me@example.com): one @ at most, and dots
+//     only in a name with an @. Without the @, ~/.claude-work.bak and
+//     ~/.claude-old.2025, which are copies of a profile's directory, would
+//     be profiles.
+//   - Neither @ nor . first, last or beside another: no address has them
+//     so, and a trailing dot is lost where a name is read out of a
+//     sentence or copied to a filesystem that drops it.
+//   - The slice's unit name must fit (maxEscapedProfileName); a dash and
+//     an @ are four bytes each there (slice.Escape).
+//   - "default" names ~/.claude; "tmp" is reserved because ~/.claude-tmp is
+//     the temp directory.
 func ValidProfileName(name string) error {
 	if !profileNameRE.MatchString(name) {
-		return fmt.Errorf("invalid profile name %q: use lower-case letters, digits and dashes, starting with a letter or digit", name)
+		return fmt.Errorf("invalid profile name %q: use lower-case letters, digits and dashes, starting with a letter or digit, or an email address (me@example.com)", name)
+	}
+	at := strings.Count(name, "@")
+	if at > 1 {
+		return fmt.Errorf("invalid profile name %q: more than one @", name)
+	}
+	if at == 0 && strings.Contains(name, ".") {
+		return fmt.Errorf("invalid profile name %q: a dot is only allowed in an email address (me@example.com)", name)
 	}
 	if name == "tmp" {
 		return fmt.Errorf("profile name %q is reserved", name)
+	}
+	if escaped := len(name) + 3*(strings.Count(name, "-")+at); escaped > maxEscapedProfileName {
+		return fmt.Errorf("invalid profile name %q: too long (its systemd slice's name would be %d bytes too long)", name, escaped-maxEscapedProfileName)
 	}
 	return nil
 }
@@ -292,7 +331,7 @@ func notPlain(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }
 
 func validateSetup(name string, s Setup) error {
 	where := "setups." + name
-	if !profileNameRE.MatchString(name) {
+	if !plainNameRE.MatchString(name) {
 		return fmt.Errorf("setups: invalid setup name %q: use lower-case letters, digits and dashes, starting with a letter or digit", name)
 	}
 	if name == SetupDefault || name == SetupClean {

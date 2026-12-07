@@ -50,7 +50,7 @@ const ProfileNameSeparator = " · "
 // Chrome (an account Chrome's is only "CDP").
 func (c Chrome) Usage() string {
 	// w[:1] is one whole character only because validateChromes holds a
-	// purpose to profileNameRE (ASCII lower-case letters, digits and
+	// purpose to plainNameRE (ASCII lower-case letters, digits and
 	// dashes); a purpose with other characters would need rune handling.
 	var words []string
 	for _, w := range strings.Split(c.Purpose, "-") {
@@ -135,10 +135,12 @@ func onHosts(host string, hosts []string) bool {
 	return slices.ContainsFunc(hosts, func(h string) bool { return host == h || strings.HasSuffix(host, "."+h) })
 }
 
-// ValidChromeName reports whether name may name a Chrome: the profile-name
-// pattern. Unlike profiles, "tmp" is allowed.
+// ValidChromeName reports whether name may name a Chrome: lower-case
+// letters, digits and dashes, starting with a letter or digit. Unlike a
+// profile's name it cannot be an address (it is in the user-data-dir's
+// name and in the records), and "tmp" is allowed.
 func ValidChromeName(name string) error {
-	if !profileNameRE.MatchString(name) {
+	if !plainNameRE.MatchString(name) {
 		return fmt.Errorf("invalid Chrome name %q: use lower-case letters, digits and dashes, starting with a letter or digit", name)
 	}
 	return nil
@@ -164,7 +166,7 @@ func (f *File) validateChromes() error {
 				return fmt.Errorf("chromes.%s: color is only for a purpose Chrome; an account Chrome has its account's colour, so set it under accounts", name)
 			}
 		} else {
-			if !profileNameRE.MatchString(c.Purpose) {
+			if !plainNameRE.MatchString(c.Purpose) {
 				return fmt.Errorf("chromes.%s: invalid purpose %q: use lower-case letters, digits and dashes", name, c.Purpose)
 			}
 			if other, ok := purposes[c.Purpose]; ok {
