@@ -42,22 +42,21 @@ func rememberFixture(t *testing.T) *fixture {
 
 // A launch that names a profile, typed at a terminal, is what Enter, Enter
 // in the picker repeats next: the profile, and whether a session was
-// resumed.
+// resumed. How the profile was named does not matter; the name the
+// program was run as does (TestALauncherNamedAfterItsProfileIsNotRemembered).
 func TestALaunchFromATerminalIsRemembered(t *testing.T) {
 	for name, tc := range map[string]struct {
 		argv      []string
 		last, did string
 	}{
-		"run --profile":                     {[]string{"claude-profile", "run", "--profile", "work"}, "profile:work", "new"},
-		"run --profile with a prompt":       {[]string{"claude-profile", "run", "--profile", "work", "issues"}, "profile:work", "new"},
-		"run --profile, --resume":           {[]string{"claude-profile", "run", "--profile", "work", "--", "--resume", sidPast}, "profile:work", "resume"},
-		"resume":                            {[]string{"claude-profile", "resume", sidPast}, "profile:work", "resume"},
-		"resume by name":                    {[]string{"claude-profile", "resume", "past-one"}, "profile:work", "resume"},
-		"a launcher, the session's profile": {[]string{"claude", "--resume", sidPast}, "profile:work", "resume"},
-		// A launcher named after its profile is run --profile under
-		// another name, and remembered as it is.
-		"claude-work":          {[]string{"claude-work"}, "profile:work", "new"},
-		"claude-work --resume": {[]string{"claude-work", "--resume", sidPast}, "profile:work", "resume"},
+		"run --profile":                        {[]string{"claude-profile", "run", "--profile", "work"}, "profile:work", "new"},
+		"run --profile with a prompt":          {[]string{"claude-profile", "run", "--profile", "work", "issues"}, "profile:work", "new"},
+		"run --profile, --resume":              {[]string{"claude-profile", "run", "--profile", "work", "--", "--resume", sidPast}, "profile:work", "resume"},
+		"resume":                               {[]string{"claude-profile", "resume", sidPast}, "profile:work", "resume"},
+		"resume by name":                       {[]string{"claude-profile", "resume", "past-one"}, "profile:work", "resume"},
+		"a launcher, the session's profile":    {[]string{"claude", "--resume", sidPast}, "profile:work", "resume"},
+		"cc, the session's profile":            {[]string{"/home/u/bin/cc", "--resume", sidPast}, "profile:work", "resume"},
+		"run --profile under a release's name": {[]string{"claude-profile-linux-amd64", "run", "--profile", "work"}, "profile:work", "new"},
 		// Someone at the terminal typed it: -p is theirs too.
 		"run --profile, -p": {[]string{"claude-profile", "run", "--profile", "work", "--", "-p", "hello"}, "profile:work", "new"},
 	} {
@@ -238,9 +237,11 @@ func TestALaunchWithoutATerminalIsNotRemembered(t *testing.T) {
 	}
 }
 
-// A launch that takes the profile of the session it is run from names no
-// profile: it is not remembered, at a terminal either.
-func TestAnInheritedProfileIsNotRemembered(t *testing.T) {
+// A launch that takes the profile of the session it is run from
+// (CLAUDE_PROFILE) is remembered at a terminal as any other launch is:
+// the next claude typed there lands in the same profile. Without a
+// terminal it is not.
+func TestAnInheritedProfileIsRemembered(t *testing.T) {
 	for _, argv := range [][]string{{"claude"}, {"claude-profile", "run"}, {"claude", "-p", "hello"}} {
 		f := rememberFixture(t)
 		f.d.Env["CLAUDE_PROFILE"] = "work"
@@ -248,8 +249,17 @@ func TestAnInheritedProfileIsNotRemembered(t *testing.T) {
 		if len(f.execs) != 1 {
 			t.Fatalf("%q: execs = %+v; stderr %s", argv, f.execs, f.errb)
 		}
-		if st := f.state(); st.Last != "" || len(st.Did) != 0 {
-			t.Errorf("%q was remembered: %+v", argv, st)
+		if st := f.state(); st.Last != "profile:work" || st.Did["profile:work"] != "new" {
+			t.Errorf("%q at a terminal: last.json = %+v", argv, st)
+		}
+		g := rememberFixture(t)
+		g.d.Env["CLAUDE_PROFILE"] = "work"
+		g.run(argv[0], argv[1:]...)
+		if len(g.execs) != 1 {
+			t.Fatalf("%q: execs = %+v; stderr %s", argv, g.execs, g.errb)
+		}
+		if _, err := os.Stat(menu.StatePath(g.d.Env, g.home)); !os.IsNotExist(err) {
+			t.Errorf("%q without a terminal wrote last.json: %v", argv, err)
 		}
 	}
 }

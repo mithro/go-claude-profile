@@ -1,0 +1,290 @@
+package cli
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/mithro/go-claude-profile/internal/menu"
+)
+
+// procStat is a /proc/PID/stat line of a process in the session sid that
+// started at start (clock ticks): the fields terminalPlace reads.
+func procStat(pid, sid int, start string) string {
+	f := make([]string, 50)
+	for i := range f {
+		f[i] = "0"
+	}
+	f[0], f[1], f[2], f[3], f[19] = "S", "1", strconv.Itoa(sid), strconv.Itoa(sid), start
+	return fmt.Sprintf("%d (my shell) %s\n", pid, strings.Join(f, " "))
+}
+
+// fakeProcess puts the process pid, started at start, in the fixture's /proc.
+func (f *fixture) fakeProcess(pid int, start string) {
+	f.t.Helper()
+	f.write(filepath.Join(f.d.ProcRoot, strconv.Itoa(pid), "stat"), procStat(pid, pid, start), 0o644)
+}
+
+// processGone takes the process pid out of the fixture's /proc.
+func (f *fixture) processGone(pid int) {
+	f.t.Helper()
+	if err := os.RemoveAll(filepath.Join(f.d.ProcRoot, strconv.Itoa(pid))); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// inPane makes the program run in the pane of a tmux server whose process
+// is server, started at start; the server's socket is /sock.
+func (f *fixture) inPane(server int, start, pane string) {
+	f.t.Helper()
+	f.fakeProcess(server, start)
+	f.d.Env["TMUX"] = "/sock," + strconv.Itoa(server) + ",0"
+	f.d.Env["TMUX_PANE"] = pane
+}
+
+// atTTY makes the program run outside tmux on the terminal device dev, in
+// the session whose leader (the terminal's shell) is sid, started at
+// start.
+func (f *fixture) atTTY(dev string, sid int, start string) {
+	f.t.Helper()
+	delete(f.d.Env, "TMUX")
+	delete(f.d.Env, "TMUX_PANE")
+	f.fakeProcess(sid, start)
+	self := filepath.Join(f.d.ProcRoot, "self")
+	f.write(filepath.Join(self, "stat"), procStat(4242, sid, "9999"), 0o644)
+	link := filepath.Join(self, "fd", "0")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		f.t.Fatal(err)
+	}
+	os.Remove(link)
+	if err := os.Symlink(dev, link); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// enterEnter is Enter, Enter in the picker of claude: the profile it
+// starts in.
+func (f *fixture) enterEnter() string {
+	f.t.Helper()
+	f.execs = nil
+	f.pickerRun("\r\r", "claude")
+	if len(f.execs) != 1 {
+		f.t.Fatalf("Enter, Enter started %d: stderr %s", len(f.execs), f.errb)
+	}
+	return envOf(f.execs[0].env)["CLAUDE_PROFILE"]
+}
+
+// startedIn is the profile the last exec started in.
+func (f *fixture) startedIn() string {
+	f.t.Helper()
+	if len(f.execs) == 0 {
+		f.t.Fatalf("nothing started: stderr %s", f.errb)
+	}
+	return envOf(f.execs[len(f.execs)-1].env)["CLAUDE_PROFILE"]
+}
+
+// Two tmux panes, each with a launch through claude in another profile:
+// the picker in each opens on its own choice, and the machine's record
+// is the one written last.
+func TestEachPaneHasItsOwnLastChoice(t *testing.T) {
+	f := rememberFixture(t)
+	f.inPane(500, "777", "%1")
+	f.pickerRun(keysHome, "claude")
+	f.inPane(500, "777", "%2")
+	f.pickerRun(keysWork, "claude")
+	if f.startedIn() != "work" {
+		t.Fatalf("setup: started in %q", f.startedIn())
+	}
+	f.inPane(500, "777", "%1")
+	if got := f.enterEnter(); got != "home" {
+		t.Errorf("pane %%1 repeats %q, want home", got)
+	}
+	f.inPane(500, "777", "%2")
+	if got := f.enterEnter(); got != "work" {
+		t.Errorf("pane %%2 repeats %q, want work", got)
+	}
+	st := f.state()
+	if st.Last != "profile:work" || len(st.Terminals) != 2 ||
+		st.Terminals["tmux:/sock:%1"].Last != "profile:home" || st.Terminals["tmux:/sock:%2"].Last != "profile:work" ||
+		st.Terminals["tmux:/sock:%1"].Guard != "500:777" {
+		t.Errorf("last.json = %+v; terminals %+v %+v", st, st.Terminals["tmux:/sock:%1"], st.Terminals["tmux:/sock:%2"])
+	}
+	// A pane with no record of its own opens on the machine's.
+	f.inPane(500, "777", "%3")
+	if got := f.enterEnter(); got != "work" {
+		t.Errorf("a new pane repeats %q, want the machine's last, work", got)
+	}
+}
+
+// Outside tmux the terminal is the device of stdin, with its shell: a
+// launch typed there is what its picker opens on, and another terminal's
+// launch does not change that.
+func TestATerminalWithoutTmuxHasItsOwnLastChoice(t *testing.T) {
+	f := rememberFixture(t)
+	f.atTTY("/dev/pts/5", 300, "1000")
+	f.terminalRun("claude-profile", "run", "--profile", "home")
+	f.atTTY("/dev/pts/6", 301, "1001")
+	f.terminalRun("claude", "--resume", sidPast) // work
+	if st := f.state(); st.Last != "profile:work" || st.Terminals["tty:/dev/pts/5"].Guard != "300:1000" || st.Terminals["tty:/dev/pts/5"].Last != "profile:home" {
+		t.Errorf("last.json = %+v", st)
+	}
+	f.atTTY("/dev/pts/5", 300, "1000")
+	if got := f.enterEnter(); got != "home" {
+		t.Errorf("pts/5 repeats %q, want home", got)
+	}
+}
+
+// A terminal device given to a new terminal (another shell leads its
+// session) does not inherit the choice made on the old one: its picker
+// opens on the machine's.
+func TestAReusedTerminalDeviceIsANewTerminal(t *testing.T) {
+	for name, tc := range map[string]struct {
+		sid   int
+		start string
+	}{
+		"the same shell":              {300, "1000"},
+		"another shell":               {301, "2000"},
+		"the same pid, started later": {300, "2000"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := rememberFixture(t)
+			f.atTTY("/dev/pts/5", 300, "1000")
+			f.terminalRun("claude-profile", "run", "--profile", "home")
+			f.inPane(500, "777", "%1")
+			f.terminalRun("claude-profile", "run", "--profile", "work")
+			want := "work"
+			if name == "the same shell" {
+				want = "home"
+			} else {
+				f.processGone(300)
+			}
+			f.atTTY("/dev/pts/5", tc.sid, tc.start)
+			if got := f.enterEnter(); got != want {
+				t.Errorf("pts/5 repeats %q, want %s", got, want)
+			}
+		})
+	}
+}
+
+// The help or version shortcut reads what was used last in the same
+// order as the picker (this terminal's, else the machine's), and writes
+// nothing: last.json is the same, byte for byte.
+func TestHelpAndVersionReadThisTerminalsChoice(t *testing.T) {
+	f := rememberFixture(t)
+	f.inPane(500, "777", "%1")
+	f.terminalRun("claude-profile", "run", "--profile", "home")
+	f.inPane(500, "777", "%2")
+	f.terminalRun("claude-profile", "run", "--profile", "work")
+	path := menu.StatePath(f.d.Env, f.home)
+	before := mustRead(t, path)
+	for pane, want := range map[string]string{"%1": "home", "%2": "work", "%3": "work"} {
+		f.inPane(500, "777", pane)
+		for _, args := range [][]string{{"--version"}, {"-h"}} {
+			f.execs = nil
+			f.terminalRun("claude", args...)
+			if got := f.startedIn(); got != want {
+				t.Errorf("pane %s, claude %q: started in %q, want %q", pane, args, got, want)
+			}
+			if after := mustRead(t, path); after != before {
+				t.Errorf("pane %s, claude %q changed last.json:\n%s\nwas\n%s", pane, args, after, before)
+			}
+		}
+	}
+}
+
+// What is not recorded, at a terminal: last.json stays as it was, byte
+// for byte. A launcher named after its profile (decision 5: "The
+// claude-XXX items should not update the last profile used any time"), a
+// help or version request that names its profile, and the commands that
+// start no Claude (my call: only a launch records).
+func TestWhatIsNotRemembered(t *testing.T) {
+	for name, argv := range map[string][]string{
+		"claude-work":                     {"claude-work"},
+		"claude-work --resume":            {"claude-work", "--resume", sidPast},
+		"claude-work -p":                  {"claude-work", "-p", "hello"},
+		"claude-work --version":           {"claude-work", "--version"},
+		"run --profile work -- --version": {"claude-profile", "run", "--profile", "work", "--", "--version"},
+		"run --profile work -- -h":        {"claude-profile", "run", "--profile", "work", "--", "-h"},
+		"claude --resume … --help":        {"claude", "--resume", sidPast, "--help"},
+		"CLAUDE_PROFILE, claude -v":       {"claude", "-v"},
+		"claude-profile --version":        {"claude-profile", "--version"},
+		"claude-profile --help":           {"claude-profile", "--help"},
+		"list":                            {"claude-profile", "list"},
+		"show work":                       {"claude-profile", "show", "work"},
+		"which":                           {"claude-profile", "which"},
+		"sessions work":                   {"claude-profile", "sessions", "work"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := rememberFixture(t)
+			if strings.HasPrefix(name, "CLAUDE_PROFILE") {
+				f.d.Env["CLAUDE_PROFILE"] = "work"
+			}
+			f.inPane(500, "777", "%1")
+			f.terminalRun("claude-profile", "run", "--profile", "home")
+			path := menu.StatePath(f.d.Env, f.home)
+			before := mustRead(t, path)
+			f.execs = nil
+			f.terminalRun(argv[0], argv[1:]...)
+			if after := mustRead(t, path); after != before {
+				t.Errorf("%q changed last.json:\n%s\nwas\n%s\nstderr %s", argv, after, before, f.errb)
+			}
+		})
+	}
+}
+
+// A launch in a new tmux window is recorded by the run in the window,
+// under that window's pane: not under the pane it was asked for from.
+func TestANewWindowIsRecordedUnderItsOwnPane(t *testing.T) {
+	f := rememberFixture(t)
+	f.inPane(500, "777", "%1")
+	f.terminalRun("claude-profile", "run", "--profile", "work", "--window", "new")
+	f.d.Env["TMUX_PANE"] = "%9" // tmux gives the new window's pane its own
+	f.inNewWindow()
+	st := f.state()
+	if st.Last != "profile:work" || st.Terminals["tmux:/sock:%9"] == nil || st.Terminals["tmux:/sock:%9"].Last != "profile:work" {
+		t.Errorf("last.json = %+v", st)
+	}
+	if st.Terminals["tmux:/sock:%1"] != nil {
+		t.Errorf("the pane the window was asked from has a record: %+v", st.Terminals["tmux:/sock:%1"])
+	}
+}
+
+// The records of terminals that are gone are dropped when the file is
+// next written: a terminal whose shell has ended, and a tmux server that
+// has.
+func TestRecordsOfGoneTerminalsAreDropped(t *testing.T) {
+	f := rememberFixture(t)
+	f.atTTY("/dev/pts/5", 300, "1000")
+	f.terminalRun("claude-profile", "run", "--profile", "home")
+	f.inPane(500, "777", "%1")
+	f.terminalRun("claude-profile", "run", "--profile", "home")
+	f.atTTY("/dev/pts/6", 301, "1001")
+	f.terminalRun("claude-profile", "run", "--profile", "home")
+	if n := len(f.state().Terminals); n != 3 {
+		t.Fatalf("setup: %d records", n)
+	}
+	f.processGone(300)
+	f.processGone(500)
+	f.terminalRun("claude-profile", "run", "--profile", "work")
+	st := f.state()
+	if len(st.Terminals) != 1 || st.Terminals["tty:/dev/pts/6"] == nil {
+		t.Errorf("records = %+v", st.Terminals)
+	}
+}
+
+// Where no terminal can be told apart (no /proc of this process, no
+// tmux), only the machine's record is written and read.
+func TestNoTerminalToTellApart(t *testing.T) {
+	f := rememberFixture(t)
+	f.terminalRun("claude-profile", "run", "--profile", "work")
+	st := f.state()
+	if st.Last != "profile:work" || len(st.Terminals) != 0 {
+		t.Errorf("last.json = %+v", st)
+	}
+	if got := f.enterEnter(); got != "work" {
+		t.Errorf("Enter, Enter started in %q", got)
+	}
+}

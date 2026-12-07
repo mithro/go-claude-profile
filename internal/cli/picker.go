@@ -278,8 +278,8 @@ var errPickerQuit = errors.New("the profile picker was quit")
 // pick shows the full-screen picker on tty and turns what the user asked
 // for into a selection.
 func pick(d Deps, w *world, o launchOpts, note string, tty *os.File) (selection, error) {
-	statePath := menu.StatePath(d.Env, w.home)
-	st := menu.LoadState(statePath)
+	// This terminal's last choice, else the machine's: lastSeen.
+	st := lastSeen(d, w)
 	m := tui.New(pickerRows(w), pickerProfiles(w), st.Last)
 	m.Chromes, m.Home, m.Title = pickerChromes(w), w.home, note
 	m.Configs = pickerConfigs(w)
