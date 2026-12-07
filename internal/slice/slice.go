@@ -13,6 +13,7 @@ import (
 	"github.com/mithro/go-claude-profile/internal/config"
 	"github.com/mithro/go-claude-profile/internal/managed"
 	"github.com/mithro/go-claude-profile/internal/profile"
+	"github.com/mithro/go-claude-profile/internal/xdg"
 )
 
 // Top is the slice every Claude session sits under.
@@ -58,12 +59,11 @@ func Desired(profiles []profile.Profile, cfg *config.File) map[string]string {
 	return want
 }
 
-// UnitDir is where systemd reads user unit files.
+// UnitDir is where systemd reads user unit files. A relative
+// XDG_CONFIG_HOME is ignored (xdg.Dir): the units are written after a
+// launch has changed to the session's directory.
 func UnitDir(env map[string]string, home string) string {
-	if x := env["XDG_CONFIG_HOME"]; x != "" {
-		return filepath.Join(x, "systemd", "user")
-	}
-	return filepath.Join(home, ".config", "systemd", "user")
+	return filepath.Join(xdg.Dir(env, "XDG_CONFIG_HOME", filepath.Join(home, ".config")), "systemd", "user")
 }
 
 // InSlice reports whether the process whose /proc/<pid>/cgroup is cgroup

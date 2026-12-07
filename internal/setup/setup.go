@@ -10,17 +10,16 @@ import (
 	"path/filepath"
 
 	"github.com/mithro/go-claude-profile/internal/managed"
+	"github.com/mithro/go-claude-profile/internal/xdg"
 )
 
 // TmpfilesName is the tmpfiles.d rule's file name.
 const TmpfilesName = "claude-profile.conf"
 
-// TmpfilesDir is the user's tmpfiles.d directory.
+// TmpfilesDir is the user's tmpfiles.d directory. A relative
+// XDG_CONFIG_HOME is ignored (xdg.Dir).
 func TmpfilesDir(env map[string]string, home string) string {
-	if x := env["XDG_CONFIG_HOME"]; x != "" {
-		return filepath.Join(x, "user-tmpfiles.d")
-	}
-	return filepath.Join(home, ".config", "user-tmpfiles.d")
+	return filepath.Join(xdg.Dir(env, "XDG_CONFIG_HOME", filepath.Join(home, ".config")), "user-tmpfiles.d")
 }
 
 // TmpfilesContent creates the temp directory and removes entries in it

@@ -139,6 +139,11 @@ func TestPath(t *testing.T) {
 	if got := Path(map[string]string{"XDG_CONFIG_HOME": "/x"}, "/home/u"); got != "/x/claude-profile/config.json" {
 		t.Errorf("XDG Path = %q", got)
 	}
+	for _, rel := range []string{"rel", "./rel", "../rel"} {
+		if got := Path(map[string]string{"XDG_CONFIG_HOME": rel}, "/home/u"); got != "/home/u/.config/claude-profile/config.json" {
+			t.Errorf("Path(XDG_CONFIG_HOME=%q) = %q", rel, got)
+		}
+	}
 }
 
 func TestConfigNamesSorted(t *testing.T) {

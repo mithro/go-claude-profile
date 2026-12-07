@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/mithro/go-claude-profile/internal/xdg"
 )
 
 // Limits are systemd resource-control properties, by name.
@@ -209,12 +211,10 @@ func ValidProfileName(name string) error {
 	return nil
 }
 
-// Path is where the configuration file lives.
+// Path is where the configuration file lives. A relative XDG_CONFIG_HOME
+// is ignored (xdg.Dir).
 func Path(env map[string]string, home string) string {
-	if x := env["XDG_CONFIG_HOME"]; x != "" {
-		return filepath.Join(x, "claude-profile", "config.json")
-	}
-	return filepath.Join(home, ".config", "claude-profile", "config.json")
+	return filepath.Join(xdg.Dir(env, "XDG_CONFIG_HOME", filepath.Join(home, ".config")), "claude-profile", "config.json")
 }
 
 // Load reads and validates the configuration file at path. A missing file
