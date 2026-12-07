@@ -304,8 +304,10 @@ func TestQuittingThePickerStartsNothing(t *testing.T) {
 				t.Errorf("printed: stdout %q, stderr %q", f.out.String(), f.errb.String())
 			}
 			// The terminal is given back, and nothing is written on it
-			// after that.
-			if _, after, gone := strings.Cut(p.screen(), pickerGone); !gone || strings.Contains(after, "cancelled") {
+			// after that. What the program wrote may not have been read
+			// from the terminal's other side yet: wait for it.
+			gone := p.shown(pickerGone, nil)
+			if _, after, _ := strings.Cut(p.screen(), pickerGone); !gone || strings.Contains(after, "cancelled") {
 				t.Errorf("the screen given back: %v; after it: %q", gone, after)
 			}
 			if len(f.execs) != 0 {
