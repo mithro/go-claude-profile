@@ -4,6 +4,16 @@ Status: approved by the owner on 7 December 2026. It covers issues #42,
 #43, #22 and the change to #26, and is built in the three steps under
 "Order of work"; a part that is not built yet says so here until it is.
 
+**Built so far: step 1** (section 2, "Configs": launch presets are gone,
+setups are configs, a config has an `account`, and the config named
+after a profile is its default). **Not built: steps 2 and 3** (section
+1, what `claude-XXX` means, with making a missing profile and `--version`;
+and section 3, "used last"). Until step 2, a launcher under any name
+chooses nothing by its name, and `setup install` makes no links: it only
+removes the links an earlier version made for launch presets. Where
+step 1 was built differently from the text below, the text says so in a
+note marked *(as built)*.
+
 ## Why
 
 Three things grew separately and no longer fit together.
@@ -170,6 +180,15 @@ and stays a deliberate step in the README.
 **JSON.** `list --json` keeps the key `configs`; each entry becomes
 `{name, from}` (it was `{name, profile}`). `which --json` loses `config`.
 The README's "For other tools" section says so.
+
+*(as built)* `list --json`'s `configs` lists the two built-in configs
+first, then `config.json`'s, so it is never empty; `list` prints the same
+in text. `which --json` never had a `config` key, so nothing was removed
+there. `show --json` has `config` where it had `setup`. A config's name
+may be any name a profile can have (an address included), since it is by
+default its profile's name. `new` records the config's `account` only
+when `config.json` does not already give the profile one, and not when
+`--account` was given.
 
 ### 3. "Used last"
 
