@@ -375,7 +375,7 @@ claude-profile settings work                  # edit ~/.claude-work/settings.jso
   old file or the new one; a `config.json` that is a symlink stays one).
   A file with the same key twice in one object is refused: fix it by
   hand. The layout is normalised (two-space indentation), and the file's
-  first key becomes the `_comment` that says it is managed (see
+  first key becomes the `_comment` that says who writes the file (see
   [Configuration](#configuration)). Choosing the Chrome that
   is already the default changes nothing, and one logged in as another
   account than the profile gets a warning. Sessions already running
@@ -663,13 +663,14 @@ writes the second (and, with it, `_comment`).
 `~/.config/claude-profile/config.json` (or under `$XDG_CONFIG_HOME`). It is
 optional; unknown keys are an error.
 
-The file is managed by claude-profile. Every command that writes it
+Both you and claude-profile write the file. Every command that writes it
 (`chrome PROFILE CHROME`, the picker's `c`, `new` and `apply`) makes this
-its first key, wherever a `_comment` was before and whatever it said:
+its first key, wherever a `_comment` was before and whatever it said (a
+file with an older text gets this one at the next write):
 
 ```
 {
-  "_comment": "This file is managed by claude-profile and should not be modified by hand. To change it, use the commands that claude-profile help lists.",
+  "_comment": "claude-profile writes this file: each of its commands that changes a setting rewrites the layout and puts this comment first. Use the command for a setting that has one and edit the other keys by hand; the README says which are which.",
   ...
 }
 ```
@@ -682,13 +683,18 @@ is there twice in one object`); delete one of the two. Reading the file,
 `_comment` is accepted at the top level only, must be a string, and its
 text is ignored; it is in no command's output.
 
-**What still needs an edit by hand.** For now the commands write only
-`profiles.<name>.chromes` and `profiles.<name>.setup`. Every other key
-has no command yet and is set by editing the file, the comment
-notwithstanding: among them `chromes` (issue #10), an account's `color`
-(issue #40), `accounts`, `setups`, `configs` and the limits. A hand edit
-is safe: the commands keep what they find, and `claude-profile doctor`
-names a key or a value that does not load.
+**Which keys have a command, and which you edit.** Two keys are set by
+a command: `profiles.<name>.chromes` (`chrome PROFILE CHROME`, the
+picker's `c`) and `profiles.<name>.setup` (`new`, `apply`). Every other
+key in the table below is set by editing the file, and that is the
+normal way to set it. A key that gains a command (`chromes`: issue #10;
+an account's `color`: issue #40) joins the two above. A hand edit is
+kept: the commands keep every key they find, and `claude-profile doctor`
+names a key or a value that does not load. Nothing locks the file, and a
+command replaces it whole from what it read a moment before: save your
+edit before you run a command that writes the file, and reload the file
+in your editor afterwards, because saving the older text undoes what
+the command wrote.
 
 ```json
 {
@@ -717,7 +723,7 @@ names a key or a value that does not load.
 
 | Key | Meaning | Default |
 |---|---|---|
-| `_comment` | The warning that the file is managed. A string; its text is ignored. Top level only. Written first, with the text above, by every command that writes the file. | none |
+| `_comment` | The note on who writes the file. A string; its text is ignored. Top level only. Written first, with the text above, by every command that writes the file. | none |
 | `accounts` | Accounts the picker and `list` always show, even with no profile. Each entry is an email, or `{"email", "color"}` (see below). | none |
 | `claude_path` | The real `claude` binary. | the first `claude` on `PATH`, else `~/.local/bin/claude` or `~/.claude/local/claude` (where Claude Code installs itself), that isn't claude-profile |
 | `tmp_dir` | Claude's temp directory (`CLAUDE_CODE_TMPDIR`, `TMPDIR`). Must be on disk, and `<tmp_dir>/claude-<uid>` at most 44 bytes. | `~/.claude-tmp` |

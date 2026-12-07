@@ -10,8 +10,8 @@ import (
 	"github.com/mithro/go-claude-profile/internal/config"
 )
 
-// commentFirst reports whether config.json starts with the warning that
-// it is managed, as every write leaves it.
+// commentFirst reports whether config.json starts with the note on who
+// writes it, as every write leaves it.
 func (f *fixture) commentFirst() bool {
 	f.t.Helper()
 	data, err := os.ReadFile(filepath.Join(f.home, ".config", "claude-profile", "config.json"))
@@ -22,7 +22,7 @@ func (f *fixture) commentFirst() bool {
 		strings.Count(string(data), `"_comment"`) == 1
 }
 
-// `chrome PROFILE CHROME` writes config.json, so it leaves the warning
+// `chrome PROFILE CHROME` writes config.json, so it leaves the note
 // first: in a file that had none, and in one that had another.
 func TestChromeCommandWritesTheComment(t *testing.T) {
 	for _, body := range []string{
@@ -47,7 +47,7 @@ func TestChromeCommandWritesTheComment(t *testing.T) {
 }
 
 // `new` makes the config.json that records the profile's setup when there
-// is none: that file has the warning too. So does one `apply` writes.
+// is none: that file has the note too. So does one `apply` writes.
 func TestNewAndApplyWriteTheComment(t *testing.T) {
 	f, _, _ := setupsFixture(t)
 	path := filepath.Join(f.home, ".config", "claude-profile", "config.json")
@@ -98,7 +98,7 @@ func TestTheCommentIsInNoJSONOutput(t *testing.T) {
 		if with := f.out.String(); with != without {
 			t.Errorf("%v differs with the comment:\n%s\nwithout:\n%s", args, with, without)
 		}
-		if strings.Contains(without, "_comment") || strings.Contains(f.out.String(), "managed by claude-profile") {
+		if strings.Contains(without, "_comment") || strings.Contains(f.out.String(), config.ManagedComment[:30]) {
 			t.Errorf("%v prints the comment:\n%s", args, f.out)
 		}
 		if len(without) < 20 {

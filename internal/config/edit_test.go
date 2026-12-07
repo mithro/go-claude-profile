@@ -661,6 +661,55 @@ func TestEveryWritePutsTheCommentFirst(t *testing.T) {
 	}
 }
 
+// firstComment is the text the first release of the key wrote (issue #29).
+// It said the file should not be modified by hand, which was not true.
+const firstComment = "This file is managed by claude-profile and should not be modified by hand. " +
+	"To change it, use the commands that claude-profile help lists."
+
+// A file that holds the first release's text gets the present one at the
+// next write, by either writer: nobody has to delete the old line.
+func TestAWriteReplacesTheFirstReleasesComment(t *testing.T) {
+	if ManagedComment == firstComment {
+		t.Fatal("ManagedComment is still the text that says the file should not be modified by hand")
+	}
+	const body = `{
+  "_comment": "` + firstComment + `",
+  "tmp_dir": "/x/tmp",
+  "chromes": {
+    "work": {
+      "account": "w@example.com"
+    }
+  },
+  "profiles": {
+    "zed": {
+      "chromes": ["work"],
+      "setup": "clean"
+    }
+  }
+}
+`
+	want := strings.Replace(body, firstComment, ManagedComment, 1)
+	writers := map[string]func(path, home string) error{
+		"SetProfileSetup":  func(path, home string) error { return SetProfileSetup(path, home, "zed", "clean") },
+		"SetDefaultChrome": func(path, home string) error { return SetDefaultChrome(path, home, "zed", "work") },
+	}
+	for name, write := range writers {
+		t.Run(name, func(t *testing.T) {
+			path, home := editConfig(t, body)
+			if err := write(path, home); err != nil {
+				t.Fatal(err)
+			}
+			data, _ := os.ReadFile(path)
+			if string(data) != want {
+				t.Errorf("config.json:\n%s\nwant:\n%s", data, want)
+			}
+			if strings.Contains(string(data), "should not be modified by hand") {
+				t.Errorf("the old text is still in:\n%s", data)
+			}
+		})
+	}
+}
+
 func TestSetDefaultChromePutsTheCommentFirst(t *testing.T) {
 	path, home := editConfig(t, editBefore)
 	if err := SetDefaultChrome(path, home, "zed", "disc"); err != nil {

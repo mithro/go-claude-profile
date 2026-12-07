@@ -515,14 +515,26 @@ func TestLoadTakesTheLastOfAKeyThatIsThereTwice(t *testing.T) {
 	}
 }
 
+// The comment says who writes the file, that a setting with a command is
+// changed with it, that the other keys are edited by hand, and where the
+// list of which is which is. It does not say the file must not be edited:
+// most keys have no command.
 func TestManagedCommentSaysWhatTheFileIs(t *testing.T) {
-	for _, want := range []string{"managed by claude-profile", "by hand", "claude-profile help"} {
+	for _, want := range []string{"claude-profile writes this file", "comment first", "Use the command", "by hand", "README"} {
 		if !strings.Contains(ManagedComment, want) {
 			t.Errorf("the comment %q does not say %q", ManagedComment, want)
 		}
 	}
+	for _, not := range []string{"should not", "must not", "do not", "Do not", "managed"} {
+		if strings.Contains(ManagedComment, not) {
+			t.Errorf("the comment %q says %q", ManagedComment, not)
+		}
+	}
 	if strings.ContainsAny(ManagedComment, "\n\"\\") {
 		t.Errorf("the comment %q needs escaping in JSON: it would not read as written", ManagedComment)
+	}
+	if len(ManagedComment) > 250 {
+		t.Errorf("the comment is %d characters, too long for one line of a file a person reads", len(ManagedComment))
 	}
 }
 

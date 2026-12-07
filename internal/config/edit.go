@@ -16,19 +16,27 @@ import (
 // The functions here change config.json for the user. The file may have
 // been written by hand (some settings have no command yet), so a change
 // keeps every key the file has, in the order the file has them: only the
-// value asked for is replaced. The one exception is the warning that the
-// file is managed, "_comment": every write puts it first, with
-// ManagedComment as its text, wherever it was and whatever it said. The
-// layout is normalised (two-space indentation, a list of plain values on
-// one line).
+// value asked for is replaced. The one exception is the note on who writes
+// the file, "_comment": every write puts it first, with ManagedComment as
+// its text, wherever it was and whatever it said. The layout is normalised
+// (two-space indentation, a list of plain values on one line).
+//
+// Nothing locks the file. A write replaces the whole file with what was
+// read a moment before plus the one change, so an edit saved by hand
+// between that read and the rename is lost, and so is the command's change
+// when an editor that had the file open saves its older text afterwards.
+// The README tells the person editing; the comment in the file does not.
 
 // ManagedComment is the value of the "_comment" key that every write puts
-// first in the file. JSON has no comments, so the warning is a key: Load
-// accepts it and ignores what it says.
-const ManagedComment = "This file is managed by claude-profile and should not be modified by hand. " +
-	"To change it, use the commands that claude-profile help lists."
+// first in the file. JSON has no comments, so the note is a key: Load
+// accepts it and ignores what it says. It says only what is true whatever
+// commands exist: it names no key and no command (the README does), and it
+// does not say the file must not be edited, because most keys have no
+// command. A file with an older text gets this one at the next write.
+const ManagedComment = "claude-profile writes this file: each of its commands that changes a setting rewrites the layout and puts this comment first. " +
+	"Use the command for a setting that has one and edit the other keys by hand; the README says which are which."
 
-// commentKey is the key the warning is written under.
+// commentKey is the key the note is written under.
 const commentKey = "_comment"
 
 // member is one key of an object, in the file's order.
