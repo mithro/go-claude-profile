@@ -3,8 +3,10 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -108,5 +110,136 @@ func TestSessionsSayWhichNamesAreGenerated(t *testing.T) {
 	}
 	if n := strings.Count(f.out.String(), "~ "); n != 3 {
 		t.Errorf("%d marks, want 3:\n%s", n, f.out)
+	}
+}
+
+func TestResumeByGeneratedTitle(t *testing.T) {
+	f, work := titleWorld(t)
+	resumed := func(want string, args ...string) {
+		t.Helper()
+		f.execs, f.chdirs = nil, nil
+		f.run("claude-profile", append([]string{"resume"}, args...)...)
+		if len(f.execs) != 1 {
+			t.Fatalf("resume %q: %d launches: %s", args, len(f.execs), f.errb)
+		}
+		e := f.execs[0]
+		if got := strings.Join(e.argv, " "); !strings.HasSuffix(got, " --resume "+want) {
+			t.Errorf("resume %q: argv %s, want it to end --resume %s", args, got, want)
+		}
+		if !slices.Contains(e.env, "CLAUDE_CONFIG_DIR="+work) && !slices.Contains(e.argv, "new-window") {
+			t.Errorf("resume %q: not in work: %v", args, e.env)
+		}
+	}
+	// The whole title names its session, though another title starts with it.
+	resumed(sidFix, "Fix the login bug")
+	if want := filepath.Join(f.root, "src", "fix"); !slices.Equal(f.chdirs, []string{want}) {
+		t.Errorf("started in %v, want %s", f.chdirs, want)
+	}
+	// Case is ignored.
+	resumed(sidFix, "fix the LOGIN bug")
+	// A prefix that only one title has.
+	resumed(sidDocs, "write")
+	resumed(sidAgain, "Fix the login bug a")
+	resumed(sidDocs, "--window", "new", "Write the")
+
+	// A prefix of several titles is a usage error that lists them.
+	f.execs = nil
+	if code := f.run("claude-profile", "resume", "fix"); code != exitUsage {
+		t.Errorf("ambiguous: exit %d, want %d: %s", code, exitUsage, f.errb)
+	}
+	want := `claude-profile: "fix" matches the generated titles of 2 sessions: give the session ID` + "\n" +
+		"  " + sidFix + "  work  Fix the login bug\n" +
+		"  " + sidAgain + "  work  Fix the login bug again\n"
+	if f.errb.String() != want {
+		t.Errorf("ambiguous:\n got %q\nwant %q", f.errb.String(), want)
+	}
+	// Nothing matches: as before.
+	if code := f.run("claude-profile", "resume", "login"); code != exitFail || !strings.Contains(f.errb.String(), `no session "login" in any profile`) {
+		t.Errorf("no match: %d %s", code, f.errb)
+	}
+	if len(f.execs) != 0 {
+		t.Errorf("a refused resume launched something: %+v", f.execs)
+	}
+
+	// A name that was set wins over a title: "Write the docs" is now also
+	// the name of another session.
+	f.transcript(work, "55555555-0000-4000-8000-000000000055", filepath.Join(f.root, "src", "named"), "Write the docs", time.Hour)
+	resumed("55555555-0000-4000-8000-000000000055", "Write the docs")
+	// A name is matched whole and exactly, as before: a prefix of it finds
+	// the title.
+	resumed(sidDocs, "write the d")
+
+	// A session with a name is not found by the title hidden behind it.
+	f.write(filepath.Join(work, "projects", "-src-both", "66666666-0000-4000-8000-000000000066.jsonl"),
+		`{"type":"ai-title","aiTitle":"Hidden title"}`+"\n"+`{"type":"custom-title","customTitle":"shown-name"}`+"\n", 0o644)
+	f.execs = nil
+	if code := f.run("claude-profile", "resume", "Hidden title"); code != exitFail || len(f.execs) != 0 {
+		t.Errorf("a title behind a name: %d %+v %s", code, f.execs, f.errb)
+	}
+}
+
+func TestResumeByTitleOfARunningSessionIsRefused(t *testing.T) {
+	f, work := titleWorld(t)
+	f.process(700, 1, "7", "claude")
+	f.write(filepath.Join(work, "sessions", "700.json"), `{"pid":700,"sessionId":"`+sidDocs+`","procStart":"7","status":"idle"}`, 0o644)
+	if code := f.run("claude-profile", "resume", "write the docs"); code != exitFail ||
+		!strings.Contains(f.errb.String(), "session "+sidDocs+" is already running (PID 700)") || len(f.execs) != 0 {
+		t.Errorf("exit %d, %+v: %s", code, f.execs, f.errb)
+	}
+}
+
+// What a transcript calls its session is not printed as it is.
+func TestAmbiguousTitlesArePrintedClean(t *testing.T) {
+	f, work := sessionWorld(t)
+	evil := "\x1b]0;owned\x07\x1b[2J"
+	f.generated(work, sidFix, filepath.Join(f.root, "src", "fix"), "Evil"+evil+" one\nsecond line", time.Hour)
+	f.generated(work, sidAgain, filepath.Join(f.root, "src", "again"), "Evil"+evil+" two", time.Hour)
+	if code := f.run("claude-profile", "resume", "evil"); code != exitUsage {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	if !strings.Contains(f.errb.String(), sidFix) || !strings.Contains(f.errb.String(), sidAgain) {
+		t.Errorf("the sessions are not listed: %q", f.errb)
+	}
+	if strings.ContainsAny(f.errb.String(), "\x1b\x07") || strings.Count(f.errb.String(), "\n") != 3 {
+		t.Errorf("a control character or a line from a title: %q", f.errb)
+	}
+}
+
+func TestResumeByTitleAndTheReservedProfile(t *testing.T) {
+	// Only in default: refused as reserved, as by ID.
+	f, def := reservedFixture(t)
+	f.profile("work", "w@example.com")
+	other := "77777777-0000-4000-8000-000000000077"
+	f.generated(def, other, filepath.Join(f.root, "src", "desk"), "Desk work", time.Hour)
+	before := f.desktop()
+	code := f.run("claude-profile", "resume", "desk w")
+	f.refused("resume by title", code, before)
+	if !strings.Contains(f.errb.String(), "session "+other+" is in profile default") || !strings.Contains(f.errb.String(), "reserved for Claude Desktop") {
+		t.Errorf("stderr: %s", f.errb)
+	}
+
+	// The same session in default and in work: resumed in work.
+	f, def = reservedFixture(t)
+	work := f.profile("work", "w@example.com")
+	f.generated(def, other, filepath.Join(f.root, "src", "desk"), "Desk work", time.Hour)
+	f.generated(work, other, filepath.Join(f.root, "src", "desk"), "Desk work", time.Hour)
+	f.run("claude-profile", "resume", "desk work")
+	if len(f.execs) != 1 || envOf(f.execs[0].env)["CLAUDE_PROFILE"] != "work" {
+		t.Fatalf("not resumed in work: %+v %s", f.execs, f.errb)
+	}
+
+	// Two sessions, one of them in default: the title names both, and the
+	// one in default is not passed over silently.
+	f, def = reservedFixture(t)
+	work = f.profile("work", "w@example.com")
+	f.generated(def, other, filepath.Join(f.root, "src", "desk"), "Desk work", time.Hour)
+	f.generated(work, sidFix, filepath.Join(f.root, "src", "fix"), "Desk tidy", time.Hour)
+	before = f.desktop()
+	code = f.run("claude-profile", "resume", "desk")
+	if code != exitUsage || !strings.Contains(f.errb.String(), other+"  default  Desk work") || !strings.Contains(f.errb.String(), sidFix+"  work  Desk tidy") {
+		t.Errorf("exit %d: %s", code, f.errb)
+	}
+	if after := f.desktop(); len(f.execs) != 0 || !maps.Equal(before, after) {
+		t.Errorf("something was started (%+v) or the default profile changed: %q", f.execs, after)
 	}
 }

@@ -392,6 +392,18 @@ func findActive(snap sessions.Snapshot, arg string) []sessions.Session {
 	return out
 }
 
+// ambiguousTitle is the refusal of a NAME that several sessions' generated
+// titles match: it lists them, so that one can be given by its ID. The
+// titles come from transcripts, and are printed as one line of plain text.
+func ambiguousTitle(arg string, matches []resume.Titled) error {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%q matches the generated titles of %d sessions: give the session ID", arg, len(matches))
+	for _, m := range matches {
+		fmt.Fprintf(&b, "\n  %s  %s  %s", printable(m.SessionID), dash(printable(m.Profile)), printable(m.Title))
+	}
+	return usage.Errorf("%s", b.String())
+}
+
 func cmdGoto(args []string, d Deps) int {
 	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
 		if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
@@ -482,6 +494,31 @@ func cmdResume(args []string, d Deps) int {
 	}
 	if slices.ContainsFunc(hits, func(h resume.Hit) bool { return !inReserved(h) }) {
 		hits = slices.DeleteFunc(hits, inReserved)
+	}
+	if len(hits) == 0 && !resume.IsUUID(arg) {
+		// No session has that name: the title Claude Code generated for
+		// one, whole or its start.
+		titled, err := resume.Generated(w.profiles)
+		if err != nil {
+			return fail(d, err)
+		}
+		all := resume.MatchTitle(titled, arg)
+		// Only the same session in another profile stands in for one in
+		// the reserved profile: another session with such a title is a
+		// second match.
+		var matches []resume.Titled
+		for _, t := range all {
+			if inReserved(t.Hit) && slices.ContainsFunc(all, func(o resume.Titled) bool { return o.SessionID == t.SessionID && !inReserved(o.Hit) }) {
+				continue
+			}
+			matches = append(matches, t)
+		}
+		if len(matches) > 1 {
+			return fail(d, ambiguousTitle(arg, matches))
+		}
+		for _, t := range matches {
+			hits = append(hits, t.Hit)
+		}
 	}
 	switch owners := hitOwners(hits); {
 	case len(hits) == 0:
