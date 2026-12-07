@@ -37,9 +37,10 @@ type Paths struct {
 // that holds a relative path is ignored (xdg.Dir): the records are the same
 // ones from whatever directory claude-chrome, its hook and the unit that
 // closes a Chrome are run in. A RuntimeEnv that is set and not an absolute
-// path is a usage error, and there are no Paths. NewPaths is the only
-// reader of RuntimeEnv and the only maker of Paths outside the tests, so
-// no command works on records without this check.
+// path is a usage error, and there are no Paths. Nothing else takes a
+// directory from RuntimeEnv (the unit that closes a Chrome is only handed
+// it) and nothing else outside the tests makes a Paths, so no command
+// works on records without this check.
 func NewPaths(env map[string]string) (Paths, error) {
 	home := env["HOME"]
 	p := Paths{
