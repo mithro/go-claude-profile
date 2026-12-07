@@ -6,7 +6,7 @@ request. This document is kept current as they land.
 | Piece | Status |
 |---|---|
 | 1. The picker, and its views and actions as commands | built (branch `tui`) |
-| 2. A new profile gets the normal dot-claude setup | designed below, not built |
+| 2. A new profile gets the usual dot-claude settings | built: `2026-12-07-profile-configs-design.md` |
 | 3. `claude-profile monitor` | built |
 
 ## Why
@@ -50,7 +50,7 @@ profile's directory and three other tools.
 - A dependency. The module uses the standard library only, so the terminal
   handling (raw mode, key decoding, column widths) is `internal/term`.
 - A picker that must work for a launch to work. Every scripted use (`run
-  --profile`, a config's symlink, `--resume`, an inherited
+  --profile`, `--resume`, an inherited
   `CLAUDE_PROFILE`) names its profile and never reaches it.
 - A picker, or any other question, for a program that is not at a
   terminal. Decided by the owner on 7 December 2026 (issue #27): the
@@ -134,13 +134,13 @@ environment.
  claude@example.com               │ work  ~/.claude-work                                 claude@example.com
    default            ○   ‖1      │
 ▸1 work               ●4  ‖1  ▲1  │ ▸ n  New session             in this window
-     claude-ac (config)           │   s  Settings                ~/.claude-work/settings.json
-   + new profile                  │   c  Chrome                  claude-example ● running  (+1 more it may use)
- me@example.org                   │   p  Plugins, skills, MCPs   30 on · 2 off · 3 skills · 1 MCP
- 2 personal           ●1      ▲1  │      Remote control          on at startup · ⇄ 1 of 4 running attached
-   + new profile                  │
- not logged in                    │     state active window    version       directory          session  (66)
-   + new profile                  │   ● busy      1m 1         2.1.337     ⇄ ~/src/project-1    fix-the-build
+   + new profile                  │   s  Settings                ~/.claude-work/settings.json
+ me@example.org                   │   c  Chrome                  claude-example ● running  (+1 more it may use)
+ 2 personal           ●1      ▲1  │   p  Plugins, skills, MCPs   30 on · 2 off · 3 skills · 1 MCP
+   + new profile                  │      Remote control          on at startup · ⇄ 1 of 4 running attached
+ not logged in                    │
+   + new profile                  │     state active window    version       directory          session  (66)
+                                  │   ● busy      1m 1         2.1.337     ⇄ ~/src/project-1    fix-the-build
                                   │   ◐ idle      6m 2         2.1.337       ~/src/project-2    write-the-docs
                                   │   ◐ idle      1d 3         2.1.332   ▲   ~/src/project-3    forgotten-session
                                   │   ‖ susp     20h 5                       ~/src/project-5    ~ A suspended refactor
@@ -150,8 +150,10 @@ environment.
 ```
 
 - **Left.** Accounts as headings in their colour; under each its profiles
-  (numbered, for the digit shortcuts), a profile's configs, and "+ new
-  profile". Per profile: running sessions (a yellow `●` when any is busy,
+  (numbered, for the digit shortcuts) and "+ new
+  profile". (Until launch presets were removed, which
+  `2026-12-07-names-and-configs-design.md` decided, a profile's presets
+  had rows of their own under it.) Per profile: running sessions (a yellow `●` when any is busy,
   else a green `◐`; `○` for none), suspended (`‖`), running on another version
   than the installed one (`▲`).
 - **Right.** The highlighted profile: four actions, the remote-control
@@ -318,11 +320,11 @@ What is remembered is the last use, wherever it was made (issue #26):
 - A choice in the picker: the row, `new` or `resume`, and where the Tab
   switch stood.
 - A launch from the command line that names its profile, **made from a
-  terminal**: `run --profile`, `run --config`, a launcher named like a
-  config, `resume`, and a `--resume` that finds its session's profile
+  terminal**: `run --profile`, `resume`, and a `--resume` that finds its session's profile
   (everything `selectNonInteractive` chooses, except an inherited
   `CLAUDE_PROFILE`). It writes the same `last` key the picker's row has
-  (`profile:<name>` or `config:<name>`) and `did`: `resume` when the
+  (`profile:<name>`; a `config:<name>` key, which an older version wrote
+  for a launch preset, is dropped when the file is read) and `did`: `resume` when the
   arguments name a session (`resume.Value`), else `new`. It does not
   write `window`: `--window` is for that launch, the Tab switch is the
   picker's.
@@ -349,7 +351,7 @@ check it and asks tmux for the window; the directory, the temp directory
 and the slice units are checked by the `claude-profile run` that tmux
 starts there, which can still refuse. So the first records nothing of the
 launch, whether it was typed or chosen in the picker: the `run` in the
-window names its profile or config and is at a terminal, and writes
+window names its profile and is at a terminal, and writes
 `last` and `did` (the same keys the picker's row has) just before its own
 exec. The one thing the first program records is the picker's `window`,
 just before tmux is started: where the Tab switch stood is a fact about
@@ -395,8 +397,8 @@ fixed text before and after each kind of data arrives.
 
 ### Launching
 
-- **Here.** As `run --profile`/`--config` does, in the environment
-  without a parent session's config (`launch.StripInherited`).
+- **Here.** As `run --profile` does: in the caller's environment, with
+  the profile's variables and the temp directory set (`launch.Build`).
 - **A new tmux window.** `tmux new-window -n <name> -c <dir> --
   claude-profile run --profile <p> -- <args>`: the window runs this
   program again, from tmux's own environment, so the new session inherits
@@ -503,7 +505,7 @@ is what a person types (issue #24). So:
 ### Writing config.json
 
 `chrome PROFILE CHROME` and the picker's `c` are the first things that
-write `config.json`; `new`, the picker's "+ new" and `apply` (setups)
+write `config.json`; `new`, the picker's "+ new" and `apply` (configs)
 write it the same way, and so does `colour ACCOUNT` (below), which
 replaces one entry of `accounts` and nothing else.
 Most of its keys still have no command and are written by hand. The change keeps
@@ -696,12 +698,14 @@ Decided in the building, not by the owner:
   `internal/tui/colours.go`: the list; `internal/cli/colour.go`: the
   command.
 
-## Piece 2: a new profile gets the normal setup (not built)
+## Piece 2: a new profile gets the usual settings (built)
 
-Designed in `2026-12-07-profile-setups-design.md`: a new profile is made
-from a setup (the `default` profile's, a clean one, or one written in
-`config.json`), `doctor` checks each profile against its setup, and
-`apply` brings one back.
+Designed in `2026-12-07-profile-configs-design.md`: a new profile is made
+from a config (the `default` profile's, a clean one, or one written in
+`config.json`), `doctor` checks each profile against its config, and
+`apply` brings one back. "+ new profile" asks for the config after the
+name, with the cursor on the config named after the profile when there
+is one.
 
 ## Piece 3: `claude-profile monitor`
 

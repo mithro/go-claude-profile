@@ -116,14 +116,11 @@ func TestAProfileThatMustBeChosenWithoutThePickerIsAUsageError(t *testing.T) {
 func TestANamedProfileNeedsNoTerminal(t *testing.T) {
 	for name, argv := range map[string][]string{
 		"run --profile":  {"claude-profile", "run", "--profile", "work"},
-		"run --config":   {"claude-profile", "run", "--config", "claude-w"},
-		"a launcher":     {"claude-w"},
 		"CLAUDE_PROFILE": {"claude", "-p", "hi"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
 			work := f.profile("work", "w@example.com")
-			f.config(`{"configs": {"claude-w": {"profile": "work"}}}`)
 			if name == "CLAUDE_PROFILE" {
 				f.d.Env["CLAUDE_PROFILE"] = "work"
 			}

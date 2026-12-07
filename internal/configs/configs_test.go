@@ -1,4 +1,4 @@
-package setups
+package configs
 
 import (
 	"bytes"
@@ -133,8 +133,8 @@ const baseMCP = `{"srv": {"command": "srv-bin", "args": ["--port", 1], "env": {"
 
 // makeBase fills home with a default profile as the owner's machine has
 // it: settings.json and CLAUDE.md are links into a checkout, some entries
-// of the link directories are links too, and there is state that a setup
-// must not take. It returns the links a setup made from it gives.
+// of the link directories are links too, and there is state that a config
+// must not take. It returns the links a config made from it gives.
 func makeBase(t *testing.T, home, settings string) map[string]string {
 	t.Helper()
 	claude := filepath.Join(home, ".claude")
@@ -185,8 +185,8 @@ func TestResolveDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e.Setup != "default" {
-		t.Errorf("Setup = %q", e.Setup)
+	if e.Config != "default" {
+		t.Errorf("Config = %q", e.Config)
 	}
 	if want := object(t, baseSettings); !reflect.DeepEqual(e.Settings, want) {
 		t.Errorf("Settings = %v, want %v", e.Settings, want)
@@ -254,7 +254,7 @@ func TestResolveDefaultWithoutADefaultProfile(t *testing.T) {
 func TestResolveBaseErrors(t *testing.T) {
 	home := newHome(t)
 	write(t, filepath.Join(home, "a-file"), "x")
-	cfg := loadConfig(t, home, `{"setups": {
+	cfg := loadConfig(t, home, `{"configs": {
 		"gone-dir":     {"from": "~/nowhere"},
 		"file-dir":     {"from": "~/a-file"},
 		"gone-profile": {"from": "gone"},
@@ -278,8 +278,8 @@ func TestResolveBaseErrors(t *testing.T) {
 		"unknown":      `profile "nobody", which does not exist`,
 	} {
 		e, err := Resolve(cfg, home, lookup, name)
-		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "setup "+name) {
-			t.Errorf("%s: err = %v, want it to name the setup and contain %q", name, err, want)
+		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "config "+name) {
+			t.Errorf("%s: err = %v, want it to name the config and contain %q", name, err, want)
 		}
 		if e != nil {
 			t.Errorf("%s: an Expected was returned with the error", name)
@@ -293,11 +293,11 @@ func TestResolveBaseErrors(t *testing.T) {
 	}
 }
 
-func TestResolveUnknownSetup(t *testing.T) {
+func TestResolveUnknownConfig(t *testing.T) {
 	home := newHome(t)
-	cfg := loadConfig(t, home, `{"setups": {"work": {"from": "clean"}, "alpha": {"from": "clean"}}}`)
+	cfg := loadConfig(t, home, `{"configs": {"work": {"from": "clean"}, "alpha": {"from": "clean"}}}`)
 	_, err := Resolve(cfg, home, noProfiles, "nope")
-	if err == nil || !strings.Contains(err.Error(), `no setup named "nope"`) || !strings.Contains(err.Error(), "(setups: default, clean, alpha, work)") {
+	if err == nil || !strings.Contains(err.Error(), `no config named "nope"`) || !strings.Contains(err.Error(), "(configs: default, clean, alpha, work)") {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -382,7 +382,7 @@ func TestResolveFromAProfile(t *testing.T) {
 		}
 		return Dir{}, false
 	}
-	cfg := loadConfig(t, home, `{"setups": {"like-work": {"from": "work"}}}`)
+	cfg := loadConfig(t, home, `{"configs": {"like-work": {"from": "work"}}}`)
 	e, err := Resolve(cfg, home, lookup, "like-work")
 	if err != nil {
 		t.Fatal(err)
@@ -411,7 +411,7 @@ func TestResolveFromADirectory(t *testing.T) {
 	write(t, filepath.Join(base, "settings.json"), `{"theme": "dark"}`)
 	write(t, filepath.Join(base, "commands", "x.md"), "x\n")
 	write(t, filepath.Join(base, ".claude.json"), `{"mcpServers": {"dir": {"command": "dir"}}}`)
-	cfg := loadConfig(t, home, `{"setups": {"tilde": {"from": "~/bases/one"}, "abs": {"from": "`+base+`"}}}`)
+	cfg := loadConfig(t, home, `{"configs": {"tilde": {"from": "~/bases/one"}, "abs": {"from": "`+base+`"}}}`)
 	for _, name := range []string{"tilde", "abs"} {
 		// A directory is never looked up as a profile.
 		lookup := func(profile string) (Dir, bool) {
@@ -450,7 +450,7 @@ func TestResolveSettingsOverlay(t *testing.T) {
 			"unused": {"source": {"source": "github", "repo": "u/u"}}
 		}
 	}`)
-	cfg := loadConfig(t, home, `{"setups": {"work": {"from": "default",
+	cfg := loadConfig(t, home, `{"configs": {"work": {"from": "default",
 		"settings": {
 			"model": null,
 			"never-there": null,
@@ -504,7 +504,7 @@ func TestResolveSettingsOverlay(t *testing.T) {
 		t.Errorf("Plugins = %+v, want %+v", e.Plugins, wantPlugins)
 	}
 
-	// Resolving a setup does not change the base's own file.
+	// Resolving a config does not change the base's own file.
 	if got := object(t, read(t, filepath.Join(home, "dot", "settings.json"))); got["model"] != "opus" {
 		t.Errorf("the base's settings.json was changed: %v", got)
 	}
@@ -516,7 +516,7 @@ func TestResolveSettingsRemovesAllPlugins(t *testing.T) {
 	home := newHome(t)
 	makeBase(t, home, `{"enabledPlugins": {"a@gh": true},
 		"extraKnownMarketplaces": {"gh": {"source": {"source": "github", "repo": "o/r"}}}}`)
-	cfg := loadConfig(t, home, `{"setups": {
+	cfg := loadConfig(t, home, `{"configs": {
 		"none":  {"from": "default", "settings": {"enabledPlugins": null}},
 		"entry": {"from": "default", "settings": {"enabledPlugins": {"a@gh": null}}}}}`)
 	e, err := Resolve(cfg, home, noProfiles, "none")
@@ -537,9 +537,9 @@ func TestResolveSettingsRemovesAllPlugins(t *testing.T) {
 func TestResolveClaudeMD(t *testing.T) {
 	home := newHome(t)
 	makeBase(t, home, baseSettings)
-	write(t, filepath.Join(home, "notes", "real.md"), "the setup's own\n")
+	write(t, filepath.Join(home, "notes", "real.md"), "the config's own\n")
 	symlink(t, filepath.Join(home, "notes", "real.md"), filepath.Join(home, "notes", "work.md"))
-	cfg := loadConfig(t, home, `{"setups": {
+	cfg := loadConfig(t, home, `{"configs": {
 		"work":    {"from": "default", "claude_md": "~/notes/work.md"},
 		"clean-w": {"from": "clean", "claude_md": "~/notes/work.md"},
 		"gone":    {"from": "default", "claude_md": "~/notes/absent.md"}}}`)
@@ -548,12 +548,12 @@ func TestResolveClaudeMD(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if !e.HasClaudeMD || string(e.ClaudeMD) != "the setup's own\n" {
-			t.Errorf("%s: CLAUDE.md = %v %q, want the setup's file in place of the base's", name, e.HasClaudeMD, e.ClaudeMD)
+		if !e.HasClaudeMD || string(e.ClaudeMD) != "the config's own\n" {
+			t.Errorf("%s: CLAUDE.md = %v %q, want the config's file in place of the base's", name, e.HasClaudeMD, e.ClaudeMD)
 		}
 	}
 	_, err := Resolve(cfg, home, noProfiles, "gone")
-	if err == nil || !strings.Contains(err.Error(), "setup gone: claude_md") || !errors.Is(err, fs.ErrNotExist) {
+	if err == nil || !strings.Contains(err.Error(), "config gone: claude_md") || !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("a claude_md that is not there: err = %v", err)
 	}
 }
@@ -563,7 +563,7 @@ func TestResolveLinks(t *testing.T) {
 	links := makeBase(t, home, baseSettings)
 	write(t, filepath.Join(home, "mine", "skill", "SKILL.md"), "mine\n")
 	write(t, filepath.Join(home, "mine", "keys.json"), "{}\n")
-	cfg := loadConfig(t, home, `{"setups": {
+	cfg := loadConfig(t, home, `{"configs": {
 		"work": {"from": "default", "links": {
 			"skills/own": "~/mine/skill",
 			"skills/more": "`+filepath.Join(home, "mine", "skill")+`",
@@ -694,13 +694,13 @@ func TestResolveMarketplaceSourceKinds(t *testing.T) {
 	}
 }
 
-// A clean setup's plugins get their marketplaces' sources from the default
+// A clean config's plugins get their marketplaces' sources from the default
 // profile's known_marketplaces.json: clean has no base of its own.
 func TestResolveCleanWithPlugins(t *testing.T) {
 	home := newHome(t)
 	makeBase(t, home, pluginSettings)
 	write(t, filepath.Join(home, ".claude", "plugins", "known_marketplaces.json"), knownMarketplaces)
-	cfg := loadConfig(t, home, `{"setups": {"bare-review": {"from": "clean",
+	cfg := loadConfig(t, home, `{"configs": {"bare-review": {"from": "clean",
 		"plugins": ["review@known", "data@synced", "x@gh"]}}}`)
 	e, err := Resolve(cfg, home, noProfiles, "bare-review")
 	if err != nil {
@@ -720,7 +720,7 @@ func TestResolveCleanWithPlugins(t *testing.T) {
 	wantPlugins := []Plugin{
 		{ID: "data@synced", Marketplace: "synced"},
 		{ID: "review@known", Marketplace: "known", Source: "k/k"},
-		// The default profile's settings are not a clean setup's: its
+		// The default profile's settings are not a clean config's: its
 		// extraKnownMarketplaces entry for gh (o/r) is not used.
 		{ID: "x@gh", Marketplace: "gh", Source: "not/this"},
 	}
@@ -728,14 +728,14 @@ func TestResolveCleanWithPlugins(t *testing.T) {
 		t.Errorf("Plugins = %+v, want %+v", e.Plugins, wantPlugins)
 	}
 	if e.HasClaudeMD || len(e.Links) != 0 || len(e.MCP) != 0 {
-		t.Errorf("a clean setup with plugins took more from the default profile: %+v", e)
+		t.Errorf("a clean config with plugins took more from the default profile: %+v", e)
 	}
 	if len(e.Notes) != 1 || !hasNote(e, "data@synced") {
 		t.Errorf("Notes = %q", e.Notes)
 	}
 }
 
-// A setup made from a profile looks its marketplaces up in that profile,
+// A config made from a profile looks its marketplaces up in that profile,
 // not in the default one.
 func TestResolveMarketplacesFromTheBaseProfile(t *testing.T) {
 	home := newHome(t)
@@ -747,7 +747,7 @@ func TestResolveMarketplacesFromTheBaseProfile(t *testing.T) {
 	lookup := func(string) (Dir, bool) {
 		return Dir{Path: work, GlobalJSON: filepath.Join(work, ".claude.json")}, true
 	}
-	e, err := Resolve(loadConfig(t, home, `{"setups": {"w": {"from": "work"}}}`), home, lookup, "w")
+	e, err := Resolve(loadConfig(t, home, `{"configs": {"w": {"from": "work"}}}`), home, lookup, "w")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -824,9 +824,9 @@ func TestMCPServers(t *testing.T) {
 	}
 }
 
-// ---- a profile that matches its setup ----
+// ---- a profile that matches its config ----
 
-// fixture is a profile that matches the default setup of its home: files
+// fixture is a profile that matches the default config of its home: files
 // and links from ApplyFiles, every installable plugin installed, the same
 // MCP servers.
 type fixture struct {
@@ -947,18 +947,18 @@ func reversed(v any) string {
 func TestDiffNewProfileMatches(t *testing.T) {
 	f := newFixture(t)
 	if diffs := f.diff(t); len(diffs) != 0 {
-		t.Errorf("a new profile differs from its setup:%s", show(diffs))
+		t.Errorf("a new profile differs from its config:%s", show(diffs))
 	}
 }
 
-// The same for each kind of setup, with nothing but what ApplyFiles makes
-// where the setup has no plugin and no MCP server.
-func TestDiffNewProfileMatchesEachSetup(t *testing.T) {
+// The same for each kind of config, with nothing but what ApplyFiles makes
+// where the config has no plugin and no MCP server.
+func TestDiffNewProfileMatchesEachConfig(t *testing.T) {
 	home := newHome(t)
 	makeBase(t, home, baseSettings)
 	write(t, filepath.Join(home, ".claude", "plugins", "known_marketplaces.json"), knownMarketplaces)
 	write(t, filepath.Join(home, "notes.md"), "notes\n")
-	cfg := loadConfig(t, home, `{"setups": {
+	cfg := loadConfig(t, home, `{"configs": {
 		"work": {"from": "default", "settings": {"model": null, "ratio": 1.50}, "claude_md": "~/notes.md",
 			"links": {"keybindings.json": "~/notes.md"}},
 		"bare-review": {"from": "clean", "plugins": ["review@known", "data@synced"]}}}`)
@@ -987,13 +987,13 @@ func TestDiffNewProfileMatchesEachSetup(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 		if len(diffs) != 0 {
-			t.Errorf("%s: a new profile differs from its setup:%s", name, show(diffs))
+			t.Errorf("%s: a new profile differs from its config:%s", name, show(diffs))
 		}
 	}
 }
 
-// An empty setup and a profile directory holding nothing match.
-func TestDiffEmptySetupEmptyProfile(t *testing.T) {
+// An empty config and a profile directory holding nothing match.
+func TestDiffEmptyConfigEmptyProfile(t *testing.T) {
 	home := newHome(t)
 	e, err := Resolve(loadConfig(t, home, `{}`), home, noProfiles, "clean")
 	if err != nil {
@@ -1023,13 +1023,13 @@ func TestDiffSettings(t *testing.T) {
 	t.Run("a key is extra", func(t *testing.T) {
 		f := newFixture(t)
 		f.editSettings(t, func(s map[string]any) { s["extra"] = map[string]any{"B": "2", "A": "<1>"} })
-		expect(t, f.diff(t), Difference{Kind: KindSettings, Key: "extra", What: "not in the setup",
+		expect(t, f.diff(t), Difference{Kind: KindSettings, Key: "extra", What: "not in the config",
 			Have: []byte("{\n  \"A\": \"<1>\",\n  \"B\": \"2\"\n}\n")})
 	})
 	t.Run("env differs, and its values are not shown", func(t *testing.T) {
 		f := newFixture(t)
 		f.editSettings(t, func(s map[string]any) { s["env"] = map[string]any{"TOKEN": "sekrit"} })
-		expect(t, f.diff(t), Difference{Kind: KindSettings, Key: "env", What: "not in the setup"})
+		expect(t, f.diff(t), Difference{Kind: KindSettings, Key: "env", What: "not in the config"})
 		changes, err := ApplyFiles(f.e, f.dir.Path, true)
 		if err != nil || len(changes) != 1 || strings.Contains(string(changes[0].Have)+string(changes[0].Want), "sekrit") ||
 			!strings.Contains(string(changes[0].Have), `"TOKEN": "(not shown)"`) {
@@ -1055,7 +1055,7 @@ func TestDiffSettings(t *testing.T) {
 		expect(t, f.diff(t),
 			Difference{Kind: KindSettings, Key: "cleanupPeriodDays", What: "missing", Want: []byte("1095\n")},
 			Difference{Kind: KindSettings, Key: "model", What: "differs", Have: []byte("\"sonnet\"\n"), Want: []byte("\"opus\"\n")},
-			Difference{Kind: KindSettings, Key: "theme", What: "not in the setup", Have: []byte("\"dark\"\n")})
+			Difference{Kind: KindSettings, Key: "theme", What: "not in the config", Have: []byte("\"dark\"\n")})
 	})
 	t.Run("enabledPlugins, by entry", func(t *testing.T) {
 		f := newFixture(t)
@@ -1068,7 +1068,7 @@ func TestDiffSettings(t *testing.T) {
 		expect(t, f.diff(t),
 			Difference{Kind: KindSettings, Key: "enabledPlugins", Entry: "a@gh", What: "differs", Have: []byte("false\n"), Want: []byte("true\n")},
 			Difference{Kind: KindSettings, Key: "enabledPlugins", Entry: "off@gh", What: "missing", Want: []byte("false\n")},
-			Difference{Kind: KindSettings, Key: "enabledPlugins", Entry: "x@y", What: "not in the setup", Have: []byte("true\n")})
+			Difference{Kind: KindSettings, Key: "enabledPlugins", Entry: "x@y", What: "not in the config", Have: []byte("true\n")})
 	})
 	t.Run("enabledPlugins missing whole, by entry", func(t *testing.T) {
 		f := newFixture(t)
@@ -1088,7 +1088,7 @@ func TestDiffSettings(t *testing.T) {
 		f.editSettings(t, func(s map[string]any) {
 			markets := s["extraKnownMarketplaces"].(map[string]any)
 			markets["gh"] = map[string]any{"source": map[string]any{"source": "github", "repo": "o/fork"}}
-			// The entry the setup expects because a plugin needs it, from
+			// The entry the config expects because a plugin needs it, from
 			// known_marketplaces.json.
 			delete(markets, "known")
 			markets["mine"] = map[string]any{"source": map[string]any{"source": "directory", "path": "/m"}}
@@ -1099,7 +1099,7 @@ func TestDiffSettings(t *testing.T) {
 				Want: []byte("{\n  \"source\": {\n    \"repo\": \"o/r\",\n    \"source\": \"github\"\n  }\n}\n")},
 			Difference{Kind: KindSettings, Key: "extraKnownMarketplaces", Entry: "known", What: "missing",
 				Want: []byte("{\n  \"source\": {\n    \"repo\": \"k/k\",\n    \"source\": \"github\"\n  }\n}\n")},
-			Difference{Kind: KindSettings, Key: "extraKnownMarketplaces", Entry: "mine", What: "not in the setup",
+			Difference{Kind: KindSettings, Key: "extraKnownMarketplaces", Entry: "mine", What: "not in the config",
 				Have: []byte("{\n  \"source\": {\n    \"path\": \"/m\",\n    \"source\": \"directory\"\n  }\n}\n")})
 	})
 	t.Run("enabledPlugins that is not an object, whole", func(t *testing.T) {
@@ -1211,9 +1211,9 @@ func TestDiffClaudeMD(t *testing.T) {
 	t.Run("extra", func(t *testing.T) {
 		f := newFixture(t)
 		f.e.ClaudeMD, f.e.HasClaudeMD = nil, false
-		expect(t, f.diff(t), Difference{Kind: KindClaudeMD, What: "the setup gives none", Have: []byte(baseClaudeMD)})
+		expect(t, f.diff(t), Difference{Kind: KindClaudeMD, What: "the config gives none", Have: []byte(baseClaudeMD)})
 	})
-	t.Run("none, and the setup gives none", func(t *testing.T) {
+	t.Run("none, and the config gives none", func(t *testing.T) {
 		f := newFixture(t)
 		f.e.ClaudeMD, f.e.HasClaudeMD = nil, false
 		remove(t, f.path("CLAUDE.md"))
@@ -1268,7 +1268,7 @@ func TestDiffLinks(t *testing.T) {
 		expect(t, f.diff(t), Difference{Kind: KindLink, Key: "output-styles/o.md",
 			What: "leads nowhere: " + target + " is gone"})
 	})
-	t.Run("a link the setup does not give", func(t *testing.T) {
+	t.Run("a link the config does not give", func(t *testing.T) {
 		f := newFixture(t)
 		target := filepath.Join(f.home, "dot", "skills", "linked")
 		symlink(t, target, f.path("skills", "stale"))
@@ -1281,8 +1281,8 @@ func TestDiffLinks(t *testing.T) {
 		// A link outside the link directories is not looked at.
 		symlink(t, target, f.path("elsewhere"))
 		expect(t, f.diff(t),
-			Difference{Kind: KindLink, Key: "skills/stale", What: "a link the setup does not give (to " + target + ")"},
-			Difference{Kind: KindLink, Key: "output-styles/gone.md", What: "a link the setup does not give (to " + filepath.Join(f.home, "nowhere") + ")"})
+			Difference{Kind: KindLink, Key: "skills/stale", What: "a link the config does not give (to " + target + ")"},
+			Difference{Kind: KindLink, Key: "output-styles/gone.md", What: "a link the config does not give (to " + filepath.Join(f.home, "nowhere") + ")"})
 	})
 	t.Run("skills/synced a directory", func(t *testing.T) {
 		f := newFixture(t)
@@ -1358,7 +1358,7 @@ func TestDiffMCP(t *testing.T) {
 		setServers(t, f, `{"srv": {"command": "srv-bin", "args": ["--port", 1], "env": {"TOKEN": "an0ther-s3cret"}},
 			"web": {"type": "http", "url": "https://example.com/mcp"}}`)
 		diffs := f.diff(t)
-		expect(t, diffs, Difference{Kind: KindMCP, Key: "srv", What: "differs from the setup's"})
+		expect(t, diffs, Difference{Kind: KindMCP, Key: "srv", What: "differs from the config's"})
 		noTexts(t, diffs)
 		if !diffs[0].Mismatch() {
 			t.Error("a different MCP server is not a mismatch")
@@ -1370,7 +1370,7 @@ func TestDiffMCP(t *testing.T) {
 			"mine": {"command": "mine", "env": {"TOKEN": "s3cret"}},
 			"web": {"type": "http", "url": "https://example.com/mcp"}}`)
 		diffs := f.diff(t)
-		expect(t, diffs, Difference{Kind: KindExtraMCP, Key: "mine", What: "not in the setup"})
+		expect(t, diffs, Difference{Kind: KindExtraMCP, Key: "mine", What: "not in the config"})
 		noTexts(t, diffs)
 		if diffs[0].Mismatch() {
 			t.Error("an extra MCP server is a mismatch: it is only a note")
@@ -1504,7 +1504,7 @@ func showChanges(changes []Change) string {
 	return b.String()
 }
 
-// resolved is the default setup of a home made by makeBase, and an empty
+// resolved is the default config of a home made by makeBase, and an empty
 // profile directory to apply it to.
 func resolved(t *testing.T, settings string) (home string, e *Expected, profile string) {
 	t.Helper()
@@ -1584,9 +1584,9 @@ func TestApplyFilesFresh(t *testing.T) {
 	}
 }
 
-// An empty setup writes nothing: no settings.json is the same as an
+// An empty config writes nothing: no settings.json is the same as an
 // empty one, for Diff and for ApplyFiles alike.
-func TestApplyFilesEmptySetup(t *testing.T) {
+func TestApplyFilesEmptyConfig(t *testing.T) {
 	home := newHome(t)
 	e, err := Resolve(loadConfig(t, home, `{}`), home, noProfiles, "clean")
 	if err != nil {
@@ -1701,7 +1701,7 @@ func TestApplyFilesReplacesSettings(t *testing.T) {
 
 func TestApplyFilesReplacesALinkedSettings(t *testing.T) {
 	home, e, profile := resolved(t, baseSettings)
-	// The link leads to the very file the setup was read from: the same
+	// The link leads to the very file the config was read from: the same
 	// content, and still not the profile's own copy.
 	for name, target := range map[string]string{
 		"same content":  filepath.Join(home, "dot", "settings.json"),
@@ -1798,7 +1798,7 @@ func TestApplyFilesClaudeMD(t *testing.T) {
 			t.Fatal(err)
 		}
 		if isSymlink(t, filepath.Join(profile, "CLAUDE.md")) || read(t, filepath.Join(profile, "CLAUDE.md")) != baseClaudeMD {
-			t.Error("CLAUDE.md is not a copy of the setup's")
+			t.Error("CLAUDE.md is not a copy of the config's")
 		}
 		if got := read(t, target); got != "other\n" {
 			t.Errorf("what the link led to is now %q", got)
@@ -1807,7 +1807,7 @@ func TestApplyFilesClaudeMD(t *testing.T) {
 			t.Error("CLAUDE.md.before-apply was made for a link")
 		}
 	})
-	t.Run("removed when the setup gives none", func(t *testing.T) {
+	t.Run("removed when the config gives none", func(t *testing.T) {
 		_, e, profile := resolved(t, baseSettings)
 		e.ClaudeMD, e.HasClaudeMD = nil, false
 		write(t, filepath.Join(profile, "CLAUDE.md"), "the profile's\n")
@@ -1816,7 +1816,7 @@ func TestApplyFilesClaudeMD(t *testing.T) {
 			t.Fatal(err)
 		}
 		c := changes[1]
-		if c.Path != "CLAUDE.md" || c.What != "removed: the setup gives none (kept as CLAUDE.md.before-apply)" ||
+		if c.Path != "CLAUDE.md" || c.What != "removed: the config gives none (kept as CLAUDE.md.before-apply)" ||
 			string(c.Have) != "the profile's\n" || len(c.Want) != 0 {
 			t.Errorf("change = %s: %q, Have %q, Want %q", c.Path, c.What, c.Have, c.Want)
 		}
@@ -1831,7 +1831,7 @@ func TestApplyFilesClaudeMD(t *testing.T) {
 			t.Errorf("a second run changes:%s (%v)", showChanges(changes), err)
 		}
 	})
-	t.Run("a link removed when the setup gives none", func(t *testing.T) {
+	t.Run("a link removed when the config gives none", func(t *testing.T) {
 		home, e, profile := resolved(t, baseSettings)
 		e.ClaudeMD, e.HasClaudeMD = nil, false
 		target := filepath.Join(home, "dot", "home", "CLAUDE.md")
@@ -1840,7 +1840,7 @@ func TestApplyFilesClaudeMD(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if c := changes[1]; c.Path != "CLAUDE.md" || c.What != "the link removed: the setup gives none" {
+		if c := changes[1]; c.Path != "CLAUDE.md" || c.What != "the link removed: the config gives none" {
 			t.Errorf("change = %s: %q", c.Path, c.What)
 		}
 		if exists(filepath.Join(profile, "CLAUDE.md")) || exists(filepath.Join(profile, "CLAUDE.md.before-apply")) {
@@ -1850,7 +1850,7 @@ func TestApplyFilesClaudeMD(t *testing.T) {
 			t.Errorf("what the link led to was touched: %q", got)
 		}
 	})
-	t.Run("none, and the setup gives none", func(t *testing.T) {
+	t.Run("none, and the config gives none", func(t *testing.T) {
 		_, e, profile := resolved(t, baseSettings)
 		e.ClaudeMD, e.HasClaudeMD = nil, false
 		changes, err := ApplyFiles(e, profile, false)
@@ -1872,8 +1872,8 @@ func TestApplyFilesLinks(t *testing.T) {
 	remove(t, filepath.Join(profile, "skills", "own"))
 	symlink(t, elsewhere, filepath.Join(profile, "skills", "own"))             // leads elsewhere
 	remove(t, filepath.Join(profile, "commands", "c.md"))                      // missing
-	symlink(t, elsewhere, filepath.Join(profile, "skills", "stale"))           // not the setup's
-	symlink(t, "/nowhere/at/all", filepath.Join(profile, "agents", "gone.md")) // not the setup's, dangling
+	symlink(t, elsewhere, filepath.Join(profile, "skills", "stale"))           // not the config's
+	symlink(t, "/nowhere/at/all", filepath.Join(profile, "agents", "gone.md")) // not the config's, dangling
 	write(t, filepath.Join(profile, "skills", "mine", "SKILL.md"), "mine\n")   // the profile's own
 	write(t, filepath.Join(profile, "commands", "mine.md"), "mine\n")
 	symlink(t, elsewhere, filepath.Join(profile, "skills", "synced")) // Claude Code's
@@ -1890,8 +1890,8 @@ func TestApplyFilesLinks(t *testing.T) {
 	want := map[string]string{
 		"skills/own":     "linked to " + e.Links["skills/own"] + " (it led to " + elsewhere + ")",
 		"commands/c.md":  "linked to " + e.Links["commands/c.md"],
-		"skills/stale":   "the link removed: the setup does not give it",
-		"agents/gone.md": "the link removed: the setup does not give it",
+		"skills/stale":   "the link removed: the config does not give it",
+		"agents/gone.md": "the link removed: the config does not give it",
 	}
 	if !reflect.DeepEqual(got, want) || len(changes) != len(want) {
 		t.Errorf("changes:%s\nwant %v", showChanges(changes), want)
@@ -1923,12 +1923,12 @@ func TestApplyFilesLinks(t *testing.T) {
 	}
 }
 
-// A setup's own link may be anywhere inside the profile, in a directory
+// A config's own link may be anywhere inside the profile, in a directory
 // that is not there yet.
 func TestApplyFilesLinkInANewDirectory(t *testing.T) {
 	home := newHome(t)
 	write(t, filepath.Join(home, "mine", "keys.json"), "{}\n")
-	cfg := loadConfig(t, home, `{"setups": {"w": {"from": "clean", "links": {
+	cfg := loadConfig(t, home, `{"configs": {"w": {"from": "clean", "links": {
 		"keybindings.json": "~/mine/keys.json", "a/b/c.json": "~/mine/keys.json"}}}}`)
 	e, err := Resolve(cfg, home, noProfiles, "w")
 	if err != nil {
@@ -2012,7 +2012,7 @@ func TestApplyFilesDryRun(t *testing.T) {
 			symlink(t, filepath.Join(home, "dot", "settings.json"), filepath.Join(profile, "settings.json"))
 			symlink(t, filepath.Join(home, "dot", "home", "CLAUDE.md"), filepath.Join(profile, "CLAUDE.md"))
 		},
-		"a CLAUDE.md the setup does not give": func(t *testing.T, home string, e *Expected, profile string) {
+		"a CLAUDE.md the config does not give": func(t *testing.T, home string, e *Expected, profile string) {
 			e.ClaudeMD, e.HasClaudeMD = nil, false
 			write(t, filepath.Join(profile, "CLAUDE.md"), "old\n")
 		},
@@ -2158,7 +2158,7 @@ func TestApplyFilesNothingThroughADeepLink(t *testing.T) {
 	write(t, filepath.Join(home, "mine", "keys.json"), "{}\n")
 	elsewhere := filepath.Join(home, "elsewhere")
 	mkdir(t, filepath.Join(elsewhere, "b"))
-	cfg := loadConfig(t, home, `{"setups": {"w": {"from": "clean", "links": {"a/b/c.json": "~/mine/keys.json"}}}}`)
+	cfg := loadConfig(t, home, `{"configs": {"w": {"from": "clean", "links": {"a/b/c.json": "~/mine/keys.json"}}}}`)
 	e, err := Resolve(cfg, home, noProfiles, "w")
 	if err != nil {
 		t.Fatal(err)

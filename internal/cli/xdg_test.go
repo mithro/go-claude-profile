@@ -57,14 +57,14 @@ func TestARelativeXDGConfigHomeIsIgnoredForTheSliceUnits(t *testing.T) {
 // the home directory, not one looked for below the current directory.
 func TestARelativeXDGConfigHomeIsIgnoredForTheConfigFile(t *testing.T) {
 	f := rememberFixture(t)
+	f.config(`{"profiles": {"work": {"session_limits": {"TasksMax": "77"}}}}`)
 	from := relativeConfigHome(t, f)
-	// claude-w is a config of bareFixture's config.json.
-	f.run("claude-profile", "run", "--config", "claude-w")
+	f.run("claude-profile", "run", "--profile", "work")
 	if len(f.execs) != 1 {
 		t.Fatalf("execs = %+v; stderr %s", f.execs, f.errb)
 	}
-	if argv := f.execs[0].argv; !slices.Contains(argv, "opus") {
-		t.Errorf("argv = %q, want the config's --model opus", argv)
+	if argv := f.execs[0].argv; !slices.Contains(argv, "TasksMax=77") {
+		t.Errorf("argv = %q, want the limit config.json sets for work", argv)
 	}
 	if names := dirNames(t, from); len(names) != 0 {
 		t.Errorf("%s holds %q, want nothing", from, names)

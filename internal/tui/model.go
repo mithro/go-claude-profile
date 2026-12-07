@@ -27,7 +27,6 @@ type RowKind int
 const (
 	RowHeading RowKind = iota // an account; not selectable
 	RowProfile
-	RowConfig
 	RowNew // "+ new profile" for the account
 )
 
@@ -36,11 +35,9 @@ type Row struct {
 	Kind    RowKind
 	Text    string // RowHeading: the heading
 	Account string // the account the row is under; "" for "not logged in"
-	Profile string // RowProfile, RowConfig
-	Config  string // RowConfig
+	Profile string // RowProfile
 	Xterm   int    // the account's xterm-256 colour; 0 for none
 	Warn    string // RowProfile: what is wrong with it, if anything
-	Detail  string // RowConfig: what the config adds, e.g. its arguments
 	// Reserved: the profile is Claude Desktop's. Its row can be looked at
 	// (its sessions, its plugins) and going to a running session's window
 	// works; nothing is started, resumed or changed in it.
@@ -56,8 +53,6 @@ func (r Row) Key() string {
 	switch r.Kind {
 	case RowProfile:
 		return "profile:" + r.Profile
-	case RowConfig:
-		return "config:" + r.Config
 	case RowNew:
 		return "new:" + r.Account
 	}
@@ -70,7 +65,7 @@ type Profile struct {
 	Name, Dir, Account string
 	Xterm              int
 	Chromes            []string // default first
-	Setup              string   // the setup recorded for it; "" for none
+	Config             string   // the config recorded for it; "" for none
 }
 
 // Chrome is one Chrome of config.json.
@@ -79,9 +74,9 @@ type Chrome struct {
 	Xterm               int
 }
 
-// Setup is one thing a new profile can start with, and what it is in a
+// Config is one thing a new profile can start with, and what it is in a
 // few words.
-type Setup struct {
+type Config struct {
 	Name, About string
 }
 
@@ -103,7 +98,7 @@ type ActionKind int
 const (
 	ActNone ActionKind = iota
 	ActQuit
-	ActLaunch     // a new session in Profile (with Config)
+	ActLaunch     // a new session in Profile
 	ActResume     // resume Session
 	ActGoto       // go to the tmux window of Session
 	ActNewProfile // create profile Name for Account
@@ -116,7 +111,6 @@ const (
 type Action struct {
 	Kind    ActionKind
 	Profile string
-	Config  string
 	Session sessions.Session
 	Window  string // Here or NewWindow
 	// WindowChoice is what the Tab switch stands at: Window differs from
@@ -124,9 +118,9 @@ type Action struct {
 	WindowChoice string
 	Account      string
 	Name         string
-	// Setup is what a new profile starts with; "" when the caller gave no
-	// setups to choose from.
-	Setup  string
+	// Config is what a new profile starts with; "" when the caller gave no
+	// configs to choose from.
+	Config string
 	Chrome string
 	// Remember is the row's key and what was done there, for next time.
 	Remember string
@@ -187,7 +181,7 @@ const (
 	modeChrome
 	modeHelp
 	modeName   // typing a new profile's name
-	modeSetup  // choosing what the new profile starts with
+	modeConfig // choosing what the new profile starts with
 	modeFilter // typing a filter for the sessions
 )
 
@@ -211,9 +205,9 @@ type Model struct {
 	Rows     []Row
 	Profiles map[string]Profile
 	Chromes  []Chrome
-	// Setups are what a new profile can start with, the first one being
+	// Configs are what a new profile can start with, the first one being
 	// the usual. With none, a new profile is not asked about.
-	Setups      []Setup
+	Configs     []Config
 	Home        string
 	InTmux      bool
 	TmuxSession string // the tmux session the picker itself is in, "" outside tmux
@@ -250,7 +244,7 @@ type Model struct {
 	// What the panes drew last has above and below it, for the borders.
 	leftUp, leftDown, rightUp, rightDown int
 	csel                                 int // of the Chrome chooser
-	ssel                                 int // of the setup chooser
+	ssel                                 int // of the config chooser
 	newName                              string
 	note                                 string
 
@@ -280,7 +274,7 @@ func New(rows []Row, profiles map[string]Profile, last string) *Model {
 			if !m.row().Reserved {
 				break
 			}
-			if (r.Kind == RowProfile || r.Kind == RowConfig) && !r.Reserved {
+			if r.Kind == RowProfile && !r.Reserved {
 				m.lsel = i
 			}
 		}
@@ -434,7 +428,7 @@ func (m *Model) jumpProfile(n int) bool {
 
 func (m *Model) launch(window string) Action {
 	r := m.row()
-	return Action{Kind: ActLaunch, Profile: r.Profile, Config: r.Config, Window: window, WindowChoice: m.Window, Remember: r.Key(), Did: DoNew}
+	return Action{Kind: ActLaunch, Profile: r.Profile, Window: window, WindowChoice: m.Window, Remember: r.Key(), Did: DoNew}
 }
 
 func (m *Model) otherWindow() string {
@@ -475,7 +469,7 @@ func (m *Model) activate() Action {
 		if m.refuseReserved(r) {
 			return Action{}
 		}
-		return Action{Kind: ActResume, Profile: r.Profile, Config: r.Config, Session: s, Window: m.Window, WindowChoice: m.Window, Remember: r.Key(), Did: DoResume}
+		return Action{Kind: ActResume, Profile: r.Profile, Session: s, Window: m.Window, WindowChoice: m.Window, Remember: r.Key(), Did: DoResume}
 	}
 	if s.Tmux == nil {
 		if s.State == sessions.Running {
@@ -606,15 +600,15 @@ func (m *Model) key(k term.Key) Action {
 		return m.keyInventory(k)
 	case modeChrome:
 		return m.keyChrome(k)
-	case modeSetup:
-		return m.keySetup(k)
+	case modeConfig:
+		return m.keyConfig(k)
 	}
 	return m.keyMain(k)
 }
 
 func (m *Model) keyMain(k term.Key) Action {
 	r := m.row()
-	onProfile := r.Kind == RowProfile || r.Kind == RowConfig
+	onProfile := r.Kind == RowProfile
 	page := max(1, m.sessionRows()-1)
 	switch k.Type {
 	case term.KeyUp:
@@ -803,18 +797,21 @@ func (m *Model) keyName(k term.Key) Action {
 				return Action{}
 			}
 		}
-		if len(m.Setups) == 0 {
+		if len(m.Configs) == 0 {
 			return Action{Kind: ActNewProfile, Account: m.row().Account, Name: name, Window: m.Window, WindowChoice: m.Window}
 		}
 		// The name stays in the input: Esc in the chooser goes back to it.
-		m.newName, m.mode, m.ssel = name, modeSetup, 0
+		// The chooser starts on the config that has the profile's name:
+		// the one new gives it without being told.
+		m.newName, m.mode = name, modeConfig
+		m.ssel = max(0, slices.IndexFunc(m.Configs, func(c Config) bool { return c.Name == name }))
 	}
 	return Action{}
 }
 
-// keySetup is the chooser of what the new profile starts with.
-func (m *Model) keySetup(k term.Key) Action {
-	last := len(m.Setups) - 1
+// keyConfig is the chooser of what the new profile starts with.
+func (m *Model) keyConfig(k term.Key) Action {
+	last := len(m.Configs) - 1
 	switch k.Type {
 	case term.KeyEsc, term.KeyLeft:
 		m.mode = modeName
@@ -827,7 +824,7 @@ func (m *Model) keySetup(k term.Key) Action {
 	case term.KeyEnd, term.KeyPgDn:
 		m.ssel = last
 	case term.KeyEnter:
-		return Action{Kind: ActNewProfile, Account: m.row().Account, Name: m.newName, Setup: m.Setups[m.ssel].Name,
+		return Action{Kind: ActNewProfile, Account: m.row().Account, Name: m.newName, Config: m.Configs[m.ssel].Name,
 			Window: m.Window, WindowChoice: m.Window}
 	case term.KeyRune:
 		switch k.Rune {

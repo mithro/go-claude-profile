@@ -28,26 +28,29 @@ func init() {
 func cmdDoctor(args []string, d Deps) int {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	fs.SetOutput(d.Stderr)
-	setupsMode := fs.String("setups", "fail", "a profile that differs from its setup: fail, warn or skip")
+	configsMode := fs.String("configs", "fail", "a profile that differs from its config: fail, warn or skip")
 	if code, ok := parseFlags(fs, args); !ok {
 		return code
 	}
 	if fs.NArg() != 0 {
-		return fail(d, usage.Errorf("usage: %s doctor [--setups=fail|warn|skip]", toolName))
+		return fail(d, usage.Errorf("usage: %s doctor [--configs=fail|warn|skip]", toolName))
 	}
-	if !slices.Contains([]string{"fail", "warn", "skip"}, *setupsMode) {
-		return fail(d, usage.Errorf("--setups is fail, warn or skip, not %q", *setupsMode))
+	if !slices.Contains([]string{"fail", "warn", "skip"}, *configsMode) {
+		return fail(d, usage.Errorf("--configs is fail, warn or skip, not %q", *configsMode))
 	}
 	w, err := load(d)
 	var cerr configError
 	switch {
 	case errors.As(err, &cerr):
-		// A config this binary cannot read is a failed check. An unknown key
-		// usually means the config was written for a newer claude-profile.
-		fmt.Fprintf(d.Stdout, "FAIL  config: %v\n", err)
+		// A config.json this binary cannot read is a failed check. An
+		// unknown key means the file was written for a newer claude-profile,
+		// or for an older one that had a key this one has not (the launch
+		// presets and "setups": Upgrading in the README), or is a typo.
+		fmt.Fprintf(d.Stdout, "FAIL  config.json: %v\n", err)
 		if key, ok := config.UnknownField(err); ok {
-			fmt.Fprintf(d.Stdout, "      the config uses a key this %s (%s) doesn't know (%q): "+
-				"a newer %s's key, or a typo; upgrade the package or fix the key\n", toolName, Version, key, toolName)
+			fmt.Fprintf(d.Stdout, "      config.json uses a key this %s (%s) doesn't know (%q): "+
+				"a newer %s's key, one an older version had (the README's Upgrading section says what replaced it), or a typo; "+
+				"upgrade the package or fix the key\n", toolName, Version, key, toolName)
 		}
 		return exitFail
 	case err != nil:
@@ -95,18 +98,8 @@ func cmdDoctor(args []string, d Deps) int {
 			check("profile "+p.Name+" ("+p.Account+")", nil)
 		}
 	}
-	if doctorSetups(d, w, *setupsMode) {
+	if doctorConfigs(d, w, *configsMode) {
 		failed = true
-	}
-	for _, name := range w.cfg.ConfigNames() {
-		var err error
-		c := w.cfg.Configs[name]
-		if p, ok := profile.Find(w.profiles, c.Profile); !ok {
-			err = fmt.Errorf("names profile %q, which does not exist", c.Profile)
-		} else if p.Reserved() {
-			err = fmt.Errorf("names profile %s, which is %s: it cannot be launched", c.Profile, profile.ReservedNote)
-		}
-		check("config "+name, err)
 	}
 	for _, name := range w.cfg.ChromeNames() {
 		c := w.cfg.Chromes[name]
@@ -172,7 +165,7 @@ func checkControllers(d Deps) error {
 	return nil
 }
 
-// checkSlices compares the slice unit files with the config. Profiles'
+// checkSlices compares the slice unit files with config.json. Profiles'
 // slice_limits live only in those files, so while they are missing or
 // stale the limits do not take effect, and the failure says so.
 func checkSlices(d Deps, w *world, limits []string) error {
@@ -302,7 +295,7 @@ func claudeCommand(d Deps, w *world, limits []string) (line string, bad bool) {
 			"put a symlink named claude to %s in a directory on PATH, ahead of %s where a login shell's PATH has it",
 			d.Self, filepath.Dir(cmd))
 	}
-	msg += fmt.Sprintf(", or start sessions with %[1]s (the profile picker), %[1]s run or a config's command", toolName)
+	msg += fmt.Sprintf(", or start sessions with %[1]s (the profile picker), %[1]s run", toolName)
 	if len(limits) > 0 {
 		return msg, true
 	}
@@ -332,7 +325,7 @@ func onPath(pathEnv, dir string) bool {
 
 // warnLimitsWithoutEffect warns, for list, about limits config.json sets
 // that cannot take effect: slice_limits while the slice units are not
-// installed as the config wants, and every limit when claude is not
+// installed as config.json wants, and every limit when claude is not
 // claude-profile. It reads files only; doctor runs the full checks.
 func warnLimitsWithoutEffect(d Deps, w *world) {
 	limits := w.cfg.ConfiguredLimits()

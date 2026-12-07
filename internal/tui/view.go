@@ -201,8 +201,8 @@ func (m *Model) View() []string {
 		right = m.scrollPane(rw, rows, "", m.helpLines(rw))
 	case modeChrome:
 		right = m.chromePane(rw, rows)
-	case modeSetup:
-		right = m.setupPane(rw, rows)
+	case modeConfig:
+		right = m.configPane(rw, rows)
 	default:
 		right = m.rightPane(rw, rows)
 	}
@@ -337,8 +337,8 @@ func (m *Model) footer() string {
 		help = []string{" ↑↓ PgUp PgDn scroll  Esc back"}
 	case m.mode == modeChrome:
 		help = []string{" ↑↓ move  Enter make it this profile's default Chrome  Esc back", " ↑↓ move  Enter make default  Esc back"}
-	case m.mode == modeSetup:
-		help = []string{" ↑↓ move  Enter make the profile with this setup and log it in  Esc back to the name", " ↑↓ move  Enter make it  Esc back"}
+	case m.mode == modeConfig:
+		help = []string{" ↑↓ move  Enter make the profile with this config and log it in  Esc back to the name", " ↑↓ move  Enter make it  Esc back"}
 	case m.row().Reserved:
 		help = []string{
 			" Reserved for Claude Desktop: nothing is started or changed here.  ↑↓ move  p plugins  / filter  ? help  q quit",
@@ -477,9 +477,6 @@ func (m *Model) leftPane(rows int) []string {
 			count(&l, m.snap != nil, c.Running, sym, running, symNone)
 			count(&l, m.snap != nil, c.Suspended, symSuspended, m.fg(cyan), "")
 			count(&l, m.snap != nil && m.installedKnown, c.Outdated, symOutdated, m.fg(yellow), "")
-		case RowConfig:
-			l.add(mark, bold)
-			l.add("    "+term.Fit(r.Config+" (config)", leftW-5), plain)
 		case RowNew:
 			l.add(mark, bold)
 			l.add("  "+term.Fit("+ new profile", leftW-3), dim)
@@ -525,9 +522,6 @@ func (m *Model) titleLine(w int, suffix string) string {
 	p := m.Profiles[r.Profile]
 	var l line
 	l.add(" "+r.Profile, m.xterm(p.Xterm, true))
-	if r.Kind == RowConfig {
-		l.add(" with config "+r.Config, bold)
-	}
 	l.add(suffix, bold)
 	l.add("  "+m.short(p.Dir), dim)
 	account := p.Account
@@ -595,8 +589,8 @@ func (m *Model) rightPane(w, rows int) []string {
 		}
 		text := "Press Enter and type a name. Claude's own login then runs in the new profile, and a session starts in it. " +
 			"Nothing is copied from other profiles."
-		if len(m.Setups) > 0 {
-			text = "Press Enter, type a name, and choose what the profile starts with: your usual setup, a clean one, " +
+		if len(m.Configs) > 0 {
+			text = "Press Enter, type a name, and choose what the profile starts with: your usual config, a clean one, " +
 				"or one from config.json. Claude's own login then runs in the new profile, and a session starts in it. " +
 				"No login, history or session is copied from other profiles."
 		}
@@ -604,7 +598,7 @@ func (m *Model) rightPane(w, rows int) []string {
 			out = append(out, dim(term.Fit(" "+l, w)))
 		}
 		out = append(out, strings.Repeat(" ", w))
-		for _, l := range wrap("From the command line: claude-profile new --account EMAIL [--setup NAME] NAME", w-2) {
+		for _, l := range wrap("From the command line: claude-profile new --account EMAIL [--config NAME] NAME", w-2) {
 			out = append(out, dim(term.Fit(" "+l, w)))
 		}
 		return pad(out, w, rows)
@@ -621,9 +615,6 @@ func (m *Model) rightPane(w, rows int) []string {
 		where = "in a new tmux window"
 	}
 	d.add(where, dim)
-	if r.Detail != "" {
-		d.add("  · "+r.Detail, dim)
-	}
 	if r.Reserved {
 		d = nil
 		d.add("not here: reserved for Claude Desktop", m.fg(yellow))
@@ -917,10 +908,10 @@ func (m *Model) inventoryLines(w int, inv *inventory.Inventory) []string {
 		settings += " (not created yet)"
 	}
 	item(" ", plain, settings, "")
-	if setup := m.Profiles[m.Selected()].Setup; setup != "" {
-		item(" ", plain, "Setup: "+setup, "doctor compares the profile with it")
+	if name := m.Profiles[m.Selected()].Config; name != "" {
+		item(" ", plain, "Config: "+name, "doctor compares the profile with it")
 	} else {
-		item(" ", plain, "Setup: none", "give it one with apply --setup NAME")
+		item(" ", plain, "Config: none", "give it one with apply --config NAME")
 	}
 	item(" ", plain, "Remote control at startup: "+inv.RemoteControl, "")
 	if inv.Model != "" {
@@ -984,25 +975,25 @@ func (m *Model) scrollPane(w, rows int, suffix string, lines []string) []string 
 	return pad(append(out, lines[m.scroll:end]...), w, rows)
 }
 
-// setupPane is the chooser of what a new profile starts with. Each row
-// has the same widths whatever the setups are.
-func (m *Model) setupPane(w, rows int) []string {
+// configPane is the chooser of what a new profile starts with. Each row
+// has the same widths whatever the configs are.
+func (m *Model) configPane(w, rows int) []string {
 	out := []string{bold(term.Fit(" new profile "+m.newName+": what it starts with", w)), strings.Repeat(" ", w)}
 	nameW := 20
 	if w < 60 {
 		nameW = 12
 	}
 	var h line
-	h.add("   "+term.Fit("setup", nameW)+" what it gives", dim)
+	h.add("   "+term.Fit("config", nameW)+" what it gives", dim)
 	out = append(out, render(h, w, false))
 	// As many as fit between the heading and the three lines below, moved
 	// so that the selected one is among them.
 	fit := max(1, rows-len(out)-3)
-	first := max(0, min(m.ssel-fit+1, len(m.Setups)-fit))
-	last := min(len(m.Setups), first+fit)
-	m.rightUp, m.rightDown = first, len(m.Setups)-last
+	first := max(0, min(m.ssel-fit+1, len(m.Configs)-fit))
+	last := min(len(m.Configs), first+fit)
+	m.rightUp, m.rightDown = first, len(m.Configs)-last
 	for i := first; i < last; i++ {
-		s := m.Setups[i]
+		s := m.Configs[i]
 		var l line
 		if i == m.ssel {
 			l.add(" "+symCursor+" "+term.Fit(s.Name, nameW), bold)
@@ -1014,7 +1005,7 @@ func (m *Model) setupPane(w, rows int) []string {
 	}
 	out = append(out, strings.Repeat(" ", w),
 		dim(term.Fit(" The profile keeps its own copy of the settings: doctor says when it", w)),
-		dim(term.Fit(" differs from this setup, and apply brings it back.", w)))
+		dim(term.Fit(" differs from this config, and apply brings it back.", w)))
 	return pad(out, w, rows)
 }
 

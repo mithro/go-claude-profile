@@ -150,37 +150,6 @@ func TestRunRefusesTheReservedProfile(t *testing.T) {
 	}
 }
 
-// A config whose profile is the default cannot be launched, under run
-// --config or under its own name.
-func TestConfigOfTheReservedProfileIsRefused(t *testing.T) {
-	f, _ := reservedFixture(t)
-	f.profile("work", "w@example.com")
-	f.config(`{"configs": {"claude-d": {"profile": "default", "args": ["--model", "opus"]}, "claude-w": {"profile": "work"}}}`)
-	before := f.desktop()
-	for name, run := range map[string]func() int{
-		"run --config":         func() int { return f.run("claude-profile", "run", "--config", "claude-d") },
-		"run --config, args":   func() int { return f.run("claude-profile", "run", "--config", "claude-d", "--", "-p", "hi") },
-		"under its name":       func() int { return f.run("/home/u/bin/claude-d", "hello") },
-		"under its name, bare": func() int { return f.run("claude-d") },
-		"its name, a resume":   func() int { return f.run("claude-d", "--resume", sid) },
-	} {
-		code := run()
-		f.refused(name, code, before)
-		if want := "claude-profile: config claude-d names profile default: profile default (~/.claude) is reserved for Claude Desktop: " +
-			"claude-profile starts nothing there (use another profile: work)\n"; f.errb.String() != want {
-			t.Errorf("%s: stderr\n got %q\nwant %q", name, f.errb.String(), want)
-		}
-	}
-	if len(f.runs) != 0 {
-		t.Errorf("programs were run: %q", f.runs)
-	}
-	// The config of another profile launches.
-	f.run("claude-w")
-	if len(f.execs) != 1 || envOf(f.execs[0].env)["CLAUDE_CONFIG_DIR"] != filepath.Join(f.home, ".claude-work") {
-		t.Errorf("claude-w: %+v; stderr %s", f.execs, f.errb)
-	}
-}
-
 // CLAUDE_PROFILE=default inherited (a session a bare claude started) chooses
 // nothing: where the picker cannot open that is an error, with a terminal
 // the picker asks.
@@ -239,20 +208,19 @@ func TestInheritedReservedProfileIsNotTaken(t *testing.T) {
 	}
 }
 
-// The picker starts nothing in the default profile or a config of it,
-// whatever is pressed on their rows and whatever choice was remembered.
+// The picker starts nothing in the default profile, whatever is pressed on
+// its row and whatever choice was remembered.
 func TestThePickerStartsNothingInTheReservedProfile(t *testing.T) {
 	setup := func(t *testing.T) *fixture {
 		f, _ := reservedFixture(t)
 		f.profile("work", "w@example.com")
-		f.config(`{"configs": {"claude-d": {"profile": "default"}, "claude-w": {"profile": "work"}}}`)
 		return f
 	}
-	// The rows: default, claude-d, new for me@, work, claude-w, new for
-	// w@, new. top goes to the first of them from wherever it starts.
+	// The rows: default, new for me@, work, new for w@, new. top goes to
+	// the first of them from wherever it starts.
 	const top = "hkkkkkkk"
 	started := map[string]string{}
-	for row, down := range map[string]string{"default": "", "claude-d": "j", "work": "jjj", "claude-w": "jjjj"} {
+	for row, down := range map[string]string{"default": "", "work": "jj"} {
 		// A new session here, one in a new window, and Enter twice.
 		for _, press := range []string{"n", "N", "\r\r"} {
 			for _, argv := range [][]string{{"claude-profile"}, {"claude-profile", "run"}, {"claude-launch"}} {
@@ -268,7 +236,7 @@ func TestThePickerStartsNothingInTheReservedProfile(t *testing.T) {
 					if !ok || dir == filepath.Join(f.home, ".claude") || env["CLAUDE_PROFILE"] == "default" {
 						t.Errorf("%q, %s, %q: started in the default profile: %q", argv, row, press, e.env)
 					}
-					started[row] = env["CLAUDE_PROFILE"] + "/" + env["CLAUDE_PROFILE_CONFIG"]
+					started[row] = env["CLAUDE_PROFILE"]
 				}
 				if after := f.desktop(); !maps.Equal(before, after) {
 					t.Errorf("%q, %s, %q: the default profile changed: %q", argv, row, press, after)
@@ -278,12 +246,13 @@ func TestThePickerStartsNothingInTheReservedProfile(t *testing.T) {
 	}
 	// The same keys on the other rows start them: it is the reserved
 	// profile that made the difference.
-	if want := map[string]string{"work": "work/", "claude-w": "work/claude-w"}; !maps.Equal(started, want) {
+	if want := map[string]string{"work": "work"}; !maps.Equal(started, want) {
 		t.Errorf("started by row: %v, want %v", started, want)
 	}
 
-	// A default remembered from before it was reserved, or a config of it,
-	// is not where the picker starts: Enter, Enter starts nothing there.
+	// A default remembered from before it was reserved, or a launch preset
+	// of it from before there were none, is not where the picker starts:
+	// Enter, Enter starts nothing there.
 	for _, last := range []string{"profile:default", "config:claude-d"} {
 		f := setup(t)
 		if err := menu.SaveState(menu.StatePath(f.d.Env, f.home), menu.State{Last: last}); err != nil {
@@ -629,12 +598,6 @@ func TestDoctorReservedProfile(t *testing.T) {
 		"not logged in": {"", `{}`, exitOK,
 			[]string{"note  profile default (not logged in) is reserved for Claude Desktop: nothing is started or changed in it\n"},
 			[]string{"FAIL", "profile default is not logged in"}},
-		"a config names it": {"me@example.com", `{"configs": {"claude-d": {"profile": "default"}, "claude-w": {"profile": "work"}}}`, exitFail,
-			[]string{"FAIL  config claude-d: names profile default, which is reserved for Claude Desktop: it cannot be launched\n", "ok    config claude-w\n",
-				"note  profile default (me@example.com) is reserved for Claude Desktop"},
-			[]string{"FAIL  config claude-w", "ok    config claude-d"}},
-		"a config names another": {"me@example.com", `{"configs": {"claude-w": {"profile": "work"}}}`, exitOK,
-			[]string{"ok    config claude-w\n"}, []string{"FAIL"}},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -728,11 +691,10 @@ func TestReservedInJSON(t *testing.T) {
 func TestListAndShowTextSayReserved(t *testing.T) {
 	f, def := reservedFixture(t)
 	work := f.profile("work", "c@example.com")
-	f.config(`{"configs": {"claude-d": {"profile": "default"}}}`)
 	if code := f.run("claude-profile", "list"); code != exitOK {
 		t.Fatalf("exit %d: %s", code, f.errb)
 	}
-	want := fmt.Sprintf("c@example.com\n  work             %s\nme@example.com\n  default          %s  (reserved for Claude Desktop)\n    claude-d  (config)\nnot logged in\n", work, def)
+	want := fmt.Sprintf("c@example.com\n  work             %s\nme@example.com\n  default          %s  (reserved for Claude Desktop)\nnot logged in\nconfigs\n  default          from default\n  clean            from clean\n", work, def)
 	if f.out.String() != want {
 		t.Errorf("list:\n got %q\nwant %q", f.out.String(), want)
 	}
@@ -740,7 +702,7 @@ func TestListAndShowTextSayReserved(t *testing.T) {
 	if code := f.run("claude-profile", "show", "default"); code != exitOK {
 		t.Fatalf("show default: exit %d: %s", code, f.errb)
 	}
-	if want := "profile          default (reserved for Claude Desktop: nothing is started or changed in it)\nconfig directory " + def + "\naccount          me@example.com\n"; !strings.HasPrefix(f.out.String(), want) {
+	if want := "profile          default (reserved for Claude Desktop: nothing is started or changed in it)\ndirectory        " + def + "\naccount          me@example.com\n"; !strings.HasPrefix(f.out.String(), want) {
 		t.Errorf("show default:\n got %q\nwant it to start %q", f.out.String(), want)
 	}
 	if code := f.run("claude-profile", "show", "work"); code != exitOK || !strings.HasPrefix(f.out.String(), "profile          work\n") ||
@@ -749,11 +711,10 @@ func TestListAndShowTextSayReserved(t *testing.T) {
 	}
 }
 
-// The picker's rows carry which profile is reserved, a config of it too.
+// The picker's rows carry which profile is reserved.
 func TestPickerRowsMarkTheReservedProfile(t *testing.T) {
 	f, _ := reservedFixture(t)
 	f.profile("work", "b@example.com")
-	f.config(`{"configs": {"claude-d": {"profile": "default"}, "claude-w": {"profile": "work"}}}`)
 	w, err := load(f.d)
 	if err != nil {
 		t.Fatal(err)
@@ -762,8 +723,8 @@ func TestPickerRowsMarkTheReservedProfile(t *testing.T) {
 	for _, r := range pickerRows(w) {
 		got[r.Key()] = r.Reserved
 	}
-	want := map[string]bool{"": false, "profile:default": true, "config:claude-d": true, "new:me@example.com": false,
-		"profile:work": false, "config:claude-w": false, "new:b@example.com": false, "new:": false}
+	want := map[string]bool{"": false, "profile:default": true, "new:me@example.com": false,
+		"profile:work": false, "new:b@example.com": false, "new:": false}
 	if !maps.Equal(got, want) {
 		t.Errorf("reserved rows: %v, want %v", got, want)
 	}

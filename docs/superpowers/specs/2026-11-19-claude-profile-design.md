@@ -18,8 +18,9 @@ dozens of interactive sessions alive at once on one machine. Today:
 - Claude's temp files land on `/tmp`, an 8 GB RAM-backed tmpfs.
 
 `claude-profile` is a small Go launcher that picks the right config directory,
-applies a named preset, runs Claude in a resource-limited cgroup and points
-its temp files at disk.
+runs Claude in a resource-limited cgroup and points its temp files at
+disk. (It first also applied a named launch preset: see "Launch presets
+(removed)" under "Tool config".)
 
 ## Vocabulary
 
@@ -27,8 +28,11 @@ its temp files at disk.
   are never copied or shared between profiles.
 - **Account**: the email a profile is currently logged into. Detected, never
   stored. A profile can move to another account at any time.
-- **Config**: a named set of launch arguments (target profile, arguments,
-  environment, `PATH` prefix, limit overrides).
+- **Config**: what a new profile starts with and is checked against (a
+  base plus changes; `2026-12-07-profile-configs-design.md`). Until
+  `2026-12-07-names-and-configs-design.md` the word meant a launch preset
+  (target profile, arguments, environment, `PATH` prefix, limit
+  overrides), which no longer exists.
 
 ## Scope
 
@@ -105,13 +109,11 @@ Out of scope, each a later spec:
     fitted systemd's limit (it could not be launched in a slice).
   - The name is only a name: it is not compared with the account the
     profile is logged in to.
-  - A Chrome, a purpose and a setup keep `^[a-z0-9][a-z0-9-]*$`: a
+  - A Chrome and a purpose keep `^[a-z0-9][a-z0-9-]*$`: a
     Chrome's name is in its user-data-dir and in records other programs
     read.
-- Config names match `^[A-Za-z0-9][A-Za-z0-9._@-]*$` (`@` added with the
-  above, so a launcher can be called `claude-me@example.com`); a config's
-  name is a file name in `link_dir`, a variable's value and part of a
-  scope's description, never part of a unit name.
+- A config's name follows the profile's rule: the config named after a
+  profile is that profile's by default.
 
 ### The reserved profile
 
@@ -120,7 +122,7 @@ starts its own Claude Code sessions in `~/.claude`; command-line sessions
 there overwrote its login and settings. So `default` is reserved:
 
 - Nothing is started, resumed or continued in it, whatever chose it:
-  `run --profile`, a config, `resume`, an inherited `CLAUDE_PROFILE`
+  `run --profile`, `resume`, an inherited `CLAUDE_PROFILE`
   (ignored, so the picker asks) or the picker. The refusal is
   made once, where every launch passes (`launchClaude`), and earlier
   where a clearer message can be given.
@@ -133,14 +135,15 @@ there overwrote its login and settings. So `default` is reserved:
 - It is still discovered and reported: `list`, `sessions`, `show`,
   `which`, `doctor` and the picker show its account and its sessions,
   marked as reserved (`"reserved": true` in the JSON of `list`, `which`
-  and `show`). `doctor` fails a config that names it.
+  and `show`). It cannot be given a config (`profiles.default.config` is
+  rejected when `config.json` is loaded), and `apply` refuses it.
 - What is reserved is the directory: a profile whose directory resolves
   to `~/.claude`, to somewhere inside it, or to the home directory
   (whose `.claude.json` is Claude Desktop's) is reserved under that name
   too (`profile.InDesktop`).
-- A config's `env` and `env_default` may not set `CLAUDE_CONFIG_DIR` or
-  `CLAUDE_PROFILE` (rejected when the config is loaded): they would
-  point a launch at another directory than its profile's.
+- Nothing in `config.json` can point a launch at another directory than
+  its profile's: `launch.Build` sets `CLAUDE_CONFIG_DIR` and
+  `CLAUDE_PROFILE` last, from the profile.
 - `migrate` refuses to write through a link in the destination profile
   that leads into the reserved directory (`migrate.Request.KeepOut`).
 - An inherited `CLAUDE_PROFILE=default` is not used, and the message
@@ -216,25 +219,10 @@ its text is ignored.
     }
   },
   "configs": {
-    "claude-ac-coordinator": {
-      "profile": "west-corp",
-      "args": ["--model", "fable", "--name", "ac-coord"],
-      "env": {"AC_SESSION": "ac-coord"},
-      "env_default": {"CLAUDE_CODE_SUBAGENT_MODEL": "opus"},
-      "path_prepend": ["~/src/west/scratch/bin/ssh-wrappers"],
-      "session_limits": {}
-    },
-    "claude-ac": {
-      "profile": "west-corp",
-      "env_default": {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet"},
-      "path_prepend": ["~/src/west/scratch/bin/ssh-wrappers"],
-      "require_env": ["AC_SESSION"]
-    },
-    "claude-bl": {
-      "profile": "beta-lab",
-      "env_default": {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet"},
-      "path_prepend": ["~/src/beta/scratch/bin/ssh-wrappers"],
-      "require_env": ["BL_SESSION"]
+    "west-corp": {
+      "from": "default",
+      "account": "claude@example.org",
+      "settings": {"model": "opus"}
     }
   }
 }
@@ -245,26 +233,25 @@ its text is ignored.
 - `session_limits`, `slice_limits`: systemd resource-control properties,
   passed through by name. Only names in a fixed allow-list are accepted:
   `MemoryHigh`, `MemoryMax`, `MemorySwapMax`, `TasksMax`, `CPUQuota`,
-  `CPUWeight`. Session limits merge in the order top level, profile, config.
-- Config fields:
-  - `profile` (required).
-  - `args`: placed before the user's arguments.
-  - `env`: always set. `env_default`: set only when the variable is unset.
-  - `path_prepend`: directories put at the front of `PATH`.
-  - `require_env`: launch fails with a usage error if any is unset.
-  - `session_limits`: overrides.
-  - There is no `name_arg` (removed, issue #19). It reproduced the old
-    `claude-ac NAME` script: with its variable unset, the first user
-    argument was consumed as NAME, the variable set to prefix + NAME and
-    `--name <prefix><NAME>` added, so a prompt was taken as a name. It was
-    the only place a launcher took one of Claude's arguments for itself.
-    The loader refuses the key by name, with the config it is in and what
-    to do (`configs.<name>.name_arg: this key was removed: …`), instead of
-    the unknown-key error, which does not say where a key is. The message
-    covers both things the key did: arguments now reach Claude unchanged
-    (name a session with `--name`), and the key's `env` variable is no
-    longer set (set it yourself if the session needs it). No other
-    removed key is treated so.
+  `CPUWeight`. Session limits merge in the order top level, profile.
+- `configs` and `profiles.<name>.config`: see
+  `2026-12-07-profile-configs-design.md`.
+- `link_dir`: where `setup install` finds the launcher links an earlier
+  version made, and removes those named after nothing (see "Setup").
+  Nothing is made there until `claude-XXX`
+  means the profile XXX (section 1 of
+  `2026-12-07-names-and-configs-design.md`).
+- **Launch presets (removed).** `configs.<name>` used to be a launch
+  preset: `profile`, `args` (placed before the user's arguments), `env`,
+  `env_default`, `path_prepend`, `require_env`, `session_limits`, and
+  before issue #19 `name_arg`. A symlink named after one launched it, as
+  did `run --config`; the picker had a row for each; a session launched
+  with one had `CLAUDE_PROFILE_CONFIG` and `CLAUDE_PROFILE_SET`, and a
+  launch that chose its own profile took the recorded variables out
+  again (`launch.StripInherited`). All of it is gone, decided in
+  `2026-12-07-names-and-configs-design.md`, whose table says where each
+  thing goes now. The keys are unknown keys with the ordinary error:
+  none has a message of its own any more, `name_arg` included.
 - A leading `~/` in any path is expanded to the home directory.
 
 ## Command line
@@ -275,7 +262,7 @@ The binary dispatches on the name it was invoked as.
 
 With no arguments, it shows the picker (always, even with
 `CLAUDE_PROFILE` inherited; see "The picker, or an error") and launches a
-session in the choice exactly as `run --profile`/`--config` would.
+session in the choice exactly as `run --profile` would.
 Where the picker cannot open it stops with the usage error that says how
 to name a profile. Any
 other first argument must be a command: an unknown one is a usage error and
@@ -283,11 +270,12 @@ is never passed to Claude, so a typo starts nothing. Bare `claude-profile`
 or `claude-profile run` launches Claude.
 
 - `list [--json]`: accounts, profiles, config directories, detected and
-  expected accounts, configs.
-- `new <name> [--account <email>]`: see above.
+  expected accounts, and the configs a profile can be made from.
+- `new [--account <email>] [--config <name>] <name>`, `apply`: see above
+  and `2026-12-07-profile-configs-design.md`.
 - `which [--json] <session-uuid | session-name | pid>`: the profile, config
   directory and account that own a session.
-- `run [--profile <p> | --config <c>] [--window here | new] [--] <claude
+- `run [--profile <p>] [--window here | new] [--] <claude
   args>`: launch with an explicit selection; `--window new` in a new tmux
   window.
 - `sessions`, `show`, `resume`, `goto`, `chrome`, `settings`: the picker's
@@ -304,31 +292,31 @@ Claude).
 ### Invoked under any other name: launcher
 
 Every argument is passed to Claude unchanged, with no exception: a launcher
-is `claude` with the profile chosen. The arguments Claude gets are the
-config's `args` followed by exactly the arguments given, so a positional
+is `claude` with the profile chosen. The arguments Claude gets are
+exactly the arguments given, so a positional
 argument is Claude's prompt and `--name`, `-n`, `-p`, `--resume` and `--`
 are Claude's own (the resume lookup reads `--resume`; it does not change
-it). The launcher takes no argument as a session's name and adds none. If
-the name matches a config, that config is used. Otherwise it is the generic
-launcher. This allows a later `claude` symlink earlier on `PATH`; `setup`
-never creates one.
+it). The launcher takes no argument as a session's name and adds none.
+The name itself chooses nothing in this version: every name is the generic
+launcher. (`claude-XXX` meaning the profile XXX is section 1 of
+`2026-12-07-names-and-configs-design.md`, not built yet.) This allows a
+`claude` symlink earlier on `PATH`; `setup` never creates one.
 
 ### Selecting the profile
 
 First match wins:
 
-1. `run --profile` or `run --config`.
-2. A config matching the invoked name.
-3. Resume lookup, when the arguments name a session.
-4. `CLAUDE_PROFILE` inherited from the environment (a launch from inside a
+1. `run --profile`.
+2. Resume lookup, when the arguments name a session.
+3. `CLAUDE_PROFILE` inherited from the environment (a launch from inside a
    wrapped session).
-5. The picker, where it can open; otherwise a usage error (see "The
+4. The picker, where it can open; otherwise a usage error (see "The
    picker, or an error").
 
-Bare `claude-profile` gives no flags, name or arguments for 1 to 3, and
-ignores 4 (an inherited `CLAUDE_PROFILE`): it always shows the picker.
+Bare `claude-profile` gives no flags or arguments for 1 and 2, and
+ignores 3 (an inherited `CLAUDE_PROFILE`): it always shows the picker.
 
-If 1 or 2 selected a profile and the resume lookup finds the session only in
+If 1 selected a profile and the resume lookup finds the session only in
 a different profile, the launch stops with a usage error naming both
 profiles. If nothing selects a profile and the picker cannot open, the
 launch stops with a usage error that says how to name one and lists the
@@ -393,7 +381,7 @@ removed, and that variable does nothing.
     `CLAUDE_PROFILE`, the second way is written `CLAUDE_PROFILE=NAME
     claude-profile run`.
   - For arguments that name a session to resume, which an inherited
-    `CLAUDE_PROFILE` is not read for either (step 4 of the choice), the
+    `CLAUDE_PROFILE` is not read for either (step 3 of the choice), the
     variable is not offered at all: `Use claude-profile run --profile
     NAME -- --resume <session> (profiles: <names>)`. `<session>` is as
     given, or a quoted Go string when it has anything in it but letters,
@@ -412,14 +400,14 @@ removed, and that variable does nothing.
   exit 1, `the profile picker: <error>`.
 - The groups the picker shows (`internal/menu.Build`): detected accounts,
   then pinned accounts with no profile, then "not logged in". Within a
-  group: each profile, each config under its profile, and "new profile
+  group: each profile, and "new profile
   under this account". `list` prints the same groups.
 - The row used last time is where the picker starts (stored in
   `$XDG_STATE_HOME/claude-profile/last.json`). It is stored for a choice
   in the picker and for a launch from a terminal that names its profile
   (the picker's design, "Enter, Enter", has the rule), and only once
   nothing can refuse the launch any more, so one that cannot launch (a
-  `require_env` variable unset, a temp directory that cannot be made) is
+  temp directory that cannot be made) is
   not where it starts next.
 - Nothing is asked on the terminal once the picker has given it back: a
   launch chosen there is built from the arguments given, as one that does
@@ -431,44 +419,29 @@ removed, and that variable does nothing.
 
 ## Launch
 
-0. Choose the starting environment. A launch that selects its own profile
-   or config (1 to 3 of "Selecting the profile", or the picker) first takes
-   out what the parent session's config put there, as recorded in
-   `CLAUDE_PROFILE_SET` (below), so it does not inherit that config's
-   variables or `PATH` entries. A launch that
-   takes the inherited `CLAUDE_PROFILE` (4: a plain `claude -p` from a hook
-   inside a config's session, or `run` with nothing chosen) keeps the
-   environment unchanged, the records included, so a later chosen launch
-   can still take them out. Everything below (the `PATH` searched for
-   Claude, the scope decision, the environment built) uses this
-   environment. A new profile's login (`new`, or
-   the picker's "new profile") also runs in the stripped environment: it is
-   not a continuation of the session it is started from.
+0. The starting environment is the caller's, whatever chose the profile.
+   Nothing is taken out of it: there is no record of what an outer launch
+   set, since a launch sets only what step 2 lists, and sets it again.
+   A new profile's login (`new`, or the picker's "new profile") runs in
+   the caller's environment with the new profile's `CLAUDE_CONFIG_DIR`;
+   the `claude plugin` and `claude mcp` commands of `new` and `apply` run
+   without the calling session's own variables (`CLAUDECODE`,
+   `CLAUDE_CODE_*`; `toolEnv` in `internal/cli/configs.go`).
 1. Resolve the real Claude binary: `claude_path` if set, otherwise the first
    `claude` on `PATH`, then `~/.local/bin/claude`, then `~/.claude/local/claude`
    (`launch.FindClaude`, shared with claude-chrome), passing over any that
    resolves to claude-profile.
 2. Build the environment: `CLAUDE_CONFIG_DIR` per the rule above, `CLAUDE_PROFILE=<name>`,
-   `CLAUDE_CODE_TMPDIR` and `TMPDIR`, then the config's `env`, `env_default`
-   and `path_prepend`, `CLAUDE_PROFILE_CONFIG=<config>` with a config, and
-   `CLAUDE_PROFILE_SET` when the config set anything: JSON
-   `{"env": {VAR: value, …}, "path": "<dirs put in front of PATH>"}`
-   naming the variables it set (the `env` ones it changed or added, not one
-   that already had the config's value; the `env_default` ones that were
-   unset).
-   When taking them out (step 0), a variable is removed only if it still has the
-   recorded value, and the `PATH` entries only if `PATH` still starts with
-   them as whole entries; anything changed since was set by someone else and is kept. A
-   variable the parent's config overwrote is removed, not restored: its
-   earlier value is not recorded.
+   `CLAUDE_CODE_TMPDIR` and `TMPDIR`, and `CLAUDE_CHROMES` (the profile's
+   Chromes; removed when it has none). Nothing else is set or removed.
 3. Print the expected-account warning if it applies.
 4. Make sure the slice unit files are current (see below).
 5. Replace the process with:
 
    ```
    systemd-run --user --scope --collect --quiet --same-dir
-     --slice=<profile slice> --description="Claude <profile> [<config>]"
-     -p <session limits...> -- <claude> <config args> <user args>
+     --slice=<profile slice> --description="Claude <profile>"
+     -p <session limits...> -- <claude> <user args>
    ```
 
    `systemd-run --scope` runs the command as the calling process, so the
@@ -530,12 +503,26 @@ any other way do not. It is idempotent and writes only per-user files:
 
 - `claude.slice` and one `claude-<profile>.slice` per discovered profile;
 - the `tmpfiles.d` rule and the temp directory;
-- one symlink per config in `link_dir`, pointing at the installed binary. An
-  existing path is replaced only if it is already a symlink to this binary;
-  anything else is reported and left alone.
+- no symlinks. It removes the ones an earlier version made in `link_dir`
+  for launch presets that name nothing now: a symlink named `claude-<x>`
+  (not `claude-profile`) that resolves to this binary, where `<x>` is
+  neither a discovered profile's name nor a config's, the built-in
+  `default` and `clean` included (`setup.SyncLinks` with no names and
+  those to keep). A link where `<x>` is one of them is left as it is and
+  reported as kept: it is one of the links step 2 of
+  `2026-12-07-names-and-configs-design.md` makes. `claude`, a regular
+  file, a link to another program and a link under any other name are
+  left alone.
 
-`setup status` reports what differs. `setup uninstall` removes only files
-that carry the marker and symlinks that point at this binary.
+`setup status` reports what differs, a link that `install` would remove
+included. `setup uninstall` removes only files that carry the marker and
+the symlinks `install` would remove: a kept link was not made by a
+version that removes links, so it is not uninstall's to take.
+
+`link_dir` is read before anything is written or removed. One that
+cannot be read (a file, no permission) is a warning on stderr for all
+three, which then leave the links out and do the rest; a link that
+cannot be removed is an error reported after the rest is done.
 
 ## Doctor
 
@@ -545,8 +532,8 @@ the temp directory exists, is not tmpfs and is short enough; the slice units
 and the `tmpfiles.d` rule are current, saying "not set up" when none of the
 files exist and "out of date" (naming each missing or differing file)
 otherwise; the cleanup timer is enabled ("not enabled") and active; each
-profile's detected account against its expected account; every config names
-an existing profile.
+profile's detected account against its expected account; each profile
+with a recorded config against that config (`--configs`).
 
 "claude command" says what running `claude` starts (`launch.FindClaude`
 without passing over claude-profile). When it is not claude-profile,
@@ -603,7 +590,7 @@ touching the real home directory.
   `new`. It writes `config.json` only for `chrome PROFILE CHROME` (and the
   picker's Chrome chooser), for `colour ACCOUNT` (an account's colour:
   the picker's design, "Setting an account's colour") and to record a
-  profile's setup, keeping the rest of the file.
+  profile's config, keeping the rest of the file.
 
 ## Testing
 

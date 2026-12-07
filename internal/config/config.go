@@ -41,19 +41,22 @@ type Profile struct {
 	SessionLimits Limits `json:"session_limits"`
 	// Chromes are the Chromes the profile may use; the first is its default.
 	Chromes []string `json:"chromes"`
-	// Setup is the setup the profile was made from and is checked against:
-	// "default", "clean" or one of setups. "" for none.
-	Setup string `json:"setup"`
+	// Config names the config the profile was made from and is checked
+	// against: "default", "clean" or one of the file's configs. "" for none.
+	Config string `json:"config"`
 }
 
-// The two setups every config has.
+// The two configs that are built in: every config.json has them.
 const (
-	SetupDefault = "default" // what the default profile (~/.claude) has
-	SetupClean   = "clean"   // nothing but the status line
+	ConfigDefault = "default" // what the default profile (~/.claude) has
+	ConfigClean   = "clean"   // nothing but the status line
 )
 
-// Setup says what a new profile starts with: a base, and changes to it.
-type Setup struct {
+// Template is one config: what a new profile starts with and is checked
+// against, as a base and changes to it. It is an entry of "configs" in
+// config.json, or one of the two built in. The type is not called Config
+// so that it is not taken for the configuration file, which is File.
+type Template struct {
 	// From is the base: "clean", a profile's name ("default" is ~/.claude),
 	// or a directory (absolute, or starting with ~/).
 	From string `json:"from"`
@@ -69,22 +72,15 @@ type Setup struct {
 	ClaudeMD string `json:"claude_md"`
 	// Links maps a path inside the profile to the path it links to.
 	Links map[string]string `json:"links"`
+	// Account is the address new logs a profile in with when it is given
+	// none, and records as profiles.<name>.account. It is not part of
+	// what a profile is compared with.
+	Account string `json:"account"`
 }
 
 // FromDir reports whether From names a directory rather than a profile.
-func (s Setup) FromDir() bool {
+func (s Template) FromDir() bool {
 	return strings.HasPrefix(s.From, "/") || s.From == "~" || strings.HasPrefix(s.From, "~/")
-}
-
-// Config is a named set of launch arguments.
-type Config struct {
-	Profile       string            `json:"profile"`
-	Args          []string          `json:"args"`
-	Env           map[string]string `json:"env"`
-	EnvDefault    map[string]string `json:"env_default"`
-	PathPrepend   []string          `json:"path_prepend"`
-	RequireEnv    []string          `json:"require_env"`
-	SessionLimits Limits            `json:"session_limits"`
 }
 
 // managedComment is the "_comment" key, which only the top level has: the
@@ -102,19 +98,18 @@ func (*managedComment) UnmarshalJSON(data []byte) error {
 
 // File is the whole configuration file.
 type File struct {
-	Comment        managedComment     `json:"_comment"`
-	Accounts       Accounts           `json:"accounts"`
-	ClaudePath     string             `json:"claude_path"`
-	TmpDir         string             `json:"tmp_dir"`
-	LinkDir        string             `json:"link_dir"`
-	IgnoreProfiles []string           `json:"ignore_profiles"`
-	ExtraProfiles  map[string]string  `json:"extra_profiles"`
-	SessionLimits  Limits             `json:"session_limits"`
-	Profiles       map[string]Profile `json:"profiles"`
-	Configs        map[string]Config  `json:"configs"`
-	Setups         map[string]Setup   `json:"setups"`
-	Chromes        map[string]Chrome  `json:"chromes"`
-	Display        Display            `json:"display"`
+	Comment        managedComment      `json:"_comment"`
+	Accounts       Accounts            `json:"accounts"`
+	ClaudePath     string              `json:"claude_path"`
+	TmpDir         string              `json:"tmp_dir"`
+	LinkDir        string              `json:"link_dir"`
+	IgnoreProfiles []string            `json:"ignore_profiles"`
+	ExtraProfiles  map[string]string   `json:"extra_profiles"`
+	SessionLimits  Limits              `json:"session_limits"`
+	Profiles       map[string]Profile  `json:"profiles"`
+	Configs        map[string]Template `json:"configs"`
+	Chromes        map[string]Chrome   `json:"chromes"`
+	Display        Display             `json:"display"`
 
 	// sessionLimitsSet records that config.json set session_limits itself,
 	// before the defaults were merged in.
@@ -137,24 +132,18 @@ func (f *File) ConfiguredLimits() []string {
 			out = append(out, "profiles."+name+".session_limits")
 		}
 	}
-	for name, c := range f.Configs {
-		if len(c.SessionLimits) > 0 {
-			out = append(out, "configs."+name+".session_limits")
-		}
-	}
 	slices.Sort(out)
 	return out
 }
 
 var (
-	// plainNameRE is the name of a Chrome, a purpose and a setup, and what
-	// a profile's name was before it could be an account's address.
+	// plainNameRE is the name of a Chrome and a purpose, and what a
+	// profile's name was before it could be an account's address.
 	plainNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 	// profileNameRE adds @ and . to plainNameRE, each between two other
 	// characters: the first character is still a letter or a digit, and
 	// neither is last or beside another.
 	profileNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*(?:[.@][a-z0-9-]+)*$`)
-	configNameRE  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@-]*$`)
 )
 
 // maxEscapedProfileName is the longest a profile's name may be once
@@ -218,9 +207,6 @@ func Load(path, home string) (*File, error) {
 	case err != nil:
 		return nil, err
 	default:
-		if err := removedNameArg(data); err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
-		}
 		dec := json.NewDecoder(bytes.NewReader(data))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&f); err != nil {
@@ -232,30 +218,6 @@ func Load(path, home string) (*File, error) {
 	}
 	f.finish(home)
 	return &f, nil
-}
-
-// removedNameArg is the error for a config that still has name_arg, the
-// one key that was removed: which config, and what to do about both things
-// the key did (it took an argument as the session's name, and set its env
-// variable from it). Without it the key is an unknown field like any
-// other, and that error does not say where the key is. Anything else wrong
-// with data is left to Load.
-func removedNameArg(data []byte) error {
-	var f struct {
-		Configs map[string]map[string]json.RawMessage `json:"configs"`
-	}
-	if json.Unmarshal(data, &f) != nil {
-		return nil
-	}
-	for _, name := range slices.Sorted(maps.Keys(f.Configs)) {
-		if _, ok := f.Configs[name]["name_arg"]; ok {
-			return fmt.Errorf("configs.%s.name_arg: this key was removed: a launcher now passes every argument to Claude unchanged,"+
-				" and no longer sets the key's env variable."+
-				" Delete the key, set that variable yourself if the session needs it,"+
-				" and name a session as with claude: --name NAME", name)
-		}
-	}
-	return nil
 }
 
 func (f *File) validate() error {
@@ -284,17 +246,17 @@ func (f *File) validate() error {
 		if err := checkLimits("profiles."+name+".session_limits", p.SessionLimits); err != nil {
 			return err
 		}
-		if p.Setup != "" {
+		if p.Config != "" {
 			if name == "default" {
-				return fmt.Errorf("profiles.default.setup: the default profile is what setups are made from; it cannot have one")
+				return fmt.Errorf("profiles.default.config: the default profile is what configs are made from; it cannot have one")
 			}
-			if _, ok := f.SetupNamed(p.Setup); !ok {
-				return fmt.Errorf("profiles.%s.setup: no setup named %q (setups: %s)", name, p.Setup, strings.Join(f.SetupNames(), ", "))
+			if _, ok := f.ConfigNamed(p.Config); !ok {
+				return fmt.Errorf("profiles.%s.config: no config named %q (configs: %s)", name, p.Config, strings.Join(f.ConfigNames(), ", "))
 			}
 		}
 	}
-	for name, s := range f.Setups {
-		if err := validateSetup(name, s); err != nil {
+	for name, s := range f.Configs {
+		if err := validateTemplate(name, s); err != nil {
 			return err
 		}
 	}
@@ -306,53 +268,39 @@ func (f *File) validate() error {
 			return fmt.Errorf("extra_profiles: %w", err)
 		}
 	}
-	for name, c := range f.Configs {
-		if !configNameRE.MatchString(name) || name == "claude-profile" {
-			return fmt.Errorf("configs: invalid config name %q", name)
-		}
-		if name == "claude" {
-			return fmt.Errorf("configs: %q is not allowed: setup never creates a `claude` symlink, so a `claude` launcher has to be linked by hand", name)
-		}
-		if c.Profile == "" {
-			return fmt.Errorf("configs.%s: profile is required", name)
-		}
-		if err := ValidProfileName(c.Profile); err != nil {
-			return fmt.Errorf("configs.%s: %w", name, err)
-		}
-		for _, m := range []map[string]string{c.Env, c.EnvDefault} {
-			for k := range m {
-				if k == "" || strings.Contains(k, "=") {
-					return fmt.Errorf("configs.%s: invalid environment variable name %q", name, k)
-				}
-				// These two say which profile a session is in: only the
-				// config's profile sets them.
-				if k == "CLAUDE_CONFIG_DIR" || k == "CLAUDE_PROFILE" {
-					return fmt.Errorf("configs.%s: %s cannot be set by a config: it follows from the config's profile", name, k)
-				}
-			}
-		}
-		if err := checkLimits("configs."+name+".session_limits", c.SessionLimits); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 
 // notPlain is a character that cannot be in a plugin's ID.
 func notPlain(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }
 
-func validateSetup(name string, s Setup) error {
-	where := "setups." + name
-	if !plainNameRE.MatchString(name) {
-		return fmt.Errorf("setups: invalid setup name %q: use lower-case letters, digits and dashes, starting with a letter or digit", name)
+// ValidAddress reports whether account can be the address a login is asked
+// for (a config's account, new's --account): it is given to claude as an
+// argument, so it is one word that does not start with a dash, with one @
+// between two parts.
+func ValidAddress(account string) bool {
+	local, domain, _ := strings.Cut(account, "@")
+	blank := strings.ContainsFunc(account, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) })
+	return local != "" && domain != "" && !strings.Contains(domain, "@") && !blank && !strings.HasPrefix(account, "-")
+}
+
+func validateTemplate(name string, s Template) error {
+	where := "configs." + name
+	if name == ConfigDefault || name == ConfigClean {
+		return fmt.Errorf("configs: %q is built in and cannot be redefined", name)
 	}
-	if name == SetupDefault || name == SetupClean {
-		return fmt.Errorf("setups: %q is built in and cannot be redefined", name)
+	// A config has a name a profile can have: the config named after a
+	// profile is the one new gives it.
+	if ValidProfileName(name) != nil {
+		return fmt.Errorf("configs: invalid config name %q: use lower-case letters, digits and dashes, starting with a letter or digit, or an email address (me@example.com)", name)
+	}
+	if s.Account != "" && !ValidAddress(s.Account) {
+		return fmt.Errorf("%s.account: %q is not an email address", where, s.Account)
 	}
 	switch {
 	case s.From == "":
 		return fmt.Errorf("%s: from is required (clean, a profile's name, or a directory)", where)
-	case s.FromDir(), s.From == SetupClean, s.From == "default":
+	case s.FromDir(), s.From == ConfigClean, s.From == "default":
 	default:
 		if err := ValidProfileName(s.From); err != nil {
 			return fmt.Errorf("%s.from: %q is not clean, a profile's name, or a directory (absolute, or starting with ~/)", where, s.From)
@@ -384,10 +332,10 @@ func validateSetup(name string, s Setup) error {
 		switch strings.Split(link, "/")[0] {
 		case "settings.json", "settings.local.json", "CLAUDE.md", ".claude.json", ".credentials.json", "history.jsonl",
 			"plugins", "projects", "sessions", "todos", "tasks", "file-history", "session-env", "uploads", "backups":
-			return fmt.Errorf("%s.links: %q cannot be a link: Claude Code or the setup keeps it", where, link)
+			return fmt.Errorf("%s.links: %q cannot be a link: Claude Code or the config keeps it", where, link)
 		}
 		if link == "skills/synced" || strings.HasPrefix(link, ".claude.json") {
-			return fmt.Errorf("%s.links: %q cannot be a link: Claude Code or the setup keeps it", where, link)
+			return fmt.Errorf("%s.links: %q cannot be a link: Claude Code or the config keeps it", where, link)
 		}
 		// A link inside a link would be made in what the outer one leads to.
 		for other := range s.Links {
@@ -402,22 +350,22 @@ func validateSetup(name string, s Setup) error {
 	return nil
 }
 
-// SetupNamed is the setup with that name: one of the two built in, or one
+// ConfigNamed is the config with that name: one of the two built in, or one
 // of the file's.
-func (f *File) SetupNamed(name string) (Setup, bool) {
+func (f *File) ConfigNamed(name string) (Template, bool) {
 	switch name {
-	case SetupDefault:
-		return Setup{From: "default"}, true
-	case SetupClean:
-		return Setup{From: SetupClean}, true
+	case ConfigDefault:
+		return Template{From: "default"}, true
+	case ConfigClean:
+		return Template{From: ConfigClean}, true
 	}
-	s, ok := f.Setups[name]
+	s, ok := f.Configs[name]
 	return s, ok
 }
 
-// SetupNames lists the setups: default, clean, then the file's by name.
-func (f *File) SetupNames() []string {
-	return append([]string{SetupDefault, SetupClean}, slices.Sorted(maps.Keys(f.Setups))...)
+// ConfigNames lists the configs: default, clean, then the file's by name.
+func (f *File) ConfigNames() []string {
+	return append([]string{ConfigDefault, ConfigClean}, slices.Sorted(maps.Keys(f.Configs))...)
 }
 
 func checkLimits(where string, l Limits) error {
@@ -453,7 +401,7 @@ func (f *File) finish(home string) {
 	for k, v := range f.ExtraProfiles {
 		f.ExtraProfiles[k] = Expand(home, v)
 	}
-	for name, s := range f.Setups {
+	for name, s := range f.Configs {
 		if s.FromDir() {
 			s.From = Expand(home, s.From)
 		}
@@ -462,14 +410,7 @@ func (f *File) finish(home string) {
 		for k, v := range s.Links {
 			s.Links[k] = Expand(home, v)
 		}
-		f.Setups[name] = s
-	}
-	for name, c := range f.Configs {
-		c.PathPrepend = slices.Clone(c.PathPrepend)
-		for i, p := range c.PathPrepend {
-			c.PathPrepend[i] = Expand(home, p)
-		}
-		f.Configs[name] = c
+		f.Configs[name] = s
 	}
 }
 
@@ -484,17 +425,10 @@ func Expand(home, p string) string {
 	return p
 }
 
-// SessionLimitsFor merges the session limits: top level, then the profile's,
-// then the config's.
-func (f *File) SessionLimitsFor(profileName, configName string) Limits {
+// SessionLimitsFor merges the session limits: top level, then the profile's.
+func (f *File) SessionLimitsFor(profileName string) Limits {
 	out := Limits{}
 	maps.Copy(out, f.SessionLimits)
 	maps.Copy(out, f.Profiles[profileName].SessionLimits)
-	if configName != "" {
-		maps.Copy(out, f.Configs[configName].SessionLimits)
-	}
 	return out
 }
-
-// ConfigNames lists the configs, sorted.
-func (f *File) ConfigNames() []string { return slices.Sorted(maps.Keys(f.Configs)) }

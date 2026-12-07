@@ -76,41 +76,9 @@ func TestBuildDefaultProfileUnsetsConfigDir(t *testing.T) {
 	}
 }
 
-func TestBuildConfig(t *testing.T) {
-	r := base()
-	r.Env["CLAUDE_CODE_SUBAGENT_MODEL"] = "haiku"
-	r.ConfigName = "claude-ac-coordinator"
-	r.Config = &config.Config{
-		Profile:     "west-corp",
-		Args:        []string{"--model", "fable", "--name", "ac-coord"},
-		Env:         map[string]string{"AC_SESSION": "ac-coord"},
-		EnvDefault:  map[string]string{"CLAUDE_CODE_SUBAGENT_MODEL": "opus", "OTHER": "x"},
-		PathPrepend: []string{"/home/u/wrappers"},
-	}
-	plan, err := Build(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tail := plan.Argv[len(plan.Argv)-7:]
-	if want := []string{"/usr/bin/claude", "--model", "fable", "--name", "ac-coord", "--resume", "abc"}; !reflect.DeepEqual(tail, want) {
-		t.Errorf("claude argv = %q, want %q", tail, want)
-	}
-	if !strings.Contains(strings.Join(plan.Argv, " "), "--description=Claude west-corp [claude-ac-coordinator]") {
-		t.Errorf("description missing from %q", plan.Argv)
-	}
-	env := envOf(plan)
-	if env["AC_SESSION"] != "ac-coord" || env["CLAUDE_CODE_SUBAGENT_MODEL"] != "haiku" || env["OTHER"] != "x" {
-		t.Errorf("env = %v", env)
-	}
-	if env["PATH"] != "/home/u/wrappers:/usr/bin" {
-		t.Errorf("PATH = %q", env["PATH"])
-	}
-}
-
-// The user's arguments reach Claude as given, after the config's: none is
-// taken as a name, whatever the environment holds.
+// The user's arguments reach Claude as given, with nothing before them:
+// none is taken as a name, whatever the environment holds.
 func TestBuildPassesArgsUnchanged(t *testing.T) {
-	cfg := &config.Config{Profile: "west-corp", Args: []string{"--model", "opus"}}
 	for _, args := range [][]string{
 		{"fix the bug"},
 		{"issues", "--model", "sonnet"},
@@ -122,39 +90,73 @@ func TestBuildPassesArgsUnchanged(t *testing.T) {
 		{"", "x"},
 		nil,
 	} {
-		for name, c := range map[string]*config.Config{"config": cfg, "no config": nil} {
-			r := base()
-			r.Config, r.Args = c, args
-			want := []string{"/usr/bin/claude"}
-			if c != nil {
-				r.ConfigName = "claude-ac"
-				want = append(want, c.Args...)
-			}
-			want = append(want, args...)
-			plan, err := Build(r)
-			if err != nil {
-				t.Fatalf("%s, %q: %v", name, args, err)
-			}
-			i := slices.Index(plan.Argv, "--")
-			if got := plan.Argv[i+1:]; i < 0 || !slices.Equal(got, want) {
-				t.Errorf("%s, %q: claude argv = %q, want %q", name, args, got, want)
-			}
-			if !slices.Equal(r.Args, args) {
-				t.Errorf("%s: Build changed its Args: %q, were %q", name, r.Args, args)
-			}
+		r := base()
+		r.Args = args
+		want := append([]string{"/usr/bin/claude"}, args...)
+		plan, err := Build(r)
+		if err != nil {
+			t.Fatalf("%q: %v", args, err)
+		}
+		i := slices.Index(plan.Argv, "--")
+		if got := plan.Argv[i+1:]; i < 0 || !slices.Equal(got, want) {
+			t.Errorf("%q: claude argv = %q, want %q", args, got, want)
+		}
+		if !slices.Equal(r.Args, args) {
+			t.Errorf("Build changed its Args: %q, were %q", r.Args, args)
 		}
 	}
 }
 
-func TestBuildRequireEnv(t *testing.T) {
-	r := base()
-	r.Config, r.ConfigName = &config.Config{Profile: "x", RequireEnv: []string{"BL_SESSION"}}, "claude-bl"
-	if _, err := Build(r); !usage.Is(err) || !strings.Contains(err.Error(), "BL_SESSION") {
-		t.Errorf("err = %v, want a usage error naming BL_SESSION", err)
-	}
-	r.Env["BL_SESSION"] = "bl-a"
-	if _, err := Build(r); err != nil {
-		t.Errorf("with BL_SESSION set: %v", err)
+// A launch sets what says which profile the session is in, and the temp
+// directory, and no more: every other variable of the caller reaches
+// Claude as it was, PATH included. That holds from inside another
+// profile's session too, whose own four variables are replaced.
+func TestBuildSetsOnlyTheProfilesVariables(t *testing.T) {
+	set := []string{"CLAUDE_CODE_TMPDIR", "CLAUDE_CONFIG_DIR", "CLAUDE_PROFILE", "TMPDIR"}
+	for name, tc := range map[string]struct {
+		prof    profile.Profile
+		chromes []string
+		set     []string
+	}{
+		"a profile":           {profile.Profile{Name: "work", Dir: "/home/u/.claude-work"}, nil, set},
+		"with Chromes":        {profile.Profile{Name: "work", Dir: "/home/u/.claude-work"}, []string{"a", "b"}, append([]string{ChromesEnv}, set...)},
+		"the default profile": {profile.Profile{Name: "default", Dir: "/home/u/.claude", Default: true}, nil, []string{"CLAUDE_CODE_TMPDIR", "CLAUDE_PROFILE", "TMPDIR"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// The caller is a session of the profile other, with variables
+			// of its own, and two that launch presets once set.
+			in := map[string]string{"HOME": "/home/u", "PATH": "/home/u/wrap:/usr/bin", "EDITOR": "vim", "MODEL": "opus",
+				"CLAUDE_PROFILE": "other", "CLAUDE_CONFIG_DIR": "/home/u/.claude-other", "CLAUDE_CODE_TMPDIR": "/elsewhere",
+				"TMPDIR": "/elsewhere", ChromesEnv: "others", "CLAUDECODE": "1",
+				"CLAUDE_PROFILE_CONFIG": "claude-ac", "CLAUDE_PROFILE_SET": `{"env":{"MODEL":"opus"}}`}
+			r := base()
+			r.Env, r.Profile, r.Chromes = maps.Clone(in), tc.prof, tc.chromes
+			plan, err := Build(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !maps.Equal(r.Env, in) {
+				t.Errorf("Build changed its Env")
+			}
+			want := maps.Clone(in)
+			for _, k := range append([]string{ChromesEnv}, set...) {
+				delete(want, k)
+			}
+			got := envOf(plan)
+			for _, k := range tc.set {
+				if _, ok := got[k]; !ok {
+					t.Errorf("%s is not set", k)
+				}
+				delete(got, k)
+			}
+			if !maps.Equal(got, want) {
+				t.Errorf("the rest of the environment:\n got %v\nwant %v", got, want)
+			}
+			if env := envOf(plan); env["CLAUDE_PROFILE"] != tc.prof.Name || env["TMPDIR"] != r.TmpDir || env["CLAUDE_CODE_TMPDIR"] != r.TmpDir ||
+				(!tc.prof.Default && env["CLAUDE_CONFIG_DIR"] != tc.prof.Dir) {
+				t.Errorf("env = %v", env)
+			}
+		})
 	}
 }
 
@@ -291,32 +293,6 @@ func TestBuildChromes(t *testing.T) {
 	}
 }
 
-func TestBuildConfigEnvOverridesChromes(t *testing.T) {
-	cases := map[string]struct {
-		chromes []string
-		cfg     config.Config
-		want    string
-	}{
-		"env wins":                  {[]string{"a"}, config.Config{Env: map[string]string{"CLAUDE_CHROMES": "b"}}, "b"},
-		"env_default when none":     {nil, config.Config{EnvDefault: map[string]string{"CLAUDE_CHROMES": "b"}}, "b"},
-		"env_default loses to list": {[]string{"a"}, config.Config{EnvDefault: map[string]string{"CLAUDE_CHROMES": "b"}}, "a"},
-	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			r := base()
-			r.Chromes = tc.chromes
-			r.ConfigName, r.Config = "c", &tc.cfg
-			plan, err := Build(r)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := envOf(plan)["CLAUDE_CHROMES"]; got != tc.want {
-				t.Errorf("CLAUDE_CHROMES = %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
-
 // Without claude_path, the real claude is looked for as FindClaude does:
 // PATH, then ~/.local/bin/claude, then ~/.claude/local/claude (a
 // non-interactive ssh's PATH often lacks ~/.local/bin), passing over
@@ -399,129 +375,5 @@ func TestResolveClaudeSkipsHardLink(t *testing.T) {
 	_, err := ResolveClaude("", bin, "", self)
 	if err == nil || err.Error() != "no claude other than claude-profile itself on PATH (set claude_path in config.json)" {
 		t.Errorf("ResolveClaude with only claude-profile on PATH err = %v", err)
-	}
-}
-
-// A launch from inside a config's session that chooses its own profile or
-// config does not inherit what that config set: StripInherited gives back
-// the environment the parent started from.
-func TestStripInherited(t *testing.T) {
-	cfg := &config.Config{
-		Profile:     "west-corp",
-		Env:         map[string]string{"FOO": "bar", "EDITOR": "vim"},
-		EnvDefault:  map[string]string{"MODEL": "sonnet", "KEPT": "default"},
-		PathPrepend: []string{"/w1", "/w2"},
-	}
-	parentReq := base()
-	parentReq.Env["KEPT"] = "users"
-	parentReq.Env["EDITOR"] = "vim" // already the config's value: not the config's doing
-	parentReq.Config, parentReq.ConfigName, parentReq.Args = cfg, "claude-ac", nil
-	parent, err := Build(parentReq)
-	if err != nil {
-		t.Fatal(err)
-	}
-	penv := envOf(parent)
-	if penv[ConfigEnv] != "claude-ac" || penv[SetEnv] == "" {
-		t.Fatalf("parent %s = %q, %s = %q", ConfigEnv, penv[ConfigEnv], SetEnv, penv[SetEnv])
-	}
-	if strings.Contains(penv[SetEnv], "EDITOR") {
-		t.Errorf("%s records EDITOR, which already had the config's value: %s", SetEnv, penv[SetEnv])
-	}
-	strip := func(env map[string]string) map[string]string {
-		t.Helper()
-		got, warning := StripInherited(env)
-		if warning != "" {
-			t.Errorf("warning %q", warning)
-		}
-		return got
-	}
-	child := func(env map[string]string, c *config.Config, name string, args ...string) (map[string]string, error) {
-		t.Helper()
-		r := base()
-		r.Env, r.Config, r.ConfigName, r.Args = env, c, name, args
-		p, err := Build(r)
-		return envOf(p), err
-	}
-
-	t.Run("plain profile", func(t *testing.T) {
-		in := maps.Clone(penv)
-		env, err := child(strip(in), nil, "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, k := range []string{"FOO", "MODEL", ConfigEnv, SetEnv} {
-			if v, ok := env[k]; ok {
-				t.Errorf("%s = %q inherited", k, v)
-			}
-		}
-		if env["PATH"] != "/usr/bin" || env["KEPT"] != "users" || env["EDITOR"] != "vim" {
-			t.Errorf("PATH = %q, KEPT = %q, EDITOR = %q", env["PATH"], env["KEPT"], env["EDITOR"])
-		}
-		if !maps.Equal(in, penv) {
-			t.Errorf("StripInherited changed its argument")
-		}
-	})
-	t.Run("same config again", func(t *testing.T) {
-		got, err := child(strip(maps.Clone(penv)), cfg, "claude-ac", "other")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got["PATH"] != "/w1:/w2:/usr/bin" || got[ConfigEnv] != "claude-ac" || got[SetEnv] != penv[SetEnv] {
-			t.Errorf("PATH = %q, %s = %q, %s = %q, want the parent's %q", got["PATH"], ConfigEnv, got[ConfigEnv], SetEnv, got[SetEnv], penv[SetEnv])
-		}
-	})
-	t.Run("not stripped: inherited unchanged, markers kept", func(t *testing.T) {
-		got, err := child(maps.Clone(penv), nil, "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, k := range []string{"FOO", "MODEL", "PATH", ConfigEnv, SetEnv} {
-			if got[k] != penv[k] {
-				t.Errorf("%s = %q, want the parent's %q", k, got[k], penv[k])
-			}
-		}
-	})
-	t.Run("values changed since are kept", func(t *testing.T) {
-		env := maps.Clone(penv)
-		env["FOO"], env["MODEL"], env["PATH"] = "mine", "opus", "/x:"+penv["PATH"]
-		got := strip(env)
-		if got["FOO"] != "mine" || got["MODEL"] != "opus" || got["PATH"] != "/x:/w1:/w2:/usr/bin" {
-			t.Errorf("FOO = %q, MODEL = %q, PATH = %q", got["FOO"], got["MODEL"], got["PATH"])
-		}
-	})
-	t.Run("PATH prefix is whole entries", func(t *testing.T) {
-		env := maps.Clone(penv)
-		env["PATH"] = "/w1:/w2x:/usr/bin"
-		if got := strip(env)["PATH"]; got != "/w1:/w2x:/usr/bin" {
-			t.Errorf("PATH = %q", got)
-		}
-		env["PATH"] = "/w1:/w2"
-		if got, ok := strip(env)["PATH"]; ok {
-			t.Errorf("PATH = %q, want it unset (it was only the prepended entries)", got)
-		}
-	})
-	t.Run("malformed record", func(t *testing.T) {
-		got, warning := StripInherited(map[string]string{SetEnv: "{nonsense", ConfigEnv: "x", "A": "b"})
-		if !strings.Contains(warning, SetEnv) {
-			t.Errorf("warning = %q", warning)
-		}
-		if !maps.Equal(got, map[string]string{"A": "b"}) {
-			t.Errorf("env = %v", got)
-		}
-	})
-}
-
-// A config that sets nothing to record does not pass on a record describing
-// another config's launch.
-func TestBuildConfigDropsStaleRecord(t *testing.T) {
-	r := base()
-	r.Env[SetEnv] = `{"env":{"AC_SESSION":"ac-parent"}}`
-	r.Config, r.ConfigName = &config.Config{Profile: "west-corp", Args: []string{"--model", "opus"}}, "claude-w"
-	p, err := Build(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if env := envOf(p); env[ConfigEnv] != "claude-w" || env[SetEnv] != "" {
-		t.Errorf("%s = %q, %s = %q", ConfigEnv, env[ConfigEnv], SetEnv, env[SetEnv])
 	}
 }

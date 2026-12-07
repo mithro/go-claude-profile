@@ -34,44 +34,129 @@ func TestLinks(t *testing.T) {
 	if err := os.WriteFile(self, []byte("x"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	other := filepath.Join(root, "other-program")
+	if err := os.WriteFile(other, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	dir := filepath.Join(root, "bin")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	os.WriteFile(filepath.Join(dir, "claude-mine"), []byte("#!/bin/sh\n"), 0o755)
-	os.Symlink(self, filepath.Join(dir, "claude-ok"))
+	j := func(n string) string { return filepath.Join(dir, n) }
+	os.WriteFile(j("claude-mine"), []byte("#!/bin/sh\n"), 0o755)
+	os.Symlink(self, j("claude-ok"))
+	// Links setup install made for something that is gone: its own.
+	os.Symlink(self, j("claude-gone"))
+	os.Symlink("../claude-profile", j("claude-gone-relative"))
+	// Not its own: made by hand under a name it never gives a link, a link
+	// to another program, a file, a directory, a link that leads nowhere.
+	os.Symlink(self, j("claude"))
+	os.Symlink(self, j("claude-profile"))
+	os.Symlink(self, j("cc"))
+	os.Symlink(other, j("claude-other"))
+	os.WriteFile(j("claude-file"), []byte("#!/bin/sh\n"), 0o755)
+	os.Mkdir(j("claude-dir"), 0o755)
+	os.Symlink(filepath.Join(root, "nowhere"), j("claude-dangling"))
+	// Its own by the rule, and named after something that exists: kept.
+	os.Symlink(self, j("claude-work"))
 	names := []string{"claude-new", "claude-ok", "claude-mine"}
+	keep := []string{"claude-work", "claude-absent", "claude-other", "cc"}
+	listing := func() []string {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, e := range entries {
+			out = append(out, e.Name())
+		}
+		return out
+	}
+	before := listing()
 
-	dry, err := SyncLinks(dir, self, names, true)
+	dry, err := SyncLinks(dir, self, names, keep, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Lstat(filepath.Join(dir, "claude-new")); err == nil {
-		t.Error("dry run created a link")
+	if after := listing(); !reflect.DeepEqual(after, before) {
+		t.Errorf("the dry run changed the directory: %q, was %q", after, before)
 	}
-	res, err := SyncLinks(dir, self, names, false)
+	res, err := SyncLinks(dir, self, names, keep, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(dry, res) {
 		t.Errorf("dry %+v != real %+v", dry, res)
 	}
-	j := func(n string) string { return filepath.Join(dir, n) }
-	want := LinkResult{Created: []string{j("claude-new")}, Unchanged: []string{j("claude-ok")}, Foreign: []string{j("claude-mine")}}
+	want := LinkResult{Created: []string{j("claude-new")}, Unchanged: []string{j("claude-ok")}, Foreign: []string{j("claude-mine")},
+		Kept: []string{j("claude-work")}, Removed: []string{j("claude-gone"), j("claude-gone-relative")}}
 	if !reflect.DeepEqual(res, want) {
 		t.Errorf("SyncLinks = %+v, want %+v", res, want)
 	}
 	if target, _ := os.Readlink(j("claude-new")); target != self {
 		t.Errorf("claude-new -> %q", target)
 	}
-	removed, err := RemoveLinks(dir, self, names)
+	kept := []string{"cc", "claude", "claude-dangling", "claude-dir", "claude-file", "claude-mine", "claude-other", "claude-profile", "claude-work"}
+	if got, want := listing(), []string{"cc", "claude", "claude-dangling", "claude-dir", "claude-file", "claude-mine", "claude-new", "claude-ok", "claude-other", "claude-profile", "claude-work"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("after SyncLinks the directory holds %q, want %q", got, want)
+	}
+	// A second run has nothing left to do.
+	again, err := SyncLinks(dir, self, names, keep, false)
+	if err != nil || len(again.Created)+len(again.Removed) != 0 {
+		t.Errorf("second SyncLinks = %+v, %v", again, err)
+	}
+
+	// What RemoveLinks would do is what a look says, and a look changes
+	// nothing.
+	look, err := RemoveLinks(dir, self, keep, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(removed, []string{j("claude-new"), j("claude-ok")}) {
-		t.Errorf("RemoveLinks = %q", removed)
+	removed, err := RemoveLinks(dir, self, keep, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (LinkResult{Kept: []string{j("claude-work")}, Removed: []string{j("claude-new"), j("claude-ok")}}); !reflect.DeepEqual(removed, want) || !reflect.DeepEqual(look, want) {
+		t.Errorf("RemoveLinks = %+v, its dry run %+v, want %+v", removed, look, want)
+	}
+	if got := listing(); !reflect.DeepEqual(got, kept) {
+		t.Errorf("after RemoveLinks the directory holds %q, want %q", got, kept)
 	}
 	if data, _ := os.ReadFile(j("claude-mine")); !strings.HasPrefix(string(data), "#!") {
 		t.Error("RemoveLinks touched a file it does not own")
+	}
+}
+
+// A link directory that does not exist holds no links, and is not made to
+// find that out.
+func TestLinksWithoutTheDirectory(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "bin")
+	res, err := SyncLinks(dir, filepath.Join(root, "claude-profile"), nil, nil, false)
+	if err != nil || !reflect.DeepEqual(res, LinkResult{}) {
+		t.Errorf("SyncLinks = %+v, %v", res, err)
+	}
+	if removed, err := RemoveLinks(dir, filepath.Join(root, "claude-profile"), nil, false); err != nil || !reflect.DeepEqual(removed, LinkResult{}) {
+		t.Errorf("RemoveLinks = %+v, %v", removed, err)
+	}
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		t.Errorf("the directory was made: %v", err)
+	}
+}
+
+// A link directory that cannot be read is an error, and nothing is made
+// or removed: the caller decides what that is worth.
+func TestLinksWithADirectoryThatIsAFile(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "bin")
+	if err := os.WriteFile(dir, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	self := filepath.Join(root, "claude-profile")
+	if _, err := SyncLinks(dir, self, nil, nil, false); err == nil {
+		t.Error("SyncLinks: no error")
+	}
+	if _, err := RemoveLinks(dir, self, nil, false); err == nil {
+		t.Error("RemoveLinks: no error")
 	}
 }

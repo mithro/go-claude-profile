@@ -15,7 +15,7 @@ import (
 
 // fakeClaude stands in for Claude Code's login, plugin and mcp commands.
 // It writes what the real one (2.1.337) was found to write: see "Plugins"
-// in the setups design document.
+// in the configs design document.
 type fakeClaude struct {
 	f *fixture
 	// markets maps what `plugin marketplace add` is given to the
@@ -145,11 +145,11 @@ const baseSettingsJSON = `{
   "extraKnownMarketplaces": {"mine": {"source": {"source": "github", "repo": "me/plugins"}}}
 }`
 
-// setupsFixture has the default profile as a base worth copying: settings,
+// configsFixture has the default profile as a base worth copying: settings,
 // CLAUDE.md, a skill and an agent, two MCP servers (one holding a token),
 // and plugins from a marketplace its settings list and one only its
 // plugins/known_marketplaces.json knows.
-func setupsFixture(t *testing.T) (*fixture, *fakeClaude, string) {
+func configsFixture(t *testing.T) (*fixture, *fakeClaude, string) {
 	t.Helper()
 	f := newFixture(t)
 	def := f.profile("default", "me@example.com")
@@ -180,7 +180,7 @@ func readJSON(t *testing.T, path string) map[string]any {
 	return v
 }
 
-func (f *fixture) recordedSetup(name string) string {
+func (f *fixture) recordedConfig(name string) string {
 	f.t.Helper()
 	data, err := os.ReadFile(filepath.Join(f.home, ".config", "claude-profile", "config.json"))
 	if err != nil {
@@ -188,16 +188,16 @@ func (f *fixture) recordedSetup(name string) string {
 	}
 	var cfg struct {
 		Profiles map[string]struct {
-			Setup string `json:"setup"`
+			Config string `json:"config"`
 		} `json:"profiles"`
 	}
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		f.t.Fatal(err)
 	}
-	return cfg.Profiles[name].Setup
+	return cfg.Profiles[name].Config
 }
 
-// doctorLines are doctor's lines about setups (the fixture has no systemd,
+// doctorLines are doctor's lines about configs (the fixture has no systemd,
 // so other checks fail and the exit status says nothing here).
 func (f *fixture) doctorLines(args ...string) string {
 	f.t.Helper()
@@ -206,7 +206,7 @@ func (f *fixture) doctorLines(args ...string) string {
 	keep := false
 	for _, l := range strings.Split(f.out.String(), "\n") {
 		switch {
-		case strings.Contains(l, " setup (") || strings.HasPrefix(l, "note  profile") && strings.Contains(l, "MCP server"):
+		case strings.Contains(l, " config (") || strings.HasPrefix(l, "note  profile") && strings.Contains(l, "MCP server"):
 			keep = true
 		case !strings.HasPrefix(l, "      "):
 			keep = false
@@ -218,11 +218,11 @@ func (f *fixture) doctorLines(args ...string) string {
 	return strings.Join(out, "\n")
 }
 
-// A new profile gets the default profile's setup, its own copy of the
+// A new profile gets the default profile's config, its own copy of the
 // settings, and passes doctor straight away; nothing of the default
 // profile's is changed.
-func TestNewGivesTheDefaultSetup(t *testing.T) {
-	f, c, def := setupsFixture(t)
+func TestNewGivesTheDefaultConfig(t *testing.T) {
+	f, c, def := configsFixture(t)
 	before := f.desktop()
 	if code := f.run("claude-profile", "new", "fresh"); code != exitOK {
 		t.Fatalf("exit %d: %s", code, f.errb)
@@ -279,8 +279,8 @@ func TestNewGivesTheDefaultSetup(t *testing.T) {
 	if !strings.Contains(strings.Join(c.stdins, "\n"), "sekrit-token") {
 		t.Errorf("the definition was not given on stdin: %q", c.stdins)
 	}
-	if got := f.recordedSetup("fresh"); got != "default" {
-		t.Errorf("profiles.fresh.setup = %q", got)
+	if got := f.recordedConfig("fresh"); got != "default" {
+		t.Errorf("profiles.fresh.config = %q", got)
 	}
 	if !strings.Contains(f.errb.String(), "data@synced") {
 		t.Errorf("nothing says the synced plugin was left out: %s", f.errb)
@@ -288,7 +288,7 @@ func TestNewGivesTheDefaultSetup(t *testing.T) {
 	if after := f.desktop(); !maps.Equal(before, after) {
 		t.Errorf("the default profile changed")
 	}
-	if got, want := f.doctorLines(), "ok    profile fresh setup (default)"; got != want {
+	if got, want := f.doctorLines(), "ok    profile fresh config (default)"; got != want {
 		t.Errorf("doctor:\n got %s\nwant %s", got, want)
 	}
 	if after := f.desktop(); !maps.Equal(before, after) {
@@ -307,8 +307,8 @@ func mustJSON(t *testing.T, v any) string {
 
 // Claude Code's own commands are run for the new profile, and not as part
 // of the session new is run from.
-func TestSetupCommandsRunOutsideTheSession(t *testing.T) {
-	f, c, _ := setupsFixture(t)
+func TestConfigCommandsRunOutsideTheSession(t *testing.T) {
+	f, c, _ := configsFixture(t)
 	f.d.Env["CLAUDECODE"] = "1"
 	f.d.Env["CLAUDE_CODE_ENTRYPOINT"] = "cli"
 	f.d.Env["CLAUDE_CONFIG_DIR"] = filepath.Join(f.home, ".claude")
@@ -325,9 +325,9 @@ func TestSetupCommandsRunOutsideTheSession(t *testing.T) {
 	}
 }
 
-func TestNewWithTheCleanSetup(t *testing.T) {
-	f, c, _ := setupsFixture(t)
-	if code := f.run("claude-profile", "new", "--setup", "clean", "bare"); code != exitOK {
+func TestNewWithTheCleanConfig(t *testing.T) {
+	f, c, _ := configsFixture(t)
+	if code := f.run("claude-profile", "new", "--config", "clean", "bare"); code != exitOK {
 		t.Fatalf("exit %d: %s", code, f.errb)
 	}
 	dir := filepath.Join(f.home, ".claude-bare")
@@ -345,18 +345,18 @@ func TestNewWithTheCleanSetup(t *testing.T) {
 	if !slices.Equal(c.calls, []string{"auth login --claudeai"}) {
 		t.Errorf("claude was run as %q", c.calls)
 	}
-	if got := f.recordedSetup("bare"); got != "clean" {
-		t.Errorf("profiles.bare.setup = %q", got)
+	if got := f.recordedConfig("bare"); got != "clean" {
+		t.Errorf("profiles.bare.config = %q", got)
 	}
-	if got, want := f.doctorLines(), "ok    profile bare setup (clean)"; got != want {
+	if got, want := f.doctorLines(), "ok    profile bare config (clean)"; got != want {
 		t.Errorf("doctor: %s", got)
 	}
 }
 
-func TestNewWithASetupFromTheConfig(t *testing.T) {
-	f, c, _ := setupsFixture(t)
-	f.config(`{"setups": {"review": {"from": "clean", "settings": {"model": "sonnet"}, "plugins": ["review@official"]}}}`)
-	if code := f.run("claude-profile", "new", "--setup", "review", "rev"); code != exitOK {
+func TestNewWithAConfigFromTheConfig(t *testing.T) {
+	f, c, _ := configsFixture(t)
+	f.config(`{"configs": {"review": {"from": "clean", "settings": {"model": "sonnet"}, "plugins": ["review@official"]}}}`)
+	if code := f.run("claude-profile", "new", "--config", "review", "rev"); code != exitOK {
 		t.Fatalf("exit %d: %s", code, f.errb)
 	}
 	got := readJSON(t, filepath.Join(f.home, ".claude-rev", "settings.json"))
@@ -366,24 +366,24 @@ func TestNewWithASetupFromTheConfig(t *testing.T) {
 	if want := []string{"auth login --claudeai", "plugin marketplace add anthropics/official", "plugin install review@official --scope user"}; !slices.Equal(c.calls, want) {
 		t.Errorf("claude was run as %q", c.calls)
 	}
-	if got, want := f.doctorLines(), "ok    profile rev setup (review)"; got != want {
+	if got, want := f.doctorLines(), "ok    profile rev config (review)"; got != want {
 		t.Errorf("doctor: %s", got)
 	}
 }
 
-// A setup that cannot be worked out stops new before anything is made.
-func TestNewWithASetupThatCannotBeUsed(t *testing.T) {
+// A config that cannot be worked out stops new before anything is made.
+func TestNewWithAConfigThatCannotBeUsed(t *testing.T) {
 	for name, tc := range map[string]struct {
-		config, setup, want string
-		exit                int
+		file, use, want string
+		exit            int
 	}{
-		"unknown":         {`{}`, "nope", `no setup named "nope" (setups: default, clean)`, exitUsage},
-		"base is missing": {`{"setups": {"gone": {"from": "/nowhere/at/all"}}}`, "gone", "/nowhere/at/all", exitFail},
+		"unknown":         {`{}`, "nope", `no config named "nope" (configs: default, clean)`, exitUsage},
+		"base is missing": {`{"configs": {"gone": {"from": "/nowhere/at/all"}}}`, "gone", "/nowhere/at/all", exitFail},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f, c, _ := setupsFixture(t)
-			f.config(tc.config)
-			code := f.run("claude-profile", "new", "--setup", tc.setup, "fresh")
+			f, c, _ := configsFixture(t)
+			f.config(tc.file)
+			code := f.run("claude-profile", "new", "--config", tc.use, "fresh")
 			if code != tc.exit || !strings.Contains(f.errb.String(), tc.want) {
 				t.Errorf("exit %d, want %d; stderr %s", code, tc.exit, f.errb)
 			}
@@ -394,9 +394,9 @@ func TestNewWithASetupThatCannotBeUsed(t *testing.T) {
 	}
 }
 
-// A login that fails leaves nothing of the setup behind.
-func TestNewLoginFailsAfterTheSetupsFiles(t *testing.T) {
-	f, c, _ := setupsFixture(t)
+// A login that fails leaves nothing of the config behind.
+func TestNewLoginFailsAfterTheConfigsFiles(t *testing.T) {
+	f, c, _ := configsFixture(t)
 	before := f.desktop()
 	c.fail["auth login"] = true
 	if code := f.run("claude-profile", "new", "fresh"); code != exitFail {
@@ -405,15 +405,15 @@ func TestNewLoginFailsAfterTheSetupsFiles(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(f.home, ".claude-fresh")); !os.IsNotExist(err) {
 		t.Errorf("the profile directory is left behind: %v (%s)", err, f.errb)
 	}
-	if f.recordedSetup("fresh") != "" || !maps.Equal(before, f.desktop()) {
-		t.Errorf("a setup was recorded, or the default profile changed")
+	if f.recordedConfig("fresh") != "" || !maps.Equal(before, f.desktop()) {
+		t.Errorf("a config was recorded, or the default profile changed")
 	}
 }
 
 // A plugin that cannot be installed is said so, the rest carries on, the
-// setup is recorded, and doctor and apply take it from there.
+// config is recorded, and doctor and apply take it from there.
 func TestNewWithAPluginThatFails(t *testing.T) {
-	f, c, _ := setupsFixture(t)
+	f, c, _ := configsFixture(t)
 	c.fail["plugin install notes@mine"] = true
 	if code := f.run("claude-profile", "new", "fresh"); code != exitFail {
 		t.Fatalf("exit %d: %s", code, f.errb)
@@ -426,11 +426,11 @@ func TestNewWithAPluginThatFails(t *testing.T) {
 	if !slices.Contains(c.calls, "plugin install review@official --scope user") {
 		t.Errorf("the other plugin was not installed: %q", c.calls)
 	}
-	if got := f.recordedSetup("fresh"); got != "default" {
-		t.Errorf("profiles.fresh.setup = %q", got)
+	if got := f.recordedConfig("fresh"); got != "default" {
+		t.Errorf("profiles.fresh.config = %q", got)
 	}
 	got := f.doctorLines()
-	if !strings.HasPrefix(got, "FAIL  profile fresh setup (default): 1 difference; to mend, run claude-profile apply fresh") ||
+	if !strings.HasPrefix(got, "FAIL  profile fresh config (default): 1 difference; to mend, run claude-profile apply fresh") ||
 		!strings.Contains(got, "\n      plugin notes@mine: switched on, and not installed") {
 		t.Errorf("doctor:\n%s", got)
 	}
@@ -443,14 +443,14 @@ func TestNewWithAPluginThatFails(t *testing.T) {
 	if want := []string{"plugin install notes@mine --scope user"}; !slices.Equal(c.calls, want) {
 		t.Errorf("apply ran %q, want %q", c.calls, want)
 	}
-	if got, want := f.doctorLines(), "ok    profile fresh setup (default)"; got != want {
+	if got, want := f.doctorLines(), "ok    profile fresh config (default)"; got != want {
 		t.Errorf("doctor after apply: %s", got)
 	}
 }
 
 // A marketplace that cannot be added fails its plugins without trying them.
 func TestNewWithAMarketplaceThatFails(t *testing.T) {
-	f, c, _ := setupsFixture(t)
+	f, c, _ := configsFixture(t)
 	c.fail["plugin marketplace add me/plugins"] = true
 	if code := f.run("claude-profile", "new", "fresh"); code != exitFail {
 		t.Fatalf("exit %d: %s", code, f.errb)
@@ -465,7 +465,7 @@ func TestNewWithAMarketplaceThatFails(t *testing.T) {
 
 // doctor shows a short diff, and only the counts of a long one.
 func TestDoctorShowsHowAProfileDiffers(t *testing.T) {
-	f, _, def := setupsFixture(t)
+	f, _, def := configsFixture(t)
 	if code := f.run("claude-profile", "new", "fresh"); code != exitOK {
 		t.Fatalf("exit %d: %s", code, f.errb)
 	}
@@ -481,35 +481,35 @@ func TestDoctorShowsHowAProfileDiffers(t *testing.T) {
 	f.write(filepath.Join(dir, ".claude.json"), mustJSON(t, global), 0o644)
 
 	want := strings.Join([]string{
-		"FAIL  profile fresh setup (default): 2 differences; to mend, run claude-profile apply fresh (claude-profile apply --dry-run fresh shows what it would do)",
+		"FAIL  profile fresh config (default): 2 differences; to mend, run claude-profile apply fresh (claude-profile apply --dry-run fresh shows what it would do)",
 		"      settings.json model: differs",
 		`        -"sonnet"`,
 		`        +"opus"`,
 		"      CLAUDE.md: differs",
 		"        3 lines removed, 30 lines added",
-		"note  profile fresh: MCP server mine-only is not in the setup",
+		"note  profile fresh: MCP server mine-only is not in the config",
 	}, "\n")
 	if got := f.doctorLines(); got != want {
 		t.Errorf("doctor:\n got:\n%s\nwant:\n%s", got, want)
 	}
-	if got := f.doctorLines("--setups=warn"); got != strings.Replace(want, "FAIL  ", "warn  ", 1) {
-		t.Errorf("doctor --setups=warn:\n%s", got)
+	if got := f.doctorLines("--configs=warn"); got != strings.Replace(want, "FAIL  ", "warn  ", 1) {
+		t.Errorf("doctor --configs=warn:\n%s", got)
 	}
-	if got := f.doctorLines("--setups=skip"); got != "" {
-		t.Errorf("doctor --setups=skip:\n%s", got)
+	if got := f.doctorLines("--configs=skip"); got != "" {
+		t.Errorf("doctor --configs=skip:\n%s", got)
 	}
-	if code := f.run("claude-profile", "doctor", "--setups=loud"); code != exitUsage {
-		t.Errorf("doctor --setups=loud: exit %d", code)
+	if code := f.run("claude-profile", "doctor", "--configs=loud"); code != exitUsage {
+		t.Errorf("doctor --configs=loud: exit %d", code)
 	}
 	if code := f.run("claude-profile", "doctor", "extra"); code != exitUsage {
 		t.Errorf("doctor extra: exit %d", code)
 	}
 }
 
-// Whether a difference fails doctor is what --setups decides.
-func TestDoctorSetupsDecidesTheExitStatus(t *testing.T) {
-	f, _, _ := setupsFixture(t)
-	if code := f.run("claude-profile", "new", "--setup", "clean", "bare"); code != exitOK {
+// Whether a difference fails doctor is what --configs decides.
+func TestDoctorConfigsDecidesTheExitStatus(t *testing.T) {
+	f, _, _ := configsFixture(t)
+	if code := f.run("claude-profile", "new", "--config", "clean", "bare"); code != exitOK {
 		t.Fatalf("exit %d: %s", code, f.errb)
 	}
 	count := func(args ...string) int {
@@ -521,20 +521,20 @@ func TestDoctorSetupsDecidesTheExitStatus(t *testing.T) {
 	if got := count(); got != base+1 {
 		t.Errorf("a difference adds %d failed checks, want 1", got-base)
 	}
-	if got := count("--setups=warn"); got != base {
-		t.Errorf("--setups=warn: %d failed checks, want %d", got, base)
+	if got := count("--configs=warn"); got != base {
+		t.Errorf("--configs=warn: %d failed checks, want %d", got, base)
 	}
-	if got := count("--setups=skip"); got != base {
-		t.Errorf("--setups=skip: %d failed checks, want %d", got, base)
+	if got := count("--configs=skip"); got != base {
+		t.Errorf("--configs=skip: %d failed checks, want %d", got, base)
 	}
 }
 
-func TestDoctorSetupThatCannotBeChecked(t *testing.T) {
-	f, _, _ := setupsFixture(t)
+func TestDoctorConfigThatCannotBeChecked(t *testing.T) {
+	f, _, _ := configsFixture(t)
 	f.profile("work", "w@example.com")
-	f.config(`{"setups": {"gone": {"from": "/nowhere/at/all"}}, "profiles": {"work": {"setup": "gone"}, "ghost": {"setup": "clean"}}}`)
+	f.config(`{"configs": {"gone": {"from": "/nowhere/at/all"}}, "profiles": {"work": {"config": "gone"}, "ghost": {"config": "clean"}}}`)
 	got := f.doctorLines()
-	for _, want := range []string{"FAIL  profile ghost setup (clean): the profile does not exist", "FAIL  profile work setup (gone): setup gone: "} {
+	for _, want := range []string{"FAIL  profile ghost config (clean): the profile does not exist", "FAIL  profile work config (gone): config gone: "} {
 		if !strings.Contains(got, want) {
 			t.Errorf("doctor lacks %q:\n%s", want, got)
 		}
@@ -544,7 +544,7 @@ func TestDoctorSetupThatCannotBeChecked(t *testing.T) {
 // apply brings a profile back, keeps what it replaced, and says what it
 // did; --dry-run says it and does nothing.
 func TestApplyMendsAProfile(t *testing.T) {
-	f, c, def := setupsFixture(t)
+	f, c, def := configsFixture(t)
 	if code := f.run("claude-profile", "new", "fresh"); code != exitOK {
 		t.Fatalf("exit %d: %s", code, f.errb)
 	}
@@ -581,7 +581,7 @@ func TestApplyMendsAProfile(t *testing.T) {
 	if code := f.run("claude-profile", "apply", "fresh"); code != exitOK {
 		t.Fatalf("apply: exit %d: %s", code, f.errb)
 	}
-	if !strings.Contains(f.out.String(), "profile fresh now matches setup default (4 changes)") {
+	if !strings.Contains(f.out.String(), "profile fresh now matches config default (4 changes)") {
 		t.Errorf("apply stdout: %s", f.out)
 	}
 	if want := []string{"mcp remove --scope user tracker", "mcp add-json --scope user tracker -"}; !slices.Equal(c.calls, want) {
@@ -593,7 +593,7 @@ func TestApplyMendsAProfile(t *testing.T) {
 	if got, err := os.Readlink(filepath.Join(dir, "skills", "tidy")); err != nil || got != filepath.Join(def, "skills", "tidy") {
 		t.Errorf("skills/tidy: %q %v", got, err)
 	}
-	if got, want := f.doctorLines(), "ok    profile fresh setup (default)"; got != want {
+	if got, want := f.doctorLines(), "ok    profile fresh config (default)"; got != want {
 		t.Errorf("doctor after apply: %s", got)
 	}
 	c.calls = nil
@@ -602,34 +602,34 @@ func TestApplyMendsAProfile(t *testing.T) {
 	}
 }
 
-// apply --setup gives a profile made before setups one, and records it.
-func TestApplyGivesAnOldProfileASetup(t *testing.T) {
-	f, _, _ := setupsFixture(t)
+// apply --config gives a profile made before configs one, and records it.
+func TestApplyGivesAnOldProfileAConfig(t *testing.T) {
+	f, _, _ := configsFixture(t)
 	work := f.profile("work", "w@example.com")
 	f.write(filepath.Join(work, "settings.json"), `{"model": "haiku"}`, 0o644)
 	if got := f.doctorLines(); got != "" {
-		t.Errorf("a profile with no setup is checked: %s", got)
+		t.Errorf("a profile with no config is checked: %s", got)
 	}
-	if code := f.run("claude-profile", "apply", "work"); code != exitUsage || !strings.Contains(f.errb.String(), "has no setup recorded") {
-		t.Errorf("apply with no setup: exit %d, %s", code, f.errb)
+	if code := f.run("claude-profile", "apply", "work"); code != exitUsage || !strings.Contains(f.errb.String(), "has no config recorded") {
+		t.Errorf("apply with no config: exit %d, %s", code, f.errb)
 	}
 	// A dry run records nothing.
-	if code := f.run("claude-profile", "apply", "--dry-run", "--setup", "clean", "work"); code != exitFail || f.recordedSetup("work") != "" {
-		t.Errorf("dry run: exit %d, recorded %q", code, f.recordedSetup("work"))
+	if code := f.run("claude-profile", "apply", "--dry-run", "--config", "clean", "work"); code != exitFail || f.recordedConfig("work") != "" {
+		t.Errorf("dry run: exit %d, recorded %q", code, f.recordedConfig("work"))
 	}
-	if code := f.run("claude-profile", "apply", "--setup", "clean", "work"); code != exitOK {
+	if code := f.run("claude-profile", "apply", "--config", "clean", "work"); code != exitOK {
 		t.Fatalf("exit %d: %s", code, f.errb)
 	}
-	if got := f.recordedSetup("work"); got != "clean" {
-		t.Errorf("profiles.work.setup = %q", got)
+	if got := f.recordedConfig("work"); got != "clean" {
+		t.Errorf("profiles.work.config = %q", got)
 	}
-	if got, want := f.doctorLines(), "ok    profile work setup (clean)"; got != want {
+	if got, want := f.doctorLines(), "ok    profile work config (clean)"; got != want {
 		t.Errorf("doctor: %s", got)
 	}
 }
 
 func TestApplyRefusals(t *testing.T) {
-	f, c, _ := setupsFixture(t)
+	f, c, _ := configsFixture(t)
 	f.profile("work", "w@example.com")
 	f.profile("out", "")
 	before := f.desktop()
@@ -637,11 +637,11 @@ func TestApplyRefusals(t *testing.T) {
 		args []string
 		want string
 	}{
-		"the reserved profile": {[]string{"--setup", "clean", "default"}, "reserved for Claude Desktop"},
-		"not logged in":        {[]string{"--setup", "clean", "out"}, "is not logged in"},
-		"no such profile":      {[]string{"--setup", "clean", "nope"}, `no profile named "nope"`},
-		"no such setup":        {[]string{"--setup", "nope", "work"}, `no setup named "nope"`},
-		"no profile":           {[]string{"--setup", "clean"}, "usage:"},
+		"the reserved profile": {[]string{"--config", "clean", "default"}, "reserved for Claude Desktop"},
+		"not logged in":        {[]string{"--config", "clean", "out"}, "is not logged in"},
+		"no such profile":      {[]string{"--config", "clean", "nope"}, `no profile named "nope"`},
+		"no such config":       {[]string{"--config", "nope", "work"}, `no config named "nope"`},
+		"no profile":           {[]string{"--config", "clean"}, "usage:"},
 		"two profiles":         {[]string{"work", "out"}, "usage:"},
 	} {
 		code := f.run("claude-profile", append([]string{"apply"}, tc.args...)...)
@@ -649,14 +649,14 @@ func TestApplyRefusals(t *testing.T) {
 			t.Errorf("%s: exit %d, stderr %s", name, code, f.errb)
 		}
 	}
-	if len(c.calls) != 0 || !maps.Equal(before, f.desktop()) || f.recordedSetup("work") != "" {
+	if len(c.calls) != 0 || !maps.Equal(before, f.desktop()) || f.recordedConfig("work") != "" {
 		t.Errorf("a refused apply did something: %q", c.calls)
 	}
 }
 
 // A file where a link belongs is never replaced: apply says so and fails.
 func TestApplyDoesNotReplaceAFileWhereALinkBelongs(t *testing.T) {
-	f, _, _ := setupsFixture(t)
+	f, _, _ := configsFixture(t)
 	if code := f.run("claude-profile", "new", "fresh"); code != exitOK {
 		t.Fatalf("exit %d: %s", code, f.errb)
 	}
@@ -673,16 +673,16 @@ func TestApplyDoesNotReplaceAFileWhereALinkBelongs(t *testing.T) {
 	}
 }
 
-// The picker offers default, clean, then the config's setups by name.
-func TestPickerSetups(t *testing.T) {
-	f, _, _ := setupsFixture(t)
-	f.config(`{"setups": {"zeta": {"from": "~/base"}, "alpha": {"from": "default", "settings": {"model": "x", "theme": "y"}, "plugins": ["a@b"]}}}`)
+// The picker offers default, clean, then the config's configs by name.
+func TestPickerConfigs(t *testing.T) {
+	f, _, _ := configsFixture(t)
+	f.config(`{"configs": {"zeta": {"from": "~/base"}, "alpha": {"from": "default", "settings": {"model": "x", "theme": "y"}, "plugins": ["a@b"]}}}`)
 	w, err := load(f.d)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var got []string
-	for _, s := range pickerSetups(w) {
+	for _, s := range pickerConfigs(w) {
 		got = append(got, s.Name+": "+s.About)
 	}
 	want := []string{
@@ -696,11 +696,11 @@ func TestPickerSetups(t *testing.T) {
 	}
 }
 
-// show names the profile's setup; the JSON key is always there.
-func TestShowNamesTheSetup(t *testing.T) {
-	f, _, _ := setupsFixture(t)
+// show names the profile's config; the JSON key is always there.
+func TestShowNamesTheConfig(t *testing.T) {
+	f, _, _ := configsFixture(t)
 	f.profile("old", "o@example.com")
-	if code := f.run("claude-profile", "new", "--setup", "clean", "bare"); code != exitOK {
+	if code := f.run("claude-profile", "new", "--config", "clean", "bare"); code != exitOK {
 		t.Fatalf("exit %d: %s", code, f.errb)
 	}
 	for name, want := range map[string]string{"bare": "clean", "old": ""} {
@@ -711,16 +711,16 @@ func TestShowNamesTheSetup(t *testing.T) {
 		if err := json.Unmarshal(f.out.Bytes(), &out); err != nil {
 			t.Fatal(err)
 		}
-		if got, ok := out["setup"]; !ok || got != want {
-			t.Errorf("show --json %s: setup = %v (present %v), want %q", name, got, ok, want)
+		if got, ok := out["config"]; !ok || got != want {
+			t.Errorf("show --json %s: config = %v (present %v), want %q", name, got, ok, want)
 		}
 	}
 	f.run("claude-profile", "show", "bare")
-	if !strings.Contains(f.out.String(), "setup            clean\n") {
+	if !strings.Contains(f.out.String(), "config           clean\n") {
 		t.Errorf("show bare:\n%s", f.out)
 	}
 	f.run("claude-profile", "show", "old")
-	if !strings.Contains(f.out.String(), "setup            (none)\n") {
+	if !strings.Contains(f.out.String(), "config           (none)\n") {
 		t.Errorf("show old:\n%s", f.out)
 	}
 }
@@ -729,7 +729,7 @@ func TestShowNamesTheSetup(t *testing.T) {
 // link. Nothing is made, replaced or removed through it: the base is as it
 // was, and apply and doctor say what is in the way.
 func TestApplyWritesNothingThroughALinkedDirectory(t *testing.T) {
-	f, c, def := setupsFixture(t)
+	f, c, def := configsFixture(t)
 	// The base has what apply would otherwise "mend": a link that leads
 	// nowhere, and a relative link.
 	if err := os.Symlink("/nowhere/at/all", filepath.Join(def, "skills", "stale")); err != nil {
@@ -746,7 +746,7 @@ func TestApplyWritesNothingThroughALinkedDirectory(t *testing.T) {
 		}
 	}
 	before := f.desktop()
-	for _, args := range [][]string{{"apply", "--dry-run", "--setup", "default", "work"}, {"apply", "--setup", "default", "work"}, {"apply", "work"}} {
+	for _, args := range [][]string{{"apply", "--dry-run", "--config", "default", "work"}, {"apply", "--config", "default", "work"}, {"apply", "work"}} {
 		code := f.run("claude-profile", args...)
 		if after := f.desktop(); !maps.Equal(before, after) {
 			t.Fatalf("%v changed the default profile:\nbefore %q\n after %q", args, before, after)
@@ -765,13 +765,13 @@ func TestApplyWritesNothingThroughALinkedDirectory(t *testing.T) {
 	_ = c
 }
 
-// A setup whose own link holds a link the base gives is refused: the inner
+// A config whose own link holds a link the base gives is refused: the inner
 // one would be made in the base.
-func TestASetupWithALinkInsideALinkIsRefused(t *testing.T) {
-	f, c, _ := setupsFixture(t)
-	f.config(`{"setups": {"shared": {"from": "default", "links": {"skills": "~/.claude/skills"}}}}`)
+func TestAConfigWithALinkInsideALinkIsRefused(t *testing.T) {
+	f, c, _ := configsFixture(t)
+	f.config(`{"configs": {"shared": {"from": "default", "links": {"skills": "~/.claude/skills"}}}}`)
 	before := f.desktop()
-	code := f.run("claude-profile", "new", "--setup", "shared", "fresh")
+	code := f.run("claude-profile", "new", "--config", "shared", "fresh")
 	if code != exitFail || !strings.Contains(f.errb.String(), "the link skills/tidy is inside the link skills") {
 		t.Errorf("exit %d, stderr %s", code, f.errb)
 	}
@@ -782,8 +782,8 @@ func TestASetupWithALinkInsideALinkIsRefused(t *testing.T) {
 
 // Text from files (a CLAUDE.md, a plugin's ID, what claude prints) reaches
 // the terminal without its escape sequences.
-func TestSetupOutputHasNoEscapes(t *testing.T) {
-	f, c, def := setupsFixture(t)
+func TestConfigOutputHasNoEscapes(t *testing.T) {
+	f, c, def := configsFixture(t)
 	if code := f.run("claude-profile", "new", "fresh"); code != exitOK {
 		t.Fatalf("exit %d: %s", code, f.errb)
 	}
@@ -814,12 +814,12 @@ func TestDoctorAndApplyAgree(t *testing.T) {
 		"key order and spacing": {`{"statusLine": {"a": 1, "b": [1, 2]}}`, "{\"statusLine\":{\"b\":[1,2],\"a\":1}}"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f, _, def := setupsFixture(t)
+			f, _, def := configsFixture(t)
 			f.write(filepath.Join(def, "settings.json"), tc.base, 0o644)
 			work := f.profile("work", "w@example.com")
 			f.write(filepath.Join(work, "settings.json"), tc.profile, 0o644)
-			f.config(`{"profiles": {"work": {"setup": "clean"}}}`)
-			if got, want := f.doctorLines(), "ok    profile work setup (clean)"; got != want {
+			f.config(`{"profiles": {"work": {"config": "clean"}}}`)
+			if got, want := f.doctorLines(), "ok    profile work config (clean)"; got != want {
 				t.Errorf("doctor: %s", got)
 			}
 			if code := f.run("claude-profile", "apply", "--dry-run", "work"); code != exitOK {
@@ -839,7 +839,7 @@ func TestDoctorAndApplyAgree(t *testing.T) {
 // one of Claude Code's commands then writes something more and the file is
 // put right a second time. A settings.json only its owner can read stays so.
 func TestApplyKeepsTheOriginalFile(t *testing.T) {
-	f, c, _ := setupsFixture(t)
+	f, c, _ := configsFixture(t)
 	work := f.profile("work", "w@example.com")
 	const original = `{"mine": "the original"}`
 	f.write(filepath.Join(work, "settings.json"), original, 0o600)
@@ -851,7 +851,7 @@ func TestApplyKeepsTheOriginalFile(t *testing.T) {
 		}
 		return err
 	}
-	if code := f.run("claude-profile", "apply", "--setup", "default", "work"); code != exitOK {
+	if code := f.run("claude-profile", "apply", "--config", "default", "work"); code != exitOK {
 		t.Fatalf("exit %d: %s", code, f.errb)
 	}
 	if kept, err := os.ReadFile(filepath.Join(work, "settings.json.before-apply")); err != nil || string(kept) != original {
@@ -866,33 +866,33 @@ func TestApplyKeepsTheOriginalFile(t *testing.T) {
 	if fi, err := os.Stat(filepath.Join(work, "settings.json")); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Errorf("settings.json's mode: %v %v, want 0600", fi.Mode().Perm(), err)
 	}
-	if got, want := f.doctorLines(), "ok    profile work setup (default)"; got != want {
+	if got, want := f.doctorLines(), "ok    profile work config (default)"; got != want {
 		t.Errorf("doctor: %s", got)
 	}
 }
 
-// A setup made from the profile it is given to is refused, and recorded
+// A config made from the profile it is given to is refused, and recorded
 // by hand it is a failed check that says what to do.
-func TestASetupMadeFromTheProfileItself(t *testing.T) {
-	f, c, _ := setupsFixture(t)
+func TestAConfigMadeFromTheProfileItself(t *testing.T) {
+	f, c, _ := configsFixture(t)
 	work := f.profile("work", "w@example.com")
 	f.write(filepath.Join(work, "skills", "mine", "SKILL.md"), "mine", 0o644)
-	f.config(`{"setups": {"w": {"from": "work"}}}`)
+	f.config(`{"configs": {"w": {"from": "work"}}}`)
 	before := f.tree(work)
-	code := f.run("claude-profile", "apply", "--setup", "w", "work")
+	code := f.run("claude-profile", "apply", "--config", "w", "work")
 	if code != exitUsage || !strings.Contains(f.errb.String(), "is made from profile work itself") {
 		t.Errorf("exit %d, stderr %s", code, f.errb)
 	}
-	if !maps.Equal(before, f.tree(work)) || f.recordedSetup("work") != "" || len(c.calls) != 0 {
+	if !maps.Equal(before, f.tree(work)) || f.recordedConfig("work") != "" || len(c.calls) != 0 {
 		t.Errorf("the refused apply did something")
 	}
-	f.config(`{"setups": {"w": {"from": "work"}}, "profiles": {"work": {"setup": "w"}}}`)
-	if got := f.doctorLines(); !strings.Contains(got, "FAIL  profile work setup (w): the setup is made from this profile itself") {
+	f.config(`{"configs": {"w": {"from": "work"}}, "profiles": {"work": {"config": "w"}}}`)
+	if got := f.doctorLines(); !strings.Contains(got, "FAIL  profile work config (w): the config is made from this profile itself") {
 		t.Errorf("doctor: %s", got)
 	}
 	// Another profile can have it.
 	f.profile("other", "o@example.com")
-	if code := f.run("claude-profile", "apply", "--setup", "w", "other"); code != exitOK {
+	if code := f.run("claude-profile", "apply", "--config", "w", "other"); code != exitOK {
 		t.Errorf("apply to another profile: exit %d: %s", code, f.errb)
 	}
 }
@@ -900,7 +900,7 @@ func TestASetupMadeFromTheProfileItself(t *testing.T) {
 // A login that ends with nobody logged in leaves the directory, and says
 // how to finish; that way then works.
 func TestNewWhenTheLoginLogsNobodyIn(t *testing.T) {
-	f, c, _ := setupsFixture(t)
+	f, c, _ := configsFixture(t)
 	inner := c.run
 	loggedIn := false
 	f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
@@ -913,7 +913,7 @@ func TestNewWhenTheLoginLogsNobodyIn(t *testing.T) {
 	code := f.run("claude-profile", "new", "fresh")
 	dir := filepath.Join(f.home, ".claude-fresh")
 	want := "profile fresh is still not logged in after the login; " + dir + " is left as it is: log it in with CLAUDE_CONFIG_DIR=" + dir +
-		" claude auth login, then finish its setup with claude-profile apply --setup default fresh\n"
+		" claude auth login, then finish its config with claude-profile apply --config default fresh\n"
 	if code != exitFail || !strings.HasSuffix(f.errb.String(), want) {
 		t.Fatalf("exit %d, stderr %q", code, f.errb)
 	}
@@ -923,17 +923,17 @@ func TestNewWhenTheLoginLogsNobodyIn(t *testing.T) {
 	}
 	// What the message says: the login, then apply.
 	f.write(filepath.Join(dir, ".claude.json"), `{"oauthAccount": {"emailAddress": "new@example.com"}}`, 0o600)
-	if code := f.run("claude-profile", "apply", "--setup", "default", "fresh"); code != exitOK {
+	if code := f.run("claude-profile", "apply", "--config", "default", "fresh"); code != exitOK {
 		t.Fatalf("apply: exit %d: %s", code, f.errb)
 	}
-	if got, want := f.doctorLines(), "ok    profile fresh setup (default)"; got != want {
+	if got, want := f.doctorLines(), "ok    profile fresh config (default)"; got != want {
 		t.Errorf("doctor: %s", got)
 	}
 }
 
 // The files and links are there before the login runs.
 func TestNewWritesTheFilesBeforeTheLogin(t *testing.T) {
-	f, c, _ := setupsFixture(t)
+	f, c, _ := configsFixture(t)
 	inner := c.run
 	var atLogin []string
 	f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
@@ -957,7 +957,7 @@ func TestNewWritesTheFilesBeforeTheLogin(t *testing.T) {
 // What claude prints when an MCP command fails is not repeated: it may
 // hold the definition. A .claude.json that is a link is not changed.
 func TestMCPFailuresAndSharedFiles(t *testing.T) {
-	f, c, _ := setupsFixture(t)
+	f, c, _ := configsFixture(t)
 	c.fail["mcp add-json --scope user tracker"] = true
 	code := f.run("claude-profile", "new", "fresh")
 	if code != exitFail || strings.Contains(f.errb.String(), "the last line of the error") || !strings.Contains(f.errb.String(), "FAILED: MCP server tracker: added: exit status 1: run it by hand") {
@@ -972,7 +972,7 @@ func TestMCPFailuresAndSharedFiles(t *testing.T) {
 	if err := os.Symlink(filepath.Join(f.home, ".claude.json"), filepath.Join(shared, ".claude.json")); err != nil {
 		t.Fatal(err)
 	}
-	f.write(filepath.Join(f.home, ".config", "claude-profile", "config.json"), `{"setups": {"one": {"from": "fresh"}}}`, 0o644)
+	f.write(filepath.Join(f.home, ".config", "claude-profile", "config.json"), `{"configs": {"one": {"from": "fresh"}}}`, 0o644)
 	// fresh has the server "local" and not "tracker"; shared reads the
 	// default profile's .claude.json through its link.
 	global := readJSON(t, filepath.Join(f.home, ".claude-fresh", ".claude.json"))
@@ -980,7 +980,7 @@ func TestMCPFailuresAndSharedFiles(t *testing.T) {
 	f.write(filepath.Join(f.home, ".claude-fresh", ".claude.json"), mustJSON(t, global), 0o600)
 	before := f.desktop()
 	c.calls = nil
-	code = f.run("claude-profile", "apply", "--setup", "one", "shared")
+	code = f.run("claude-profile", "apply", "--config", "one", "shared")
 	if code != exitFail || !strings.Contains(f.errb.String(), "MCP server only-fresh: not changed") {
 		t.Errorf("exit %d, stderr %s", code, f.errb)
 	}
@@ -994,19 +994,19 @@ func TestMCPFailuresAndSharedFiles(t *testing.T) {
 	}
 }
 
-// --setups=warn does not fail doctor; fail does.
-func TestDoctorSetupsModes(t *testing.T) {
-	f, _, _ := setupsFixture(t)
+// --configs=warn does not fail doctor; fail does.
+func TestDoctorConfigsModes(t *testing.T) {
+	f, _, _ := configsFixture(t)
 	work := f.profile("work", "w@example.com")
 	f.write(filepath.Join(work, "settings.json"), `{"model": "x"}`, 0o644)
-	f.config(`{"profiles": {"work": {"setup": "clean"}}}`)
+	f.config(`{"profiles": {"work": {"config": "clean"}}}`)
 	w, err := load(f.d)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for mode, want := range map[string]bool{"fail": true, "warn": false, "skip": false} {
-		if got := doctorSetups(f.d, w, mode); got != want {
-			t.Errorf("doctorSetups(%s) = %v, want %v", mode, got, want)
+		if got := doctorConfigs(f.d, w, mode); got != want {
+			t.Errorf("doctorConfigs(%s) = %v, want %v", mode, got, want)
 		}
 	}
 }
@@ -1017,7 +1017,7 @@ func TestApplyInstallsNothingThroughALinkedPluginStore(t *testing.T) {
 	for _, linked := range []string{"plugins", "plugins/installed_plugins.json", "plugins/known_marketplaces.json",
 		"plugins/marketplaces", "plugins/cache", ".claude.json", ".credentials.json"} {
 		t.Run(linked, func(t *testing.T) {
-			f, c, def := setupsFixture(t)
+			f, c, def := configsFixture(t)
 			work := f.profile("work", "w@example.com")
 			target := filepath.Join(def, linked)
 			if strings.HasPrefix(linked, "plugins/") && !strings.HasSuffix(linked, ".json") {
@@ -1036,7 +1036,7 @@ func TestApplyInstallsNothingThroughALinkedPluginStore(t *testing.T) {
 				t.Fatal(err)
 			}
 			before := f.desktop()
-			code := f.run("claude-profile", "apply", "--setup", "default", "work")
+			code := f.run("claude-profile", "apply", "--config", "default", "work")
 			if after := f.desktop(); !maps.Equal(before, after) {
 				t.Fatalf("the default profile changed:\nbefore %q\n after %q", before, after)
 			}
@@ -1053,9 +1053,9 @@ func TestApplyInstallsNothingThroughALinkedPluginStore(t *testing.T) {
 }
 
 // A login that fails after Claude put files of its own in the directory
-// leaves the setup's files too, and says how to finish.
+// leaves the config's files too, and says how to finish.
 func TestNewLoginFailsAfterClaudeWroteItsFiles(t *testing.T) {
-	f, c, _ := setupsFixture(t)
+	f, c, _ := configsFixture(t)
 	f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		if len(argv) > 2 && argv[1] == "auth" {
 			f.write(filepath.Join(envOf(env)["CLAUDE_CONFIG_DIR"], ".claude.json"), `{}`, 0o600)
@@ -1065,7 +1065,7 @@ func TestNewLoginFailsAfterClaudeWroteItsFiles(t *testing.T) {
 	}
 	code := f.run("claude-profile", "new", "fresh")
 	dir := filepath.Join(f.home, ".claude-fresh")
-	want := dir + " is left as it is: log it in with CLAUDE_CONFIG_DIR=" + dir + " claude auth login, then finish its setup with claude-profile apply --setup default fresh)\n"
+	want := dir + " is left as it is: log it in with CLAUDE_CONFIG_DIR=" + dir + " claude auth login, then finish its config with claude-profile apply --config default fresh)\n"
 	if code != exitFail || !strings.HasSuffix(f.errb.String(), want) {
 		t.Errorf("exit %d, stderr %q", code, f.errb)
 	}
@@ -1079,16 +1079,16 @@ func TestNewLoginFailsAfterClaudeWroteItsFiles(t *testing.T) {
 // A name that would read as an option, or as the "-" that means stdin, is
 // never handed to claude.
 func TestNamesThatWouldBeOptions(t *testing.T) {
-	f, c, _ := setupsFixture(t)
+	f, c, _ := configsFixture(t)
 	f.write(filepath.Join(f.home, ".claude.json"),
 		`{"oauthAccount": {"emailAddress": "me@example.com"}, "mcpServers": {"-": {"command": "a"}, "--scope": {"command": "b"}, "-x": {"command": "c"}, "fine": {"command": "d"}}}`, 0o644)
-	code := f.run("claude-profile", "new", "--setup", "clean", "bare")
+	code := f.run("claude-profile", "new", "--config", "clean", "bare")
 	if code != exitOK {
 		t.Fatalf("exit %d: %s", code, f.errb)
 	}
-	f.config(`{"setups": {"s": {"from": "default"}}, "profiles": {"bare": {"setup": "clean"}}}`)
+	f.config(`{"configs": {"s": {"from": "default"}}, "profiles": {"bare": {"config": "clean"}}}`)
 	c.calls = nil
-	code = f.run("claude-profile", "apply", "--setup", "s", "bare")
+	code = f.run("claude-profile", "apply", "--config", "s", "bare")
 	var mcp []string
 	for _, call := range c.calls {
 		if strings.HasPrefix(call, "mcp ") {
@@ -1105,14 +1105,14 @@ func TestNamesThatWouldBeOptions(t *testing.T) {
 	}
 }
 
-// With nothing to write (a clean setup and no status line), doctor and
+// With nothing to write (a clean config and no status line), doctor and
 // apply agree that a profile with no settings.json matches.
-func TestCleanSetupWithNoStatusLine(t *testing.T) {
-	f, _, def := setupsFixture(t)
+func TestCleanConfigWithNoStatusLine(t *testing.T) {
+	f, _, def := configsFixture(t)
 	f.write(filepath.Join(def, "settings.json"), `{"model": "opus"}`, 0o644)
 	f.profile("work", "w@example.com")
-	f.config(`{"profiles": {"work": {"setup": "clean"}}}`)
-	if got, want := f.doctorLines(), "ok    profile work setup (clean)"; got != want {
+	f.config(`{"profiles": {"work": {"config": "clean"}}}`)
+	if got, want := f.doctorLines(), "ok    profile work config (clean)"; got != want {
 		t.Errorf("doctor: %s", got)
 	}
 	if code := f.run("claude-profile", "apply", "--dry-run", "work"); code != exitOK {
@@ -1120,9 +1120,9 @@ func TestCleanSetupWithNoStatusLine(t *testing.T) {
 	}
 }
 
-// A setup that cannot be recorded says so, and how to finish.
-func TestNewWhenTheSetupCannotBeRecorded(t *testing.T) {
-	f, c, _ := setupsFixture(t)
+// A config that cannot be recorded says so, and how to finish.
+func TestNewWhenTheConfigCannotBeRecorded(t *testing.T) {
+	f, c, _ := configsFixture(t)
 	// The config directory cannot be written from the login on.
 	cfgDir := filepath.Join(f.home, ".config", "claude-profile")
 	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
@@ -1136,68 +1136,68 @@ func TestNewWhenTheSetupCannotBeRecorded(t *testing.T) {
 		return c.run(argv, env, stdin, stdout, stderr)
 	}
 	code := f.run("claude-profile", "new", "fresh")
-	if code != exitFail || !strings.Contains(f.errb.String(), "could not be recorded") || !strings.Contains(f.errb.String(), "claude-profile apply --setup default fresh") {
+	if code != exitFail || !strings.Contains(f.errb.String(), "could not be recorded") || !strings.Contains(f.errb.String(), "claude-profile apply --config default fresh") {
 		t.Errorf("exit %d, stderr %s", code, f.errb)
 	}
 }
 
-// A profile with no recorded setup is reported: the setup it matches, or
+// A profile with no recorded config is reported: the config it matches, or
 // the nearest. That is a note, never a failure, and skip leaves it out.
-func TestDoctorReportsProfilesWithNoSetup(t *testing.T) {
-	f, _, _ := setupsFixture(t)
-	f.config(`{"setups": {"lean": {"from": "clean", "settings": {"model": "haiku"}}}}`)
+func TestDoctorReportsProfilesWithNoConfig(t *testing.T) {
+	f, _, _ := configsFixture(t)
+	f.config(`{"configs": {"lean": {"from": "clean", "settings": {"model": "haiku"}}}}`)
 	for _, args := range [][]string{
-		{"new", "same"},                     // then forgotten: matches default
-		{"new", "--setup", "clean", "bare"}, // matches clean
-		{"new", "--setup", "lean", "odd"},   // changed below: matches none
-		{"new", "kept"},                     // keeps its record
+		{"new", "same"},                      // then forgotten: matches default
+		{"new", "--config", "clean", "bare"}, // matches clean
+		{"new", "--config", "lean", "odd"},   // changed below: matches none
+		{"new", "kept"},                      // keeps its record
 	} {
 		if code := f.run("claude-profile", args...); code != exitOK {
 			t.Fatalf("%v: exit %d: %s", args, code, f.errb)
 		}
 	}
 	f.write(filepath.Join(f.home, ".claude-odd", "settings.json"), `{"model": "sonnet", "statusLine": {"type": "command", "command": "other"}}`, 0o644)
-	f.config(`{"setups": {"lean": {"from": "clean", "settings": {"model": "haiku"}}}, "profiles": {"kept": {"setup": "default"}}}`)
+	f.config(`{"configs": {"lean": {"from": "clean", "settings": {"model": "haiku"}}}, "profiles": {"kept": {"config": "default"}}}`)
 	before := f.desktop()
 	lines := func(args ...string) (out []string, code int) {
 		code = f.run("claude-profile", append([]string{"doctor"}, args...)...)
 		for _, l := range strings.Split(f.out.String(), "\n") {
-			if strings.Contains(l, "has no setup recorded") {
+			if strings.Contains(l, "has no config recorded") {
 				out = append(out, l)
 			}
 		}
 		return out, code
 	}
 	want := []string{
-		"note  profile bare has no setup recorded, so it is not checked: it matches clean; record that with claude-profile apply --setup clean bare",
-		"note  profile odd has no setup recorded, so it is not checked: it matches none, and is nearest to clean (2 differences); claude-profile apply --dry-run --setup clean odd shows them",
-		"note  profile same has no setup recorded, so it is not checked: it matches default; record that with claude-profile apply --setup default same",
+		"note  profile bare has no config recorded, so it is not checked: it matches clean; record that with claude-profile apply --config clean bare",
+		"note  profile odd has no config recorded, so it is not checked: it matches none, and is nearest to clean (2 differences); claude-profile apply --dry-run --config clean odd shows them",
+		"note  profile same has no config recorded, so it is not checked: it matches default; record that with claude-profile apply --config default same",
 	}
 	got, _ := lines()
 	if !slices.Equal(got, want) {
 		t.Errorf("doctor:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if strings.Contains(f.out.String(), "profile kept has no setup") {
-		t.Errorf("a profile with a recorded setup is reported:\n%s", f.out)
+	if strings.Contains(f.out.String(), "profile kept has no config") {
+		t.Errorf("a profile with a recorded config is reported:\n%s", f.out)
 	}
 	w, err := load(f.d)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if doctorSetups(f.d, w, "fail") {
-		t.Errorf("a profile with no setup is a failure")
+	if doctorConfigs(f.d, w, "fail") {
+		t.Errorf("a profile with no config is a failure")
 	}
-	if got, _ := lines("--setups=warn"); !slices.Equal(got, want) {
-		t.Errorf("--setups=warn: %q", got)
+	if got, _ := lines("--configs=warn"); !slices.Equal(got, want) {
+		t.Errorf("--configs=warn: %q", got)
 	}
-	if got, _ := lines("--setups=skip"); len(got) != 0 {
-		t.Errorf("--setups=skip: %q", got)
+	if got, _ := lines("--configs=skip"); len(got) != 0 {
+		t.Errorf("--configs=skip: %q", got)
 	}
 	if !maps.Equal(before, f.desktop()) {
 		t.Errorf("the default profile changed")
 	}
-	// The command it gives records the setup and changes nothing.
-	if code := f.run("claude-profile", "apply", "--setup", "clean", "bare"); code != exitOK || !strings.Contains(f.out.String(), "nothing to do") {
+	// The command it gives records the config and changes nothing.
+	if code := f.run("claude-profile", "apply", "--config", "clean", "bare"); code != exitOK || !strings.Contains(f.out.String(), "nothing to do") {
 		t.Errorf("apply: exit %d: %s%s", code, f.out, f.errb)
 	}
 	if got, _ := lines(); len(got) != 2 || strings.Contains(strings.Join(got, ""), "bare") {
@@ -1206,17 +1206,17 @@ func TestDoctorReportsProfilesWithNoSetup(t *testing.T) {
 }
 
 // The cases with no single command to give: a profile that is not logged
-// in, one that matches several setups, one a setup is made from, and one
+// in, one that matches several configs, one a config is made from, and one
 // that cannot be read.
-func TestDoctorNoSetupOddCases(t *testing.T) {
-	f, _, _ := setupsFixture(t)
-	f.config(`{"setups": {"fromwork": {"from": "work"}, "gone": {"from": "~/nowhere"}}}`)
-	for _, args := range [][]string{{"new", "work"}, {"new", "--setup", "fromwork", "child"}, {"new", "broken"}} {
+func TestDoctorNoConfigOddCases(t *testing.T) {
+	f, _, _ := configsFixture(t)
+	f.config(`{"configs": {"fromwork": {"from": "work"}, "gone": {"from": "~/nowhere"}}}`)
+	for _, args := range [][]string{{"new", "work"}, {"new", "--config", "fromwork", "child"}, {"new", "broken"}} {
 		if code := f.run("claude-profile", args...); code != exitOK {
 			t.Fatalf("%v: exit %d: %s", args, code, f.errb)
 		}
 	}
-	f.config(`{"setups": {"fromwork": {"from": "work"}, "gone": {"from": "~/nowhere"}}}`)
+	f.config(`{"configs": {"fromwork": {"from": "work"}, "gone": {"from": "~/nowhere"}}}`)
 	f.profile("out", "")
 	f.write(filepath.Join(f.home, ".claude-broken", "settings.json"), `{"model": `, 0o644)
 	bad := filepath.Join(f.home, ".claude-broken", "skills")
@@ -1224,16 +1224,218 @@ func TestDoctorNoSetupOddCases(t *testing.T) {
 	f.write(bad, "a file where a directory belongs", 0o644)
 	f.run("claude-profile", "doctor")
 	out := f.out.String()
-	pre := "note  profile %s has no setup recorded, so it is not checked: "
+	pre := "note  profile %s has no config recorded, so it is not checked: "
 	for _, want := range []string{
 		fmt.Sprintf(pre+"it is not logged in, and can be given one only when it is\n", "out"),
 		// work is what fromwork is made from: it is not said to match it.
-		fmt.Sprintf(pre+"it matches default; record that with claude-profile apply --setup default work\n", "work"),
-		fmt.Sprintf(pre+"it matches default and fromwork; record the one it is to keep to with claude-profile apply --setup NAME child\n", "child"),
+		fmt.Sprintf(pre+"it matches default; record that with claude-profile apply --config default work\n", "work"),
+		fmt.Sprintf(pre+"it matches default and fromwork; record the one it is to keep to with claude-profile apply --config NAME child\n", "child"),
 		fmt.Sprintf(pre+"it matches none, and is nearest to ", "broken"),
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("doctor does not say %q:\n%s", want, out)
 		}
+	}
+}
+
+func (f *fixture) recordedAccount(name string) string {
+	f.t.Helper()
+	data, err := os.ReadFile(filepath.Join(f.home, ".config", "claude-profile", "config.json"))
+	if err != nil {
+		return ""
+	}
+	var cfg struct {
+		Profiles map[string]struct {
+			Account string `json:"account"`
+		} `json:"profiles"`
+	}
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		f.t.Fatal(err)
+	}
+	return cfg.Profiles[name].Account
+}
+
+// new without --config gives the profile the config that has its name, and
+// the default config when there is none; --config wins over the name.
+func TestNewUsesTheConfigNamedAfterTheProfile(t *testing.T) {
+	const file = `{"configs": {"fresh": {"from": "clean", "settings": {"model": "opus"}}, "me@example.com": {"from": "clean", "settings": {"model": "haiku"}}}}`
+	for name, tc := range map[string]struct {
+		argv        []string
+		config, dir string
+		model       any
+	}{
+		"the profile's name":    {[]string{"new", "fresh"}, "fresh", ".claude-fresh", "opus"},
+		"an account's address":  {[]string{"new", "me@example.com"}, "me@example.com", ".claude-me@example.com", "haiku"},
+		"no config of the name": {[]string{"new", "other"}, "default", ".claude-other", "sonnet"},
+		"--config wins":         {[]string{"new", "--config", "clean", "fresh"}, "clean", ".claude-fresh", nil},
+		"--config after":        {[]string{"new", "fresh", "--config", "default"}, "default", ".claude-fresh", "sonnet"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, _, def := configsFixture(t)
+			f.write(filepath.Join(def, "settings.json"), `{"model": "sonnet"}`, 0o644)
+			f.config(file)
+			before := f.desktop()
+			if code := f.run("claude-profile", tc.argv...); code != exitOK {
+				t.Fatalf("exit %d: %s", code, f.errb)
+			}
+			profileName := strings.TrimPrefix(tc.dir, ".claude-")
+			if got := f.recordedConfig(profileName); got != tc.config {
+				t.Errorf("profiles.%s.config = %q, want %q", profileName, got, tc.config)
+			}
+			// The clean config of a base with no status line gives no
+			// settings.json at all.
+			var got any
+			if _, err := os.Stat(filepath.Join(f.home, tc.dir, "settings.json")); err == nil {
+				got = readJSON(t, filepath.Join(f.home, tc.dir, "settings.json"))["model"]
+			}
+			if got != tc.model {
+				t.Errorf("model = %v, want %v", got, tc.model)
+			}
+			if !strings.Contains(f.errb.String(), "Giving profile "+profileName+" the config "+tc.config+":\n") {
+				t.Errorf("stderr does not name the config %s:\n%s", tc.config, f.errb)
+			}
+			if after := f.desktop(); !maps.Equal(before, after) {
+				t.Errorf("the default profile changed")
+			}
+		})
+	}
+}
+
+// A config's account is the one new logs in with, and is recorded as the
+// profile's; --account wins, and then nothing is recorded, as without a
+// config's account.
+func TestNewLogsInWithTheConfigsAccount(t *testing.T) {
+	const file = `{"configs": {"fresh": {"from": "clean", "account": "new@example.com"}, "plain": {"from": "clean"}}}`
+	// The account config.json already gives the profile comes before the
+	// config's: it is the one doctor will compare the login with.
+	const profilesAccountRow = "the profile's own account in config.json wins over the config's"
+	for name, tc := range map[string]struct {
+		argv            []string
+		login, recorded string
+	}{
+		profilesAccountRow:            {[]string{"new", "fresh"}, "auth login --claudeai --email mine@example.com", "mine@example.com"},
+		"the config's account":        {[]string{"new", "fresh"}, "auth login --claudeai --email new@example.com", "new@example.com"},
+		"named with --config":         {[]string{"new", "--config", "fresh", "other"}, "auth login --claudeai --email new@example.com", "new@example.com"},
+		"--account wins":              {[]string{"new", "--account", "o@example.com", "fresh"}, "auth login --claudeai --email o@example.com", ""},
+		"a config with no account":    {[]string{"new", "--config", "plain", "fresh"}, "auth login --claudeai", ""},
+		"the default config has none": {[]string{"new", "other"}, "auth login --claudeai", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, c, _ := configsFixture(t)
+			f.config(file)
+			if name == profilesAccountRow {
+				f.config(`{"configs": {"fresh": {"from": "clean", "account": "new@example.com"}}, "profiles": {"fresh": {"account": "mine@example.com"}}}`)
+			}
+			f.run("claude-profile", tc.argv...)
+			if len(c.calls) == 0 || c.calls[0] != tc.login {
+				t.Fatalf("claude was run as %q, want first %q; stderr %s", c.calls, tc.login, f.errb)
+			}
+			profileName := tc.argv[len(tc.argv)-1]
+			if got := f.recordedAccount(profileName); got != tc.recorded {
+				t.Errorf("profiles.%s.account = %q, want %q", profileName, got, tc.recorded)
+			}
+		})
+	}
+}
+
+// The picker's "+ new profile" under an account's group asks for that
+// account (tui's Action.Account, handed to createProfile as it is), as
+// --account does: it comes before the config's, and is not recorded.
+func TestNewFromThePickersGroupLogsInWithTheGroupsAccount(t *testing.T) {
+	f, c, _ := configsFixture(t)
+	f.config(`{"configs": {"fresh": {"from": "clean", "account": "new@example.com"}}}`)
+	w, err := load(f.d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := createProfile(f.d, w, "fresh", "group@example.com", "fresh"); err != nil {
+		t.Fatal(err)
+	}
+	if want := "auth login --claudeai --email group@example.com"; len(c.calls) == 0 || c.calls[0] != want {
+		t.Errorf("claude was run as %q, want first %q", c.calls, want)
+	}
+	if got := f.recordedAccount("fresh"); got != "" {
+		t.Errorf("profiles.fresh.account = %q, want none", got)
+	}
+}
+
+// The config named after the profile is its config when it is a built-in
+// one too: new clean uses clean, where the picker's chooser starts for
+// that name. (default cannot be a profile's name.)
+func TestNewUsesTheBuiltInConfigNamedAfterTheProfile(t *testing.T) {
+	f, _, _ := configsFixture(t)
+	if code := f.run("claude-profile", "new", "clean"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	if got := f.recordedConfig("clean"); got != "clean" {
+		t.Errorf("profiles.clean.config = %q, want clean", got)
+	}
+	if want := "Giving profile clean the config clean:"; !strings.Contains(f.errb.String(), want) {
+		t.Errorf("stderr lacks %q:\n%s", want, f.errb)
+	}
+	if _, err := os.Lstat(filepath.Join(f.home, ".claude-clean", "skills")); !os.IsNotExist(err) {
+		t.Errorf("the profile has the default config's skills: %v", err)
+	}
+}
+
+// The account a config names is not something a profile is compared with:
+// apply and doctor's config check find no difference in it. What doctor
+// compares is the account the profile is logged in as with the one
+// recorded for the profile, which new took from the config.
+func TestAConfigsAccountIsNotADifference(t *testing.T) {
+	f, _, _ := configsFixture(t)
+	// The fake login logs in as new@example.com whatever it is asked.
+	f.config(`{"configs": {"fresh": {"from": "clean", "account": "else@example.com"}}}`)
+	if code := f.run("claude-profile", "new", "fresh"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	if want := "profile fresh logged in as new@example.com, not else@example.com"; !strings.Contains(f.errb.String(), want) {
+		t.Errorf("stderr lacks %q:\n%s", want, f.errb)
+	}
+	if got := f.recordedAccount("fresh"); got != "else@example.com" {
+		t.Errorf("profiles.fresh.account = %q", got)
+	}
+	if code := f.run("claude-profile", "apply", "--dry-run", "fresh"); code != exitOK || !strings.Contains(f.out.String(), "profile fresh matches config fresh: nothing to do") {
+		t.Errorf("apply --dry-run: exit %d, %s%s", code, f.out, f.errb)
+	}
+	f.run("claude-profile", "doctor")
+	for _, want := range []string{"FAIL  profile fresh: logged in as new@example.com, expected else@example.com", "ok    profile fresh config (fresh)"} {
+		if !strings.Contains(f.out.String(), want) {
+			t.Errorf("doctor lacks %q:\n%s", want, f.out)
+		}
+	}
+	// The config's account changed afterwards: still no difference, and
+	// the profile's recorded account is not rewritten.
+	f.config(`{"configs": {"fresh": {"from": "clean", "account": "third@example.com"}}, "profiles": {"fresh": {"config": "fresh", "account": "new@example.com"}}}`)
+	if code := f.run("claude-profile", "apply", "fresh"); code != exitOK {
+		t.Errorf("apply: exit %d, %s%s", code, f.out, f.errb)
+	}
+	if got := f.recordedAccount("fresh"); got != "new@example.com" {
+		t.Errorf("after apply profiles.fresh.account = %q", got)
+	}
+	f.run("claude-profile", "doctor")
+	if strings.Contains(f.out.String(), "third@example.com") || strings.Contains(f.out.String(), "FAIL  profile fresh") {
+		t.Errorf("doctor:\n%s", f.out)
+	}
+}
+
+// A profile and a config sharing a name is the normal case: nothing about
+// it is refused, by new, by the picker's name check or by config.json.
+func TestAProfileAndAConfigMayShareAName(t *testing.T) {
+	f, _, _ := configsFixture(t)
+	f.profile("work", "w@example.com")
+	f.config(`{"configs": {"work": {"from": "clean"}, "fresh": {"from": "work"}}, "profiles": {"work": {"config": "work"}}}`)
+	w, err := load(f.d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkNewProfile(w, "fresh"); err != nil {
+		t.Errorf("checkNewProfile(fresh) = %v", err)
+	}
+	if code := f.run("claude-profile", "new", "fresh"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	if got := f.recordedConfig("fresh"); got != "fresh" {
+		t.Errorf("profiles.fresh.config = %q", got)
 	}
 }

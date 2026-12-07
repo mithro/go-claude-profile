@@ -238,7 +238,7 @@ func writeOrdered(b *strings.Builder, v any, indent string) {
 // or is added there. The other Chromes the profile may use stay, in their
 // order. chrome must be one of the file's chromes. The result is checked
 // as Load checks a config before it replaces the file, so a change that
-// would leave a config Load rejects changes nothing.
+// would leave a config.json Load rejects changes nothing.
 func SetDefaultChrome(path, home, profile, chrome string) error {
 	return edit(path, home, func(root *object, f *File) error {
 		if _, ok := f.Chromes[chrome]; !ok {
@@ -268,14 +268,22 @@ func SetDefaultChrome(path, home, profile, chrome string) error {
 	})
 }
 
-// SetProfileSetup records setup as the setup of profile in the config file
-// at path (profiles.<profile>.setup). setup must be one the file knows.
+// SetProfileConfig records name as the config of profile in the config.json
+// at path (profiles.<profile>.config). name must be a config the file knows.
 // Like SetDefaultChrome, a change the result of which Load would reject
 // changes nothing.
-func SetProfileSetup(path, home, profile, setup string) error {
+func SetProfileConfig(path, home, profile, name string) error {
+	return RecordNewProfile(path, home, profile, name, "")
+}
+
+// RecordNewProfile is SetProfileConfig for a profile that was just made:
+// in the same change it records account as the account the profile is
+// expected to be logged in as (profiles.<profile>.account), unless account
+// is "" or the file already gives the profile one.
+func RecordNewProfile(path, home, profile, name, account string) error {
 	return edit(path, home, func(root *object, f *File) error {
-		if _, ok := f.SetupNamed(setup); !ok {
-			return fmt.Errorf("no setup named %q in %s (setups: %s)", setup, path, strings.Join(f.SetupNames(), ", "))
+		if _, ok := f.ConfigNamed(name); !ok {
+			return fmt.Errorf("no config named %q in %s (configs: %s)", name, path, strings.Join(f.ConfigNames(), ", "))
 		}
 		profiles, err := root.child(root.field("profiles"))
 		if err != nil {
@@ -285,11 +293,17 @@ func SetProfileSetup(path, home, profile, setup string) error {
 		if err != nil {
 			return err
 		}
-		prof.set(prof.field("setup"), setup)
+		prof.set(prof.field("config"), name)
+		if account != "" && f.Profiles[profile].Account == "" {
+			prof.set(prof.field("account"), account)
+		}
 		return nil
 	}, func(after *File) error {
-		if got := after.Profiles[profile].Setup; got != setup {
-			return fmt.Errorf("the setup of %s would be %q, not %q", profile, got, setup)
+		if got := after.Profiles[profile].Config; got != name {
+			return fmt.Errorf("the config of %s would be %q, not %q", profile, got, name)
+		}
+		if account != "" && after.Profiles[profile].Account == "" {
+			return fmt.Errorf("the account of %s would not be recorded", profile)
 		}
 		return nil
 	})
@@ -486,7 +500,7 @@ func edit(path, home string, change func(root *object, f *File) error, check fun
 	}
 	after, err := Load(tmp.Name(), home)
 	if err != nil {
-		return fmt.Errorf("the change would leave a config that does not load, so nothing was written: %w", err)
+		return fmt.Errorf("the change would leave a config.json that does not load, so nothing was written: %w", err)
 	}
 	if err := check(after); err != nil {
 		return fmt.Errorf("%s was not changed: %w (is a key there in two spellings?)", path, err)

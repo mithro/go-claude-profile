@@ -20,7 +20,6 @@ func testModel(last string) *Model {
 		{Kind: RowHeading, Text: "a@example.com", Account: "a@example.com", Xterm: 208},
 		{Kind: RowProfile, Profile: "default", Account: "a@example.com", Xterm: 208},
 		{Kind: RowProfile, Profile: "work", Account: "a@example.com", Xterm: 208},
-		{Kind: RowConfig, Profile: "work", Config: "claude-ac", Account: "a@example.com", Xterm: 208},
 		{Kind: RowNew, Account: "a@example.com", Xterm: 208},
 		{Kind: RowHeading, Text: "b@example.com", Account: "b@example.com", Xterm: 141},
 		{Kind: RowProfile, Profile: "other", Account: "b@example.com", Xterm: 141},
@@ -177,7 +176,7 @@ func position(lines []string, text string) (row, col int) {
 
 func TestNothingMovesAsDataArrives(t *testing.T) {
 	m := testModel("")
-	anchors := []string{"claude-profile", "a@example.com", "default", "work", "claude-ac (config)", "+ new profile", "b@example.com",
+	anchors := []string{"claude-profile", "a@example.com", "default", "work", "+ new profile", "b@example.com",
 		"other", "New session", "Settings", "Chrome", "Plugins, skills, MCPs", "Remote control", "state", "active", "window",
 		"version", "directory", "session", "launch in:", "chrome-a"}
 	before := strip(m.View())
@@ -335,10 +334,11 @@ func TestShortcuts(t *testing.T) {
 	if act := press(m, term.KeyEsc, term.KeyTab, 'n'); act.Window != NewWindow {
 		t.Errorf("after Tab: %+v", act)
 	}
-	// A config row launches with its config.
+	// What a last.json from before names (a launch preset) is no row: the
+	// picker starts on the first one.
 	m = testModel("config:claude-ac")
-	if act := press(m, 'n'); act.Kind != ActLaunch || act.Profile != "work" || act.Config != "claude-ac" || act.Remember != "config:claude-ac" {
-		t.Errorf("config: %+v", act)
+	if act := press(m, 'n'); act.Kind != ActLaunch || act.Profile != "default" || act.Remember != "profile:default" {
+		t.Errorf("after a remembered preset: %+v", act)
 	}
 	for _, k := range []any{'q', term.KeyCtrlC, term.KeyEsc} {
 		if act := press(testModel(""), k); act.Kind != ActQuit {
@@ -461,7 +461,7 @@ func TestFilter(t *testing.T) {
 func TestNewProfile(t *testing.T) {
 	m := testModel("")
 	load(m)
-	press(m, term.KeyDown, term.KeyDown, term.KeyDown) // default → work → config → + new profile
+	press(m, term.KeyDown, term.KeyDown) // default → work → + new profile
 	if s := screen(m); !strings.Contains(s, "New profile for a@example.com") {
 		t.Fatalf("not on the new-profile row:\n%s", s)
 	}
@@ -572,7 +572,7 @@ func TestLongListsScrollWithTheCursor(t *testing.T) {
 func TestHeadingsAreSkipped(t *testing.T) {
 	m := testModel("")
 	var seen []string
-	for range 8 {
+	for range 7 {
 		r := m.row()
 		seen = append(seen, r.Key())
 		if r.Kind == RowHeading {
@@ -580,7 +580,7 @@ func TestHeadingsAreSkipped(t *testing.T) {
 		}
 		press(m, term.KeyDown)
 	}
-	want := "profile:default profile:work config:claude-ac new:a@example.com profile:other new:b@example.com new: new:"
+	want := "profile:default profile:work new:a@example.com profile:other new:b@example.com new: new:"
 	if got := strings.Join(seen, " "); got != want {
 		t.Errorf("down:\n got %s\nwant %s", got, want)
 	}

@@ -41,19 +41,16 @@ func rememberFixture(t *testing.T) *fixture {
 }
 
 // A launch that names a profile, typed at a terminal, is what Enter, Enter
-// in the picker repeats next: the profile or config, and whether a session
-// was resumed.
+// in the picker repeats next: the profile, and whether a session was
+// resumed.
 func TestALaunchFromATerminalIsRemembered(t *testing.T) {
 	for name, tc := range map[string]struct {
 		argv      []string
 		last, did string
 	}{
 		"run --profile":                     {[]string{"claude-profile", "run", "--profile", "work"}, "profile:work", "new"},
-		"run --config":                      {[]string{"claude-profile", "run", "--config", "claude-w"}, "config:claude-w", "new"},
-		"run --config with a prompt":        {[]string{"claude-profile", "run", "--config", "claude-ac", "issues"}, "config:claude-ac", "new"},
-		"a launcher named a config":         {[]string{"claude-w"}, "config:claude-w", "new"},
+		"run --profile with a prompt":       {[]string{"claude-profile", "run", "--profile", "work", "issues"}, "profile:work", "new"},
 		"run --profile, --resume":           {[]string{"claude-profile", "run", "--profile", "work", "--", "--resume", sidPast}, "profile:work", "resume"},
-		"a launcher, --resume":              {[]string{"claude-w", "--resume", sidPast}, "config:claude-w", "resume"},
 		"resume":                            {[]string{"claude-profile", "resume", sidPast}, "profile:work", "resume"},
 		"resume by name":                    {[]string{"claude-profile", "resume", "past-one"}, "profile:work", "resume"},
 		"a launcher, the session's profile": {[]string{"claude-launch", "--resume", sidPast}, "profile:work", "resume"},
@@ -77,11 +74,11 @@ func TestALaunchFromATerminalIsRemembered(t *testing.T) {
 	}
 }
 
-// The whole path: a config started from the command line is where the
+// The whole path: a profile started from the command line is where the
 // picker's Enter, Enter starts next.
 func TestEnterEnterRepeatsALaunchFromTheCommandLine(t *testing.T) {
 	f := rememberFixture(t)
-	f.terminalRun("claude-profile", "run", "--config", "claude-w")
+	f.terminalRun("claude-profile", "run", "--profile", "work")
 	f.pickerRun("\r\r", "claude-profile")
 	if len(f.execs) != 2 {
 		t.Fatalf("execs = %+v; stderr %s", f.execs, f.errb)
@@ -104,12 +101,12 @@ func TestALaunchFromATerminalKeepsTheRestOfTheState(t *testing.T) {
 		t.Errorf("after an older version's file: %+v", st)
 	}
 	if err := menu.SaveState(path, menu.State{Last: "profile:home", Window: windowNew,
-		Did: map[string]string{"profile:home": "resume", "config:claude-w": "resume"}}); err != nil {
+		Did: map[string]string{"profile:home": "resume", "profile:work": "resume"}}); err != nil {
 		t.Fatal(err)
 	}
-	f.terminalRun("claude-w")
-	want := menu.State{Last: "config:claude-w", Window: windowNew,
-		Did: map[string]string{"profile:home": "resume", "config:claude-w": "new"}}
+	f.terminalRun("claude-profile", "run", "--profile", "work")
+	want := menu.State{Last: "profile:work", Window: windowNew,
+		Did: map[string]string{"profile:home": "resume", "profile:work": "new"}}
 	if st := f.state(); st.Last != want.Last || st.Window != want.Window || !maps.Equal(st.Did, want.Did) {
 		t.Errorf("last.json = %+v, want %+v", st, want)
 	}
@@ -162,9 +159,9 @@ func TestALaunchFromATerminalInANewWindowIsRememberedByTheWindow(t *testing.T) {
 // directory cannot be made, which only the run in the window finds.
 func TestALaunchTheNewWindowRefusesIsNotRemembered(t *testing.T) {
 	f := rememberFixture(t)
-	f.terminalRun("claude-profile", "run", "--config", "claude-w")
+	f.terminalRun("claude-profile", "run", "--profile", "home")
 	before := f.state()
-	if before.Last != "config:claude-w" {
+	if before.Last != "profile:home" {
 		t.Fatalf("setup: %+v; stderr %s", before, f.errb)
 	}
 	if err := os.RemoveAll(filepath.Join(f.home, ".claude-tmp")); err != nil {
@@ -192,8 +189,6 @@ func TestALaunchWithoutATerminalIsNotRemembered(t *testing.T) {
 	commands := [][]string{
 		{"claude-profile", "run", "--profile", "work"},
 		{"claude-profile", "run", "--profile", "work", "--", "-p", "hello"},
-		{"claude-profile", "run", "--config", "claude-w"},
-		{"claude-w", "-p", "hello"},
 		{"claude-profile", "resume", sidPast},
 		{"claude-launch", "--resume", sidPast},
 	}
@@ -261,13 +256,11 @@ func TestARefusedLaunchFromATerminalIsNotRemembered(t *testing.T) {
 		argv  []string
 		broke func(f *fixture)
 	}{
-		"no such profile":                  {[]string{"claude-profile", "run", "--profile", "nosuch"}, nil},
-		"no such config":                   {[]string{"claude-profile", "run", "--config", "nosuch"}, nil},
-		"the reserved profile":             {[]string{"claude-profile", "run", "--profile", "default"}, nil},
-		"a config of the reserved profile": {[]string{"claude-d"}, nil},
-		"require_env unset":                {[]string{"claude-bl"}, nil},
-		"a session of another profile":     {[]string{"claude-profile", "run", "--profile", "home", "--", "--resume", sidPast}, nil},
-		"--window new outside tmux":        {[]string{"claude-profile", "run", "--profile", "work", "--window", "new"}, nil},
+		"no such profile":                {[]string{"claude-profile", "run", "--profile", "nosuch"}, nil},
+		"run --config, which is no flag": {[]string{"claude-profile", "run", "--config", "work"}, nil},
+		"the reserved profile":           {[]string{"claude-profile", "run", "--profile", "default"}, nil},
+		"a session of another profile":   {[]string{"claude-profile", "run", "--profile", "home", "--", "--resume", sidPast}, nil},
+		"--window new outside tmux":      {[]string{"claude-profile", "run", "--profile", "work", "--window", "new"}, nil},
 		"the temp directory check": {[]string{"claude-profile", "run", "--profile", "work"}, func(f *fixture) {
 			f.d.CheckTmp = func(string, int) error { return errors.New("on tmpfs") }
 		}},
@@ -299,15 +292,13 @@ func TestARefusedLaunchFromATerminalIsNotRemembered(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := rememberFixture(t)
 			f.profile("default", "me@example.com")
-			f.config(strings.Replace(mustRead(t, filepath.Join(f.home, ".config", "claude-profile", "config.json")),
-				`"configs": {`, `"configs": {"claude-d": {"profile": "default"},`, 1))
 			// The session's directory, for resume to start in.
 			if err := os.MkdirAll(filepath.Join(f.root, "src", "past"), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			f.terminalRun("claude-profile", "run", "--config", "claude-w")
+			f.terminalRun("claude-profile", "run", "--profile", "home")
 			before := f.state()
-			if before.Last != "config:claude-w" {
+			if before.Last != "profile:home" {
 				t.Fatalf("setup: %+v; stderr %s", before, f.errb)
 			}
 			f.execs = nil

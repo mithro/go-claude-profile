@@ -138,13 +138,13 @@ func TestDoctorClaudeCommand(t *testing.T) {
 			[]string{"ok    claude command "}, []string{"warn", "FAIL"}},
 		"bypassed, default limits only": {`{}`, false, false, exitOK,
 			[]string{"warn  claude command: ", "/bin/claude " + bypass + "; to fix, put a symlink named claude to ",
-				", or start sessions with claude-profile (the profile picker), claude-profile run or a config's command"}, []string{"FAIL"}},
+				", or start sessions with claude-profile (the profile picker), claude-profile run"}, []string{"FAIL"}},
 		"bypassed by ~/.local/bin/claude": {`{}`, false, true, exitOK,
 			[]string{"ok    claude binary ", "/home/.local/bin/claude\n", "warn  claude command: ", "/home/.local/bin/claude " + bypass}, []string{"FAIL"}},
 		"bypassed, slice_limits": {`{"profiles": {"default": {"slice_limits": {"MemoryMax": "20G"}}}}`, false, false, exitFail,
 			[]string{"FAIL  claude command: ", bypass + ", and profiles.default.slice_limits do not take effect for them; to fix"}, nil},
-		"bypassed, session_limits": {`{"session_limits": {"MemoryMax": "4G"}, "configs": {"claude-w": {"profile": "work", "session_limits": {"TasksMax": "10"}}}}`, false, false, exitFail,
-			[]string{"FAIL  claude command: ", ", and configs.claude-w.session_limits, session_limits do not take effect for them"}, nil},
+		"bypassed, session_limits": {`{"session_limits": {"MemoryMax": "4G"}, "profiles": {"work": {"session_limits": {"TasksMax": "10"}}}}`, false, false, exitFail,
+			[]string{"FAIL  claude command: ", ", and profiles.work.session_limits, session_limits do not take effect for them"}, nil},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -134,7 +134,7 @@ func runManagement(args []string, d Deps) int {
 	if len(args) == 0 {
 		// Only no arguments at all: an unknown word or flag stays an
 		// error, so a typo starts nothing.
-		return launchClaude(d, launchOpts{invoked: toolName, bare: true})
+		return launchClaude(d, launchOpts{bare: true})
 	}
 	switch args[0] {
 	case "version", "--version", "-v":
@@ -158,8 +158,9 @@ func printHelp(w io.Writer) {
 		"resource-limited cgroup. With no command, it shows the profile picker\n"+
 		"(even inside a session), which needs a terminal, and starts what is\n"+
 		"chosen there.\n"+
-		"Invoked under another name (a symlink), it is a launcher: that name\n"+
-		"selects a config, and every argument goes to Claude.\n\n"+
+		"Invoked under another name (a symlink), it is a launcher: every\n"+
+		"argument goes to Claude, in the profile of the session --resume\n"+
+		"names, else CLAUDE_PROFILE's, else the one chosen in the picker.\n\n"+
 		"commands:\n")
 	cs := append([]command(nil), commands...)
 	sort.Slice(cs, func(i, j int) bool { return cs[i].name < cs[j].name })

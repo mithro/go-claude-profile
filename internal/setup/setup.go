@@ -1,6 +1,6 @@
 // Package setup installs claude-profile's per-user files other than the
 // slice units: the tmpfiles.d rule that ages out the temp directory, and the
-// symlinks that make each config a command.
+// launcher symlinks in the link directory.
 package setup
 
 import (
@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/mithro/go-claude-profile/internal/managed"
 	"github.com/mithro/go-claude-profile/internal/xdg"
@@ -28,15 +30,38 @@ func TmpfilesContent(tmpDir string) string {
 	return managed.Marker + "\nd " + tmpDir + " 0700 - - 14d\n"
 }
 
-// LinkResult reports what SyncLinks did, or would do, to each path.
+// LinkResult reports what SyncLinks or RemoveLinks did, or would do, to
+// each path. Kept are the links of its own that are named after something
+// that exists, and are neither made nor removed.
 type LinkResult struct {
-	Created, Unchanged, Foreign []string
+	Created, Unchanged, Foreign, Kept, Removed []string
 }
 
-// SyncLinks makes dir/<name> a symlink to self for each name. A path that
-// exists and is not a symlink to self is reported as Foreign and left alone.
-func SyncLinks(dir, self string, names []string, dryRun bool) (LinkResult, error) {
+// linkPrefix starts the name of every link SyncLinks makes. A link under
+// another name (claude itself, which shadows the real program, or cc) is
+// made by hand and is never its own; nor is one named like the tool.
+const (
+	linkPrefix = "claude-"
+	toolName   = "claude-profile"
+)
+
+// LinkName is the name of the launcher link for a profile or a config.
+func LinkName(name string) string { return linkPrefix + name }
+
+// SyncLinks makes dir/<name> a symlink to self for each name, and removes
+// the links of its own (ownLinks) that are neither among names nor among
+// keep: those named after nothing that exists any more. A link of its own
+// that is among keep stays as it is and is reported as Kept; a name of
+// keep with no such link is not made. A path of names that exists and is
+// not a symlink to self is reported as Foreign and left alone. Nothing is
+// made when there is nothing to link. With dryRun nothing is changed. An
+// error from reading dir comes before anything is made or removed.
+func SyncLinks(dir, self string, names, keep []string, dryRun bool) (LinkResult, error) {
 	var r LinkResult
+	own, err := ownLinks(dir, self)
+	if err != nil {
+		return r, err
+	}
 	for _, n := range names {
 		path := filepath.Join(dir, n)
 		fi, err := os.Lstat(path)
@@ -59,24 +84,55 @@ func SyncLinks(dir, self string, names []string, dryRun bool) (LinkResult, error
 			r.Foreign = append(r.Foreign, path)
 		}
 	}
+	for _, n := range own {
+		path := filepath.Join(dir, n)
+		switch {
+		case slices.Contains(names, n):
+		case slices.Contains(keep, n):
+			r.Kept = append(r.Kept, path)
+		default:
+			if !dryRun {
+				if err := os.Remove(path); err != nil {
+					return r, err
+				}
+			}
+			r.Removed = append(r.Removed, path)
+		}
+	}
 	return r, nil
 }
 
-// RemoveLinks removes dir/<name> for each name that is a symlink to self.
-func RemoveLinks(dir, self string, names []string) ([]string, error) {
-	var removed []string
-	for _, n := range names {
-		path := filepath.Join(dir, n)
-		fi, err := os.Lstat(path)
-		if err != nil || fi.Mode()&fs.ModeSymlink == 0 || !pointsAt(path, self) {
+// RemoveLinks removes the links of its own in dir (ownLinks) that are not
+// among keep, which stay and are reported as Kept: it is SyncLinks with
+// nothing to link.
+func RemoveLinks(dir, self string, keep []string, dryRun bool) (LinkResult, error) {
+	return SyncLinks(dir, self, nil, keep, dryRun)
+}
+
+// ownLinks names, sorted, the links in dir that are SyncLinks' own: a
+// symlink that leads to self and is named claude-<something>, other than
+// the tool's own name. No record is kept of the links made, so this is the
+// whole rule: a file, a link to another program, and a link under any
+// other name are someone else's. A dir that does not exist has none.
+func ownLinks(dir, self string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var own []string
+	for _, e := range entries { // ReadDir sorts by name
+		n := e.Name()
+		if e.Type()&fs.ModeSymlink == 0 || !strings.HasPrefix(n, linkPrefix) || n == toolName {
 			continue
 		}
-		if err := os.Remove(path); err != nil {
-			return removed, err
+		if pointsAt(filepath.Join(dir, n), self) {
+			own = append(own, n)
 		}
-		removed = append(removed, path)
 	}
-	return removed, nil
+	return own, nil
 }
 
 func pointsAt(path, self string) bool {
