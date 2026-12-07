@@ -232,6 +232,33 @@ func SetDefaultChrome(path, home, profile, chrome string) error {
 	})
 }
 
+// SetProfileSetup records setup as the setup of profile in the config file
+// at path (profiles.<profile>.setup). setup must be one the file knows.
+// Like SetDefaultChrome, a change the result of which Load would reject
+// changes nothing.
+func SetProfileSetup(path, home, profile, setup string) error {
+	return edit(path, home, func(root *object, f *File) error {
+		if _, ok := f.SetupNamed(setup); !ok {
+			return fmt.Errorf("no setup named %q in %s (setups: %s)", setup, path, strings.Join(f.SetupNames(), ", "))
+		}
+		profiles, err := root.child(root.field("profiles"))
+		if err != nil {
+			return err
+		}
+		prof, err := profiles.child(profile)
+		if err != nil {
+			return err
+		}
+		prof.set(prof.field("setup"), setup)
+		return nil
+	}, func(after *File) error {
+		if got := after.Profiles[profile].Setup; got != setup {
+			return fmt.Errorf("the setup of %s would be %q, not %q", profile, got, setup)
+		}
+		return nil
+	})
+}
+
 // edit loads the config at path, lets change alter its ordered form, and
 // replaces the file with the result if that still loads and check accepts
 // what it loads as: the change is judged by what Load makes of the new

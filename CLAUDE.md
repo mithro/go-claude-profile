@@ -163,6 +163,18 @@ tests check widths and positions). Each view and action is also a command
 in `internal/cli/sessions.go`. Try it by hand in a private tmux server
 with a fake home, never in the real one.
 
+Setups are beside the pipeline too. `internal/setups` works out what a
+profile made from a setup holds (`Resolve`), how a profile differs from
+it (`Diff`) and writes the files and links (`ApplyFiles`); it runs no
+program. `internal/cli/setups.go` has `apply`, `doctor`'s check and the
+steps `new` shares with them, which ask Claude Code itself for MCP
+servers and plugins (`claude mcp add-json NAME -`, the definition on
+stdin; `claude plugin …`) with the calling session's variables removed.
+The base (`~/.claude` by default) is only ever read: `ApplyFiles` makes
+and removes nothing through a directory of the profile that is a link
+(`plainParents`), because a hand-made profile may link `skills/` to the
+base's. Keep the tests that compare the base before and after.
+
 `migrate` is beside the pipeline, not in it: it starts no Claude. It moves or
 forks one session's files between two profiles (`internal/migrate`: plan,
 apply with rollback, verify against the source, and only then remove the
@@ -224,8 +236,8 @@ source of a move), and refuses a session that is running.
   change in behaviour (a command, flag, exit status, config key, JSON key,
   refusal) updates it in the same branch.
 - `docs/superpowers/specs/` holds the design documents (`claude-profile`,
-  `claude-chrome`, `claude-profile migrate`, and the picker with the
-  session commands); they are kept current as the design changes, not left
+  `claude-chrome`, `claude-profile migrate`, the picker with the
+  session commands, and setups); they are kept current as the design changes, not left
   as history.
 - `docs/superpowers/plans/*-test-checklist.md` map each behaviour of
   claude-chrome (including each one inherited from the Python) to the test

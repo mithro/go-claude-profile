@@ -326,29 +326,10 @@ normalised (two-space indentation, a list of plain values on one line).
 
 ## Piece 2: a new profile gets the normal setup (not built)
 
-Today only `default` has the owner's setup, because `~/.claude` is a
-symlink to the dot-claude repository. A profile made with `new` has no
-status line, no `mithro-personal` marketplace, no permissions and at most
-two plugins.
-
-Intended: `new` (and the picker's "+ new profile") gives the profile the
-setup of a **template profile** (default: `default`) unless told
-otherwise, and an advanced path chooses which settings, plugins, skills
-and MCP servers to take.
-
-Decided by the owner (6 December 2026): the template's `settings.json`
-is **copied** into the new profile, not symlinked. A profile may then
-differ from the template, at the price that a later change to the
-template does not reach profiles already made.
-
-Open, to settle with the owner before building:
-
-- Plugins are installed per profile (`<dir>/plugins/`): enabling them in
-  settings is not enough, and installing needs the profile's own login.
-- Which keys never transfer (`model`? `permissions`?), and whether MCP
-  servers in the template's `.claude.json` are copied.
-- A config key for the template is a compatibility matter (older
-  binaries reject unknown keys).
+Designed in `2026-12-07-profile-setups-design.md`: a new profile is made
+from a setup (the `default` profile's, a clean one, or one written in
+`config.json`), `doctor` checks each profile against its setup, and
+`apply` brings one back.
 
 ## Piece 3: `claude-profile monitor` (not built)
 

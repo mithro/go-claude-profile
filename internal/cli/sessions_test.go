@@ -873,7 +873,7 @@ func TestCreateProfileUnderAnAccountThatIsNoEmail(t *testing.T) {
 	f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		return errors.New("login stopped here")
 	}
-	err = createProfile(f.d, w, f.d.Env, "fresh", "work")
+	err = createProfile(f.d, w, f.d.Env, "fresh", "work", "default")
 	if err == nil || strings.Contains(err.Error(), "not an email address") || !strings.Contains(err.Error(), "login") {
 		t.Errorf("err = %v, want the login's own failure", err)
 	}

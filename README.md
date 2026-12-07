@@ -117,9 +117,10 @@ make build      # ./claude-profile and ./claude-chrome
 | `claude-profile list [--json]` | Accounts, profiles, config directories, configs. Warns on stderr when limits set in `config.json` cannot take effect (the slice units are not set up, or `claude` is not claude-profile); the output and exit status are unchanged. |
 | `claude-profile which [--json] <session-uuid \| session-name \| pid>` | The profile, config directory and account that own a session or a running Claude. |
 | `claude-profile migrate [--move \| --copy] [--to P] [--from P] [--dry-run] [--json] [session-uuid \| session-name]` | Move a session to another profile (never into `default`), or fork it there; with no session, pick everything from menus (see [Migrating a session](#migrating-a-session)). |
-| `claude-profile new [--account EMAIL] NAME` | Create `~/.claude-NAME` and run Claude's own login in it. An `--account` that is not an email address is a usage error. |
+| `claude-profile new [--account EMAIL] [--setup NAME] NAME` | Create `~/.claude-NAME`, give it a setup (`default` unless `--setup` names another: see [Setups](#setups)) and run Claude's own login in it. An `--account` that is not an email address, or a setup that does not exist, is a usage error. |
+| `claude-profile apply [--setup NAME] [--dry-run] PROFILE` | Bring a profile to its setup, or to `--setup NAME`, which is then recorded for it. `--dry-run` prints what would change, with the diffs, and changes nothing (exit 1 when there is something to do). See [Setups](#setups). |
 | `claude-profile setup install \| status \| uninstall` | Per-user files: slice units, the temp-dir cleanup rule, config symlinks. |
-| `claude-profile doctor` | Check that launching will work, that the config loads, that `setup install`'s files are there and current ("not set up" or "out of date"), that `claude` runs claude-profile (see [above](#make-claude-run-claude-profile)), and that each Chrome matches its profiles' accounts (with a warning for a Chrome whose account is neither in `accounts` nor logged in to any profile). |
+| `claude-profile doctor [--setups=fail\|warn\|skip]` | Check that launching will work, that each profile matches its setup (see [Setups](#setups); `--setups=warn` reports a difference without failing, `skip` leaves the check out), that the config loads, that `setup install`'s files are there and current ("not set up" or "out of date"), that `claude` runs claude-profile (see [above](#make-claude-run-claude-profile)), and that each Chrome matches its profiles' accounts (with a warning for a Chrome whose account is neither in `accounts` nor logged in to any profile). |
 
 Invoked under any other name, the binary is a launcher and passes every
 argument to Claude. If the name is a config's name, that config is used.
@@ -204,7 +205,7 @@ a full-screen picker:
 | `s` | Open the profile's `settings.json` in `$VISUAL` or `$EDITOR`; the picker comes back when the editor closes. |
 | `c` | Choose the profile's default Chrome. One logged in as another account than the profile is shown in yellow, and choosing it says so. |
 | `p` | The profile's plugins (on, off, installed), skills, MCP servers and marketplaces. |
-| `+` | A new profile under the account the cursor is in: type its name, and Claude's login runs. A name that cannot be used is refused there, with the reason. |
+| `+` | A new profile under the account the cursor is in: type its name, choose its [setup](#setups) (`default` is first; Esc goes back to the name), and Claude's login runs. A name that cannot be used is refused there, with the reason. When part of the setup fails, the failures are printed and no session is started. |
 | `?` | Every key, and what each symbol means. |
 | `/` | Filter the sessions. |
 | Tab | Start sessions in this window, or in a new tmux window (remembered). |
@@ -414,6 +415,104 @@ A bare `claude` still lands in `~/.claude`: that is Claude Code's own
 default, and `claude-profile` is not run. See
 [Make `claude` run claude-profile](#make-claude-run-claude-profile).
 
+## Setups
+
+A setup is what a new profile starts with. Two are built in:
+
+- **`default`**: what `~/.claude` has. The new profile gets its own copy
+  of `settings.json` and of `CLAUDE.md` (never a link: Claude Code
+  rewrites `settings.json`, and a shared file would make one profile's
+  `/model` every profile's), a link for each entry of `skills/`,
+  `agents/`, `commands/` and `output-styles/` (not `skills/synced`), the
+  same MCP servers, and the same plugins, installed. `new` uses it when
+  no other is named.
+- **`clean`**: nothing but the status line of `~/.claude/settings.json`.
+
+Others are written in `config.json`, each a base plus changes:
+
+```json
+"setups": {
+  "work":        { "from": "default", "settings": { "model": "opus" } },
+  "bare-review": { "from": "clean",
+                   "plugins": ["code-review@claude-plugins-official"] }
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `from` | Required. `clean`, a profile's name (`default` is `~/.claude`), or a directory (absolute, or starting `~/`). |
+| `settings` | Top-level `settings.json` keys laid over the base's. A value replaces the base's whole; `null` removes the key. `enabledPlugins` and `extraKnownMarketplaces` are merged entry by entry. |
+| `plugins` | `name@marketplace` entries switched on, after `settings`. |
+| `claude_md` | A file whose content becomes the profile's `CLAUDE.md` instead of the base's. |
+| `links` | A path inside the profile → the path it links to, added to the links the base gives. |
+
+Nothing else is taken from a base: no credentials, no history, no
+sessions. A base is only read. Where a profile shares a directory with
+its base through a link (a hand-made `~/.claude-x/skills` →
+`~/.claude/skills`), nothing is made, replaced or removed through that
+link: `doctor` and `apply` say the directory is not the profile's own.
+The same holds for `plugins/` (and anything directly in it),
+`.claude.json` and `.credentials.json`: where one is a link, Claude Code
+is not asked to install plugins or add MCP servers there. A hard link is
+not noticed.
+A setup cannot be made from the profile it is given to.
+
+**What `new` does.** It works the setup out (an error stops it before
+anything is made), writes the files and links, runs the login, then
+asks Claude Code itself to add the MCP servers (`claude mcp add-json`,
+the definition on stdin: it can hold a token), the marketplaces and the
+plugins (`claude plugin marketplace add`, `claude plugin install`).
+A marketplace's source comes from `extraKnownMarketplaces`, else from
+the base's `plugins/known_marketplaces.json`; a plugin with neither (one
+synced from the account, or a marketplace pinned to a branch or a
+subdirectory) is left out, with a note. A step that fails is
+printed and the rest carry on; `new` then exits 1 and names the `apply`
+command that retries. The setup is recorded as `profiles.<name>.setup`.
+If the login fails before Claude Code has written anything, the
+directory is removed again. If it ends with nobody logged in, or fails
+after Claude Code wrote its own files, the directory is left with the
+setup's files, and the message gives the two commands that finish the
+job (the login, then `apply --setup`).
+
+**`doctor` compares** every profile that has a recorded setup with what
+the setup gives *now* (the base is read as it is today), and fails on any
+difference: a `settings.json` key (compared as JSON, key order ignored),
+`CLAUDE.md`, a link, a plugin switched on and not installed, an MCP
+server. A difference of at most 20 lines is shown as a diff (`-` the
+profile's, `+` the setup's); a longer one as its counts:
+
+```
+FAIL  profile work setup (default): 1 difference; to mend, run claude-profile apply work (…)
+      settings.json model: differs
+        -"sonnet"
+        +"opus"
+```
+
+So a `/model` in either the base or the profile fails `doctor` until
+`apply` is run, or the difference is written into the setup's
+`settings`. MCP server definitions and the values under `env` in
+`settings.json` are never printed (they can hold tokens), and numbers
+are compared by value (`1.0` is `1`). No `settings.json` is the same as
+an empty one. A server the
+profile has and the setup does not is a `note`, not a failure. A profile
+with no recorded setup (every profile made before setups) is not
+checked: `apply --setup NAME` gives it one.
+
+**`apply` mends.** It replaces `settings.json` and `CLAUDE.md` (the old
+file is kept beside it as `<name>.before-apply`), corrects links, removes
+links in `skills/`, `agents/`, `commands/` and `output-styles/` that the
+setup no longer gives, adds missing MCP servers (one that differs is
+removed and added again) and installs missing plugins. It never replaces
+a regular file or directory where a link belongs (it says so and exits
+1), and refuses `default` and a profile that is not logged in. Extra MCP
+servers are left alone. A plugin the setup does not switch on loses its
+`enabledPlugins` entry with the rest of `settings.json`; its installed
+files stay. A `settings.json` keeps its mode.
+
+`setups` and `profiles.<name>.setup` are new keys: a claude-profile
+older than this rejects a config that holds them, and `new` always
+writes the second.
+
 ## Configuration
 
 `~/.config/claude-profile/config.json` (or under `$XDG_CONFIG_HOME`). It is
@@ -454,6 +553,8 @@ optional; unknown keys are an error.
 | `extra_profiles` | Profiles outside `~/.claude-*`: name → directory. | none |
 | `session_limits` | Limits for every session's scope. | `MemoryHigh=6G`, `MemoryMax=8G`, `MemorySwapMax=2G`, `TasksMax=4096` |
 | `profiles.<name>.account` | The account this profile should be logged into; a mismatch is a warning. | none |
+| `profiles.<name>.setup` | The setup the profile was made from; `doctor` compares the profile with it. Written by `new` and `apply`. Not for `default`. See [Setups](#setups). | none (not checked) |
+| `setups.<name>` | A setup: `from`, `settings`, `plugins`, `claude_md`, `links`. See [Setups](#setups). | `default` and `clean` are built in |
 | `profiles.<name>.slice_limits` | Limits for all of the profile's sessions together. | none |
 | `profiles.<name>.session_limits` | Per-session overrides for this profile. | none |
 | `profiles.<name>.chromes` | The Chromes this profile's sessions may use, by name; the first is the default. Each must exist in `chromes`; a Chrome may be listed by several profiles. `claude-profile chrome` and the picker's `c` write this key. | none |
@@ -633,7 +734,8 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
   `transcript`, `last_written`, `size` and `last_active`. Times are
   RFC 3339.
 - `claude-profile show --json <profile>` prints one object: `profile`,
-  `config_dir`, `account`, `reserved`, `chromes` (a list of `{"name", "default",
+  `config_dir`, `account`, `reserved`, `setup` (the profile's recorded
+  [setup](#setups), `""` for none), `chromes` (a list of `{"name", "default",
   "running"}`), `running`, `busy`, `suspended`, `remote_attached` and
   `outdated` (counts of its sessions), `installed_version`, `settings`,
   `settings_exists`, `remote_control_at_startup` (`on`, `off` or

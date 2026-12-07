@@ -176,7 +176,9 @@ type showOutput struct {
 	ConfigDir string `json:"config_dir"`
 	Account   string `json:"account"`
 	// Reserved: the profile is Claude Desktop's; nothing is started in it.
-	Reserved         bool           `json:"reserved"`
+	Reserved bool `json:"reserved"`
+	// Setup is the setup recorded for the profile; "" for none.
+	Setup            string         `json:"setup"`
 	Color            *colour.Colour `json:"color,omitempty"`
 	Chromes          []chromeState  `json:"chromes"`
 	Running          int            `json:"running"`
@@ -209,7 +211,7 @@ func cmdShow(args []string, d Deps) int {
 	installed := installedVersion(d, w, d.Env)
 	counts := sessions.Scan(w.profiles, d.ProcRoot, d.panes()).Count(p.Name, installed)
 	row := w.whichRow(p)
-	out := showOutput{Profile: p.Name, ConfigDir: p.Dir, Account: p.Account, Reserved: p.Reserved(), Color: row.Color, Chromes: []chromeState{},
+	out := showOutput{Profile: p.Name, ConfigDir: p.Dir, Account: p.Account, Reserved: p.Reserved(), Setup: w.cfg.Profiles[p.Name].Setup, Color: row.Color, Chromes: []chromeState{},
 		Running: counts.Running, Busy: counts.Busy, Suspended: counts.Suspended, RemoteAttached: counts.Remote,
 		Outdated: counts.Outdated, InstalledVersion: installed, Inventory: inventory.Read(p, w.home)}
 	running := runningChromes(d, w)
@@ -228,6 +230,7 @@ func cmdShow(args []string, d Deps) int {
 		name += "  (" + profile.ReservedNote + ": nothing is started or changed in it)"
 	}
 	say("profile          %s\nconfig directory %s\naccount          %s\n", name, p.Dir, cmp.Or(p.Account, "(not logged in)"))
+	say("setup            %s\n", cmp.Or(out.Setup, "(none)"))
 	say("sessions         %d running (%d busy), %d suspended", counts.Running, counts.Busy, counts.Suspended)
 	if counts.Outdated > 0 {
 		say(", %d not on the installed Claude Code %s", counts.Outdated, installed)

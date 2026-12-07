@@ -1,0 +1,1141 @@
+package cli
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// fakeClaude stands in for Claude Code's login, plugin and mcp commands.
+// It writes what the real one (2.1.337) was found to write: see "Plugins"
+// in the setups design document.
+type fakeClaude struct {
+	f *fixture
+	// markets maps what `plugin marketplace add` is given to the
+	// marketplace's name.
+	markets map[string]string
+	// fail maps the start of a command line (after "claude ") to make it
+	// fail.
+	fail map[string]bool
+	// calls are the command lines, without the program; envs their
+	// environments; stdins what each was given on stdin.
+	calls  []string
+	envs   []map[string]string
+	stdins []string
+}
+
+func (c *fakeClaude) edit(path string, change func(map[string]any)) error {
+	v := map[string]any{}
+	if data, err := os.ReadFile(path); err == nil {
+		if err := json.Unmarshal(data, &v); err != nil {
+			return err
+		}
+	}
+	change(v)
+	data, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o644)
+}
+
+func object(v map[string]any, key string) map[string]any {
+	m, _ := v[key].(map[string]any)
+	if m == nil {
+		m = map[string]any{}
+		v[key] = m
+	}
+	return m
+}
+
+func (c *fakeClaude) run(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	if filepath.Base(argv[0]) != "claude" {
+		return nil // systemctl and the like
+	}
+	args := argv[1:]
+	line := strings.Join(args, " ")
+	e := envOf(env)
+	in := ""
+	if stdin != nil {
+		data, _ := io.ReadAll(stdin)
+		in = string(data)
+	}
+	c.calls, c.envs, c.stdins = append(c.calls, line), append(c.envs, e), append(c.stdins, in)
+	for prefix := range c.fail {
+		if strings.HasPrefix(line, prefix) {
+			io.WriteString(stderr, "some detail\nthe last line of the error\n")
+			return errors.New("exit status 1")
+		}
+	}
+	dir := e["CLAUDE_CONFIG_DIR"]
+	if dir == "" {
+		return errors.New("the fake claude was run without CLAUDE_CONFIG_DIR")
+	}
+	settings, global := filepath.Join(dir, "settings.json"), filepath.Join(dir, ".claude.json")
+	switch {
+	case strings.HasPrefix(line, "auth login"):
+		return c.edit(global, func(v map[string]any) {
+			v["oauthAccount"] = map[string]any{"emailAddress": "new@example.com"}
+		})
+	case strings.HasPrefix(line, "mcp add-json --scope user ") && len(args) == 6 && args[5] == "-":
+		// The real one refuses stdin inside a session.
+		if e["CLAUDECODE"] != "" {
+			return errors.New("stdin refused inside a session")
+		}
+		var def any
+		if err := json.Unmarshal([]byte(in), &def); err != nil {
+			return err
+		}
+		return c.edit(global, func(v map[string]any) { object(v, "mcpServers")[args[4]] = def })
+	case strings.HasPrefix(line, "mcp remove --scope user ") && len(args) == 5:
+		return c.edit(global, func(v map[string]any) { delete(object(v, "mcpServers"), args[4]) })
+	case strings.HasPrefix(line, "plugin marketplace add ") && len(args) == 4:
+		name, ok := c.markets[args[3]]
+		if !ok {
+			return errors.New("no such marketplace source")
+		}
+		source := map[string]any{"source": "github", "repo": args[3]}
+		if err := c.edit(filepath.Join(dir, "plugins", "known_marketplaces.json"), func(v map[string]any) {
+			v[name] = map[string]any{"source": source, "installLocation": filepath.Join(dir, "plugins", "marketplaces", name)}
+		}); err != nil {
+			return err
+		}
+		return c.edit(settings, func(v map[string]any) {
+			if m := object(v, "extraKnownMarketplaces"); m[name] == nil {
+				m[name] = map[string]any{"source": source}
+			}
+		})
+	case strings.HasPrefix(line, "plugin install ") && len(args) == 5 && args[3] == "--scope" && args[4] == "user":
+		id := args[2]
+		_, market, _ := strings.Cut(id, "@")
+		known := map[string]any{}
+		if data, err := os.ReadFile(filepath.Join(dir, "plugins", "known_marketplaces.json")); err == nil {
+			json.Unmarshal(data, &known)
+		}
+		if known[market] == nil {
+			io.WriteString(stderr, "not found in marketplace\n")
+			return errors.New("exit status 1")
+		}
+		if err := c.edit(filepath.Join(dir, "plugins", "installed_plugins.json"), func(v map[string]any) {
+			v["version"] = 2
+			object(v, "plugins")[id] = []any{map[string]any{"scope": "user"}}
+		}); err != nil {
+			return err
+		}
+		return c.edit(settings, func(v map[string]any) { object(v, "enabledPlugins")[id] = true })
+	}
+	return errors.New("the fake claude does not know: " + line)
+}
+
+const baseSettingsJSON = `{
+  "model": "opus",
+  "statusLine": {"type": "command", "command": "~/.claude/bin/statusline.py"},
+  "cleanupPeriodDays": 1095,
+  "enabledPlugins": {"review@official": true, "notes@mine": true, "data@synced": true, "off@official": false},
+  "extraKnownMarketplaces": {"mine": {"source": {"source": "github", "repo": "me/plugins"}}}
+}`
+
+// setupsFixture has the default profile as a base worth copying: settings,
+// CLAUDE.md, a skill and an agent, two MCP servers (one holding a token),
+// and plugins from a marketplace its settings list and one only its
+// plugins/known_marketplaces.json knows.
+func setupsFixture(t *testing.T) (*fixture, *fakeClaude, string) {
+	t.Helper()
+	f := newFixture(t)
+	def := f.profile("default", "me@example.com")
+	f.write(filepath.Join(def, "settings.json"), baseSettingsJSON, 0o644)
+	f.write(filepath.Join(def, "CLAUDE.md"), "# Global instructions\n\nBe brief.\n", 0o644)
+	f.write(filepath.Join(def, "skills", "tidy", "SKILL.md"), "tidy", 0o644)
+	f.write(filepath.Join(def, "agents", "helper.md"), "helper", 0o644)
+	f.write(filepath.Join(def, ".credentials.json"), `{"secret": true}`, 0o600)
+	f.write(filepath.Join(def, "plugins", "known_marketplaces.json"),
+		`{"official": {"source": {"source": "github", "repo": "anthropics/official"}}, "mine": {"source": {"source": "github", "repo": "me/plugins"}}}`, 0o644)
+	f.write(filepath.Join(f.home, ".claude.json"),
+		`{"oauthAccount": {"emailAddress": "me@example.com"}, "mcpServers": {"tracker": {"type": "http", "url": "https://example.com/mcp", "headers": {"Authorization": "Bearer sekrit-token"}}, "local": {"command": "srv", "args": ["--port", 1]}}}`, 0o644)
+	c := &fakeClaude{f: f, markets: map[string]string{"anthropics/official": "official", "me/plugins": "mine"}, fail: map[string]bool{}}
+	f.d.Run = c.run
+	return f, c, def
+}
+
+func readJSON(t *testing.T, path string) map[string]any {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v map[string]any
+	if err := json.Unmarshal(data, &v); err != nil {
+		t.Fatalf("%s: %v", path, err)
+	}
+	return v
+}
+
+func (f *fixture) recordedSetup(name string) string {
+	f.t.Helper()
+	data, err := os.ReadFile(filepath.Join(f.home, ".config", "claude-profile", "config.json"))
+	if err != nil {
+		return ""
+	}
+	var cfg struct {
+		Profiles map[string]struct {
+			Setup string `json:"setup"`
+		} `json:"profiles"`
+	}
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		f.t.Fatal(err)
+	}
+	return cfg.Profiles[name].Setup
+}
+
+// doctorLines are doctor's lines about setups (the fixture has no systemd,
+// so other checks fail and the exit status says nothing here).
+func (f *fixture) doctorLines(args ...string) string {
+	f.t.Helper()
+	f.run("claude-profile", append([]string{"doctor"}, args...)...)
+	var out []string
+	keep := false
+	for _, l := range strings.Split(f.out.String(), "\n") {
+		switch {
+		case strings.Contains(l, " setup (") || strings.HasPrefix(l, "note  profile") && strings.Contains(l, "MCP server"):
+			keep = true
+		case !strings.HasPrefix(l, "      "):
+			keep = false
+		}
+		if keep {
+			out = append(out, l)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+// A new profile gets the default profile's setup, its own copy of the
+// settings, and passes doctor straight away; nothing of the default
+// profile's is changed.
+func TestNewGivesTheDefaultSetup(t *testing.T) {
+	f, c, def := setupsFixture(t)
+	before := f.desktop()
+	if code := f.run("claude-profile", "new", "fresh"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	dir := filepath.Join(f.home, ".claude-fresh")
+	got := readJSON(t, filepath.Join(dir, "settings.json"))
+	want := readJSON(t, filepath.Join(def, "settings.json"))
+	// The marketplace the base's settings did not list is listed now.
+	want["extraKnownMarketplaces"].(map[string]any)["official"] = map[string]any{"source": map[string]any{"source": "github", "repo": "anthropics/official"}}
+	if g, w := mustJSON(t, got), mustJSON(t, want); g != w {
+		t.Errorf("settings.json:\n got %s\nwant %s", g, w)
+	}
+	if fi, err := os.Lstat(filepath.Join(dir, "settings.json")); err != nil || !fi.Mode().IsRegular() {
+		t.Errorf("settings.json is not the profile's own file: %v %v", fi, err)
+	}
+	md, err := os.ReadFile(filepath.Join(dir, "CLAUDE.md"))
+	if fi, lerr := os.Lstat(filepath.Join(dir, "CLAUDE.md")); err != nil || lerr != nil || !fi.Mode().IsRegular() || string(md) != "# Global instructions\n\nBe brief.\n" {
+		t.Errorf("CLAUDE.md: %q %v %v", md, err, lerr)
+	}
+	for link, target := range map[string]string{"skills/tidy": filepath.Join(def, "skills", "tidy"), "agents/helper.md": filepath.Join(def, "agents", "helper.md")} {
+		if got, err := os.Readlink(filepath.Join(dir, link)); err != nil || got != target {
+			t.Errorf("%s -> %q, %v; want %s", link, got, err, target)
+		}
+	}
+	for _, not := range []string{".credentials.json", "projects"} {
+		if _, err := os.Lstat(filepath.Join(dir, not)); !os.IsNotExist(err) {
+			t.Errorf("%s was taken from the base: %v", not, err)
+		}
+	}
+	global := readJSON(t, filepath.Join(dir, ".claude.json"))
+	if g, w := mustJSON(t, global["mcpServers"]), mustJSON(t, readJSON(t, filepath.Join(f.home, ".claude.json"))["mcpServers"]); g != w {
+		t.Errorf("mcpServers:\n got %s\nwant %s", g, w)
+	}
+	// The login first, then the servers, then each marketplace before its
+	// plugins; the synced plugin and the one switched off are not installed.
+	wantCalls := []string{
+		"auth login --claudeai",
+		"mcp add-json --scope user local -",
+		"mcp add-json --scope user tracker -",
+		"plugin marketplace add me/plugins",
+		"plugin install notes@mine --scope user",
+		"plugin marketplace add anthropics/official",
+		"plugin install review@official --scope user",
+	}
+	if !slices.Equal(c.calls, wantCalls) {
+		t.Errorf("claude was run as:\n %s\nwant:\n %s", strings.Join(c.calls, "\n "), strings.Join(wantCalls, "\n "))
+	}
+	// A server's definition goes on stdin, and is printed nowhere.
+	for _, where := range []string{strings.Join(c.calls, "\n"), f.errb.String(), f.out.String()} {
+		if strings.Contains(where, "sekrit-token") {
+			t.Errorf("the token is shown: %s", where)
+		}
+	}
+	if !strings.Contains(strings.Join(c.stdins, "\n"), "sekrit-token") {
+		t.Errorf("the definition was not given on stdin: %q", c.stdins)
+	}
+	if got := f.recordedSetup("fresh"); got != "default" {
+		t.Errorf("profiles.fresh.setup = %q", got)
+	}
+	if !strings.Contains(f.errb.String(), "data@synced") {
+		t.Errorf("nothing says the synced plugin was left out: %s", f.errb)
+	}
+	if after := f.desktop(); !maps.Equal(before, after) {
+		t.Errorf("the default profile changed")
+	}
+	if got, want := f.doctorLines(), "ok    profile fresh setup (default)"; got != want {
+		t.Errorf("doctor:\n got %s\nwant %s", got, want)
+	}
+	if after := f.desktop(); !maps.Equal(before, after) {
+		t.Errorf("doctor changed the default profile")
+	}
+}
+
+func mustJSON(t *testing.T, v any) string {
+	t.Helper()
+	data, err := json.MarshalIndent(v, "", " ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// Claude Code's own commands are run for the new profile, and not as part
+// of the session new is run from.
+func TestSetupCommandsRunOutsideTheSession(t *testing.T) {
+	f, c, _ := setupsFixture(t)
+	f.d.Env["CLAUDECODE"] = "1"
+	f.d.Env["CLAUDE_CODE_ENTRYPOINT"] = "cli"
+	f.d.Env["CLAUDE_CONFIG_DIR"] = filepath.Join(f.home, ".claude")
+	if code := f.run("claude-profile", "new", "fresh"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	for i, e := range c.envs {
+		if e["CLAUDE_CONFIG_DIR"] != filepath.Join(f.home, ".claude-fresh") {
+			t.Errorf("%s: CLAUDE_CONFIG_DIR=%s", c.calls[i], e["CLAUDE_CONFIG_DIR"])
+		}
+		if i > 0 && (e["CLAUDECODE"] != "" || e["CLAUDE_CODE_ENTRYPOINT"] != "") {
+			t.Errorf("%s: run with the session's variables: %v", c.calls[i], e)
+		}
+	}
+}
+
+func TestNewWithTheCleanSetup(t *testing.T) {
+	f, c, _ := setupsFixture(t)
+	if code := f.run("claude-profile", "new", "--setup", "clean", "bare"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	dir := filepath.Join(f.home, ".claude-bare")
+	if g, w := mustJSON(t, readJSON(t, filepath.Join(dir, "settings.json"))), mustJSON(t, map[string]any{"statusLine": map[string]any{"type": "command", "command": "~/.claude/bin/statusline.py"}}); g != w {
+		t.Errorf("settings.json = %s, want only the status line", g)
+	}
+	entries, _ := os.ReadDir(dir)
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if want := []string{".claude.json", "settings.json"}; !slices.Equal(names, want) {
+		t.Errorf("the clean profile holds %q, want %q", names, want)
+	}
+	if !slices.Equal(c.calls, []string{"auth login --claudeai"}) {
+		t.Errorf("claude was run as %q", c.calls)
+	}
+	if got := f.recordedSetup("bare"); got != "clean" {
+		t.Errorf("profiles.bare.setup = %q", got)
+	}
+	if got, want := f.doctorLines(), "ok    profile bare setup (clean)"; got != want {
+		t.Errorf("doctor: %s", got)
+	}
+}
+
+func TestNewWithASetupFromTheConfig(t *testing.T) {
+	f, c, _ := setupsFixture(t)
+	f.config(`{"setups": {"review": {"from": "clean", "settings": {"model": "sonnet"}, "plugins": ["review@official"]}}}`)
+	if code := f.run("claude-profile", "new", "--setup", "review", "rev"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	got := readJSON(t, filepath.Join(f.home, ".claude-rev", "settings.json"))
+	if got["model"] != "sonnet" || mustJSON(t, got["enabledPlugins"]) != mustJSON(t, map[string]any{"review@official": true}) {
+		t.Errorf("settings.json = %s", mustJSON(t, got))
+	}
+	if want := []string{"auth login --claudeai", "plugin marketplace add anthropics/official", "plugin install review@official --scope user"}; !slices.Equal(c.calls, want) {
+		t.Errorf("claude was run as %q", c.calls)
+	}
+	if got, want := f.doctorLines(), "ok    profile rev setup (review)"; got != want {
+		t.Errorf("doctor: %s", got)
+	}
+}
+
+// A setup that cannot be worked out stops new before anything is made.
+func TestNewWithASetupThatCannotBeUsed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		config, setup, want string
+		exit                int
+	}{
+		"unknown":         {`{}`, "nope", `no setup named "nope" (setups: default, clean)`, exitUsage},
+		"base is missing": {`{"setups": {"gone": {"from": "/nowhere/at/all"}}}`, "gone", "/nowhere/at/all", exitFail},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, c, _ := setupsFixture(t)
+			f.config(tc.config)
+			code := f.run("claude-profile", "new", "--setup", tc.setup, "fresh")
+			if code != tc.exit || !strings.Contains(f.errb.String(), tc.want) {
+				t.Errorf("exit %d, want %d; stderr %s", code, tc.exit, f.errb)
+			}
+			if _, err := os.Lstat(filepath.Join(f.home, ".claude-fresh")); !os.IsNotExist(err) || len(c.calls) != 0 {
+				t.Errorf("something was made or run: %v, %q", err, c.calls)
+			}
+		})
+	}
+}
+
+// A login that fails leaves nothing of the setup behind.
+func TestNewLoginFailsAfterTheSetupsFiles(t *testing.T) {
+	f, c, _ := setupsFixture(t)
+	before := f.desktop()
+	c.fail["auth login"] = true
+	if code := f.run("claude-profile", "new", "fresh"); code != exitFail {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	if _, err := os.Lstat(filepath.Join(f.home, ".claude-fresh")); !os.IsNotExist(err) {
+		t.Errorf("the profile directory is left behind: %v (%s)", err, f.errb)
+	}
+	if f.recordedSetup("fresh") != "" || !maps.Equal(before, f.desktop()) {
+		t.Errorf("a setup was recorded, or the default profile changed")
+	}
+}
+
+// A plugin that cannot be installed is said so, the rest carries on, the
+// setup is recorded, and doctor and apply take it from there.
+func TestNewWithAPluginThatFails(t *testing.T) {
+	f, c, _ := setupsFixture(t)
+	c.fail["plugin install notes@mine"] = true
+	if code := f.run("claude-profile", "new", "fresh"); code != exitFail {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	for _, want := range []string{"FAILED: plugin notes@mine: installed: exit status 1: the last line of the error", "claude-profile apply fresh"} {
+		if !strings.Contains(f.errb.String(), want) {
+			t.Errorf("stderr lacks %q:\n%s", want, f.errb)
+		}
+	}
+	if !slices.Contains(c.calls, "plugin install review@official --scope user") {
+		t.Errorf("the other plugin was not installed: %q", c.calls)
+	}
+	if got := f.recordedSetup("fresh"); got != "default" {
+		t.Errorf("profiles.fresh.setup = %q", got)
+	}
+	got := f.doctorLines()
+	if !strings.HasPrefix(got, "FAIL  profile fresh setup (default): 1 difference; to mend, run claude-profile apply fresh") ||
+		!strings.Contains(got, "\n      plugin notes@mine: switched on, and not installed") {
+		t.Errorf("doctor:\n%s", got)
+	}
+	// Mended, apply finishes the job with the one step that was left.
+	delete(c.fail, "plugin install notes@mine")
+	c.calls = nil
+	if code := f.run("claude-profile", "apply", "fresh"); code != exitOK {
+		t.Fatalf("apply: exit %d: %s", code, f.errb)
+	}
+	if want := []string{"plugin install notes@mine --scope user"}; !slices.Equal(c.calls, want) {
+		t.Errorf("apply ran %q, want %q", c.calls, want)
+	}
+	if got, want := f.doctorLines(), "ok    profile fresh setup (default)"; got != want {
+		t.Errorf("doctor after apply: %s", got)
+	}
+}
+
+// A marketplace that cannot be added fails its plugins without trying them.
+func TestNewWithAMarketplaceThatFails(t *testing.T) {
+	f, c, _ := setupsFixture(t)
+	c.fail["plugin marketplace add me/plugins"] = true
+	if code := f.run("claude-profile", "new", "fresh"); code != exitFail {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	if slices.Contains(c.calls, "plugin install notes@mine --scope user") {
+		t.Errorf("the plugin was tried without its marketplace: %q", c.calls)
+	}
+	if !strings.Contains(f.errb.String(), "plugin notes@mine: not installed, its marketplace could not be added") {
+		t.Errorf("stderr: %s", f.errb)
+	}
+}
+
+// doctor shows a short diff, and only the counts of a long one.
+func TestDoctorShowsHowAProfileDiffers(t *testing.T) {
+	f, _, def := setupsFixture(t)
+	if code := f.run("claude-profile", "new", "fresh"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	dir := filepath.Join(f.home, ".claude-fresh")
+	// The profile changes its model; the base gets a long new CLAUDE.md;
+	// a server is added to the profile only.
+	settings := readJSON(t, filepath.Join(dir, "settings.json"))
+	settings["model"] = "sonnet"
+	f.write(filepath.Join(dir, "settings.json"), mustJSON(t, settings), 0o644)
+	f.write(filepath.Join(def, "CLAUDE.md"), strings.Repeat("a new line\n", 30), 0o644)
+	global := readJSON(t, filepath.Join(dir, ".claude.json"))
+	global["mcpServers"].(map[string]any)["mine-only"] = map[string]any{"command": "x"}
+	f.write(filepath.Join(dir, ".claude.json"), mustJSON(t, global), 0o644)
+
+	want := strings.Join([]string{
+		"FAIL  profile fresh setup (default): 2 differences; to mend, run claude-profile apply fresh (claude-profile apply --dry-run fresh shows what it would do)",
+		"      settings.json model: differs",
+		`        -"sonnet"`,
+		`        +"opus"`,
+		"      CLAUDE.md: differs",
+		"        3 lines removed, 30 lines added",
+		"note  profile fresh: MCP server mine-only is not in the setup",
+	}, "\n")
+	if got := f.doctorLines(); got != want {
+		t.Errorf("doctor:\n got:\n%s\nwant:\n%s", got, want)
+	}
+	if got := f.doctorLines("--setups=warn"); got != strings.Replace(want, "FAIL  ", "warn  ", 1) {
+		t.Errorf("doctor --setups=warn:\n%s", got)
+	}
+	if got := f.doctorLines("--setups=skip"); got != "" {
+		t.Errorf("doctor --setups=skip:\n%s", got)
+	}
+	if code := f.run("claude-profile", "doctor", "--setups=loud"); code != exitUsage {
+		t.Errorf("doctor --setups=loud: exit %d", code)
+	}
+	if code := f.run("claude-profile", "doctor", "extra"); code != exitUsage {
+		t.Errorf("doctor extra: exit %d", code)
+	}
+}
+
+// Whether a difference fails doctor is what --setups decides.
+func TestDoctorSetupsDecidesTheExitStatus(t *testing.T) {
+	f, _, _ := setupsFixture(t)
+	if code := f.run("claude-profile", "new", "--setup", "clean", "bare"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	count := func(args ...string) int {
+		f.run("claude-profile", append([]string{"doctor"}, args...)...)
+		return strings.Count(f.out.String(), "FAIL  ")
+	}
+	base := count()
+	f.write(filepath.Join(f.home, ".claude-bare", "settings.json"), `{}`, 0o644)
+	if got := count(); got != base+1 {
+		t.Errorf("a difference adds %d failed checks, want 1", got-base)
+	}
+	if got := count("--setups=warn"); got != base {
+		t.Errorf("--setups=warn: %d failed checks, want %d", got, base)
+	}
+	if got := count("--setups=skip"); got != base {
+		t.Errorf("--setups=skip: %d failed checks, want %d", got, base)
+	}
+}
+
+func TestDoctorSetupThatCannotBeChecked(t *testing.T) {
+	f, _, _ := setupsFixture(t)
+	f.profile("work", "w@example.com")
+	f.config(`{"setups": {"gone": {"from": "/nowhere/at/all"}}, "profiles": {"work": {"setup": "gone"}, "ghost": {"setup": "clean"}}}`)
+	got := f.doctorLines()
+	for _, want := range []string{"FAIL  profile ghost setup (clean): the profile does not exist", "FAIL  profile work setup (gone): setup gone: "} {
+		if !strings.Contains(got, want) {
+			t.Errorf("doctor lacks %q:\n%s", want, got)
+		}
+	}
+}
+
+// apply brings a profile back, keeps what it replaced, and says what it
+// did; --dry-run says it and does nothing.
+func TestApplyMendsAProfile(t *testing.T) {
+	f, c, def := setupsFixture(t)
+	if code := f.run("claude-profile", "new", "fresh"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	dir := filepath.Join(f.home, ".claude-fresh")
+	if code := f.run("claude-profile", "apply", "--dry-run", "fresh"); code != exitOK || !strings.Contains(f.out.String(), "nothing to do") {
+		t.Fatalf("dry run on a profile that matches: exit %d, %s%s", code, f.out, f.errb)
+	}
+	settings := readJSON(t, filepath.Join(dir, "settings.json"))
+	settings["model"] = "sonnet"
+	drifted := mustJSON(t, settings)
+	f.write(filepath.Join(dir, "settings.json"), drifted, 0o644)
+	if err := os.Remove(filepath.Join(dir, "skills", "tidy")); err != nil {
+		t.Fatal(err)
+	}
+	// The tracker's definition changed in the base.
+	f.write(filepath.Join(f.home, ".claude.json"),
+		`{"oauthAccount": {"emailAddress": "me@example.com"}, "mcpServers": {"tracker": {"type": "http", "url": "https://example.com/v2"}, "local": {"command": "srv", "args": ["--port", 1]}}}`, 0o644)
+
+	before := f.tree(dir)
+	c.calls = nil
+	code := f.run("claude-profile", "apply", "--dry-run", "fresh")
+	if code != exitFail || len(c.calls) != 0 || !maps.Equal(before, f.tree(dir)) {
+		t.Fatalf("dry run: exit %d, ran %q, changed %v", code, c.calls, !maps.Equal(before, f.tree(dir)))
+	}
+	for _, want := range []string{"settings.json: replaced", `-  "model": "sonnet"`, `+  "model": "opus"`, "skills/tidy: ", "MCP server tracker: removed, to be added again (would run: claude mcp remove --scope user tracker)", "MCP server tracker: added (would run: claude mcp add-json --scope user tracker -)"} {
+		if !strings.Contains(f.errb.String(), want) {
+			t.Errorf("the dry run does not say %q:\n%s", want, f.errb)
+		}
+	}
+	if !strings.Contains(f.out.String(), "4 changes (nothing was changed)") {
+		t.Errorf("dry run stdout: %s", f.out)
+	}
+
+	if code := f.run("claude-profile", "apply", "fresh"); code != exitOK {
+		t.Fatalf("apply: exit %d: %s", code, f.errb)
+	}
+	if !strings.Contains(f.out.String(), "profile fresh now matches setup default (4 changes)") {
+		t.Errorf("apply stdout: %s", f.out)
+	}
+	if want := []string{"mcp remove --scope user tracker", "mcp add-json --scope user tracker -"}; !slices.Equal(c.calls, want) {
+		t.Errorf("apply ran %q, want %q", c.calls, want)
+	}
+	if kept, err := os.ReadFile(filepath.Join(dir, "settings.json.before-apply")); err != nil || string(kept) != drifted {
+		t.Errorf("the replaced settings.json was not kept: %v", err)
+	}
+	if got, err := os.Readlink(filepath.Join(dir, "skills", "tidy")); err != nil || got != filepath.Join(def, "skills", "tidy") {
+		t.Errorf("skills/tidy: %q %v", got, err)
+	}
+	if got, want := f.doctorLines(), "ok    profile fresh setup (default)"; got != want {
+		t.Errorf("doctor after apply: %s", got)
+	}
+	c.calls = nil
+	if code := f.run("claude-profile", "apply", "fresh"); code != exitOK || len(c.calls) != 0 || !strings.Contains(f.out.String(), "nothing to do") {
+		t.Errorf("a second apply: exit %d, ran %q, %s", code, c.calls, f.out)
+	}
+}
+
+// apply --setup gives a profile made before setups one, and records it.
+func TestApplyGivesAnOldProfileASetup(t *testing.T) {
+	f, _, _ := setupsFixture(t)
+	work := f.profile("work", "w@example.com")
+	f.write(filepath.Join(work, "settings.json"), `{"model": "haiku"}`, 0o644)
+	if got := f.doctorLines(); got != "" {
+		t.Errorf("a profile with no setup is checked: %s", got)
+	}
+	if code := f.run("claude-profile", "apply", "work"); code != exitUsage || !strings.Contains(f.errb.String(), "has no setup recorded") {
+		t.Errorf("apply with no setup: exit %d, %s", code, f.errb)
+	}
+	// A dry run records nothing.
+	if code := f.run("claude-profile", "apply", "--dry-run", "--setup", "clean", "work"); code != exitFail || f.recordedSetup("work") != "" {
+		t.Errorf("dry run: exit %d, recorded %q", code, f.recordedSetup("work"))
+	}
+	if code := f.run("claude-profile", "apply", "--setup", "clean", "work"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	if got := f.recordedSetup("work"); got != "clean" {
+		t.Errorf("profiles.work.setup = %q", got)
+	}
+	if got, want := f.doctorLines(), "ok    profile work setup (clean)"; got != want {
+		t.Errorf("doctor: %s", got)
+	}
+}
+
+func TestApplyRefusals(t *testing.T) {
+	f, c, _ := setupsFixture(t)
+	f.profile("work", "w@example.com")
+	f.profile("out", "")
+	before := f.desktop()
+	for name, tc := range map[string]struct {
+		args []string
+		want string
+	}{
+		"the reserved profile": {[]string{"--setup", "clean", "default"}, "reserved for Claude Desktop"},
+		"not logged in":        {[]string{"--setup", "clean", "out"}, "is not logged in"},
+		"no such profile":      {[]string{"--setup", "clean", "nope"}, `no profile named "nope"`},
+		"no such setup":        {[]string{"--setup", "nope", "work"}, `no setup named "nope"`},
+		"no profile":           {[]string{"--setup", "clean"}, "usage:"},
+		"two profiles":         {[]string{"work", "out"}, "usage:"},
+	} {
+		code := f.run("claude-profile", append([]string{"apply"}, tc.args...)...)
+		if code != exitUsage || !strings.Contains(f.errb.String(), tc.want) {
+			t.Errorf("%s: exit %d, stderr %s", name, code, f.errb)
+		}
+	}
+	if len(c.calls) != 0 || !maps.Equal(before, f.desktop()) || f.recordedSetup("work") != "" {
+		t.Errorf("a refused apply did something: %q", c.calls)
+	}
+}
+
+// A file where a link belongs is never replaced: apply says so and fails.
+func TestApplyDoesNotReplaceAFileWhereALinkBelongs(t *testing.T) {
+	f, _, _ := setupsFixture(t)
+	if code := f.run("claude-profile", "new", "fresh"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	path := filepath.Join(f.home, ".claude-fresh", "agents", "helper.md")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	f.write(path, "my own", 0o644)
+	if code := f.run("claude-profile", "apply", "fresh"); code != exitFail || !strings.Contains(f.errb.String(), "agents/helper.md") {
+		t.Errorf("exit %d, stderr %s", code, f.errb)
+	}
+	if data, _ := os.ReadFile(path); string(data) != "my own" {
+		t.Errorf("the file was replaced: %q", data)
+	}
+}
+
+// The picker offers default, clean, then the config's setups by name.
+func TestPickerSetups(t *testing.T) {
+	f, _, _ := setupsFixture(t)
+	f.config(`{"setups": {"zeta": {"from": "~/base"}, "alpha": {"from": "default", "settings": {"model": "x", "theme": "y"}, "plugins": ["a@b"]}}}`)
+	w, err := load(f.d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, s := range pickerSetups(w) {
+		got = append(got, s.Name+": "+s.About)
+	}
+	want := []string{
+		"default: your usual: what ~/.claude has",
+		"clean: nothing but the status line",
+		"alpha: from default, with 2 settings, 1 plugin",
+		"zeta: from ~/base",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+}
+
+// show names the profile's setup; the JSON key is always there.
+func TestShowNamesTheSetup(t *testing.T) {
+	f, _, _ := setupsFixture(t)
+	f.profile("old", "o@example.com")
+	if code := f.run("claude-profile", "new", "--setup", "clean", "bare"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	for name, want := range map[string]string{"bare": "clean", "old": ""} {
+		if code := f.run("claude-profile", "show", "--json", name); code != exitOK {
+			t.Fatalf("show %s: exit %d: %s", name, code, f.errb)
+		}
+		var out map[string]any
+		if err := json.Unmarshal(f.out.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := out["setup"]; !ok || got != want {
+			t.Errorf("show --json %s: setup = %v (present %v), want %q", name, got, ok, want)
+		}
+	}
+	f.run("claude-profile", "show", "bare")
+	if !strings.Contains(f.out.String(), "setup            clean\n") {
+		t.Errorf("show bare:\n%s", f.out)
+	}
+	f.run("claude-profile", "show", "old")
+	if !strings.Contains(f.out.String(), "setup            (none)\n") {
+		t.Errorf("show old:\n%s", f.out)
+	}
+}
+
+// A profile made by hand may share a directory with the base through a
+// link. Nothing is made, replaced or removed through it: the base is as it
+// was, and apply and doctor say what is in the way.
+func TestApplyWritesNothingThroughALinkedDirectory(t *testing.T) {
+	f, c, def := setupsFixture(t)
+	// The base has what apply would otherwise "mend": a link that leads
+	// nowhere, and a relative link.
+	if err := os.Symlink("/nowhere/at/all", filepath.Join(def, "skills", "stale")); err != nil {
+		t.Fatal(err)
+	}
+	f.write(filepath.Join(def, "commands", "real.md"), "real", 0o644)
+	if err := os.Symlink("real.md", filepath.Join(def, "commands", "c.md")); err != nil {
+		t.Fatal(err)
+	}
+	work := f.profile("work", "w@example.com")
+	for _, sub := range []string{"skills", "commands"} {
+		if err := os.Symlink(filepath.Join(def, sub), filepath.Join(work, sub)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := f.desktop()
+	for _, args := range [][]string{{"apply", "--dry-run", "--setup", "default", "work"}, {"apply", "--setup", "default", "work"}, {"apply", "work"}} {
+		code := f.run("claude-profile", args...)
+		if after := f.desktop(); !maps.Equal(before, after) {
+			t.Fatalf("%v changed the default profile:\nbefore %q\n after %q", args, before, after)
+		}
+		if code != exitFail || !strings.Contains(f.errb.String(), "skills/tidy") || !strings.Contains(f.errb.String(), "commands/c.md") {
+			t.Errorf("%v: exit %d, stderr %s", args, code, f.errb)
+		}
+	}
+	got := f.doctorLines()
+	if !strings.Contains(got, "skills/tidy: skills is not a directory of the profile's own, so no link can be put in it") {
+		t.Errorf("doctor:\n%s", got)
+	}
+	if after := f.desktop(); !maps.Equal(before, after) {
+		t.Errorf("doctor changed the default profile")
+	}
+	_ = c
+}
+
+// A setup whose own link holds a link the base gives is refused: the inner
+// one would be made in the base.
+func TestASetupWithALinkInsideALinkIsRefused(t *testing.T) {
+	f, c, _ := setupsFixture(t)
+	f.config(`{"setups": {"shared": {"from": "default", "links": {"skills": "~/.claude/skills"}}}}`)
+	before := f.desktop()
+	code := f.run("claude-profile", "new", "--setup", "shared", "fresh")
+	if code != exitFail || !strings.Contains(f.errb.String(), "the link skills/tidy is inside the link skills") {
+		t.Errorf("exit %d, stderr %s", code, f.errb)
+	}
+	if _, err := os.Lstat(filepath.Join(f.home, ".claude-fresh")); !os.IsNotExist(err) || len(c.calls) != 0 || !maps.Equal(before, f.desktop()) {
+		t.Errorf("something was made, run or changed: %v %q", err, c.calls)
+	}
+}
+
+// Text from files (a CLAUDE.md, a plugin's ID, what claude prints) reaches
+// the terminal without its escape sequences.
+func TestSetupOutputHasNoEscapes(t *testing.T) {
+	f, c, def := setupsFixture(t)
+	if code := f.run("claude-profile", "new", "fresh"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	f.write(filepath.Join(def, "CLAUDE.md"), "# Global \x1b[31minstructions\n", 0o644)
+	settings := readJSON(t, filepath.Join(def, "settings.json"))
+	settings["enabledPlugins"].(map[string]any)["evil\x1b[31m@mine"] = true
+	settings["model"] = "o\x1b[2Jpus"
+	f.write(filepath.Join(def, "settings.json"), mustJSON(t, settings), 0o644)
+	c.fail["plugin install evil"] = true
+	path := filepath.Join(f.home, ".claude-fresh", "agents", "helper.md")
+	os.Remove(path)
+	f.write(path, "in the way", 0o644)
+	for _, args := range [][]string{{"doctor"}, {"apply", "--dry-run", "fresh"}, {"apply", "fresh"}} {
+		f.run("claude-profile", args...)
+		if all := f.out.String() + f.errb.String(); strings.Contains(all, "\x1b") {
+			t.Errorf("%v prints an escape character:\n%q", args, all)
+		} else if !strings.Contains(all, "evil") && !strings.Contains(all, "instructions") {
+			t.Errorf("%v says nothing of what differs:\n%s", args, all)
+		}
+	}
+}
+
+// doctor and apply agree: what one calls a match, the other leaves alone.
+func TestDoctorAndApplyAgree(t *testing.T) {
+	for name, tc := range map[string]struct{ base, profile string }{
+		"empty plugin objects":  {`{"statusLine": {"type": "command", "command": "x"}}`, `{"statusLine": {"type": "command", "command": "x"}, "enabledPlugins": {}, "extraKnownMarketplaces": {}}`},
+		"numbers written anew":  {`{"statusLine": {"n": 1.0, "m": 1e2}}`, `{"statusLine": {"n": 1, "m": 100}}`},
+		"key order and spacing": {`{"statusLine": {"a": 1, "b": [1, 2]}}`, "{\"statusLine\":{\"b\":[1,2],\"a\":1}}"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, _, def := setupsFixture(t)
+			f.write(filepath.Join(def, "settings.json"), tc.base, 0o644)
+			work := f.profile("work", "w@example.com")
+			f.write(filepath.Join(work, "settings.json"), tc.profile, 0o644)
+			f.config(`{"profiles": {"work": {"setup": "clean"}}}`)
+			if got, want := f.doctorLines(), "ok    profile work setup (clean)"; got != want {
+				t.Errorf("doctor: %s", got)
+			}
+			if code := f.run("claude-profile", "apply", "--dry-run", "work"); code != exitOK {
+				t.Errorf("apply --dry-run: exit %d: %s%s", code, f.out, f.errb)
+			}
+			if code := f.run("claude-profile", "apply", "work"); code != exitOK {
+				t.Errorf("apply: exit %d", code)
+			}
+			if data, _ := os.ReadFile(filepath.Join(work, "settings.json")); string(data) != tc.profile {
+				t.Errorf("apply rewrote a file that matched: %s", data)
+			}
+		})
+	}
+}
+
+// The file apply keeps is the one that was there before it ran, even when
+// one of Claude Code's commands then writes something more and the file is
+// put right a second time. A settings.json only its owner can read stays so.
+func TestApplyKeepsTheOriginalFile(t *testing.T) {
+	f, c, _ := setupsFixture(t)
+	work := f.profile("work", "w@example.com")
+	const original = `{"mine": "the original"}`
+	f.write(filepath.Join(work, "settings.json"), original, 0o600)
+	inner := c.run
+	f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
+		err := inner(argv, env, stdin, stdout, stderr)
+		if len(argv) > 2 && argv[1] == "plugin" && argv[2] == "install" {
+			c.edit(filepath.Join(work, "settings.json"), func(v map[string]any) { v["addedByClaude"] = true })
+		}
+		return err
+	}
+	if code := f.run("claude-profile", "apply", "--setup", "default", "work"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	if kept, err := os.ReadFile(filepath.Join(work, "settings.json.before-apply")); err != nil || string(kept) != original {
+		t.Errorf("the file kept is %q, %v; want the original", kept, err)
+	}
+	if got := readJSON(t, filepath.Join(work, "settings.json")); got["addedByClaude"] != nil || got["model"] != "opus" {
+		t.Errorf("settings.json was not put right again: %v", got)
+	}
+	if !strings.Contains(f.errb.String(), "after Claude Code changed it") {
+		t.Errorf("nothing says the file was put right again: %s", f.errb)
+	}
+	if fi, err := os.Stat(filepath.Join(work, "settings.json")); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("settings.json's mode: %v %v, want 0600", fi.Mode().Perm(), err)
+	}
+	if got, want := f.doctorLines(), "ok    profile work setup (default)"; got != want {
+		t.Errorf("doctor: %s", got)
+	}
+}
+
+// A setup made from the profile it is given to is refused, and recorded
+// by hand it is a failed check that says what to do.
+func TestASetupMadeFromTheProfileItself(t *testing.T) {
+	f, c, _ := setupsFixture(t)
+	work := f.profile("work", "w@example.com")
+	f.write(filepath.Join(work, "skills", "mine", "SKILL.md"), "mine", 0o644)
+	f.config(`{"setups": {"w": {"from": "work"}}}`)
+	before := f.tree(work)
+	code := f.run("claude-profile", "apply", "--setup", "w", "work")
+	if code != exitUsage || !strings.Contains(f.errb.String(), "is made from profile work itself") {
+		t.Errorf("exit %d, stderr %s", code, f.errb)
+	}
+	if !maps.Equal(before, f.tree(work)) || f.recordedSetup("work") != "" || len(c.calls) != 0 {
+		t.Errorf("the refused apply did something")
+	}
+	f.config(`{"setups": {"w": {"from": "work"}}, "profiles": {"work": {"setup": "w"}}}`)
+	if got := f.doctorLines(); !strings.Contains(got, "FAIL  profile work setup (w): the setup is made from this profile itself") {
+		t.Errorf("doctor: %s", got)
+	}
+	// Another profile can have it.
+	f.profile("other", "o@example.com")
+	if code := f.run("claude-profile", "apply", "--setup", "w", "other"); code != exitOK {
+		t.Errorf("apply to another profile: exit %d: %s", code, f.errb)
+	}
+}
+
+// A login that ends with nobody logged in leaves the directory, and says
+// how to finish; that way then works.
+func TestNewWhenTheLoginLogsNobodyIn(t *testing.T) {
+	f, c, _ := setupsFixture(t)
+	inner := c.run
+	loggedIn := false
+	f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
+		if len(argv) > 2 && argv[1] == "auth" && !loggedIn {
+			c.calls = append(c.calls, "auth login (nobody)")
+			return nil
+		}
+		return inner(argv, env, stdin, stdout, stderr)
+	}
+	code := f.run("claude-profile", "new", "fresh")
+	dir := filepath.Join(f.home, ".claude-fresh")
+	want := "profile fresh is still not logged in after the login; " + dir + " is left as it is: log it in with CLAUDE_CONFIG_DIR=" + dir +
+		" claude auth login, then finish its setup with claude-profile apply --setup default fresh\n"
+	if code != exitFail || !strings.HasSuffix(f.errb.String(), want) {
+		t.Fatalf("exit %d, stderr %q", code, f.errb)
+	}
+	// The files were written before the login.
+	if _, err := os.Stat(filepath.Join(dir, "settings.json")); err != nil {
+		t.Errorf("settings.json: %v", err)
+	}
+	// What the message says: the login, then apply.
+	f.write(filepath.Join(dir, ".claude.json"), `{"oauthAccount": {"emailAddress": "new@example.com"}}`, 0o600)
+	if code := f.run("claude-profile", "apply", "--setup", "default", "fresh"); code != exitOK {
+		t.Fatalf("apply: exit %d: %s", code, f.errb)
+	}
+	if got, want := f.doctorLines(), "ok    profile fresh setup (default)"; got != want {
+		t.Errorf("doctor: %s", got)
+	}
+}
+
+// The files and links are there before the login runs.
+func TestNewWritesTheFilesBeforeTheLogin(t *testing.T) {
+	f, c, _ := setupsFixture(t)
+	inner := c.run
+	var atLogin []string
+	f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
+		if len(argv) > 2 && argv[1] == "auth" {
+			for _, name := range []string{"settings.json", "CLAUDE.md", "skills/tidy"} {
+				if _, err := os.Lstat(filepath.Join(envOf(env)["CLAUDE_CONFIG_DIR"], name)); err == nil {
+					atLogin = append(atLogin, name)
+				}
+			}
+		}
+		return inner(argv, env, stdin, stdout, stderr)
+	}
+	if code := f.run("claude-profile", "new", "fresh"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	if want := []string{"settings.json", "CLAUDE.md", "skills/tidy"}; !slices.Equal(atLogin, want) {
+		t.Errorf("at the login the profile held %q, want %q", atLogin, want)
+	}
+}
+
+// What claude prints when an MCP command fails is not repeated: it may
+// hold the definition. A .claude.json that is a link is not changed.
+func TestMCPFailuresAndSharedFiles(t *testing.T) {
+	f, c, _ := setupsFixture(t)
+	c.fail["mcp add-json --scope user tracker"] = true
+	code := f.run("claude-profile", "new", "fresh")
+	if code != exitFail || strings.Contains(f.errb.String(), "the last line of the error") || !strings.Contains(f.errb.String(), "FAILED: MCP server tracker: added: exit status 1: run it by hand") {
+		t.Errorf("exit %d, stderr %s", code, f.errb)
+	}
+	if got := f.doctorLines(); !strings.Contains(got, "MCP server tracker: missing") {
+		t.Errorf("doctor: %s", got)
+	}
+
+	shared := f.profile("shared", "")
+	os.Remove(filepath.Join(shared, ".claude.json"))
+	if err := os.Symlink(filepath.Join(f.home, ".claude.json"), filepath.Join(shared, ".claude.json")); err != nil {
+		t.Fatal(err)
+	}
+	f.write(filepath.Join(f.home, ".config", "claude-profile", "config.json"), `{"setups": {"one": {"from": "fresh"}}}`, 0o644)
+	// fresh has the server "local" and not "tracker"; shared reads the
+	// default profile's .claude.json through its link.
+	global := readJSON(t, filepath.Join(f.home, ".claude-fresh", ".claude.json"))
+	global["mcpServers"].(map[string]any)["only-fresh"] = map[string]any{"command": "x"}
+	f.write(filepath.Join(f.home, ".claude-fresh", ".claude.json"), mustJSON(t, global), 0o600)
+	before := f.desktop()
+	c.calls = nil
+	code = f.run("claude-profile", "apply", "--setup", "one", "shared")
+	if code != exitFail || !strings.Contains(f.errb.String(), "MCP server only-fresh: not changed") {
+		t.Errorf("exit %d, stderr %s", code, f.errb)
+	}
+	for _, call := range c.calls {
+		if strings.HasPrefix(call, "mcp ") {
+			t.Errorf("claude was asked to change the shared file: %s", call)
+		}
+	}
+	if !maps.Equal(before, f.desktop()) {
+		t.Errorf("the default profile changed")
+	}
+}
+
+// --setups=warn does not fail doctor; fail does.
+func TestDoctorSetupsModes(t *testing.T) {
+	f, _, _ := setupsFixture(t)
+	work := f.profile("work", "w@example.com")
+	f.write(filepath.Join(work, "settings.json"), `{"model": "x"}`, 0o644)
+	f.config(`{"profiles": {"work": {"setup": "clean"}}}`)
+	w, err := load(f.d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for mode, want := range map[string]bool{"fail": true, "warn": false, "skip": false} {
+		if got := doctorSetups(f.d, w, mode); got != want {
+			t.Errorf("doctorSetups(%s) = %v, want %v", mode, got, want)
+		}
+	}
+}
+
+// A profile whose plugins directory is a link to the base's: claude would
+// install into the base, so it is not asked to.
+func TestApplyInstallsNothingThroughALinkedPluginStore(t *testing.T) {
+	for _, linked := range []string{"plugins", "plugins/installed_plugins.json", "plugins/known_marketplaces.json",
+		"plugins/marketplaces", "plugins/cache", ".claude.json", ".credentials.json"} {
+		t.Run(linked, func(t *testing.T) {
+			f, c, def := setupsFixture(t)
+			work := f.profile("work", "w@example.com")
+			target := filepath.Join(def, linked)
+			if strings.HasPrefix(linked, "plugins/") && !strings.HasSuffix(linked, ".json") {
+				if err := os.MkdirAll(target, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if linked == ".claude.json" {
+				target = filepath.Join(f.home, ".claude.json")
+				os.Remove(filepath.Join(work, linked))
+			}
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(work, linked)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, filepath.Join(work, linked)); err != nil {
+				t.Fatal(err)
+			}
+			before := f.desktop()
+			code := f.run("claude-profile", "apply", "--setup", "default", "work")
+			if after := f.desktop(); !maps.Equal(before, after) {
+				t.Fatalf("the default profile changed:\nbefore %q\n after %q", before, after)
+			}
+			if code != exitFail || !strings.Contains(f.errb.String(), "plugin notes@mine: not installed") {
+				t.Errorf("exit %d, stderr %s", code, f.errb)
+			}
+			for _, call := range c.calls {
+				if strings.HasPrefix(call, "plugin ") || strings.HasPrefix(linked, ".c") {
+					t.Errorf("claude was asked: %s", call)
+				}
+			}
+		})
+	}
+}
+
+// A login that fails after Claude put files of its own in the directory
+// leaves the setup's files too, and says how to finish.
+func TestNewLoginFailsAfterClaudeWroteItsFiles(t *testing.T) {
+	f, c, _ := setupsFixture(t)
+	f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
+		if len(argv) > 2 && argv[1] == "auth" {
+			f.write(filepath.Join(envOf(env)["CLAUDE_CONFIG_DIR"], ".claude.json"), `{}`, 0o600)
+			return errors.New("exit status 130")
+		}
+		return c.run(argv, env, stdin, stdout, stderr)
+	}
+	code := f.run("claude-profile", "new", "fresh")
+	dir := filepath.Join(f.home, ".claude-fresh")
+	want := dir + " is left as it is: log it in with CLAUDE_CONFIG_DIR=" + dir + " claude auth login, then finish its setup with claude-profile apply --setup default fresh)\n"
+	if code != exitFail || !strings.HasSuffix(f.errb.String(), want) {
+		t.Errorf("exit %d, stderr %q", code, f.errb)
+	}
+	for _, name := range []string{"settings.json", "CLAUDE.md", "skills/tidy", ".claude.json"} {
+		if _, err := os.Lstat(filepath.Join(dir, name)); err != nil {
+			t.Errorf("%s is gone: %v", name, err)
+		}
+	}
+}
+
+// A name that would read as an option, or as the "-" that means stdin, is
+// never handed to claude.
+func TestNamesThatWouldBeOptions(t *testing.T) {
+	f, c, _ := setupsFixture(t)
+	f.write(filepath.Join(f.home, ".claude.json"),
+		`{"oauthAccount": {"emailAddress": "me@example.com"}, "mcpServers": {"-": {"command": "a"}, "--scope": {"command": "b"}, "-x": {"command": "c"}, "fine": {"command": "d"}}}`, 0o644)
+	code := f.run("claude-profile", "new", "--setup", "clean", "bare")
+	if code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	f.config(`{"setups": {"s": {"from": "default"}}, "profiles": {"bare": {"setup": "clean"}}}`)
+	c.calls = nil
+	code = f.run("claude-profile", "apply", "--setup", "s", "bare")
+	var mcp []string
+	for _, call := range c.calls {
+		if strings.HasPrefix(call, "mcp ") {
+			mcp = append(mcp, call)
+		}
+	}
+	if want := []string{"mcp add-json --scope user fine -"}; code != exitFail || !slices.Equal(mcp, want) {
+		t.Errorf("exit %d, mcp calls %q, want %q", code, mcp, want)
+	}
+	for _, name := range []string{`"-"`, `"--scope"`, `"-x"`} {
+		if !strings.Contains(f.errb.String(), name+" cannot be given to claude as an argument") {
+			t.Errorf("stderr does not refuse %s:\n%s", name, f.errb)
+		}
+	}
+}
+
+// With nothing to write (a clean setup and no status line), doctor and
+// apply agree that a profile with no settings.json matches.
+func TestCleanSetupWithNoStatusLine(t *testing.T) {
+	f, _, def := setupsFixture(t)
+	f.write(filepath.Join(def, "settings.json"), `{"model": "opus"}`, 0o644)
+	f.profile("work", "w@example.com")
+	f.config(`{"profiles": {"work": {"setup": "clean"}}}`)
+	if got, want := f.doctorLines(), "ok    profile work setup (clean)"; got != want {
+		t.Errorf("doctor: %s", got)
+	}
+	if code := f.run("claude-profile", "apply", "--dry-run", "work"); code != exitOK {
+		t.Errorf("apply --dry-run: exit %d: %s%s", code, f.out, f.errb)
+	}
+}
+
+// A setup that cannot be recorded says so, and how to finish.
+func TestNewWhenTheSetupCannotBeRecorded(t *testing.T) {
+	f, c, _ := setupsFixture(t)
+	// The config directory cannot be written from the login on.
+	cfgDir := filepath.Join(f.home, ".config", "claude-profile")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(cfgDir, 0o755) })
+	f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
+		if len(argv) > 2 && argv[1] == "auth" {
+			os.Chmod(cfgDir, 0o500)
+		}
+		return c.run(argv, env, stdin, stdout, stderr)
+	}
+	code := f.run("claude-profile", "new", "fresh")
+	if code != exitFail || !strings.Contains(f.errb.String(), "could not be recorded") || !strings.Contains(f.errb.String(), "claude-profile apply --setup default fresh") {
+		t.Errorf("exit %d, stderr %s", code, f.errb)
+	}
+}
