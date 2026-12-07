@@ -80,15 +80,26 @@ func runLauncher(name string, args []string, d Deps) int {
 	if err != nil {
 		return fail(d, err)
 	}
+	// XXX in either spelling of an address (config.SameName).
 	p, ok := profile.Find(w.profiles, xxx)
-	if !ok {
+	switch {
+	case !ok && len(profile.Matches(w.profiles, xxx)) > 1:
+		_, err := w.lookup(xxx)
+		return fail(d, err)
+	case !ok:
 		if err := makeNamedProfile(d, w, name, xxx, args); err != nil {
 			return fail(d, err)
 		}
-	} else if tmpl, isConfig := w.cfg.ConfigNamed(xxx); isConfig && !p.Reserved() && p.Note == "" && w.cfg.Profiles[xxx].Config == "" {
+		p, _ = profile.Find(w.profiles, xxx)
+	case p.Twin != "":
+		return fail(d, w.twinError(p))
+	}
+	if tmpl, isConfig := w.cfg.ConfigNamed(xxx); ok && isConfig && !p.Reserved() && p.Note == "" && w.cfg.ProfileConf(xxx).Config == "" {
 		// The account is the one new asked the login for, unless new was
-		// given one (--account, the picker's group), which is not recorded.
-		account := cmp.Or(w.cfg.Profiles[xxx].Account, tmpl.Account)
+		// given one (--account, the picker's group), which is not recorded:
+		// profiles.<name>.account under either spelling of the name.
+		account := cmp.Or(w.cfg.ProfileConf(xxx).Account, tmpl.Account)
+		configName := w.cfg.ConfigKey(xxx) // as config.json spells it
 		if p.Account == "" {
 			// What making it leaves when the login fails after Claude
 			// wrote its own files: a profile nobody is logged in to, with
@@ -99,14 +110,14 @@ func runLauncher(name string, args []string, d Deps) int {
 			// read, so a profile that authenticates another way (an API
 			// key) looks the same: recording its config stops the warning.
 			warn(d, "profile %s looks unfinished (it is not logged in, and no config is recorded for it): %s (which records profiles.%s.config in config.json; recording it there by hand also stops this warning)",
-				xxx, howToFinish(p.Dir, xxx, xxx, account), xxx)
+				p.Name, howToFinish(p.Dir, configName, p.Name, account), p.Name)
 		} else if wrong := wrongLogin(p, account); wrong != "" {
 			// What new leaves when the logout after a login into the
 			// wrong account did not work.
-			warn(d, "%s, and no config is recorded for it: %s", wrong, howToRelogin(p.Dir, xxx, xxx, account))
+			warn(d, "%s, and no config is recorded for it: %s", wrong, howToRelogin(p.Dir, configName, p.Name, account))
 		}
 	}
-	return launchIn(d, w, launchOpts{profile: xxx, named: true, args: args})
+	return launchIn(d, w, launchOpts{profile: cmp.Or(p.Name, xxx), named: true, args: args})
 }
 
 // makeNamedProfile makes the profile a launcher named claude-XXX is for,
@@ -117,7 +128,7 @@ func runLauncher(name string, args []string, d Deps) int {
 // that only prints Claude's help or version (args), which is no reason to
 // log anyone in. After it w holds the new profile.
 func makeNamedProfile(d Deps, w *world, launcher, name string, args []string) error {
-	if slices.Contains(w.cfg.IgnoreProfiles, name) {
+	if w.cfg.Ignores(name) {
 		return usage.Errorf("run as %s: profile %q is in ignore_profiles in config.json", launcher, name)
 	}
 	if _, ok := w.cfg.ConfigNamed(name); !ok {
@@ -157,7 +168,7 @@ func makeNamedProfile(d Deps, w *world, launcher, name string, args []string) er
 		return usage.Errorf("run as %s: no profile %s. It is made from the config %s only at a terminal (%s): make it with %s new %s",
 			launcher, name, name, why, toolName, name)
 	}
-	fmt.Fprintf(d.Stderr, "%s: no profile %s: making it from the config %s, as %s new %s does\n", toolName, name, name, toolName, name)
+	fmt.Fprintf(d.Stderr, "%s: no profile %s: making it from the config %s, as %s new %s does\n", toolName, name, w.cfg.ConfigKey(name), toolName, name)
 	return createProfile(d, w, name, "", "")
 }
 
@@ -199,9 +210,9 @@ func launchIn(d Deps, w *world, o launchOpts) int {
 	// The environment is passed on as it is: launch.Build sets what says
 	// which profile the session is in, and nothing else.
 	env := d.Env
-	p, ok := profile.Find(w.profiles, sel.profile)
-	if !ok {
-		return fail(d, noProfile(sel.profile))
+	p, err := w.lookup(sel.profile)
+	if err != nil {
+		return fail(d, err)
 	}
 	// Every launch comes through here: whatever chose the profile, nothing
 	// is started in Claude Desktop's.
@@ -439,13 +450,14 @@ func selectNonInteractive(d Deps, w *world, o launchOpts) (_ selection, note str
 		return selection{profile: p, args: o.args, remember: item.Key(), did: did}, "", nil
 	}
 	if profName != "" {
-		p, ok := profile.Find(w.profiles, profName)
-		if !ok {
-			return selection{}, "", noProfile(profName)
+		p, err := w.lookup(profName)
+		if err != nil {
+			return selection{}, "", err
 		}
 		if p.Reserved() {
 			return selection{}, "", w.reserved(p, "starts nothing")
 		}
+		profName = p.Name // either spelling: the name on disk is the one recorded
 	}
 	v, resuming := resume.Value(o.args)
 	if o.named {
@@ -463,7 +475,7 @@ func selectNonInteractive(d Deps, w *world, o launchOpts) (_ selection, note str
 			// (remembers): the next claude there lands in it too.
 			switch p, ok := profile.Find(w.profiles, inherited); {
 			case ok && !p.Reserved():
-				return chosen(inherited)
+				return chosen(p.Name)
 			case ok:
 				return selection{}, fmt.Sprintf("The inherited CLAUDE_PROFILE=%s is not used: that profile is %s.", inherited, profile.ReservedNote), nil
 			default:
@@ -644,10 +656,17 @@ func checkNewProfile(w *world, name string) error {
 	if name == "default" {
 		return usage.Errorf("profile name %q is reserved", name)
 	}
-	if _, ok := profile.Find(w.profiles, name); ok {
+	if p, ok := profile.Find(w.profiles, name); ok {
+		if p.Name != name {
+			return usage.Errorf("profile %q already exists as %s (%s), the other spelling of the same name", name, p.Name, w.tilde(p.Dir))
+		}
 		return usage.Errorf("profile %q already exists", name)
 	}
-	if slices.Contains(w.cfg.IgnoreProfiles, name) {
+	if other := profile.OtherSpellingDir(w.home, name); other != "" {
+		return usage.Errorf("profile %q already exists as %s, the other spelling of the same name: remove it if nothing in it is to be kept, then run %s new %s",
+			name, w.tilde(other), toolName, name)
+	}
+	if w.cfg.Ignores(name) {
 		return usage.Errorf("profile %q is in ignore_profiles in config.json", name)
 	}
 	dir := filepath.Join(w.home, ".claude-"+name)
@@ -685,8 +704,10 @@ func createProfile(d Deps, w *world, name, account, configName string) error {
 		// profile's name: checkNewProfile.) The account is the one the
 		// login is to be for, as it is known before the config is read:
 		// --account, else profiles.<name>.account.
-		configName = w.cfg.StartingConfig(name, cmp.Or(account, w.cfg.Profiles[name].Account))
+		configName = w.cfg.StartingConfig(name, cmp.Or(account, w.cfg.ProfileConf(name).Account))
 	}
+	// Either spelling of a config's name: recorded as config.json has it.
+	configName = w.cfg.ConfigKey(configName)
 	// The whole config is worked out before anything is made.
 	e, err := w.resolveConfig(configName)
 	if err != nil {
@@ -698,7 +719,7 @@ func createProfile(d Deps, w *world, name, account, configName string) error {
 	// the login with) and is written down already.
 	record := ""
 	if account == "" {
-		account = w.cfg.Profiles[name].Account
+		account = w.cfg.ProfileConf(name).Account
 	}
 	if account == "" {
 		tmpl, _ := w.cfg.ConfigNamed(configName)

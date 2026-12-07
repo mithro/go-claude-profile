@@ -54,7 +54,7 @@ func Render(description string, limits config.Limits) string {
 func Desired(profiles []profile.Profile, cfg *config.File) map[string]string {
 	want := map[string]string{Top: Render("Claude Code sessions (claude-profile)", nil)}
 	for _, p := range profiles {
-		want[UnitName(p.Name)] = Render("Claude Code profile "+p.Name, cfg.Profiles[p.Name].SliceLimits)
+		want[UnitName(p.Name)] = Render("Claude Code profile "+p.Name, cfg.ProfileConf(p.Name).SliceLimits)
 	}
 	return want
 }

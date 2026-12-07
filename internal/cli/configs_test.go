@@ -1289,6 +1289,10 @@ func TestNewUsesTheConfigNamedAfterTheProfile(t *testing.T) {
 		"the profile's name before":        {[]string{"new", "--account", "me@example.com", "fresh"}, "fresh", ".claude-fresh", "opus", false},
 		"an account with no config":        {[]string{"new", "--account", "work@example.com", "side"}, "default", ".claude-side", "sonnet", false},
 		"--config wins over the account's": {[]string{"new", "--account", "me@example.com", "--config", "default", "side"}, "default", ".claude-side", "sonnet", false},
+		// An address and its dashed spelling are one name (the owner, 8
+		// December 2026): the config is recorded as config.json spells it.
+		"the profile's dashed name":       {[]string{"new", "me-example-com"}, "me@example.com", ".claude-me-example-com", "haiku", false},
+		"--config in the dashed spelling": {[]string{"new", "--config", "me-example-com", "side"}, "me@example.com", ".claude-side", "haiku", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, c, def := configsFixture(t)

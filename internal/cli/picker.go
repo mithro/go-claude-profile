@@ -140,6 +140,8 @@ func pickerRows(w *world) []tui.Row {
 	warnings := map[string]string{}
 	for _, p := range w.profiles {
 		switch {
+		case p.Twin != "":
+			warnings[p.Name] = "also on disk as " + w.tilde(p.Twin) + ": remove or merge one"
 		case p.Mismatch():
 			warnings[p.Name] = "expected " + p.Expected
 		case p.Note != "":
@@ -201,12 +203,18 @@ func pickerRows(w *world) []tui.Row {
 // and a name in ignore_profiles, which is never made. A profile of that
 // name logged in to another account, or to none, is that account's, or
 // not logged in's, and not this one's: "" too, since it cannot be made.
+// The name is the account's address or its dashed spelling, whichever is
+// on disk (config.SameName); the address when neither is. One on disk
+// under both spellings is no one's own until one is removed: "".
 func ownProfile(w *world, account string) string {
-	if account == "" || config.ValidProfileName(account) != nil || account == "default" || slices.Contains(w.cfg.IgnoreProfiles, account) {
+	if account == "" || config.ValidProfileName(account) != nil || account == "default" || w.cfg.Ignores(account) {
 		return ""
 	}
-	if p, ok := profile.Find(w.profiles, account); ok && (!strings.EqualFold(p.Account, account) || p.Reserved()) {
-		return ""
+	if p, ok := profile.Find(w.profiles, account); ok {
+		if !strings.EqualFold(p.Account, account) || p.Reserved() || p.Twin != "" {
+			return ""
+		}
+		return p.Name
 	}
 	return account
 }
@@ -214,7 +222,7 @@ func ownProfile(w *world, account string) string {
 func pickerProfiles(w *world) map[string]tui.Profile {
 	out := map[string]tui.Profile{}
 	for _, p := range w.profiles {
-		out[p.Name] = tui.Profile{Name: p.Name, Dir: p.Dir, Account: p.Account, Xterm: w.xterm(p.Account), Chromes: w.cfg.ProfileChromes(p.Name), Config: w.cfg.Profiles[p.Name].Config}
+		out[p.Name] = tui.Profile{Name: p.Name, Dir: p.Dir, Account: p.Account, Xterm: w.xterm(p.Account), Chromes: w.cfg.ProfileChromes(p.Name), Config: w.cfg.ProfileConf(p.Name).Config}
 	}
 	return out
 }
@@ -571,9 +579,9 @@ func editSettings(d Deps, w *world, name string, tty *os.File) error {
 // editorFor is the editor's program and its arguments for the profile's
 // settings.json.
 func editorFor(d Deps, w *world, name string) (bin string, argv []string, err error) {
-	p, ok := profile.Find(w.profiles, name)
-	if !ok {
-		return "", nil, noProfile(name)
+	p, err := w.lookup(name)
+	if err != nil {
+		return "", nil, err
 	}
 	if p.Reserved() {
 		return "", nil, w.reserved(p, "edits no settings")
