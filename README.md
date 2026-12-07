@@ -73,12 +73,12 @@ the names to be typed as commands.
 - No link is made for the `default` profile (it is Claude Desktop's:
   nothing is started there), for a name in `ignore_profiles`, or for the
   two built-in configs `default` and `clean` (unless there is a profile
-  called `clean`). None is ever named `claude-profile` or `claude-chrome`,
-  or starts `claude-profile-` or `claude-chrome-` (the programs, and
-  their release files), so a profile or a config called `chrome`,
-  `chrome-x` or `profile-x` has no link: `install` and `status` list it
-  as `no link` with the command to use, `claude-profile run --profile`,
-  and that is no failure. And `claude` itself is not made: that
+  called `clean`). None is ever named `claude-chrome` or starts
+  `claude-chrome-` (the other program, and its release files), so a
+  profile or a config called `chrome` or `chrome-x` has no link:
+  `install` and `status` list it as `no link` with the command to use,
+  `claude-profile run --profile`, and that is no failure. (None starts
+  `claude-profile` either: no profile or config can have such a name.) And `claude` itself is not made: that
   link shadows the real program, and is the deliberate step
   [below](#make-claude-run-claude-profile).
 - A file, a link to another program, or a link to another copy of
@@ -87,7 +87,7 @@ the names to be typed as commands.
   and `status` exit 1 until it is moved away.
 - A symlink in `link_dir` named `claude-<x>` that leads to this
   claude-profile is taken for one `setup install` made, unless it is
-  named `claude-profile` or `claude-profile-…`: that one is the tool
+  named `claude-profile…` (anything that starts so): that one is the tool
   under another spelling, and is left alone and not listed.
   A link of its own is removed when `<x>` is no longer a profile's name
   nor a config's.
@@ -179,7 +179,7 @@ it as `claude-profile`; the other names are symlinks to it.
 
 | Run as | Meaning |
 |---|---|
-| `claude-profile`, or any name that starts `claude-profile-` | The tool: the commands and flags above. A release's file works as it was downloaded (`./claude-profile-linux-amd64 list`). Whatever it was run as, it calls itself `claude-profile` in what it prints. |
+| `claude-profile`, or any name that starts `claude-profile` (`claude-profile-linux-amd64`, `claude-profile.new`) | The tool: the commands and flags above. A release's file works as it was downloaded (`./claude-profile-linux-amd64 list`). Whatever it was run as, it calls itself `claude-profile` in what it prints. |
 | `claude-XXX` | Claude in the profile XXX. Every argument goes to Claude. |
 | any other name (`claude`, `cc`) | Claude in a profile that is worked out (see [How the profile is chosen](#how-the-profile-is-chosen)). Every argument goes to Claude. |
 
@@ -235,11 +235,10 @@ XXX is anything a profile can be called, an address included
   file of that program), `claude-tmp`, or any other `claude-…` name that
   could not be a profile's, is a usage error (exit 2). Such a name is
   never taken for `claude`.
-- A name that starts `claude-profile-` is the tool, so a profile called
-  `profile-x` has no `claude-profile-x` launcher: start it with
-  `claude-profile run --profile profile-x`, or in the picker. (Nothing
-  is called `profile` alone: see
-  [Profiles and accounts](#profiles-and-accounts).) The messages name
+- A name that starts `claude-profile` is the tool, and never a launcher.
+  That cannot clash with a profile: no profile's or config's name starts
+  with `profile` (see [Profiles and accounts](#profiles-and-accounts)).
+  The messages name
   commands as `claude-profile …` whatever the file is called: with only
   `./claude-profile-linux-amd64`, type that name in their place.
 
@@ -784,10 +783,14 @@ Limits:
     profile's: move a copy elsewhere, or list it in `ignore_profiles`.)
   - neither `@` nor `.` first, last or beside another; no capitals (write
     `Me@Example.com` as `me@example.com`) and no `+` or `_`.
-  - `default`, `tmp` and `profile` are reserved (`~/.claude-tmp` is the
-    temp directory, and `claude-profile` is the program: a directory
-    `~/.claude-profile` is not a profile, whatever it holds, and is left
-    as it is), and a name is refused when its slice's
+  - `default` and `tmp` are reserved, and so is every name that starts
+    with `profile` (`profile`, `profile-x`, `profiles`,
+    `profile@example.com`): `~/.claude-tmp` is the temp directory, and
+    the program is the tool under every name that starts
+    `claude-profile`. A directory `~/.claude-tmp` or `~/.claude-profile…`
+    is not a profile, whatever it holds: it is not listed, not started
+    in, not offered in the picker, and left as it is. A name is also
+    refused when its slice's
     unit name would be longer than systemd's 255 bytes (242 for a name of
     letters and digits; a dash and an `@` count as four).
   - A directory is a profile under the same rule that `new` holds a name
@@ -890,7 +893,7 @@ Others are written in `config.json`, each a base plus changes:
 | `account` | The address `new` asks Claude's login for when `--account` is not given and `config.json` does not already give the new profile an account (`profiles.<name>.account`, which then is the one asked for); it is recorded as `profiles.<name>.account` for the new profile. It is not part of what a profile is compared with: `apply` and `doctor`'s config check ignore it. `doctor`'s account check compares the account a profile is logged in as with `profiles.<name>.account`, as for any profile. |
 
 A config's name is one a profile can have (`work`, `me@example.com`, and
-neither `tmp` nor `profile`, which are reserved: see
+neither `tmp` nor a name that starts with `profile`, which are reserved: see
 [Profiles and accounts](#profiles-and-accounts)), and **the config named
 after a profile is that profile's config**: `new work` without `--config`
 gives the profile the config `work` when there is one, and `default` when
@@ -1392,18 +1395,18 @@ Edit the file by hand:
   a link such as `claude-w` or `claude-launch` that used to behave as
   `claude` no longer starts anything. Rename it to a name without the
   prefix (`cw`), or to `claude-` and the profile's name.
-- **Nothing is called `profile`.** It is a reserved word now, as `tmp`
-  is, for a profile and for a config: `config.json` with
-  `profiles.profile`, `configs.profile` or `extra_profiles.profile` is
-  refused (exit 2, naming the key), and `~/.claude-profile` is no longer
-  a profile. Rename one that exists: move the directory
-  (`mv ~/.claude-profile ~/.claude-NAME`, with no session running in
-  it), rename the keys in `config.json` by hand, and run
-  `claude-profile setup install` and `claude-profile doctor`. A name
-  that only starts with it (`profile-x`) is still allowed.
-- **`claude-profile-…` is the tool.** A file or link to claude-profile
-  whose name starts `claude-profile-` runs the commands, as
-  `claude-profile` does; it is not the launcher of a profile `profile-…`.
+- **No name starts with `profile`.** Such names are reserved now, as
+  `tmp` is, for a profile and for a config (`profile`, `profile-x`,
+  `profiles`): `config.json` with one under `profiles`, `configs` or
+  `extra_profiles` is refused (exit 2, naming the key and the name), and
+  a directory `~/.claude-profile…` is no longer a profile. Rename one
+  that exists: move the directory (`mv ~/.claude-profile-x
+  ~/.claude-NAME`, with no session running in it), rename the keys in
+  `config.json` by hand, and run `claude-profile setup install` and
+  `claude-profile doctor`.
+- **`claude-profile…` is the tool.** A file or link to claude-profile
+  whose name starts `claude-profile` runs the commands, as
+  `claude-profile` does; it is never a launcher.
 - **`claude --version` and `claude --help` no longer open the picker**
   when nothing says which profile: see
   [How the profile is chosen](#how-the-profile-is-chosen).

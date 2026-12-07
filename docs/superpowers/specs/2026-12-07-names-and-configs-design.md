@@ -65,14 +65,18 @@ Quoted; everything outside the quotes in this section is a reading.
 7. Where "last" is kept: "Per terminal, then global".
 8. Release file names (8 December 2026). Asked what the program should
    be when run as `claude-profile-linux-amd64` without renaming: "It is
-   the tool". This extends decision 1's "When arg[0] is `claude-profile`":
-   a name that is `claude-profile` or starts with `claude-profile-` is
-   the tool.
+   the tool". This extends decision 1's "When arg[0] is `claude-profile`".
 9. The word `profile` (8 December 2026): "Make `profile` a reserved word
-   that no config or profile is allowed to be called". *(the coordinating
-   session's reading)* The exact name `profile` names neither a profile
-   nor a config, because `claude-profile` is the tool; a name that only
-   starts with `profile-` stays allowed and gets no launcher link.
+   that no config or profile is allowed to be called". Then, the same
+   day, widened: "Reserve the whole `profile.*` -- it clashes with the
+   command like tool name of `claude-profileXXXXX` binary names and
+   such." *(the coordinating session's reading, with `profile.*` as a
+   pattern)* Every name that starts with `profile` is reserved, for
+   profiles and for configs (`profile`, `profile-x`, `profiles`,
+   `profile2`, `profile@example.com`); every binary name that starts
+   with `claude-profile` is the tool (`claude-profileXXXXX`,
+   `claude-profile.new`, `claude-profile_1.2`), not only
+   `claude-profile-…`; so no launcher name can clash with the tool's.
 
 ## Goals
 
@@ -109,7 +113,7 @@ Quoted; everything outside the quotes in this section is a reading.
 
 | Run as | Meaning |
 |---|---|
-| `claude-profile`, or a name starting `claude-profile-` (decision 8) | The tool: its own commands and flags. |
+| a name starting `claude-profile` (decisions 8 and 9) | The tool: its own commands and flags. |
 | `claude-XXX` | The profile XXX. Every argument goes to Claude. |
 | anything else (`claude`, `cc`, …) | Works the profile out. Every argument goes to Claude. |
 
@@ -144,12 +148,14 @@ the exit status is `new`'s. Making it also needs stdout and stderr to
 be terminals (`Deps.StdoutTTY`, `StderrTTY`): the login is done on them,
 and a captured stdout would get its address. A help or version request
 under `claude-XXX` with no profile XXX makes none, at a terminal too: it
-is the usage error. A name that starts `claude-profile-` (a release's
-file name) is the tool (decision 8), and calls itself `claude-profile`
-in what it prints; a name that starts `claude-chrome-` is refused as
-`claude-chrome` is. `profile` is a reserved word as `tmp` is (decision
-9), for profiles and configs, from one list (`config.reservedNames`); a
-directory `~/.claude-profile` is not a profile and is left as it is. A
+is the usage error. A name that starts `claude-profile` (a release's
+file name) is the tool (decisions 8 and 9), decided before any profile
+name is looked at, and calls itself `claude-profile` in what it prints;
+a name that starts `claude-chrome-` is refused as `claude-chrome` is.
+Every name that starts with `profile` is reserved as `tmp` is (decision
+9), for profiles and configs, from one list that holds exact words and
+prefixes (`config.reservedNames`); a directory `~/.claude-profile…` is
+not a profile and is left as it is. A
 profile XXX that is
 not logged in and has no config recorded, with a config XXX there (what
 a failed login leaves), is launched after a warning that says how to
@@ -247,10 +253,11 @@ kept, by the rule of step 1, which follows. The one exception: an own
 link named `claude-chrome`, `claude-chrome-…` or `claude-tmp` is removed
 even when a profile has the rest of the name, because under those names
 the program only fails; the line that reports it says so. A link named
-`claude-profile-…` is the tool (decision 8): none is made (a profile or
-config called `profile-…` is listed as `no link`, which is no failure),
-and one that is there is never taken for setup's own, so it is left
-alone and not listed.
+`claude-profile…` is the tool (decisions 8 and 9): none is made (no
+profile or config can have such a name; `setup.LinkName` refuses one all
+the same), and one that is there is never taken for setup's own, so it
+is left alone and not listed. A profile or config whose link would have
+claude-chrome's name is listed as `no link`, which is no failure.
 
 *(as built)* Step 1 made no links and applied the removal rule: a
 symlink in `link_dir` named `claude-<x>` (not `claude-profile`) that

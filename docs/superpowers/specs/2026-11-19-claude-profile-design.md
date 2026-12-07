@@ -86,9 +86,12 @@ Out of scope, each a later spec:
   (`ignore_profiles`, for example `old`).
 - Profile names match `^[a-z0-9][a-z0-9-]*([.@][a-z0-9-]+)*$`, with one
   `@` at most and a dot only in a name that has an `@`. `default`, `tmp`
-  and `profile` are reserved (`config.reservedNames` holds the last two,
+  and every name that starts with `profile` are reserved
+  (`config.reservedNames` holds the last two, an exact word and a prefix,
   each with its reason, and is where the next reserved word goes; a
-  config's name is refused by the same list). Decided for issue #39 (7 December 2026), so that a profile
+  config's name is refused by the same list). The prefix is the owner's
+  instruction of 8 December 2026 (names design, decision 9): the program
+  is the tool under every name that starts `claude-profile`. Decided for issue #39 (7 December 2026), so that a profile
   can be named after its account (`me@example.com`):
   - The first character stays a letter or a digit: a name is never a
     hidden file, `.`, `..` or an option, and never starts with `@`.
@@ -295,7 +298,7 @@ Claude).
 
 | Run as | Meaning |
 |---|---|
-| `claude-profile`, or a name starting `claude-profile-` | The tool: its own commands and flags (`launch.IsToolName`). |
+| a name starting `claude-profile` | The tool: its own commands and flags (`launch.IsToolName`). |
 | `claude-XXX` | The profile XXX. Every argument goes to Claude. |
 | anything else (`claude`, `cc`) | The profile is worked out ("Selecting the profile"). Every argument goes to Claude. |
 
@@ -590,17 +593,18 @@ any other way do not. It is idempotent and writes only per-user files:
   name in `ignore_profiles`, which such a launcher would only refuse; the
   built-in configs `default` and `clean`, which every machine has (a
   profile called `clean` gets its link as a profile); and anything whose
-  link would be named `claude-profile`, `claude-profile-…`,
+  link would be named `claude-profile…`,
   `claude-chrome`, `claude-chrome-…` or `claude-tmp`
-  (`setup.LinkName`): a profile or config that gets no link for that
-  reason alone is listed as `no link` by `install` and `status`, which is
-  no failure. `claude` itself is never made.
+  (`setup.LinkName`; the first and the last are a guard, since no
+  profile or config can have such a name): a profile or config that gets
+  no link for that reason alone (`chrome`, `chrome-x`) is listed as
+  `no link` by `install` and `status`, which is no failure. `claude` itself is never made.
 - A path under a link's name that is not a symlink resolving to this
   binary (a file, a link to another program or to another copy of this
   one) is never replaced: it is reported as `not managed`, the rest is
   done, and the exit status is 1, as for a unit file that is not ours.
 - It removes the links of its own that are named after nothing: a
-  symlink named `claude-<x>` (not `claude-profile` or `claude-profile-…`:
+  symlink named `claude-<x>` (not one that starts `claude-profile`:
   such a link is the tool under another spelling, is never its own, and
   is left alone and not listed) that resolves to this
   binary, where `<x>` is neither a discovered profile's name nor a
