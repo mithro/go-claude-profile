@@ -21,6 +21,7 @@ import (
 
 	"github.com/mithro/go-claude-profile/internal/config"
 	"github.com/mithro/go-claude-profile/internal/profile"
+	"github.com/mithro/go-claude-profile/internal/xdg"
 )
 
 // Kind is what choosing an item does.
@@ -215,16 +216,10 @@ func Prompt(br *bufio.Reader, w io.Writer, question string) (string, error) {
 }
 
 // StatePath is where the picker's last choice is remembered. A relative
-// XDG_STATE_HOME is ignored, as the XDG Base Directory specification says
-// ("If an implementation encounters a relative path in any of these
-// variables it should consider the path invalid and ignore it"): the file
-// is written after a launch has changed directory, and must be the one
-// the picker reads.
+// XDG_STATE_HOME is ignored (xdg.Dir): the file is written after a launch
+// has changed directory, and must be the one the picker reads.
 func StatePath(env map[string]string, home string) string {
-	base := env["XDG_STATE_HOME"]
-	if !filepath.IsAbs(base) {
-		base = filepath.Join(home, ".local", "state")
-	}
+	base := xdg.Dir(env, "XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
 	return filepath.Join(base, "claude-profile", "last.json")
 }
 

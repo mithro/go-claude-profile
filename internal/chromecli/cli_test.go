@@ -276,3 +276,34 @@ func TestCDPExpressionAfterDashes(t *testing.T) {
 		t.Errorf("-- -1: exit %d, %s", got, f.errb.String())
 	}
 }
+
+// list with a relative XDG_CONFIG_HOME looks under ~/.config, not below
+// the directory it is run from.
+func TestListIgnoresARelativeXDGConfigHome(t *testing.T) {
+	f := newFixture(t)
+	_, nested, _ := f.host()
+	from := filepath.Join(filepath.Dir(f.home), "from")
+	stray := filepath.Join(from, "relcfg", "chrome-nested-stray")
+	f.write(filepath.Join(stray, "Local State"), `{"profile": {"info_cache": {"Default": {"name": "Stray"}}}}`)
+	f.mkdir(filepath.Join(stray, "Default"))
+	t.Chdir(from)
+	f.d.Env["XDG_CONFIG_HOME"] = "relcfg"
+	if got := f.run("list", "--json"); got != exitOK {
+		t.Fatalf("exit %d: %s", got, f.errb)
+	}
+	var out struct {
+		UserDataDirs []struct {
+			Path string `json:"user_data_dir"`
+		} `json:"user_data_dirs"`
+	}
+	if err := json.Unmarshal(f.out.Bytes(), &out); err != nil {
+		t.Fatalf("%v in %s", err, f.out)
+	}
+	var paths []string
+	for _, u := range out.UserDataDirs {
+		paths = append(paths, u.Path)
+	}
+	if !slices.Contains(paths, nested) || strings.Contains(strings.Join(paths, "\n"), "chrome-nested-stray") {
+		t.Errorf("user-data-dirs %q, want %s and not the one under relcfg", paths, nested)
+	}
+}

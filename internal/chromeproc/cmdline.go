@@ -210,6 +210,11 @@ func DefaultUserDataDir(exe string, env map[string]string, home, configHome stri
 	return ""
 }
 
+// configDir is the config home of a browser whose environment is env. A
+// relative XDG_CONFIG_HOME is not ignored here, unlike in this tool's own
+// directories (xdg.Dir): this is the browser's view, and Chrome uses the
+// value as it is (base/nix/xdg_util.cc, GetXDGDirectory, tests only for an
+// empty one).
 func configDir(env map[string]string, configHome string) string {
 	if c := env["XDG_CONFIG_HOME"]; c != "" {
 		return c

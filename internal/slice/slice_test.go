@@ -69,6 +69,13 @@ func TestUnitDir(t *testing.T) {
 	if got := UnitDir(map[string]string{"XDG_CONFIG_HOME": "/x"}, "/h"); got != "/x/systemd/user" {
 		t.Errorf("UnitDir(XDG) = %q", got)
 	}
+	// A relative one is ignored: the units are written after the launcher
+	// has changed to the session's directory.
+	for _, rel := range []string{"rel", "./rel", "../rel"} {
+		if got := UnitDir(map[string]string{"XDG_CONFIG_HOME": rel}, "/h"); got != "/h/.config/systemd/user" {
+			t.Errorf("UnitDir(XDG_CONFIG_HOME=%q) = %q", rel, got)
+		}
+	}
 }
 
 // escaped is what the real `systemd-escape -- NAME` printed (systemd 259)

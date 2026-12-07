@@ -12,38 +12,51 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/mithro/go-claude-profile/internal/usage"
+	"github.com/mithro/go-claude-profile/internal/xdg"
 )
 
 // RuntimeEnv overrides $XDG_RUNTIME_DIR for claude-chrome's own records
-// only; systemd still uses the real one. Tests use it.
+// only; systemd still uses the real one. Tests use it, and anything else
+// that must stay away from the real sessions' records. It is not read as
+// the XDG variables are: a value that is not an absolute path is an error
+// (NewPaths), because ignoring it would put the caller on the very records
+// it asked not to touch.
 const RuntimeEnv = "CLAUDE_CHROME_RUNTIME_DIR"
 
 // Paths are the directories claude-chrome uses.
 type Paths struct {
 	Home       string // $HOME
 	ConfigHome string // $XDG_CONFIG_HOME or ~/.config
-	CacheHome  string // $XDG_CACHE_HOME or ~/.cache
 	DataHome   string // $XDG_DATA_HOME or ~/.local/share
 	Runtime    string // RuntimeEnv, else $XDG_RUNTIME_DIR, else ~/.cache
 }
 
-// NewPaths derives the directories from an environment.
-func NewPaths(env map[string]string) Paths {
+// NewPaths derives the directories from an environment. An XDG variable
+// that holds a relative path is ignored (xdg.Dir): the records are the same
+// ones from whatever directory claude-chrome, its hook and the unit that
+// closes a Chrome are run in. A RuntimeEnv that is set and not an absolute
+// path is a usage error, and there are no Paths. Nothing else takes a
+// directory from RuntimeEnv (the unit that closes a Chrome is only handed
+// it) and nothing else outside the tests makes a Paths, so no command
+// works on records without this check.
+func NewPaths(env map[string]string) (Paths, error) {
 	home := env["HOME"]
-	or := func(k, dflt string) string {
-		if v := env[k]; v != "" {
-			return v
-		}
-		return dflt
-	}
 	p := Paths{
 		Home:       home,
-		ConfigHome: or("XDG_CONFIG_HOME", filepath.Join(home, ".config")),
-		CacheHome:  or("XDG_CACHE_HOME", filepath.Join(home, ".cache")),
-		DataHome:   or("XDG_DATA_HOME", filepath.Join(home, ".local", "share")),
+		ConfigHome: xdg.Dir(env, "XDG_CONFIG_HOME", filepath.Join(home, ".config")),
+		DataHome:   xdg.Dir(env, "XDG_DATA_HOME", filepath.Join(home, ".local", "share")),
 	}
-	p.Runtime = or(RuntimeEnv, or("XDG_RUNTIME_DIR", filepath.Join(home, ".cache")))
-	return p
+	p.Runtime = xdg.Dir(env, "XDG_RUNTIME_DIR", filepath.Join(home, ".cache"))
+	if over := env[RuntimeEnv]; over != "" {
+		if !filepath.IsAbs(over) {
+			return Paths{}, usage.Errorf("%s=%q is not an absolute path: it must be one, or not set "+
+				"(it keeps the records out of XDG_RUNTIME_DIR, so it is not ignored as a relative XDG variable is)", RuntimeEnv, over)
+		}
+		p.Runtime = over
+	}
+	return p, nil
 }
 
 // DisplayDir holds the nested display's state, logs and the start lock.
@@ -60,17 +73,6 @@ func (p Paths) ThemesDir() string { return filepath.Join(p.DataHome, "claude-chr
 
 // UserChromeDir is the user's own Chrome.
 func (p Paths) UserChromeDir() string { return filepath.Join(p.ConfigHome, "google-chrome") }
-
-// CacheDir is where Chrome keeps the disk cache of a user-data-dir under
-// the config home: the same relative path under the cache home
-// (--disk-cache-dir does not stop that); "" for a directory elsewhere.
-func (p Paths) CacheDir(udd string) string {
-	rel, err := filepath.Rel(p.ConfigHome, udd)
-	if err != nil || rel == ".." || filepath.IsAbs(rel) || len(rel) >= 3 && rel[:3] == "../" {
-		return ""
-	}
-	return filepath.Join(p.CacheHome, rel)
-}
 
 // MkPrivateDir makes dir (and its parents) with mode 0700 for the last
 // part.

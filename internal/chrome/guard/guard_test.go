@@ -30,7 +30,11 @@ func newWorld(t *testing.T) *world {
 	run := t.TempDir()
 	env := map[string]string{"HOME": t.TempDir(), state.RuntimeEnv: run}
 	w := &world{t: t, dead: map[string]bool{}}
-	w.g = &Guard{Paths: state.NewPaths(env), Env: env, Alive: func(dest string) bool { return !w.dead[dest] }}
+	paths, err := state.NewPaths(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.g = &Guard{Paths: paths, Env: env, Alive: func(dest string) bool { return !w.dead[dest] }}
 	return w
 }
 

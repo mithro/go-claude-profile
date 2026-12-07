@@ -69,7 +69,10 @@ func newWorld(t *testing.T) *world {
 	env := map[string]string{"HOME": filepath.Join(root, "home"), state.RuntimeEnv: filepath.Join(root, "run"),
 		"XDG_RUNTIME_DIR": filepath.Join(root, "run"), "DISPLAY": ":0", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/fake/bus",
 		SessionEnv: "sess-1", "TMPDIR": filepath.Join(root, "tmp"), "PATH": "/usr/bin"}
-	paths := state.NewPaths(env)
+	paths, err := state.NewPaths(env)
+	if err != nil {
+		t.Fatal(err)
+	}
 	cfg := &config.File{Chromes: map[string]config.Chrome{
 		"work":  {Account: "a@example.com"},
 		"chat":  {Account: "a@example.com", Purpose: "chat", Hosts: []string{"chat.example.org"}},

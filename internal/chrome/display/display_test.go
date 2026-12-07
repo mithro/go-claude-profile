@@ -39,7 +39,10 @@ func newWorld(t *testing.T) *world {
 	root := t.TempDir()
 	w := &world{exec: systest.New(t), files: map[string]bool{}, owners: map[int]int{}, answers: map[string]bool{},
 		shows: map[string]string{}, systemd: true}
-	paths := state.NewPaths(map[string]string{"HOME": filepath.Join(root, "home"), state.RuntimeEnv: filepath.Join(root, "run")})
+	paths, err := state.NewPaths(map[string]string{"HOME": filepath.Join(root, "home"), state.RuntimeEnv: filepath.Join(root, "run")})
+	if err != nil {
+		t.Fatal(err)
+	}
 	var mu sync.Mutex
 	w.exec.Answer = func(c sys.Cmd) sys.Result {
 		mu.Lock()

@@ -14,6 +14,14 @@ func TestTmpfiles(t *testing.T) {
 	if got := TmpfilesDir(map[string]string{}, "/h"); got != "/h/.config/user-tmpfiles.d" {
 		t.Errorf("TmpfilesDir = %q", got)
 	}
+	if got := TmpfilesDir(map[string]string{"XDG_CONFIG_HOME": "/x"}, "/h"); got != "/x/user-tmpfiles.d" {
+		t.Errorf("TmpfilesDir(XDG) = %q", got)
+	}
+	for _, rel := range []string{"rel", "./rel", "../rel"} {
+		if got := TmpfilesDir(map[string]string{"XDG_CONFIG_HOME": rel}, "/h"); got != "/h/.config/user-tmpfiles.d" {
+			t.Errorf("TmpfilesDir(XDG_CONFIG_HOME=%q) = %q", rel, got)
+		}
+	}
 	got := TmpfilesContent("/h/.claude-tmp")
 	if got != managed.Marker+"\nd /h/.claude-tmp 0700 - - 14d\n" {
 		t.Errorf("TmpfilesContent = %q", got)

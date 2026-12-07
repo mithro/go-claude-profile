@@ -257,12 +257,104 @@ func TestMCPRunsTheClaudeFound(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	l := newLauncher(f.d, &config.File{})
+	l, err := newLauncher(f.d, &config.File{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if c, err := l.MCP(); err == nil {
 		c.Close()
 	}
 	got, err := os.ReadFile(ran)
 	if want := filepath.Join(bin, "claude") + " --claude-in-chrome-mcp\n"; err != nil || string(got) != want {
 		t.Fatalf("ran %q (%v), want %q", got, err, want)
+	}
+}
+
+// CLAUDE_CHROME_RUNTIME_DIR is there to keep a caller away from the real
+// sessions' records. A value that is not an absolute path is the caller's
+// mistake and is refused: ignoring it would put the caller on the records
+// in the real XDG_RUNTIME_DIR, which is what it asked not to touch.
+func TestRelativeRuntimeOverrideIsRefused(t *testing.T) {
+	for _, rel := range []string{"rel", "./rel", "../rel"} {
+		for _, args := range [][]string{{"status"}, {"start", "work"}, {"stop", "work"}, {"stop-display"}, {"windows", "work"},
+			{"release", "work"}, {"close-chrome", "work", "123"}, {"close-chrome", "--dir", "/d/chrome-nested-work", "work", "123"},
+			{"doctor"}} {
+			for _, cfg := range []string{`{"chromes": {"work": {"account": "a@example.com"}}}`, "{broken"} {
+				f := newFixture(t)
+				f.launchDeps("")
+				real := filepath.Join(f.home, "real")
+				f.d.Env[state.RuntimeEnv], f.d.Env["XDG_RUNTIME_DIR"] = rel, real
+				f.write(filepath.Join(f.home, ".config", "claude-profile", "config.json"), cfg)
+				f.d.Launch.Customize = func(l *launcher.Launcher) { t.Errorf("%v: a launcher was built", args) }
+				code := Run(args, f.d)
+				msg := f.errb.String()
+				if code != 64 || !strings.Contains(msg, state.RuntimeEnv) || !strings.Contains(msg, strconv.Quote(rel)) ||
+					!strings.Contains(msg, "absolute path") || f.out.Len() != 0 {
+					t.Errorf("%s=%s, config %s, %v: %d %q %q", state.RuntimeEnv, rel, cfg, args, code, f.out.String(), msg)
+				}
+				if strings.Count(msg, state.RuntimeEnv) != 1 {
+					t.Errorf("%v: said more than once:\n%s", args, msg)
+				}
+				if _, err := os.Lstat(real); !os.IsNotExist(err) {
+					t.Errorf("%v: the real runtime directory was used (%v)", args, err)
+				}
+			}
+		}
+	}
+}
+
+// The hook fails closed on it: status 1, the reason on stderr and no
+// decision on stdout, so Claude Code blocks the call (onFailure: block).
+// It must not judge the call by the grants in the real XDG_RUNTIME_DIR.
+func TestGuardRefusesARelativeRuntimeOverride(t *testing.T) {
+	for _, event := range []string{
+		`{"hook_event_name": "PreToolUse", "session_id": "s-1", "tool_name": "mcp__claude-in-chrome__navigate"}`,
+		`{"hook_event_name": "PreToolUse", "session_id": "s-1", "tool_name": "Bash", "tool_input": {"command": "true"}}`,
+		`{"hook_event_name": "SessionStart", "session_id": "s-1"}`,
+	} {
+		f := newFixture(t)
+		f.launchDeps(event)
+		real := filepath.Join(f.home, "real")
+		f.d.Env[state.RuntimeEnv], f.d.Env["XDG_RUNTIME_DIR"] = "rel", real
+		code := Run([]string{"guard"}, f.d)
+		msg := f.errb.String()
+		if code != 1 || f.out.Len() != 0 || !strings.Contains(msg, "refused") || !strings.Contains(msg, state.RuntimeEnv) ||
+			!strings.Contains(msg, `"rel"`) || !strings.Contains(msg, "absolute path") {
+			t.Errorf("%s: %d %q %q", event, code, f.out.String(), msg)
+		}
+		if _, err := os.Lstat(real); !os.IsNotExist(err) {
+			t.Errorf("%s: the real runtime directory was used (%v)", event, err)
+		}
+	}
+}
+
+// An absolute override is used, and an empty one is no override: the
+// records are in XDG_RUNTIME_DIR, as when it is unset.
+func TestAbsoluteAndEmptyRuntimeOverride(t *testing.T) {
+	for _, tc := range []struct{ name, override, records string }{
+		{"absolute", "over", "over"},
+		{"empty", "", "real"},
+	} {
+		f := newFixture(t)
+		f.launchDeps(`{"hook_event_name": "PreToolUse", "session_id": "s-1", "tool_name": "mcp__claude-in-chrome__navigate"}`)
+		f.d.Env["CLAUDE_CHROMES"] = "work"
+		f.d.Env["XDG_RUNTIME_DIR"] = filepath.Join(f.home, "real")
+		f.d.Env[state.RuntimeEnv] = ""
+		if tc.override != "" {
+			f.d.Env[state.RuntimeEnv] = filepath.Join(f.home, tc.override)
+		}
+		l, err := NewLauncher(f.d)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if want := filepath.Join(f.home, tc.records); l.Paths.Runtime != want || l.Disp.Paths.Runtime != want {
+			t.Errorf("%s: records in %s and %s, want %s", tc.name, l.Paths.Runtime, l.Disp.Paths.Runtime, want)
+		}
+		if code := Run([]string{"status"}, f.d); code != 0 || f.errb.Len() != 0 {
+			t.Errorf("%s: status: %d %s", tc.name, code, f.errb.String())
+		}
+		if code := Run([]string{"guard"}, f.d); code != 0 || !strings.Contains(f.out.String(), `"permissionDecision":"deny"`) {
+			t.Errorf("%s: guard: %d %q %q", tc.name, code, f.out.String(), f.errb.String())
+		}
 	}
 }

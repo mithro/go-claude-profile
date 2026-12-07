@@ -207,6 +207,51 @@ so `display` is a host setting.
 - So the new package goes on a host before that host's config gains the keys.
   `claude-profile doctor` reports a config newer than the binary.
 
+### Directories
+
+`state.NewPaths` derives every directory from the environment:
+`XDG_CONFIG_HOME` (else `~/.config`), `XDG_DATA_HOME` (else
+`~/.local/share`), and for the records `CLAUDE_CHROME_RUNTIME_DIR` (the
+override), else `XDG_RUNTIME_DIR`, else `~/.cache`. `XDG_CACHE_HOME` is
+not read: claude-chrome puts nothing there, and Chrome places its own
+disk cache. (All of these, the cache home included, are handed as they
+are to the unit that closes a Chrome at logout, which is claude-chrome
+again and reads them by the same rules.)
+
+Each XDG variable is read through `internal/xdg`: a value that is not
+an absolute path is invalid by the XDG Base Directory specification and
+is ignored without a message, so the next in the list is used.
+
+The override is not read that way. It exists for isolation (the tests,
+a sandbox): a caller that sets it means to stay away from the real
+sessions' grants and Chromes, and ignoring a bad value would put it on
+exactly those. A `CLAUDE_CHROME_RUNTIME_DIR` that is set and not an
+absolute path is therefore a caller's mistake: `state.NewPaths` returns
+a usage error that names the variable and its value, and no `Paths`.
+Nothing else takes a directory from the variable and nothing else
+outside the tests makes a `Paths`, so no command can work on records
+without the check: every launcher command exits 64 (including
+`close-chrome --dir` and `doctor`, which otherwise go on without a
+loadable `config.json`), and the guard fails closed (exit 1, the error
+on stderr, no decision on stdout), before it reads the event. `list`
+makes no `Paths` and reads no records in the runtime directory, so it is
+not affected; nor is claude-profile, which does not read the variable.
+An empty value is no override.
+
+The records must be the same files whatever directory the
+command, the hook (run in the session's directory) and the unit that
+closes a Chrome at logout (run by systemd) are in. This is the one
+difference from the Python in where the records are: it used a relative
+value as it was. `list` reads `XDG_CONFIG_HOME` the same way, and the
+session bus (`$XDG_RUNTIME_DIR/bus`) and the display manager's
+`Xauthority` (`$XDG_RUNTIME_DIR/gdm/Xauthority`) are looked for only
+under an absolute `XDG_RUNTIME_DIR`.
+
+Not so for a *running* browser's default user-data-dir
+(`chromeproc.DefaultUserDataDir`): that is the browser's view, read from
+its own environment, and Chrome uses a relative `XDG_CONFIG_HOME` as it
+is (`base/nix/xdg_util.cc`, `GetXDGDirectory`).
+
 ## `claude-profile` changes
 
 ### `list --json`

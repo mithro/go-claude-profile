@@ -142,3 +142,10 @@ databases, time limits): obsolete (pw).
 | lock: json still says what each stale lock names | `d/TestSingletonLock` (target, hostname, pid) |
 | (new) a pid too large for any process is stale | `d/TestSingletonLock` |
 | (new) an owner that cannot be told is not another user | `d/TestSingletonLock` |
+
+## The config home
+
+| Check | Go |
+|---|---|
+| (new) a relative `XDG_CONFIG_HOME` is ignored: `list` searches `~/.config`, not below the current directory | `c/TestListIgnoresARelativeXDGConfigHome` |
+| A running browser's own `XDG_CONFIG_HOME` (its environment, another process's view) is used as it is, relative or not: Chrome does not ignore a relative one | `internal/chromeproc` `TestDefaultUserDataDir` (the absolute case; a relative one is not pinned) |
