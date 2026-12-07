@@ -1,0 +1,239 @@
+# Names, configs and "used last"
+
+Status: draft for the owner's approval, 7 December 2026. Nothing here is
+built yet. It covers issues #42, #43, #22 and the change to #26.
+
+## Why
+
+Three things grew separately and no longer fit together.
+
+- **The name the tool is run as.** `claude-work` does not start Claude in
+  the profile `work` unless `config.json` has a launch preset with that
+  whole name.
+- **Configs.** A "config" in the code is a launch preset (arguments,
+  environment and `PATH` added at every start). The owner means something
+  else by the word: the template and settings a profile should be using.
+  That second thing was built as "setups" (#45). So there are two
+  concepts, and the owner's word is on the wrong one.
+- **"Used last".** It is one record for the whole machine, and a launcher
+  that names its profile (`claude-work`) moves it.
+
+## What the owner decided
+
+Quoted; everything outside the quotes in this section is a reading.
+
+1. Names (#42): "When arg[0] is `claude-XXX` it is equivalent to setting
+   XXX as the profile and launching claude with the exact same arguments
+   given. When arg[0] is `claude` it figures out what the correct XXX is;
+   if it is ambiguous and an interactive session it launches the TUI to
+   allow figuring out the right XXX value. After XXX is set it then
+   launches claude with the exact same arguments that were given to the
+   tool. When arg[0] is `claude-profile` then it uses its own command line
+   arguments and such."
+2. A missing profile (#43): "It creates a profile using the config with
+   the same name", and "it should error out if in a non-interactive
+   session and has to create a profile."
+3. Configs (#43): "Merge setups and configs together so they match my
+   description. configs are the templates/settings that a profile should
+   be using. Don't worry about backwards compatibility, just make it work
+   and manually fix any broken system."
+4. A shared name (#22): "Having a profile named the same as a config
+   makes sense."
+5. Remembering (#26): "Any command which does not touch/read the profile
+   paths should not effect it (IE probably --version and --help),
+   anything which does read/change behaviour based on the settings should
+   update the session used. The `claude-XXX` items should not update the
+   last profile used any time, only when using `claude-profile` or
+   `claude`." And: "The basic idea is that if you run a claude command
+   after another one it will still land in the same profile even if you
+   forget to set the profile."
+6. What `claude` does with the last-used profile: "Picker with the last
+   choice already selected so it's just one enter to enter to continue."
+7. Where "last" is kept: "Per terminal, then global".
+
+## Goals
+
+- The name says what happens: `claude-XXX` is the profile XXX, `claude`
+  works the profile out, `claude-profile` is the tool.
+- Every argument given to `claude` or `claude-XXX` reaches Claude
+  unchanged, and nothing else is added.
+- One concept called a config: what a profile is made from and checked
+  against.
+- Typing `claude …` again in the same terminal lands in the same profile
+  with one Enter.
+
+## Not goals
+
+- Converting an older `config.json`. A file with a key that no longer
+  exists is refused with the usual unknown-key error; the machines that
+  have one are fixed by hand (decision 3).
+- A command for every config key (#10, #40 stay as they are).
+- Changing what a template can hold beyond the two additions below.
+
+## Anti-goals
+
+- Starting a session in an account the user did not see. `claude` never
+  picks the last-used profile silently: the picker shows it selected.
+- Injecting anything at launch. If a setting matters it is in the profile,
+  so `claude-XXX`, `claude` and a plain `CLAUDE_CONFIG_DIR=… claude`
+  behave the same there.
+
+## Design
+
+### 1. The name
+
+`cli.RunMultiCall` looks at the base name of `argv[0]`:
+
+| Run as | Meaning |
+|---|---|
+| `claude-profile` | The tool: its own commands and flags. |
+| `claude-XXX` | The profile XXX. Every argument goes to Claude. |
+| anything else (`claude`, `cc`, …) | Works the profile out. Every argument goes to Claude. |
+
+*(my call)* A name that does not start with `claude-` behaves as
+`claude`, so a link called `cc` works. `claude-profile` and
+`claude-chrome` are programs, and `tmp` is not a profile name, so those
+three are never launchers.
+
+**`claude-XXX`.** XXX must be a valid profile name (after #39 that
+includes `me@example.com`).
+
+- The profile exists: launch in it. `CLAUDE_PROFILE` in the environment
+  is ignored; a session named by `--resume` that belongs to another
+  profile is not looked for (Claude reports that it has no such session).
+- The profile does not exist and a config called XXX does: at a terminal,
+  say so in one line and make it as `claude-profile new XXX` would (which
+  uses the config XXX, see below), then launch. Without a terminal: usage
+  error, exit 2, nothing made.
+- Neither exists: usage error, exit 2, naming both.
+
+**`claude`.** The profile is, in order: the one profile that holds the
+session `--resume`/`-r` names; `CLAUDE_PROFILE`; otherwise the picker,
+with this terminal's last choice selected (section 3). Without a terminal
+for the picker: usage error, exit 2, as now.
+
+*(my call)* The one exception is a launch that does not read the profile
+(`--help`, `-h`, `--version`, `-v`, `-V` before any `--`): with no
+profile to go on it uses the terminal's last, then the global last, then
+`default`, without asking, since the answer is the same in every profile.
+Today it opens the picker to print a version number.
+
+**`claude-profile`.** `run --profile NAME` stays. `run --config` goes
+with launch presets. `resume`, the picker and the session commands are
+unchanged.
+
+### 2. Configs
+
+A config is what #45 built as a setup, under the owner's word.
+
+- `config.json`: the key `setups` becomes `configs`, with the same
+  content (`from`, `settings`, `plugins`, `claude_md`, `links`).
+  `profiles.<name>.setup` becomes `profiles.<name>.config`.
+- Commands: `new [--config NAME] NAME`, `apply [--config NAME] PROFILE`,
+  `doctor --configs=fail|warn|skip`. The picker's "+ new" asks for the
+  config. `internal/setups` becomes `internal/configs`.
+- The built-in configs keep their names, `default` and `clean`.
+- README and specs say "config" throughout; the setups spec is renamed
+  and kept current.
+
+**Launch presets go**, with everything that exists only for them:
+
+| Gone | Instead |
+|---|---|
+| `configs.<name>.profile` | The name: `claude-XXX` is the profile XXX. |
+| `args` (such as `--model opus`) | `settings` in the config (`"model": "opus"`), so it is in the profile. |
+| `env` | `settings.env` in the config (Claude Code applies it). |
+| `env_default`, `require_env`, `path_prepend` | Nothing. They only made sense at launch. `PATH` for Claude's tools can be set in `settings.env`. |
+| `configs.<name>.session_limits` | `profiles.<name>.session_limits`, which exists. |
+| `run --config`, the config rows in the picker, `CLAUDE_PROFILE_CONFIG`, `CLAUDE_PROFILE_SET` and the stripping of an outer launch's variables | Nothing: a launch sets `CLAUDE_PROFILE`, `CLAUDE_CONFIG_DIR` and the temp directory, and no more. |
+| `config:<name>` keys in `last.json` | Only `profile:<name>`. An old key is ignored. |
+
+**Two additions to a config** *(my call, from "account to use" and
+decision 2)*:
+
+- `account`: the address to log in with. `new` uses it when `--account`
+  is not given and records it as `profiles.<name>.account`.
+- **The config with the profile's name is the default.** `new XXX`
+  without `--config` uses the config XXX when there is one, else
+  `default`. This is what `claude-XXX` relies on, and it settles #22: a
+  profile and a config sharing a name is the normal case, and nothing is
+  refused.
+
+**Links.** `setup install` makes one `claude-XXX` link per profile and
+per config in `link_dir` (a config's link is how a profile that does not
+exist yet gets made), and removes links of its own that no longer have
+either. It never replaces a file that is not its own link. *(my call)* It
+still does not make `claude` itself: that link shadows the real program
+and stays a deliberate step in the README.
+
+**JSON.** `list --json` keeps the key `configs`; each entry becomes
+`{name, from}` (it was `{name, profile}`). `which --json` loses `config`.
+The README's "For other tools" section says so.
+
+### 3. "Used last"
+
+**What is remembered.** A launch is recorded when all of these hold:
+
+- it was run as `claude-profile` or as a working-it-out name (`claude`),
+  never as `claude-XXX`;
+- stdin is a terminal (as now);
+- it reads the profile: not a help or version request;
+- it goes ahead (the save is just before the exec, as now).
+
+How the profile was chosen no longer matters: the picker, `run
+--profile`, `resume`, a `--resume` that finds its profile, or an
+inherited `CLAUDE_PROFILE` all count. A launch in a new tmux window is
+recorded by the run inside the window (it is a `claude-profile run`
+there), under that window's terminal.
+
+**Where.** Two records, written together: the terminal's and the global
+one. The picker selects the terminal's when there is one, else the
+global one. The Enter, Enter repeat (`did`) and the window switch follow
+the same lookup.
+
+*(my call, to verify when building)* A terminal is identified by its tmux
+pane (`TMUX` socket and `TMUX_PANE`) when inside tmux, else by the
+terminal device of stdin together with something that changes when the
+device is handed to a new terminal (the device node's inode and creation
+time under `/dev/pts`), so a later, unrelated terminal that gets the same
+number does not inherit a choice. Records live in one file under
+`XDG_STATE_HOME` beside `last.json`, under the same lock; entries whose
+terminal is gone are dropped when the file is next written.
+
+## Approaches considered
+
+1. **Rename setups to configs and delete launch presets (chosen).** One
+   concept, the owner's word, and nothing added at launch. Costs a
+   breaking change to `config.json` and to `list --json`, accepted in
+   decision 3.
+2. **Keep both, rename presets to something else.** Nothing breaks, but
+   presets contradict "the exact same arguments" and leave two ways to
+   set a model.
+3. **Fold preset keys into the template and apply them at launch.**
+   Keeps `args` and `path_prepend` working, but then a profile behaves
+   differently depending on which name started it, which is the thing
+   being removed.
+
+For "used last": per directory was offered and not chosen; global only is
+what exists; per terminal then global is decision 7.
+
+## Order of work
+
+Each is a branch and a pull request of its own.
+
+1. Rename: `setups` to `configs` (the template), after removing launch
+   presets. One branch, since the key `configs` changes meaning.
+2. Names: `claude-XXX` is the profile XXX, creation from the config of
+   the same name, `setup install`'s links.
+3. "Used last": the rule and the per-terminal record.
+
+The branches already open (`name_arg` removed, `@` and `.` in names)
+land first; the first of them is then mostly superseded by step 1.
+
+## Left to the builder
+
+- The exact terminal identity, shown to survive tty reuse.
+- Whether a help or version flag given as another option's value
+  (`--append-system-prompt -h`) is worth telling apart (it is treated as
+  a help request here: such a launch is simply not remembered).
+- Messages, and the tests, which go through the launcher as today.
