@@ -101,6 +101,8 @@ Abbreviations: `launcher` is `internal/chrome/launcher`, `prep`
 | autofill_translate_and_suggestions_off | prep `TestHardenPrefs/purpose: autofill, translate and suggestions off` |
 | theme_colour | prep `TestHardenPrefs/seed colour only when asked` (`start --seed-colour`); the colour itself is now the theme extension: theme `TestManifest` |
 | no_colour_leaves_the_theme_alone | prep `TestHardenPrefs/seed colour only when asked` |
+| (new) a Chrome whose account has no configured colour has the reserved colour (xterm 243, `#767676`): its theme extension, and the seed colour with `--seed-colour` | launcher `TestThemeOfAnAccountWithoutAColour`; theme `TestManifest` (the reserved colour's text contrast); `internal/config` `TestColourFor`; `internal/colour` `TestReserved` |
+| (new) a `config.json` that gives an account the reserved colour stops claude-chrome, naming the account | `internal/chromecli` `TestReservedColourInConfig`; `internal/config` `TestLoadRefusesTheReservedColour` |
 | general_profiles_unchanged | prep `TestHardenPrefs/account Chromes keep the defaults` |
 | (new) the profile name is the usage and the account | `internal/config` `TestChromeProfileName` |
 | (new) config.json's `_comment` (the warning claude-profile writes first) is accepted at the top level, and is still an unknown key inside a Chrome | chromecli `TestConfigWithTheManagedComment`; `internal/config` `TestLoadIgnoresTheComment`, `TestLoadRejects/comment_*` |

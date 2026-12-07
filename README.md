@@ -645,29 +645,31 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
 - **Colours.** An account's `color` has `light` and `dark` (`#rrggbb`, for
   light and dark backgrounds) and `xterm` (an xterm-256 index, 16 to 255);
   all three are required.
-- **Fallback colours.** An account without a colour gets one from this
-  palette, in this order:
+- **Accounts without a colour.** Every account without a `color` has the
+  same one, the reserved colour, a neutral grey:
 
-  | # | xterm | light | dark |
-  |---|---|---|---|
-  | 0 | 141 | `#7a52cc` | `#af87ff` |
-  | 1 | 204 | `#d6336c` | `#ff5f87` |
-  | 2 | 220 | `#a68a00` | `#ffd700` |
-  | 3 | 51 | `#008b8b` | `#00ffff` |
-  | 4 | 170 | `#a63ca6` | `#d75fd7` |
-  | 5 | 118 | `#4c9900` | `#87ff00` |
+  | xterm | light | dark |
+  |---|---|---|
+  | 243 | `#767676` | `#767676` |
 
-  - The start index is the 32-bit FNV-1a hash of the email's UTF-8 bytes,
-    trimmed of surrounding white space and lower-cased, modulo 6.
-  - From there it steps forward, wrapping from 5 to 0, past every entry that
-    shares an xterm index or a hex value (ignoring case) with a configured
-    colour: an account's or a purpose Chrome's. So configuring a colour only
-    moves the accounts whose own entry it took.
-  - If every entry is taken, the start entry is used.
-  - With no colours configured: `me@example.com` → 170,
-    `claude@example.com` → 220, `claude@example.org` → 204,
-    `a@example.com` → 118. Other tools that compute the fallback themselves
-    should check these.
+  - It is the same for every such account: it depends on neither the email
+    nor the colours that are configured. Two accounts without a colour look
+    alike, and look "not set up yet".
+  - `#767676` is xterm index 243's own value. It reads on a black and on a
+    white background (contrast 4.6:1 and 4.5:1).
+  - No account may be given it. An account's `color` whose `xterm` is 243,
+    or whose `light` or `dark` is `#767676`, is an error that names the
+    account, for example `accounts[1].color (claude@example.com): xterm:
+    243 is reserved for accounts without a configured colour`. Like any
+    other error in `config.json`, it stops every command of
+    `claude-profile` and `claude-chrome` that needs the file, until it is
+    mended: choose another colour, or remove `color`.
+  - A purpose Chrome's own `color` is not checked against it.
+  - Other tools that keep their own copy of the colour, for when
+    `claude-profile` cannot be run, should use exactly these three values.
+    There is no palette and no hash of the email any more: earlier
+    versions chose from six colours (xterm 141, 204, 220, 51, 170, 118) by
+    a hash, and a tool that still does so disagrees with `list --json`.
 - **Chromes** are agent browsers run by `claude-chrome` (see below). A Chrome's name uses
   lower-case letters, digits and dashes, starting with a letter or digit
   (`tmp` is allowed). Its user-data-dir is derived from the name: `~/.config/chrome-nested-<name>` for an account
@@ -748,6 +750,8 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
   - `account_details` has one
     `{"email", "color": {"light", "dark", "xterm"}, "color_source"}` per
     account, in the same order; `color_source` is `config` or `fallback`.
+    `fallback` means the account has no configured colour, and `color` is
+    then the reserved colour (see "Colours and Chromes").
   - Each profile has `name`, `dir`, `default`, `reserved` (true for
     `default` and any other name for Claude Desktop's directory: nothing
     is launched in it), `account`, `logged_in` and
@@ -1003,7 +1007,8 @@ to a grant file holds a lock on the directory's `.lock`.
   at its next start. It cannot be configured. A purpose is title-cased word
   by word, with no list of special spellings, so `github-pr` becomes
   `Github Pr`. The profile picture stays Chrome's default.
-- **Theme.** `start` writes a theme extension in the account's colour to
+- **Theme.** `start` writes a theme extension in the account's colour
+  (the reserved grey for an account without one) to
   `~/.local/share/claude-chrome/themes/<account>/` (a purpose Chrome with
   its own `color`: `purpose-<name>/`), and reports `theme: missing` until
   the profile uses it. To install it: in `chrome://extensions` turn on

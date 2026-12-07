@@ -225,8 +225,9 @@ source of a move), and refuses a session that is running.
   which keys are always present: "For other tools" for
   `claude-profile list --json`, `which --json`, `sessions --json` and
   `show --json`, "claude-chrome" for
-  `claude-chrome list --json`. So is the fallback colour palette (the README
-  gives expected values other implementations check against).
+  `claude-chrome list --json`. So is the reserved colour of an account
+  without a configured one (`colour.Reserved`; the README gives the values,
+  and other implementations keep a copy of them).
 - **Config keys are a compatibility matter**: unknown keys are an error, so
   an older binary rejects a config that uses a new key.
 

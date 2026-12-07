@@ -148,7 +148,8 @@ environment.
   some terminals and one in others, which breaks the columns in tmux.
 - **Colours.** An account's is `38;5;<xterm>` with the index
   `list --json` reports (`config.ColourFor`), so the picker cannot
-  disagree with the status line, which reads that output. State colours
+  disagree with the status line, which reads that output. An account
+  without a configured colour has the reserved grey, 243. State colours
   are the basic ones: yellow busy and out of date, green recently active,
   dim idle and past, cyan suspended, magenta remote control. `NO_COLOR`
   turns colours off; bold, dim and reverse stay.
