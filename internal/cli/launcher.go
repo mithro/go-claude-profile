@@ -254,6 +254,9 @@ func selectNonInteractive(d Deps, w *world, o launchOpts) (_ selection, note str
 				return selection{profile: inherited, args: o.args, inherited: true}, "", nil
 			case ok:
 				return selection{}, fmt.Sprintf("The inherited CLAUDE_PROFILE=%s is not used: that profile is %s.", inherited, profile.ReservedNote), nil
+			default:
+				// The value is whatever the environment held.
+				return selection{}, fmt.Sprintf("The inherited CLAUDE_PROFILE=%s is not used: there is no such profile.", term.Printable(inherited)), nil
 			}
 		}
 		return selection{}, "", nil

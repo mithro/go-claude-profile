@@ -349,7 +349,11 @@ removed, and that variable does nothing.
     profile it is `none yet: make one with claude-profile new NAME`.
   - What the launch found on the way is put in front: that no profile has
     the session to resume, that several have it, or that the inherited
-    `CLAUDE_PROFILE=default` is not used.
+    `CLAUDE_PROFILE` is not used, because it is `default` or because it
+    names no profile (`The inherited CLAUDE_PROFILE=<value> is not used:
+    there is no such profile.`, the value with its control characters
+    made spaces, `term.Printable`). The picker, where it opens, shows the
+    same sentence.
 - A failure of the picker itself, once it has its terminal (the terminal
   cannot be put in raw mode, a write fails), is not the caller's mistake:
   exit 1, `the profile picker: <error>`.

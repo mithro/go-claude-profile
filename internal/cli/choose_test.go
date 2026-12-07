@@ -199,3 +199,65 @@ func TestTheNumberedMenuCannotBeAskedFor(t *testing.T) {
 		t.Errorf("execs %+v; stderr %s", f.execs, f.errb)
 	}
 }
+
+// An inherited CLAUDE_PROFILE that names no profile chooses nothing, and
+// that is said: before the error where the picker cannot open, and in the
+// picker where it can. What the variable held is made safe to print.
+func TestAnInheritedProfileThatDoesNotExistIsSaid(t *testing.T) {
+	launches := map[string][]string{
+		"a launcher": {"claude-launch"},
+		"claude -p":  {"claude", "-p", "hi"},
+		"run":        {"claude-profile", "run"},
+		"run -- -p":  {"claude-profile", "run", "--", "-p", "hi"},
+	}
+	values := map[string]string{
+		"nosuch":             "nosuch",
+		"no\x1b[31msuch\x07": "no [31msuch ",
+	}
+	for name, argv := range launches {
+		for value, shown := range values {
+			note := "The inherited CLAUDE_PROFILE=" + shown + " is not used: there is no such profile."
+			t.Run(name+", "+shown+", no terminal", func(t *testing.T) {
+				f := newFixture(t)
+				f.profile("home", "me@example.com")
+				f.profile("work", "w@example.com")
+				f.d.Env["CLAUDE_PROFILE"] = value
+				code := f.run(argv[0], argv[1:]...)
+				if want := "claude-profile: " + note + " " + mustName("stdin is not a terminal", "home, work", false); code != exitUsage || f.errb.String() != want {
+					t.Errorf("exit %d, stderr:\n got %q\nwant %q", code, f.errb.String(), want)
+				}
+				if len(f.execs) != 0 || len(f.runs) != 0 {
+					t.Errorf("something was started: execs %+v, runs %q", f.execs, f.runs)
+				}
+			})
+			t.Run(name+", "+shown+", a terminal", func(t *testing.T) {
+				f := newFixture(t)
+				f.profile("home", "me@example.com")
+				work := f.profile("work", "w@example.com")
+				f.d.Env["CLAUDE_PROFILE"] = value
+				// The second profile, then a new session in it.
+				_, p := f.pickerRun("2n", "", argv[0], argv[1:]...)
+				if !strings.Contains(p.screen(), note) {
+					t.Errorf("the picker does not say why it asks: %q", p.screen())
+				}
+				if len(f.execs) != 1 || envOf(f.execs[0].env)["CLAUDE_CONFIG_DIR"] != work || envOf(f.execs[0].env)["CLAUDE_PROFILE"] != "work" {
+					t.Errorf("execs %+v; stderr %s", f.execs, f.errb)
+				}
+			})
+		}
+	}
+}
+
+// Bare claude-profile and a resume do not read CLAUDE_PROFILE, so they say
+// nothing about what it holds.
+func TestAnInheritedProfileThatIsNotReadIsNotMentioned(t *testing.T) {
+	f := newFixture(t)
+	f.profile("home", "me@example.com")
+	f.d.Env["CLAUDE_PROFILE"] = "nosuch"
+	for _, argv := range [][]string{{"claude-profile"}, {"claude", "--resume", sid2}} {
+		code := f.run(argv[0], argv[1:]...)
+		if code != exitUsage || strings.Contains(f.errb.String(), "nosuch") {
+			t.Errorf("%q: exit %d, stderr %q", argv, code, f.errb.String())
+		}
+	}
+}

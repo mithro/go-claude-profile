@@ -242,7 +242,9 @@ claude-profile: a profile must be named: the profile picker cannot open (stdin i
   (profiles: personal, work)`.
 - What the launch found on the way comes first: that no profile has the
   session to resume, that several have it, or that the inherited
-  `CLAUDE_PROFILE=default` is not used.
+  `CLAUDE_PROFILE` is not used: it is `default`, or names no profile
+  (`The inherited CLAUDE_PROFILE=nosuch is not used: there is no such
+  profile.`). With a terminal, the picker shows the same sentence.
 - **Upgrading.** There used to be a numbered menu in these places, and
   with `CLAUDE_PROFILE_MENU=plain`. It is gone: the variable does nothing
   now, and a script that answered the menu (`echo 2 | claude-profile`)
