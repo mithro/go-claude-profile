@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mithro/go-claude-profile/internal/menu"
 )
 
 // The owner, 8 December 2026: "Make me@mith.ro and me-mith-ro be the same
@@ -146,5 +148,23 @@ func TestTheDashedProfileIsTheAccountsOwn(t *testing.T) {
 		if strings.HasPrefix(k, "make:me") {
 			t.Errorf("a row creates %s: %q", k, keys)
 		}
+	}
+}
+
+// What last.json remembers under the other spelling is the profile on
+// disk: a help request runs in it, and the picker starts on it.
+func TestTheRememberedSpellingIsTheProfileOnDisk(t *testing.T) {
+	f := spellingFixture(t)
+	f.write(menu.StatePath(f.d.Env, f.home), `{"last":"profile:me@example.org","did":{"profile:me@example.org":"resume"}}`, 0o600)
+	w, err := load(f.d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := lastSeen(f.d, w)
+	if st.Last != "profile:me-example-org" || st.Did["profile:me-example-org"] != "resume" {
+		t.Errorf("lastSeen: %+v", st)
+	}
+	if name, ok := profileForHelp(f.d, w); !ok || name != "me-example-org" {
+		t.Errorf("profileForHelp = %q, %v", name, ok)
 	}
 }

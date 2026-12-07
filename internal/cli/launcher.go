@@ -330,6 +330,9 @@ func recordChoice(d Deps, w *world, last, did, window string) {
 // 3): these commands change or create the profile named, so the next
 // claude there starts on it.
 func recordProfile(d Deps, w *world, name, did string) {
+	if p, ok := profile.Find(w.profiles, name); ok {
+		name = p.Name // as it is on disk, in either spelling
+	}
 	if atTerminal(d) {
 		recordChoice(d, w, menu.Item{Kind: menu.KindProfile, Profile: name}.Key(), did, "")
 	}
@@ -337,8 +340,30 @@ func recordProfile(d Deps, w *world, name, did string) {
 
 // lastSeen is what was used last, as this terminal sees it: its own
 // record, else the machine's (menu.State.At).
+//
+// A profile's key names it as it is on disk now: one remembered under the
+// other spelling of an address (config.SameName) is the same profile.
 func lastSeen(d Deps, w *world) menu.Seen {
-	return menu.LoadState(menu.StatePath(d.Env, w.home)).At(terminalPlace(d))
+	st := menu.LoadState(menu.StatePath(d.Env, w.home)).At(terminalPlace(d))
+	onDisk := func(key string) string {
+		if name, ok := strings.CutPrefix(key, "profile:"); ok {
+			if p, found := profile.Find(w.profiles, name); found {
+				return "profile:" + p.Name
+			}
+		}
+		return key
+	}
+	st.Last = onDisk(st.Last)
+	if st.Did != nil {
+		did := make(map[string]string, len(st.Did))
+		for k, v := range st.Did {
+			if k2 := onDisk(k); k2 == k || st.Did[k2] == "" {
+				did[k2] = v
+			}
+		}
+		st.Did = did
+	}
+	return st
 }
 
 // atTerminal reports whether the program was started by someone at a
