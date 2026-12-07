@@ -24,6 +24,7 @@ var mcpList = mcp.ListDevices
 // Start makes the Chrome name (default: the session's first) run and work,
 // then grants it to the calling session and prints its deviceId.
 func (l *Launcher) Start(name string, o CreateOptions) error {
+	l.prepared = map[string]bool{}
 	account, err := l.SessionAccount()
 	if err != nil {
 		return err
@@ -287,25 +288,38 @@ func (l *Launcher) report(c Chrome, st *state.State, dev string) error {
 	}
 	th := l.themeStatus(c)
 	l.say("%s: DISPLAY=:%d theme: %s", c.Name, st.Display, th)
-	if th == theme.Missing {
-		dir, _, _ := l.themeDir(c)
-		l.warn("%s does not have its colour theme yet: in chrome://extensions turn on Developer mode, click "+
-			"Load unpacked, click Home in the folder chooser's sidebar (a typed path is ignored in its Recent view), "+
-			"press Ctrl+L, type %s and click Open", c.Name, dir)
+	if th == theme.Missing && !l.SeedColour && !l.prepared[c.Dest] {
+		// start installs the theme only while the Chrome is stopped: this
+		// one was running already, started before that (by an older
+		// claude-chrome), without its theme's files, or with another theme
+		// picked in it since. A Chrome this run started itself is not told
+		// to restart: installTheme has said why it has no theme, and
+		// another start would end the same way. Nor is one that has
+		// Chrome's seed colour (theme.Seeded, not theme.Missing): it was
+		// started with --seed-colour, to be without the theme.
+		if _, _, err := l.writeTheme(c); err != nil {
+			l.warn("%s does not have its colour theme, and it cannot be installed: %v", c.Name, err)
+		} else {
+			l.warn("%s does not have its colour theme; `claude-chrome start` installs it when it starts the Chrome, so "+
+				"`claude-chrome stop %s` and start it again (ask the user first: other sessions may be using it)",
+				c.Name, c.Name)
+		}
 	}
 	l.say("deviceId=%s", dev)
 	return nil
 }
 
-// themeStatus is whether c's profile uses its theme extension.
+// themeStatus is whether c's profile uses its theme extension, and the
+// extension's files are there for Chrome to load: without them Chrome
+// starts in its default colours, with the profile still naming the theme.
+// A profile that has Chrome's seed colour instead is theme.Seeded.
 func (l *Launcher) themeStatus(c Chrome) string {
 	dir, _, _ := l.themeDir(c)
-	if !exists(dir) {
-		return theme.Missing
-	}
-	id, err := theme.ExtensionID(dir)
-	if err != nil {
-		return theme.Missing
+	// No extension has the ID "": without the theme's files the answer is
+	// Missing or Seeded.
+	id := ""
+	if exists(filepath.Join(dir, "manifest.json")) {
+		id, _ = theme.ExtensionID(dir)
 	}
 	s, err := theme.Status(c.Dest, id)
 	if err != nil {

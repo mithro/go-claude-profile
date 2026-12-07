@@ -154,7 +154,7 @@ func TestDoctor(t *testing.T) {
 		st := w.l.running(w.chrome("work"))
 		out, _ := w.doctor(nil)
 		for _, want := range []string{"display   ok       auto: the nested display :70 runs (Xephyr)",
-			"work      account a@example.com, made, running pid ", "theme: missing"} {
+			"work      account a@example.com, made, running pid ", "theme: ok"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("%q not in\n%s", want, out)
 			}

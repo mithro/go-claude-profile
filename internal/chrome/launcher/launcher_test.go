@@ -342,9 +342,10 @@ func TestStartNewChromeNeedsUser(t *testing.T) {
 // A Chrome whose account has no configured colour gets the reserved colour:
 // its theme extension, and the seed colour when asked for, are that grey.
 func TestThemeOfAnAccountWithoutAColour(t *testing.T) {
+	// The theme is written by a plain start, the seed colour by one with
+	// --seed-colour, which writes no theme: one world for each.
 	w := newWorld(t)
 	w.loggedIn["work"] = true
-	w.l.SeedColour = true
 	if err := w.start("work", CreateOptions{}); err != nil {
 		t.Fatalf("%v\n%s\n%s", err, w.out.String(), w.err.String())
 	}
@@ -365,6 +366,13 @@ func TestThemeOfAnAccountWithoutAColour(t *testing.T) {
 	if m.Theme.Colors["frame"] != grey || m.Theme.Colors["frame_inactive"] != grey {
 		t.Errorf("theme frame = %v, inactive %v, want %v", m.Theme.Colors["frame"], m.Theme.Colors["frame_inactive"], grey)
 	}
+	w = newWorld(t)
+	w.loggedIn["work"] = true
+	w.l.SeedColour = true
+	if err := w.start("work", CreateOptions{}); err != nil {
+		t.Fatalf("%v\n%s\n%s", err, w.out.String(), w.err.String())
+	}
+	c = w.chrome("work")
 	var prefs struct {
 		Browser struct {
 			Theme struct {
@@ -391,11 +399,11 @@ func TestStartIdentifiesValidatesAndGrants(t *testing.T) {
 	if err := w.start("work", CreateOptions{}); err != nil {
 		t.Fatalf("%v\n%s\n%s", err, w.out.String(), w.err.String())
 	}
-	if !strings.Contains(w.out.String(), "deviceId=dev-work") || !strings.Contains(w.out.String(), "theme: missing") {
+	if !strings.Contains(w.out.String(), "deviceId=dev-work") || !strings.Contains(w.out.String(), "theme: ok") {
 		t.Errorf("%s", w.out.String())
 	}
-	if !strings.Contains(w.err.String(), "Load unpacked") {
-		t.Errorf("no theme hint: %s", w.err.String())
+	if strings.Contains(w.err.String(), "theme") {
+		t.Errorf("a theme hint, with the theme installed: %s", w.err.String())
 	}
 	c := w.chrome("work")
 	if m, _ := state.LoadMeta(c.Dest); m.Device() != "dev-work" {
@@ -696,7 +704,7 @@ func TestStatus(t *testing.T) {
 	w.out.Reset()
 	w.l.Status("")
 	out := w.out.String()
-	for _, want := range []string{"display :70 running, clipboard bridge running", "deviceId=dev-chat theme: missing only chat.example.org granted",
+	for _, want := range []string{"display :70 running, clipboard bridge running", "deviceId=dev-chat theme: ok only chat.example.org granted",
 		"other stopped deviceId=- (not made yet)"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in\n%s", want, out)

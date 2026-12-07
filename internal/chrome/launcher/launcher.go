@@ -134,9 +134,16 @@ type Launcher struct {
 	GuardPrefix string
 	// Width and Height are a new nested display's size.
 	Width, Height int
-	// SeedColour writes Chrome's seed-colour theme instead of relying on
-	// the theme extension, for profiles that cannot take it.
+	// SeedColour writes Chrome's seed-colour theme and takes the theme
+	// extension out of the profile, for profiles that cannot take it.
 	SeedColour bool
+	// UID is the user whose theme directories may be registered in a
+	// profile; Defaults makes it the calling user.
+	UID int
+
+	// prepared holds the user-data-dirs this Start prepared for a launch
+	// (prepare), and so did to each all that a stop and start would.
+	prepared map[string]bool
 }
 
 // Defaults fills unset timings and sizes with the Python's.
@@ -146,6 +153,9 @@ func (l *Launcher) Defaults() {
 	}
 	if l.Kill == nil {
 		l.Kill = syscall.Kill
+	}
+	if l.UID == 0 {
+		l.UID = os.Getuid()
 	}
 	if l.CDPDial == nil {
 		uid := os.Getuid()

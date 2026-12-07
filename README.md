@@ -1000,7 +1000,7 @@ and writes the same records, so it can take over the Python's Chromes (see
 | Command | What it does |
 |---|---|
 | `claude-chrome start [NAME]` | Makes NAME (default: the first of `CLAUDE_CHROMES`, else the session's account Chrome) run and work, grants it to the calling session and prints `deviceId=...`. Exit 0 ready, 1 refused (the message names the fix), 2 NEEDS USER. |
-| `claude-chrome status [NAME]` | The nested display, and each Chrome's process, scope, `deviceId`, `theme: ok\|missing`, host limit, whether this session holds a grant for it, and `profile="..."`, the Chrome profile name `start` gives it. |
+| `claude-chrome status [NAME]` | The nested display, and each Chrome's process, scope, `deviceId`, `theme: ok\|missing` (`missing (seed colour)` after `start --seed-colour`), host limit, whether this session holds a grant for it, and `profile="..."`, the Chrome profile name `start` gives it. |
 | `claude-chrome check [NAME]` | Validates a running Chrome again and refreshes the grant. |
 | `claude-chrome stop NAME` | Closes the Chrome as its X button does (pages run their unload handlers), then stops what is left. The nested display stays. |
 | `claude-chrome close-chrome [--dir DIR] NAME PID` | What the logout guard unit runs: closes NAME if it is still PID. With `--dir` (as the guard passes it) it needs no config.json entry. |
@@ -1009,7 +1009,7 @@ and writes the same records, so it can take over the Python's Chromes (see
 | `claude-chrome x NAME -- COMMAND...` | Runs COMMAND on the nested display with NAME in front, with the terminal's stdin, stdout and stderr; exits with COMMAND's status. |
 | `claude-chrome stop-display` | Closes every Chrome on the nested display, then the display. A changed `display.mode` takes effect only after it: a running display is reused. |
 | `claude-chrome screenshot NAME [--window] -o FILE.png` | A PNG (0600) of NAME's nested display, or of its topmost window (at most 4096x4096). NAME's window is raised first; `--window` captures only when no other client's window covers it. FILE is written as a new file renamed into place; a symlink there is refused. |
-| `claude-chrome click NAME X Y [--button N] [--window]` | Clicks at X,Y of the nested display (with `--window`, of NAME's topmost window). The point must be on one of NAME's windows, which gets the focus; a click on another client's window is refused. |
+| `claude-chrome click NAME X Y [--button N] [--window]` | Clicks at X,Y of the nested display (with `--window`, of NAME's topmost window). The point must be on one of NAME's windows, which gets the focus; a click on another client's window is refused. It returns once the display shows the button up again, and fails if the window manager has not passed the click on after 2 seconds. |
 | `claude-chrome type NAME TEXT` | Types TEXT (`-`: stdin, without its last newline) into NAME: ASCII and the Latin characters the display's keyboard has. Text with a character it cannot type is refused before any key is pressed. |
 | `claude-chrome key NAME COMBO...` | Presses each combination in turn, as xdotool names them: `ctrl+l`, `Return`, `shift+Tab`, `alt+Left`, `F5`; `plus` is `+` (`ctrl+plus`), `caps_lock` is Caps Lock. A single character keeps its case: `A` is Shift+a. |
 | `claude-chrome release NAME` | Lets go of every key and pointer button held on NAME's nested display and turns Caps Lock off. Driving refuses while something is held (someone at a viewer, or a key left down); this clears it. |
@@ -1041,7 +1041,7 @@ EX_USAGE; exit 2 means only NEEDS USER.
    Chrome runs" below.
 5. **Prepare**, while Chrome is stopped: purpose prefs, the host limit, the
    profile name (below), the Claude extension and its native host, and the
-   theme extension.
+   theme extension, which it writes and installs in the profile (below).
 6. **Launch** on the nested display, in a `systemd-run --user --scope` with
    `display.limits`, on a filtered session bus, with a logout guard unit,
    and never with a remote-debugging port. A CDP Chrome gets
@@ -1158,13 +1158,41 @@ to a grant file holds a lock on the directory's `.lock`.
 - **Theme.** `start` writes a theme extension in the account's colour
   (the reserved grey for an account without one) to
   `~/.local/share/claude-chrome/themes/<account>/` (a purpose Chrome with
-  its own `color`: `purpose-<name>/`), and reports `theme: missing` until
-  the profile uses it. To install it: in `chrome://extensions` turn on
-  Developer mode and click Load unpacked; in the GTK 4 folder chooser click
-  "Home" in the sidebar first (while it shows its Recent view, a typed path
-  is ignored), then press Ctrl+L, type the directory and click Open.
-  `start --seed-colour` also writes Chrome's own seed colour, for a profile
-  that cannot take the extension.
+  its own `color`: `purpose-<name>/`) and installs it itself: each time it
+  starts a Chrome it registers the extension in the stopped profile's
+  `Preferences`, as Chrome's own "Load unpacked" would, so a new, copied
+  or adopted Chrome comes up in its colour and reports `theme: ok` with
+  nothing done by hand, and a profile made by an older claude-chrome gets
+  it at its next start. A changed colour shows at the Chrome's next start
+  too (the colours Chrome cached in the theme's directory, `Cached
+  Theme.pak`, are removed when the theme is rewritten). A profile has one
+  of these themes: when a Chrome's theme directory changes (a purpose
+  Chrome gets or loses its own `color`, or the data directory moves), the
+  next start takes the old one's registration out. No other unpacked
+  extension is touched.
+  `theme: missing` is left for a Chrome that is running and was started
+  without the theme, or had another theme picked in it (`claude-chrome
+  stop NAME`, then start it again: `start` says so, unless the theme's
+  files cannot be written, when a restart would not help and it says that
+  instead), and for one whose theme files are gone or could not be written
+  (`start` warns once, with the reason, and the Chrome runs in Chrome's
+  own colours).
+  Chrome loads the theme from that directory as an extension at every
+  start, so `start` installs it only when the themes directory, the
+  theme's directory and its `manifest.json` belong to you and cannot be
+  written by their group or by everyone (and the manifest is a regular
+  file). Otherwise it warns with the path and what is wrong, takes the
+  theme out of the profile, and the Chrome runs in Chrome's own colours
+  (`theme: missing`) until that is put right (`chmod go-w PATH` if the
+  files are yours and as you left them) and it is started again.
+  `start --seed-colour` uses Chrome's own seed colour instead, which Chrome
+  turns into a muted palette, for a profile that cannot take the
+  extension: the extension is then taken out of the profile (Chrome would
+  use it and drop the seed colour; the theme's files are not written, so
+  this works when they cannot be), `start` and `status` say
+  `theme: missing (seed colour)`, and the next `start` without the flag
+  that finds the Chrome stopped installs the extension again. One that
+  finds it running leaves it as it is and does not advise a restart.
 - **Logout guard.** A user unit per Chrome
   (`claude-chrome-close-<pid>-<hash of its user-data-dir>`) that, at logout
   or shutdown, closes the Chrome gracefully before it and the desktop are
@@ -1260,8 +1288,14 @@ the point), and the first time it has not, nothing more is sent. A
 modifier held down, Caps Lock on or a pointer button down on the display
 (a viewer's, say) is refused, checked before each step as well, and keys
 or buttons held when something fails are released; `claude-chrome release
-NAME` lets go of whatever is held. For example, loading the
-theme in a Chrome on the display:
+NAME` lets go of whatever is held. A click returns once the display shows
+its button up again: a window manager that takes clicks first (openbox,
+to focus the window) passes the press and the release on a moment later,
+and a command sent before then would be refused for the button. Should
+that take over two seconds (a stopped window manager), the click fails
+and says so. For example, loading an unpacked
+extension in a Chrome on the display (the colour theme needs none of this:
+`start` installs it):
 
 ```
 claude-chrome key work ctrl+l
@@ -1272,7 +1306,7 @@ claude-chrome click work 85 170
 claude-chrome windows work                     # the folder chooser
 claude-chrome click work --window 57 60        # its "Home", in the sidebar
 claude-chrome key work ctrl+l
-claude-chrome type work ~/.local/share/claude-chrome/themes/claude-example-com/
+claude-chrome type work ~/src/my-extension/
 claude-chrome key work Return
 ```
 
@@ -1441,8 +1475,11 @@ config.json has to describe each one exactly:
   Python started keeps the unfiltered session bus (and its Xephyr takes
   clients without a cookie) until it is stopped and started again with
   claude-chrome.
-- **The theme reads `theme: missing`** until the theme extension is loaded
-  once, as `start` explains.
+- **The theme reads `theme: missing`** for a Chrome that was already
+  running: `start` installs the theme extension when it starts a Chrome,
+  so it comes with the next stop and start. (`theme: missing (seed
+  colour)` is a Chrome started with `--seed-colour`, which has no theme
+  extension on purpose.)
 - **Turn the Python plugin's hooks off.** Its guard knows one Chrome per
   grant; claude-chrome's grants can hold several, so running both guards
   refuses calls one of them should allow.

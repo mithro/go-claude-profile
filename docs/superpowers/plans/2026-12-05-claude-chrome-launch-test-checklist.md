@@ -99,7 +99,7 @@ Abbreviations: `launcher` is `internal/chrome/launcher`, `prep`
 |---|---|
 | keeps_session_cookies_and_saved_passwords | prep `TestHardenPrefs/purpose keeps session cookies and saved passwords` |
 | autofill_translate_and_suggestions_off | prep `TestHardenPrefs/purpose: autofill, translate and suggestions off` |
-| theme_colour | prep `TestHardenPrefs/seed colour only when asked` (`start --seed-colour`); the colour itself is now the theme extension: theme `TestManifest` |
+| theme_colour | prep `TestHardenPrefs/seed colour only when asked` (`start --seed-colour`); the colour itself is now the theme extension: theme `TestManifest`, installed by `start` (see "The theme is installed by `start`") |
 | no_colour_leaves_the_theme_alone | prep `TestHardenPrefs/seed colour only when asked` |
 | (new) a Chrome whose account has no configured colour has the reserved colour (xterm 243, `#767676`): its theme extension, and the seed colour with `--seed-colour` | launcher `TestThemeOfAnAccountWithoutAColour`; theme `TestManifest` (the reserved colour's text contrast); `internal/config` `TestColourFor`; `internal/colour` `TestReserved` |
 | (new) a `config.json` that gives an account the reserved colour stops claude-chrome, naming the account | `internal/chromecli` `TestReservedColourInConfig`; `internal/config` `TestLoadRefusesTheReservedColour` |
@@ -260,6 +260,36 @@ gone: a Chrome that cannot be reused is refused, never routed around.
 | real_process_tree | `TestRealProcessTree` |
 | hooks_json_fails_closed | Not in this repo (PR D) |
 
+## The theme is installed by `start` (issue #30)
+
+No Python equivalent: there the theme was Chrome's seed colour.
+
+| Behaviour | Test |
+|---|---|
+| a new account Chrome made with `--fresh` has the theme registered and named, and `start` says `theme: ok` with no hint | launcher `TestStartInstallsTheTheme/an account Chrome made empty`, `TestStartIdentifiesValidatesAndGrants` |
+| a copy of the user's profile, which named another theme, has ours, without the other's `pack` | launcher `TestStartInstallsTheTheme/an account Chrome copied…`; prep `TestEnsureTheme/a copy that names a theme it no longer has` |
+| a purpose Chrome has its account's theme, or its own with `color` | launcher `TestStartInstallsTheTheme/a purpose Chrome…` (both), `TestStatus` |
+| a Chrome moved in with `adopt` gets it at its first start, its preferences kept | launcher `TestStartInstallsTheTheme/a Chrome moved in with adopt…` |
+| a profile made before this gets it at its next start; a further start changes nothing in Preferences | launcher `TestStartInstallsTheTheme/a profile made before…`; prep `TestEnsureTheme/what Chrome made of the entry is left as it is, with its hash` |
+| the registration is location 4 and the resolved path; a new or changed one has its integrity hashes removed, other extensions' kept | prep `TestEnsureTheme` (`a profile Chrome never started`, `an entry … is replaced, and its hashes dropped`); theme `TestExtensionIDResolvesLinks` (`Resolve`) |
+| an entry of another directory, not unpacked, or turned off is replaced | prep `TestEnsureTheme/an entry …` (four cases), `…/empty disable reasons are not turned off` |
+| review fix: a profile has one of claude-chrome's themes registered: a start (and `--seed-colour`) removes, with its hashes, every other location-4 entry directly in the themes directory (as written or resolved, its directory gone or not), and one in another `…/claude-chrome/themes/` or behind a link in the themes directory that still holds a manifest claude-chrome wrote; never another unpacked extension, a deeper or sibling path, an entry of another location, or an old data directory's whose manifest is gone or not ours | prep `TestOtherThemesAreRemoved` (four cases); theme `TestMade`; launcher `TestThemeOfAnotherDirectoryIsRemoved` (a purpose Chrome given and losing its own colour; `--seed-colour`) |
+| Preferences that do not parse are an error and are not rewritten | prep `TestEnsureTheme/Preferences that do not parse…` |
+| a changed colour removes Chrome's `Cached Theme.pak`; the same colour keeps it; one older than the manifest goes | theme `TestWriteDropsChromesCacheOfOldColours`; launcher `TestThemeColourChange` |
+| `theme: ok` needs the registration and the name; a theme only named is missing | theme `TestWriteAndStatus` |
+| `status` says `theme: missing` when the theme's manifest or directory is gone | launcher `TestThemeStatus/the theme's files are gone` |
+| a running Chrome without its theme is told to stop and start, not to Load unpacked | launcher `TestThemeStatus/a running Chrome that was started without it…` |
+| theme files that cannot be written are a warning; the Chrome starts | launcher `TestThemeStatus/theme files that cannot be written…` |
+| review fix: the advice to stop and start is given only when it would help: not for a Chrome this `start` launched or restarted (it has the one warning that says why), and not when the theme's files cannot be written (it says the theme cannot be installed) | launcher `TestThemeStatus/theme files that cannot be written…` (no stop advice), `…/a running Chrome without it is not told to restart when the theme cannot be written`, `…/a Chrome that start had to restart is not told to restart` |
+| review fix (security): a theme is registered only when the themes directory and the theme's directory (links resolved) and `manifest.json` (a regular file, not a link) belong to the user and cannot be written by group or everyone; otherwise nothing is written into the directory, the theme is not registered, a registration of before is removed, `start` warns with the path and what is wrong, and the Chrome starts with `theme: missing` and no advice to restart | theme `TestInstallChecksWhoCanWrite` (owner, the three modes on each of the three, a linked manifest, a file for a directory, links resolved, nothing written); launcher `TestThemeDirectoryIsOnlyTheUsers` (six refusals, a new Chrome) |
+| review fix (security): the registered manifest is the one `start` wrote, whatever was there, and has no key that names a file to run; another file in the directory is left and is not part of the theme | launcher `TestThemeDirectoryIsOnlyTheUsers/a link to a directory of the user's own…`; theme `TestManifestKeys`, `TestMade` |
+| `--seed-colour` writes the seed colour and takes the extension out; the next start without it puts it back | launcher `TestSeedColourInsteadOfTheTheme`; prep `TestRemoveTheme`, `TestHardenPrefs/seed colour only when asked` |
+| review fix: `--seed-colour` takes the extension out whether or not the theme's files can be written (it writes none, and warns of none) | launcher `TestSeedColourWhenTheThemeCannotBeWritten` |
+| review fix: Chrome's cached colours that cannot be removed are a warning of their own; the manifest is written and the theme registered, `theme: ok` | theme `TestStalePack`; launcher `TestCachedColoursThatCannotBeRemoved` |
+| review fix: a Chrome started with `--seed-colour` reads `theme: missing (seed colour)` in `start` and `status`, and a later `start` without the flag that finds it running gives no advice to restart; a theme missing for another reason still reads `theme: missing` with the advice | launcher `TestSeedColourChromeIsNotToldToRestart`; theme `TestWriteAndStatus` (`Seeded`) |
+| a real Chrome draws its frame in the theme's colour after a first start, takes the registration as its own (fills it in, writes `pack` and the cache), and shows a changed colour at the next start | `live`: `TestLive/Chrome shows the account's colour`, `…/Chrome took the theme as its own`, `…/a changed colour shows at the next start` |
+| review fix: a real Chrome whose profile also had another of claude-chrome's themes registered (another directory, another colour) comes up with only its own registered and in its own colour | `live`: `TestLive/a theme of another directory is no longer registered` |
+
 ## Live (`make test-chrome-live`)
 
 `internal/x11` `TestLiveXvfb` and `internal/chromecli` `TestLive`: private
@@ -267,9 +297,13 @@ Xvfb from :70 up with a cookie, a private dbus-daemon with
 xdg-desktop-portal and its GTK backend, a fresh profile under ./_tmp, real
 Xephyr, clipboard bridge (dummy strings), xdg-dbus-proxy, Chrome, scopes and
 logout guard unit. Checked: filtered bus and scope, no debugging port, the
-grant, the bridge both ways, Load unpacked's chooser inside the nested
-display and not on the desktop, `theme: ok` after loading the theme (so the
-derived extension ID matches Chrome's), graceful close, the guard unit
+grant, the bridge both ways, the theme installed by `start` (the frame's
+colour read off a screenshot at the first start, with nothing done in
+chrome://extensions; what Chrome then wrote to Preferences, so the derived
+extension ID matches Chrome's; a colour changed while stopped; an old
+theme's registration removed), Load
+unpacked's chooser inside the nested display and not on the desktop,
+`theme: ok` after a graceful close, the guard unit
 removed with its Chrome and closing Chrome when stopped, and stop-display.
 Only Claude Code is faked.
 
@@ -317,6 +351,7 @@ Python counterpart except where named. `x11` is `internal/x11`.
 | `stop` closes the browser a Chrome relaunched itself as (its uid and --user-data-dir), gracefully then SIGTERM | launcher `TestStopRelaunched` |
 | doctor: the VNC display and socket it would take; a pinned `vnc_display` in use FAILs; Chrome Remote Desktop set up but no session | launcher `TestDoctor/vnc mode names...`, `.../a pinned vnc_display in use fails`, `.../Chrome Remote Desktop set up, but no session` |
 | A held modifier, Caps Lock or button appearing mid-run stops type/key/click at the next step (checked inside each grab) | display `TestHeldModifierMidRun` |
+| click returns only once the display shows its button up (a window manager's synchronous grab queues the release), so the next command is not refused for it; a button still down after 2 s is an error | display `TestClick/returns only once the display shows the button up`, `TestClick/a button the window manager never lets up is an error`; live `TestLiveVNC/click and screenshot` (two clicks back to back) |
 | `release`: every key and button QueryKeymap/QueryPointer report down released, Caps Lock toggled off, nothing sent when nothing is held; same display checks as driving; not refused for held keys | x11 `TestKeysDown`; display `TestRelease`; launcher `TestRelease`; chromecli `TestLauncherUsage`; live `TestLiveVNC/windows, key, type...` (`release live`) |
 | `caps_lock` names Caps Lock | x11 `TestKeysyms` |
 | ServerPID: the socket file and the abstract socket must name the same pid (either alone will do); disagreeing sockets refuse the desktop | x11 `TestServerPIDAgrees`, live `TestLiveXvfb`; display `TestDesktopServerKind` (`:6`) |
