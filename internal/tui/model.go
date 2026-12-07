@@ -147,8 +147,9 @@ type (
 		Profile string
 		List    []sessions.Session
 	}
-	// MsgDescribed is what a session's transcript says about it.
-	MsgDescribed struct{ Profile, ID, Label, Cwd string }
+	// MsgDescribed is what a session's transcript says about it. Kind is
+	// the kind of label (sessions.Session.LabelKind).
+	MsgDescribed struct{ Profile, ID, Label, Cwd, Kind string }
 	// MsgInventory is a profile's plugins, skills and MCP servers.
 	MsgInventory struct {
 		Profile string
@@ -552,7 +553,7 @@ func (m *Model) Update(msg any) Action {
 				continue
 			}
 			if list[i].Label == "" {
-				list[i].Label = t.Label
+				list[i].Label, list[i].LabelKind = t.Label, t.Kind
 			}
 			if list[i].Cwd == "" {
 				list[i].Cwd = t.Cwd

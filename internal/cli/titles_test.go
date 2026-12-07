@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mithro/go-claude-profile/internal/sessions"
+	"github.com/mithro/go-claude-profile/internal/tui"
 )
 
 const (
@@ -294,5 +295,43 @@ func TestGotoByGeneratedTitle(t *testing.T) {
 	f.runs = nil
 	if code := f.run("claude-profile", "goto", "fix the login bug"); code != exitOK || !slices.Equal(selected(), []string{"select-window -t main:@3"}) {
 		t.Errorf("exact: %d %v %s", code, selected(), f.errb)
+	}
+}
+
+// The picker is sent each label's kind, and marks a generated title as
+// sessions does.
+func TestPickerMarksAGeneratedTitle(t *testing.T) {
+	f, _ := titleWorld(t)
+	w, err := load(f.d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := tui.New(pickerRows(w), pickerProfiles(w), "profile:work")
+	m.Update(tui.MsgResize{W: 160, H: 40})
+	msgs := make(chan any, 4)
+	done := make(chan struct{})
+	defer close(done)
+	fin := loadPicker(f.d, w, f.d.Env, "work", 0, msgs, done, make(chan struct{}))
+	for fin != nil {
+		select {
+		case msg := <-msgs:
+			m.Update(msg)
+		case <-fin:
+			fin = nil
+		case <-time.After(20 * time.Second):
+			t.Fatal("the load did not finish")
+		}
+	}
+	for len(msgs) > 0 {
+		m.Update(<-msgs)
+	}
+	screen := strings.Join(m.View(), "\n")
+	for _, want := range []string{"~ Fix the login bug", "~ Write the docs", " past-one"} {
+		if !strings.Contains(screen, want) {
+			t.Errorf("no %q:\n%s", want, screen)
+		}
+	}
+	if strings.Contains(screen, "~ past-one") || strings.Contains(screen, "~ running-one") {
+		t.Errorf("a name is marked:\n%s", screen)
 	}
 }
