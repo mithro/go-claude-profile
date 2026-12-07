@@ -690,54 +690,6 @@ writes the second (and, with it, `_comment`).
 `~/.config/claude-profile/config.json` (or under `$XDG_CONFIG_HOME`). It is
 optional; unknown keys are an error.
 
-### XDG directories
-
-Both programs read the XDG base-directory variables the same way:
-
-| Variable | Without it | What is there |
-|---|---|---|
-| `XDG_CONFIG_HOME` | `~/.config` | `claude-profile/config.json`, the slice units (`systemd/user/`), the temp directory's rule (`user-tmpfiles.d/`); where `claude-chrome list` looks, the user's own Chrome (`google-chrome/`) and whether Chrome Remote Desktop is set up (`chrome-remote-desktop/`, only read) |
-| `XDG_STATE_HOME` | `~/.local/state` | `claude-profile/last.json` |
-| `XDG_DATA_HOME` | `~/.local/share` | claude-chrome's themes (`claude-chrome/themes/`) |
-| `XDG_RUNTIME_DIR` | `~/.cache` for claude-chrome's records | claude-chrome's records (`nested-chrome/`, `nested-chrome-sessions/`, `claude-chrome/`); the session bus (`bus`) when `DBUS_SESSION_BUS_ADDRESS` is unset; the display manager's `gdm/Xauthority` (only read) |
-
-A variable that is empty, or that does not hold an absolute path, is
-ignored, and the directory is the one in the second column. The XDG Base
-Directory specification says so ("If an implementation encounters a
-relative path in any of these variables it should consider the path
-invalid and ignore it"), and there is no message. A relative path would
-name a different directory each time the program changes directory:
-claude-profile changes to a session's directory before it writes the
-slice units and `last.json`, which would then land in the project the
-session is started in. With a relative `XDG_RUNTIME_DIR`, whatever
-needs one and has nothing to use instead says what it says without one
-(`there is no session bus …`).
-
-One place does not ignore a relative value: when `claude-chrome list`
-and `claude-profile list` work out which directory a *running* browser
-uses, they read that browser's own `XDG_CONFIG_HOME` as Chrome does,
-and Chrome uses a relative one as it is.
-
-`XDG_CACHE_HOME` is not in the table: neither program reads it or puts
-anything there. Chrome places its own disk cache.
-
-`CLAUDE_CHROME_RUNTIME_DIR` puts claude-chrome's records somewhere other
-than `XDG_RUNTIME_DIR` (the session bus and systemd still use that one).
-It is there to keep a caller away from the records of real sessions:
-claude-chrome's tests set it, and a sandbox can. So it is not ignored
-when it is not an absolute path, which would put the caller on the very
-grants and Chromes it meant to stay away from. Every claude-chrome
-command that uses the records (all in the table of commands but `list`)
-refuses with exit 64:
-
-```
-claude-chrome: CLAUDE_CHROME_RUNTIME_DIR="run" is not an absolute path: it must be one, or not set (it keeps the records out of XDG_RUNTIME_DIR, so it is not ignored as a relative XDG variable is)
-```
-
-and `claude-chrome guard` exits 1 without a decision, so Claude Code
-blocks the call (`onFailure: block`). An empty value is no override.
-claude-profile does not read the variable.
-
 Both you and claude-profile write the file. Every command that writes it
 (`chrome PROFILE CHROME`, the picker's `c`, `new`, the picker's "+ new"
 and `apply`) makes this
@@ -833,6 +785,54 @@ the command wrote.
 
 Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
 `MemorySwapMax` and `TasksMax`, with systemd's syntax.
+
+### XDG directories
+
+Both programs read the XDG base-directory variables the same way:
+
+| Variable | Without it | What is there |
+|---|---|---|
+| `XDG_CONFIG_HOME` | `~/.config` | `claude-profile/config.json`, the slice units (`systemd/user/`), the temp directory's rule (`user-tmpfiles.d/`); where `claude-chrome list` looks, the user's own Chrome (`google-chrome/`) and whether Chrome Remote Desktop is set up (`chrome-remote-desktop/`, only read) |
+| `XDG_STATE_HOME` | `~/.local/state` | `claude-profile/last.json` |
+| `XDG_DATA_HOME` | `~/.local/share` | claude-chrome's themes (`claude-chrome/themes/`) |
+| `XDG_RUNTIME_DIR` | `~/.cache` for claude-chrome's records | claude-chrome's records (`nested-chrome/`, `nested-chrome-sessions/`, `claude-chrome/`); the session bus (`bus`) when `DBUS_SESSION_BUS_ADDRESS` is unset; the display manager's `gdm/Xauthority` (only read) |
+
+A variable that is empty, or that does not hold an absolute path, is
+ignored, and the directory is the one in the second column. The XDG Base
+Directory specification says so ("If an implementation encounters a
+relative path in any of these variables it should consider the path
+invalid and ignore it"), and there is no message. A relative path would
+name a different directory each time the program changes directory:
+claude-profile changes to a session's directory before it writes the
+slice units and `last.json`, which would then land in the project the
+session is started in. With a relative `XDG_RUNTIME_DIR`, whatever
+needs one and has nothing to use instead says what it says without one
+(`there is no session bus …`).
+
+One place does not ignore a relative value: when `claude-chrome list`
+and `claude-profile list` work out which directory a *running* browser
+uses, they read that browser's own `XDG_CONFIG_HOME` as Chrome does,
+and Chrome uses a relative one as it is.
+
+`XDG_CACHE_HOME` is not in the table: neither program reads it or puts
+anything there. Chrome places its own disk cache.
+
+`CLAUDE_CHROME_RUNTIME_DIR` puts claude-chrome's records somewhere other
+than `XDG_RUNTIME_DIR` (the session bus and systemd still use that one).
+It is there to keep a caller away from the records of real sessions:
+claude-chrome's tests set it, and a sandbox can. So it is not ignored
+when it is not an absolute path, which would put the caller on the very
+grants and Chromes it meant to stay away from. Every claude-chrome
+command that uses the records (all in the table of commands but `list`)
+refuses with exit 64:
+
+```
+claude-chrome: CLAUDE_CHROME_RUNTIME_DIR="run" is not an absolute path: it must be one, or not set (it keeps the records out of XDG_RUNTIME_DIR, so it is not ignored as a relative XDG variable is)
+```
+
+and `claude-chrome guard` exits 1 without a decision, so Claude Code
+blocks the call (`onFailure: block`). An empty value is no override.
+claude-profile does not read the variable.
 
 ### Colours and Chromes
 
