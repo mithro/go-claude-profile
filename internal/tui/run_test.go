@@ -687,3 +687,49 @@ func TestRunMigrateLeavesNothingUnreadOnTheTerminal(t *testing.T) {
 		})
 	}
 }
+
+// The profile picker does not ask for marked pastes, but it reads the
+// terminal through the same decoder as migrate's picker. On a terminal
+// that another program left in bracketed-paste mode, a paste arrives
+// marked all the same, and then its line ends and control keys are no
+// keys: before migrate's picker, the marks were two unknown sequences and
+// what was between them was typed, an Enter that launches included. The
+// printing characters of the paste are still keys here (Model does not
+// look at Key.Paste): a pasted q quits.
+func TestRunProfilePickerTakesNoKeyFromAMarkedPastesLineEnds(t *testing.T) {
+	p := openPty(t)
+	stayed := make(chan ActionKind, 8)
+	done := runOn(p, testModel("default"), func(a Action) { stayed <- a.Kind })
+	// Enter, Ctrl-C, Ctrl-D, Escape and an arrow, pasted; then Ctrl-R
+	// typed, which the picker stays open for and says so.
+	p.typed("\x1b[200~\r\n\x03\x04\x1b\x1b[B\x1b[201~" + "\x12")
+	select {
+	case kind := <-stayed:
+		if kind != ActRefresh {
+			t.Errorf("after the paste the picker did %v, want the refresh typed after it", kind)
+		}
+	case r := <-done:
+		t.Fatalf("a marked paste ended the picker: %+v, %v", r.act, r.err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the key typed after the paste was never taken")
+	}
+	p.typed("\x1b[200~q\x1b[201~")
+	if r := p.ended(done); r.err != nil || r.act.Kind != ActQuit {
+		t.Errorf("Run = %+v, %v; want the quit of a pasted q", r.act, r.err)
+	}
+}
+
+// Nothing typed into the profile picker is discarded, when it comes up
+// (see the test above) or when it leaves: what it did not read is left on
+// the terminal, as it always was. Only migrate's picker flushes.
+func TestRunProfilePickerLeavesWhatItDidNotReadOnTheTerminal(t *testing.T) {
+	p := openPty(t)
+	done := runOn(p, testModel("default"), nil)
+	p.typed("q" + strings.Repeat("echo next\r", 120))
+	if r := p.ended(done); r.err != nil || r.act.Kind != ActQuit {
+		t.Fatalf("Run = %+v, %v; want quit", r.act, r.err)
+	}
+	if left := p.unread(); !strings.Contains(left, "echo next") {
+		t.Errorf("the profile picker discarded what was typed after its q: %q is left", left)
+	}
+}

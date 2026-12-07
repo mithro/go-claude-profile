@@ -247,6 +247,23 @@ letters. ESC and a key in one read is Alt+key, which the picker ignores.
 Every key of a read is acted on, also those after one the picker stays
 open for.
 
+The decoder is shared with `migrate`'s picker, which asks the terminal
+for bracketed paste, so it knows the two marks of a paste (`ESC [ 200 ~`,
+`ESC [ 201 ~`). The profile picker, the monitor and the list of colours
+never ask for that mode, and on a terminal that is not in it nothing
+changes for them. On a
+terminal another program left in it, a paste arrives marked all the same,
+and what is between the marks is then no longer typing: its line ends,
+control characters and escape sequences are no keys (before, the marks
+were two ignored sequences and the rest was typed, so a pasted line end
+was Enter, which launches, or in the list of colours chooses one). Its
+printing characters are still keys to these three, which do not look at
+`Key.Paste`: a pasted `q` quits, and in the profile picker a pasted digit
+goes to a row. A start mark whose end never comes
+holds the keys back until the terminal has sent nothing for 1 s
+(`pasteWait`). `TestRunProfilePickerTakesNoKeyFromAMarkedPastesLineEnds`
+pins this.
+
 ### Loads
 
 Ctrl-R and the return from the editor load everything again. Each load
@@ -678,10 +695,13 @@ the command line if not running in a terminal"). What it asks and why is
 in `2026-12-05-session-migrate-design.md`, "Picking". What it shares with
 the picker:
 
-- **One loop.** `Run` and `RunMigrate` both call `run`, which shows
-  anything with `Update` and `View`. Raw mode, the alternate screen, the
-  signals and the hang-up are the same code, and so is leaving nothing
-  reading the terminal.
+- **One loop.** `Run`, `RunScreen` (the monitor's, and `RunColours`'s)
+  and `RunMigrate` all call `runScreen`, which shows any `Screen` (`Update` and `View`). Raw
+  mode, the alternate screen, the signals and the hang-up are the same
+  code, and so is leaving nothing reading the terminal. `RunMigrate`
+  passes the bracketed-paste switches as the `enter` and `leave` strings
+  the monitor passes its focus-report switches in, and one more argument,
+  `guarded`, which is all that differs below.
 - **Not the same for keys that arrive together.** The profile picker
   applies every key of one read, and takes what was typed before it came
   up: Enter, Enter repeats the last choice, also typed ahead. Nothing it
@@ -689,13 +709,21 @@ the picker:
   window, opens settings, sets a profile's default Chrome, makes a
   profile), so it is left so. `migrate`'s picker ends in a move, and a
   question of it is answered only by keys typed after it was drawn:
-  `Migrate.Update` returns `ActAsk` when the question changes, and `run`
-  then takes no more of that read, draws, and has the reading goroutine
-  discard what it holds and what the terminal holds unread
-  (`term.FlushInput`) before a key is read again. `RunMigrate` also asks
-  for bracketed paste, and `term.Decoder` gives what is pasted as
-  characters marked `Paste`, which `Migrate` takes for no key. The rule
-  and what it leaves open are in the migrate design, "Picking".
+  `Migrate.Update` returns `ActAsk` when the question changes, and
+  `runScreen`, when guarded, then takes no more of that read, draws, and
+  has the reading goroutine discard what it holds and what the terminal
+  holds unread (`term.FlushInput`) before a key is read again. The
+  request reaches the reader through a pipe it waits on beside the
+  terminal; only a guarded loop makes that pipe. A guarded loop also
+  discards the terminal's unread input once more as it leaves. Not
+  guarded (the profile picker, the monitor, the list of colours),
+  nothing typed is ever discarded, at the start, between screens or on leaving
+  (`TestRunLeavesTheProfilePickersInputAlone`,
+  `TestRunProfilePickerLeavesWhatItDidNotReadOnTheTerminal`).
+  `RunMigrate` also asks for bracketed paste, and `term.Decoder` gives
+  what is pasted as characters marked `Paste`, which `Migrate` takes for
+  no key. The rule and what it leaves open are in the migrate design,
+  "Picking".
 - **The same rule for the screen.** `View` is exactly H lines of exactly W
   columns; every cell has a fixed width; a value not yet known is a dim
   `·`; nothing drawn moves when a label arrives (`MsgDescribed`, the same
