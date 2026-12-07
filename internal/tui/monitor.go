@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mithro/go-claude-profile/internal/monitor"
+	"github.com/mithro/go-claude-profile/internal/sessions"
 	"github.com/mithro/go-claude-profile/internal/term"
 )
 
@@ -245,11 +246,15 @@ func (m *Monitor) style(code string) styler {
 }
 
 // totals are the running sessions' counts and what they use together.
-func (m *Monitor) totals() (running, busy, waiting int, cpu float64, mem int64) {
+func (m *Monitor) totals() (running, busy, waiting, suspended int, cpu float64, mem int64) {
 	if m.snap == nil {
 		return
 	}
 	for _, s := range m.snap.Sessions {
+		if s.State == sessions.Suspended {
+			suspended++
+			continue
+		}
 		running++
 		switch s.Status {
 		case "busy":
@@ -271,10 +276,13 @@ func (m *Monitor) Title() string {
 	if m.snap == nil {
 		return "claude monitor"
 	}
-	running, busy, waiting, cpu, mem := m.totals()
+	running, busy, waiting, suspended, cpu, mem := m.totals()
 	t := fmt.Sprintf("claude monitor: %d running, %d busy", running, busy)
 	if waiting > 0 {
 		t += fmt.Sprintf(", %d waiting", waiting)
+	}
+	if suspended > 0 {
+		t += fmt.Sprintf(", %d suspended", suspended)
 	}
 	return t + fmt.Sprintf(", %.0f%% CPU, %s", cpu, monitor.Bytes(mem))
 }
@@ -383,7 +391,7 @@ func (m *Monitor) titleLine() string {
 	}
 	title, right := " claude-profile monitor", "starting "
 	if m.snap != nil {
-		running, busy, _, _, _ := m.totals()
+		running, busy, _, _, _, _ := m.totals()
 		installed := ""
 		if m.snap.Installed != "" {
 			installed = "claude " + m.snap.Installed + "   "

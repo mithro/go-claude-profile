@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/mithro/go-claude-profile/internal/sessions"
 	"github.com/mithro/go-claude-profile/internal/term"
 )
 
@@ -85,7 +86,7 @@ type Column struct {
 
 // Columns are every column, in the order they come by default.
 var Columns = []Column{
-	{"state", "STATE", 7, false, "Claude Code's word for what the session is doing"},
+	{"state", "STATE", 9, false, "Claude Code's word for what the session is doing, or suspended"},
 	{"cpu", "CPU", 6, true, "CPU now, 100% being one core"},
 	{"mem", "MEM/MAX", 9, true, "memory now, against its limit (- for none)"},
 	{"peak", "PEAK", 5, true, "the most memory its scope has used"},
@@ -346,6 +347,9 @@ func sessionRow(s Session, account string) Row {
 		mem.code = "31;1"
 	}
 	version := cell{text: s.Version}
+	if s.Version == "" {
+		version = cell{text: "·"}
+	}
 	if s.Outdated {
 		version = cell{text: s.Version + "*", code: "33"}
 	}
@@ -363,12 +367,22 @@ func sessionRow(s Session, account string) Row {
 			chrome = cell{text: "✓" + s.Chrome.Name, code: "36"}
 		}
 	}
-	return Row{Kind: "session", Key: "session:" + s.ID, Account: account, Busy: s.Status == "busy", Alert: alert, Mark: mark, Where: term.Clean(where(s)), Name: term.Clean(label),
+	r := Row{Kind: "session", Key: "session:" + s.ID, Account: account, Busy: s.Status == "busy", Alert: alert, Mark: mark, Where: term.Clean(where(s)), Name: term.Clean(label),
 		Cells: map[string]cell{
 			"state": state, "cpu": {text: percent(s.CPUPercent)}, "mem": mem, "peak": {text: peak},
 			"tasks": {text: tasks(int64(s.Tasks))}, "model": {text: model}, "out": {text: out}, "ctx": {text: ctx},
 			"agents": {text: agents}, "version": version, "rc": rc, "chrome": chrome,
 		}}
+	if s.State == sessions.Suspended {
+		// Held by a claude-resume placeholder: no process, so nothing it
+		// uses; what its transcript says is still shown.
+		r.Dim, r.Busy, r.Alert, r.Mark = true, false, false, cell{text: "○"}
+		for _, id := range []string{"cpu", "mem", "peak", "tasks"} {
+			r.Cells[id] = cell{text: "·"}
+		}
+		r.Cells["state"] = cell{text: sessions.Suspended}
+	}
+	return r
 }
 
 // Rows lays a snapshot out: accounts, each one's profiles with their
@@ -403,14 +417,18 @@ func Rows(snap Snapshot) []Row {
 	for _, account := range accounts {
 		var body []Row
 		for _, p := range snap.Profiles {
-			if p.Account != account || (!p.Present && p.Sessions == 0) {
+			if p.Account != account || (!p.Present && p.Sessions == 0 && p.Suspended == 0) {
 				continue
 			}
 			what := "slice"
 			if !p.Present {
 				what = "no slice"
 			}
-			r := Row{Kind: "profile", Key: "profile:" + p.Profile, Account: account, Name: fmt.Sprintf("%s  (%s, %d running)", p.Profile, what, p.Sessions), Cells: map[string]cell{}}
+			name := fmt.Sprintf("%s  (%s, %d running)", p.Profile, what, p.Sessions)
+			if p.Suspended > 0 {
+				name = fmt.Sprintf("%s  (%s, %d running, %d suspended)", p.Profile, what, p.Sessions, p.Suspended)
+			}
+			r := Row{Kind: "profile", Key: "profile:" + p.Profile, Account: account, Name: name, Cells: map[string]cell{}}
 			if p.Present {
 				r.Cells = map[string]cell{"cpu": {text: percent(p.CPUPercent)}, "mem": {text: of(Bytes(p.MemoryBytes), p.Limits.MemoryMaxBytes, Bytes)},
 					"peak": {text: Bytes(p.MemoryPeakBytes)}, "tasks": {text: tasks(int64(p.Tasks))}}
@@ -457,7 +475,7 @@ func Rows(snap Snapshot) []Row {
 		rows = append(rows, Row{Kind: "note", Name: fmt.Sprintf("%d sessions belong to no profile shown", len(snap.Sessions)-shown)})
 	}
 	if len(snap.Sessions) == 0 {
-		rows = append(rows, Row{Kind: "note", Name: "No session is running."})
+		rows = append(rows, Row{Kind: "note", Name: "No session is running or suspended."})
 	}
 	return rows
 }

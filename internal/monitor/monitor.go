@@ -74,6 +74,9 @@ type Slice struct {
 	Profile string `json:"profile"`
 	Account string `json:"account"`
 	Unit    string `json:"unit"`
+	// Suspended is how many of its sessions are suspended; Sessions
+	// counts the running ones.
+	Suspended int `json:"suspended"`
 	// Present is false when the slice does not exist now: nothing runs
 	// in it.
 	Present  bool `json:"present"`
@@ -94,8 +97,12 @@ type Snapshot struct {
 
 // Input is where to read, and what runs.
 type Input struct {
-	Profiles   []profile.Profile
-	Live       []sessions.Session // sessions.Live's
+	Profiles []profile.Profile
+	Live     []sessions.Session // sessions.Live's
+	// Suspended are the sessions a claude-resume placeholder holds in a
+	// tmux pane (sessions.Scan's): shown, with no usage, under the
+	// profile that holds their transcript. One in no profile is left out.
+	Suspended  []sessions.Session
 	ProcRoot   string
 	CgroupRoot string
 	UID        int
@@ -284,12 +291,31 @@ func (m *Monitor) Take(in Input) Snapshot {
 		}
 		snap.Sessions = append(snap.Sessions, s)
 	}
+	suspended := map[string]int{}
+	for _, held := range in.Suspended {
+		p, ok := byName[held.Profile]
+		if !ok {
+			continue
+		}
+		s := Session{Session: held, Account: p.Account, RemoteControl: RemoteOff}
+		if in.NoTranscripts {
+			s.Transcript = ""
+		}
+		if s.Transcript != "" {
+			// Kept with the running ones', and forgotten the same way.
+			m.transcripts[held.ID] = s.Transcript
+			agents[held.ID], _ = filepath.Glob(filepath.Join(strings.TrimSuffix(s.Transcript, ".jsonl"), "subagents", "agent-*.jsonl"))
+			paths = append(append(paths, s.Transcript), agents[held.ID]...)
+		}
+		suspended[held.Profile]++
+		snap.Sessions = append(snap.Sessions, s)
+	}
 	// Everything a rate is worked out from is read by now, close to
 	// in.Now: reading the transcripts, next, can take seconds.
 	base := filepath.Join(in.CgroupRoot, "user.slice", "user-"+strconv.Itoa(in.UID)+".slice",
 		"user@"+strconv.Itoa(in.UID)+".service", "claude.slice")
 	for _, p := range in.Profiles {
-		sl := Slice{Profile: p.Name, Account: p.Account, Unit: slice.UnitName(p.Name), Sessions: counts[p.Name]}
+		sl := Slice{Profile: p.Name, Account: p.Account, Unit: slice.UnitName(p.Name), Sessions: counts[p.Name], Suspended: suspended[p.Name]}
 		dir := filepath.Join(base, sl.Unit)
 		if u, l, ok := readCgroup(dir); ok {
 			sl.Present, sl.Usage, sl.Limits = true, u, l
@@ -321,7 +347,7 @@ func (m *Monitor) Take(in Input) Snapshot {
 	m.readAll(paths)
 	for i := range snap.Sessions {
 		s := &snap.Sessions[i]
-		live := in.Live[i]
+		live := s.Session // before anything below changes it
 		if s.Transcript == "" {
 			// Nothing to read a label from: a name the registry gave is
 			// one that was set, and no name is none.
@@ -366,7 +392,7 @@ func (m *Monitor) Take(in Input) Snapshot {
 		}
 	}
 	running := map[string]bool{}
-	for _, s := range in.Live {
+	for _, s := range snap.Sessions {
 		running[s.ID] = true
 	}
 	for id, path := range m.transcripts {
@@ -385,6 +411,9 @@ func (m *Monitor) Take(in Input) Snapshot {
 		a, b := snap.Sessions[i], snap.Sessions[j]
 		if a.Profile != b.Profile {
 			return a.Profile < b.Profile
+		}
+		if (a.State == sessions.Suspended) != (b.State == sessions.Suspended) {
+			return b.State == sessions.Suspended // the running ones first
 		}
 		return a.StartedAt.Before(b.StartedAt)
 	})

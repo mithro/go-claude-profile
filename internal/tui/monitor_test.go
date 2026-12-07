@@ -388,6 +388,16 @@ func TestMonitorTitle(t *testing.T) {
 	if got, want := m.Title(), "claude monitor: 3 running, 1 busy, 1 waiting, 12% CPU, 3.0G"; got != want {
 		t.Errorf("title %q, want %q", got, want)
 	}
+	// A suspended session is counted apart, and is not running.
+	snap.Sessions[2].State = sessions.Suspended
+	m.Update(MsgMonitor{Snap: snap, Full: true})
+	if got, want := m.Title(), "claude monitor: 2 running, 1 busy, 1 waiting, 1 suspended, 12% CPU, 3.0G"; got != want {
+		t.Errorf("title %q, want %q", got, want)
+	}
+	m.Update(MsgResize{140, 10})
+	if top := stripSGR(m.View()[0]); !strings.Contains(top, "  2 running,   1 busy") {
+		t.Errorf("the title line counts the suspended one as running:\n%s", top)
+	}
 }
 
 // A new reading leaves the cursor on the same session, wherever that now

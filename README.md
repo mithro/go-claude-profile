@@ -571,27 +571,28 @@ claude-profile settings work                  # edit ~/.claude-work/settings.jso
 ### The monitor
 
 `claude-profile monitor` shows every running session of every profile
-with what it is using, grouped by account and then by profile, each
-account's Chromes after its profiles:
+with what it is using, and every suspended one, grouped by account and
+then by profile, each account's Chromes after its profiles:
 
 ```
  claude-profile monitor              claude 2.1.339    12 running,   2 busy   23:37:09   every 5s (viewed)
-   WHERE                    NAME                         STATE      CPU   MEM/MAX  PEAK TASKS MODEL         OUT   CTX
+   WHERE                    NAME                         STATE        CPU   MEM/MAX  PEAK TASKS MODEL         OUT   CTX
  work@example.com
- work  (slice, 3 running)                                           212%     15G/-   16G  1501
- ● proj 3:monitor           monitor fixes                busy        96% 2.3G/8.0G  5.6G   367 fable-5-2    234k  145k
- ◐ proj 2:ship              shipments                    waiting      0% 560M/8.0G  2.3G    88 opus-5-5     1.3M  244k
- ◐ notes 1:bash             notes-51                     idle         0% 584M/8.0G  612M    75 opus-5-5      35k  189k
- ◇ Chrome work  (2 may drive, 1 selected)                running      1%    194M/-  904M   295
+ work  (slice, 3 running, 1 suspended)                                212%     15G/-   16G  1501
+ ● proj 3:monitor           monitor fixes                busy          96% 2.3G/8.0G  5.6G   367 fable-5-2    234k  145k
+ ◐ proj 2:ship              shipments                    waiting        0% 560M/8.0G  2.3G    88 opus-5-5     1.3M  244k
+ ◐ notes 1:bash             notes-51                     idle           0% 584M/8.0G  612M    75 opus-5-5      35k  189k
+ ○ proj 5:docs              write the docs               suspended      ·         ·     ·     · opus-5-5      88k  120k
+ ◇ Chrome work  (2 may drive, 1 selected)                running        1%    194M/-  904M   295
  ↑↓ rows  ←→ columns  s settings  r read now  q quit   columns ◀0 4▶
 ```
 
 - **On the left, and never scrolled:** the mark (`●` busy, `◐` not,
-  yellow while waiting for an answer or a permission), **`WHERE`** (the
+  yellow while waiting for an answer or a permission, `○` suspended), **`WHERE`** (the
   tmux session, then the window's index and name: `proj 3:monitor`) and
   **`NAME`**.
 - **A profile's row** is its systemd slice (`claude-<profile>.slice`):
-  everything started in it together, against the slice's limits. A profile with nothing running and no slice is left out.
+  everything started in it together, against the slice's limits. A profile with nothing running or suspended and no slice is left out.
 - **A session's row** is its own scope: CPU as a rate (100% is one whole
   CPU), memory now against `MemoryMax`, the most memory it has held
   (`PEAK`), and its threads (`TASKS`). The limits are read from the
@@ -625,6 +626,12 @@ account's Chromes after its profiles:
   and threads (its scope's when nothing else runs in that scope, else its
   processes'), and how many
   sessions may drive it and have selected it.
+- **A suspended session** (dimmed, `○`, `STATE` `suspended`) is one a
+  `claude-resume` placeholder holds in a tmux pane, as `sessions` finds
+  them, under the profile whose directory has its transcript. It runs no
+  process, so it has no CPU, memory or threads (`·`), no version, remote
+  control or Chrome; its model, tokens and sub-agents are its
+  transcript's. One whose transcript no profile holds is left out.
 - A session at 90% of its memory limit or more, or one in whose scope the
   kernel has killed a process for memory, is shown in red.
 - A number too long for its cell is shortened, not cut (`12k` threads).
@@ -662,7 +669,7 @@ transcripts…`), which takes some seconds the first time with many long
 sessions and is then kept up from what is added.
 
 While it is shown, the terminal's title is `claude monitor: 12 running,
-2 busy, 1 waiting, 212% CPU, 15G` (the title before is put back on
+2 busy, 1 waiting, 1 suspended, 212% CPU, 15G` (the title before is put back on
 leaving, by terminals that keep one), and in tmux the window is named
 `claude monitor` when tmux names it itself (its `automatic-rename` is
 on); a window someone named is left alone, and on leaving tmux names it
@@ -1620,7 +1627,8 @@ Edit the file by hand:
   `null`). The screen does not use `--sample`: its rates are over the
   time between two of its readings.
   Each of `sessions` has these keys of `sessions --json`, meaning the
-  same: `profile`, `session_id`, `state` (always `running`), `label`,
+  same: `profile`, `session_id`, `state` (`running` or `suspended`: the
+  running ones of a profile come first), `label`,
   `label_kind` and `cwd` always; `pid`, `status`, `version`,
   `started_at`, `status_at`, `entrypoint`, `remote_session`, `tmux`,
   `tmux_ref`, `transcript`, `last_written` and `size` when known. It has
@@ -1629,7 +1637,8 @@ Edit the file by hand:
   claude-profile made, inside `claude.slice`); `scope_shared_with` (how
   many other sessions run in that scope); `usage_from` (`scope` when the
   numbers are the scope's cgroup's, `processes` when they are the
-  session's processes added up); `cpu_usec` (CPU time so far),
+  session's processes added up, `""` for a suspended session, whose
+  usage keys are all 0 or `null`); `cpu_usec` (CPU time so far),
   `cpu_percent` (100 is one CPU; `null` when not measured),
   `memory_bytes`, `memory_peak_bytes` and `swap_bytes` (both 0 from
   processes), `tasks` (threads), `procs`, `oom_kills`; `limits`
@@ -1644,7 +1653,7 @@ Edit the file by hand:
   every Chrome it may drive).
   Each of `profiles` has `profile`, `account`, `unit` (the slice),
   `present` (the slice exists now), `sessions` (how many run in the
-  profile) and the same usage keys and `limits` for the slice as a whole.
+  profile), `suspended` (how many of its sessions are suspended) and the same usage keys and `limits` for the slice as a whole.
   Each of `chromes` is a Chrome `config.json` names: `name`, `account`,
   `user_data_dir`, `running`, `pid` (0 when not running), `scope`,
   `usage_from` (`""` when not running), the same usage keys as a session, `sessions` (how many
