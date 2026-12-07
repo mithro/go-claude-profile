@@ -94,8 +94,11 @@ func runLauncher(name string, args []string, d Deps) int {
 		// login either way: doctor says why. Only oauthAccount is read,
 		// so a profile that authenticates another way (an API key) looks
 		// the same: recording its config stops the warning.
+		// The account is the one new asked the login for, unless new was
+		// given one (--account, the picker's group), which is not recorded.
+		tmpl, _ := w.cfg.ConfigNamed(xxx)
 		warn(d, "profile %s looks unfinished (it is not logged in, and no config is recorded for it): %s (which records profiles.%s.config in config.json; recording it there by hand also stops this warning)",
-			xxx, howToFinish(p.Dir, xxx, xxx), xxx)
+			xxx, howToFinish(p.Dir, xxx, xxx, cmp.Or(w.cfg.Profiles[xxx].Account, tmpl.Account)), xxx)
 	}
 	return launchIn(d, w, launchOpts{profile: xxx, named: true, args: args})
 }
@@ -661,7 +664,8 @@ func checkNewProfile(w *world, name string) error {
 // has the profile's name (a built-in one too), and the default one when
 // there is none. With no account the login is asked for the one
 // config.json already gives the profile (profiles.<name>.account), else
-// for the config's, which is then recorded as the profile's.
+// for the config's, which is then recorded as the profile's. A login into
+// another account than the one asked for is an error: wrongAccount.
 // errConfigIncomplete in the error means the profile was
 // made and logged in, and part of its config failed: `apply` retries it.
 func createProfile(d Deps, w *world, name, account, configName string) error {
@@ -702,7 +706,7 @@ func createProfile(d Deps, w *world, name, account, configName string) error {
 	if err != nil {
 		return err
 	}
-	finish := howToFinish(dir, configName, name)
+	finish := howToFinish(dir, configName, name, account)
 	// takeBack removes what was made, and says what is left. When Claude
 	// has put files of its own there, everything stays, the config's files
 	// too: the profile is then one login and one apply from finished.
@@ -736,7 +740,7 @@ func createProfile(d Deps, w *world, name, account, configName string) error {
 		}
 		return fmt.Errorf("profile %s is still not logged in after the login%s; %s is left as it is: %s", name, note, dir, finish)
 	case account != "" && !strings.EqualFold(got, account):
-		warn(d, "profile %s logged in as %s, not %s", name, got, account)
+		return wrongAccount(d, claude, env, name, dir, got, account, finish)
 	default:
 		fmt.Fprintf(d.Stderr, "Profile %s is logged in as %s.\n", name, got)
 	}
@@ -769,11 +773,35 @@ func createProfile(d Deps, w *world, name, account, configName string) error {
 	return nil
 }
 
+// wrongAccount is the end of a new whose login went to another account than
+// the one expected (the owner, 8 December 2026: "After completing a login
+// for a profile, the tool should validate it actually logged into the right
+// account."). Nothing after the login is done: no config.json record, no
+// MCP servers or plugins, no session. The login is undone with Claude's own
+// logout, in the same directory; the directory stays, as after any login
+// that wrote Claude's files, and the error says what finishes it.
+func wrongAccount(d Deps, claude string, env map[string]string, name, dir, got, account, finish string) error {
+	what := fmt.Sprintf("profile %s logged in as %s, not %s, the account it is for", name, got, account)
+	kept := "nothing is recorded in config.json and its config's MCP servers and plugins are not added"
+	// Its output is no answer of the command's: it goes with the login's
+	// messages, to stderr.
+	if err := d.Run([]string{claude, "auth", "logout"}, launch.EnvList(env), nil, d.Stderr, d.Stderr); err != nil {
+		return fmt.Errorf("%s: %s, but logging it out failed (%v): log it out yourself with CLAUDE_CONFIG_DIR=%s claude auth logout; %s is left as it is: %s",
+			what, kept, err, dir, dir, finish)
+	}
+	return fmt.Errorf("%s: it is logged out again, %s; %s is left as it is: %s", what, kept, dir, finish)
+}
+
 // howToFinish says what finishes a profile that was made in dir and not
 // logged in: new says it of the profile it leaves, and a launcher named
-// after that profile says it again.
-func howToFinish(dir, configName, name string) string {
-	return fmt.Sprintf("log it in with CLAUDE_CONFIG_DIR=%s claude auth login, then finish its config with %s apply --config %s %s", dir, toolName, configName, name)
+// after that profile says it again. account is the one the login is for,
+// "" for none.
+func howToFinish(dir, configName, name, account string) string {
+	login := "claude auth login"
+	if account != "" {
+		login += " --claudeai --email " + account
+	}
+	return fmt.Sprintf("log it in with CLAUDE_CONFIG_DIR=%s %s, then finish its config with %s apply --config %s %s", dir, login, toolName, configName, name)
 }
 
 // errConfigIncomplete marks a profile that was made, with part of its config
