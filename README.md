@@ -535,12 +535,18 @@ The file is managed by claude-profile. Every command that writes it
 (`chrome PROFILE CHROME`, the picker's `c`, `new` and `apply`) makes this
 its first key, wherever a `_comment` was before and whatever it said:
 
-```json
+```
 {
   "_comment": "This file is managed by claude-profile and should not be modified by hand. To change it, use the commands that claude-profile help lists.",
+  ...
+}
 ```
 
-Every other key keeps its place and its value. Reading the file,
+Every other key (the `...` above) keeps its place and its value. The one
+file this does not happen to is one with `_comment` twice in the same
+spelling: a key repeated in one object is refused by every write,
+`_comment` included, and the file is left as it was (`the key "_comment"
+is there twice in one object`); delete one of the two. Reading the file,
 `_comment` is accepted at the top level only, must be a string, and its
 text is ignored; it is in no command's output.
 
