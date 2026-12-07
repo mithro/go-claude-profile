@@ -131,8 +131,21 @@ func Slug(email string) string {
 	return strings.Trim(slugRE.ReplaceAllString(strings.ToLower(email), "-"), "-")
 }
 
+// CachedPack is the file Chrome writes into an unpacked theme's directory:
+// the colours it built from the manifest. It reuses the file at every start
+// without looking at the manifest again, so a changed manifest alone keeps
+// the old colours (seen on Chrome 158).
+const CachedPack = "Cached Theme.pak"
+
 // Write writes m to dir/manifest.json, making dir; it leaves an identical
 // file alone. changed reports whether it wrote.
+//
+// It removes Chrome's CachedPack when that was built from another manifest:
+// when the manifest changed, and when the pack is older than the manifest
+// (an earlier claude-chrome rewrote manifests and left the pack). The
+// directory is shared by every Chrome of the account, and one may be running
+// from it: that one keeps the colours it loaded (and the removed file, which
+// it holds open) until it is next started, when Chrome builds the pack anew.
 func Write(dir string, m Manifest) (changed bool, err error) {
 	data, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
@@ -140,7 +153,13 @@ func Write(dir string, m Manifest) (changed bool, err error) {
 	}
 	data = append(data, '\n')
 	path := filepath.Join(dir, "manifest.json")
+	pack := filepath.Join(dir, CachedPack)
 	if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) {
+		mf, merr := os.Stat(path)
+		pf, perr := os.Stat(pack)
+		if merr == nil && perr == nil && pf.ModTime().Before(mf.ModTime()) {
+			return false, dropPack(pack)
+		}
 		return false, nil
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -150,7 +169,17 @@ func Write(dir string, m Manifest) (changed bool, err error) {
 	if err := os.WriteFile(tmp, data, 0o644); err != nil {
 		return false, err
 	}
-	return true, os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		return false, err
+	}
+	return true, dropPack(pack)
+}
+
+func dropPack(pack string) error {
+	if err := os.Remove(pack); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // ExtensionID is the ID Chrome gives an extension loaded unpacked from dir:

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/mithro/go-claude-profile/internal/colour"
 )
@@ -106,5 +107,45 @@ func TestWriteAndStatus(t *testing.T) {
 func TestSlug(t *testing.T) {
 	if s := Slug("Claude@Example.com"); s != "claude-example-com" {
 		t.Error(s)
+	}
+}
+
+// Chrome keeps the colours it built from the manifest in "Cached Theme.pak"
+// in the theme's directory and reuses it, so a changed manifest takes that
+// file with it; an unchanged one leaves Chrome's file alone.
+func TestWriteDropsChromesCacheOfOldColours(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "themes", "a")
+	pak := filepath.Join(dir, CachedPack)
+	has := func() bool { _, err := os.Stat(pak); return err == nil }
+	chromeBuilds := func(at time.Time) {
+		t.Helper()
+		if err := os.WriteFile(pak, []byte("pak"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(pak, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, _ := NewManifest("a", colour.Palette[0])
+	b, _ := NewManifest("a", colour.Palette[1])
+	if _, err := Write(dir, a); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chromeBuilds(fi.ModTime().Add(time.Second))
+	if changed, err := Write(dir, a); err != nil || changed || !has() {
+		t.Errorf("the same colour: changed %v, cache kept %v, %v", changed, has(), err)
+	}
+	if changed, err := Write(dir, b); err != nil || !changed || has() {
+		t.Errorf("another colour: changed %v, cache kept %v, %v", changed, has(), err)
+	}
+	// A manifest rewritten by an older claude-chrome, which left the cache:
+	// the cache is older than the manifest it should have been built from.
+	chromeBuilds(fi.ModTime().Add(-time.Hour))
+	if changed, err := Write(dir, b); err != nil || changed || has() {
+		t.Errorf("a cache older than its manifest: changed %v, cache kept %v, %v", changed, has(), err)
 	}
 }
