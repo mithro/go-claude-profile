@@ -420,6 +420,7 @@ fixed text before and after each kind of data arrives.
 | the lists | `sessions [--profile P] [--state active\|running\|suspended\|past\|all] [--limit N] [--json]` |
 | the right pane, `p` | `show [--json] PROFILE` |
 | `c` | `chrome PROFILE [CHROME]` |
+| (none: see "Setting an account's colour") | `colour ACCOUNT [VALUE \| --show \| --clear]` |
 | `s` | `settings [--path] PROFILE` |
 | Enter on a past session | `resume [--window here\|new] SESSION` (an ID, a name or a generated title) |
 | Enter on a running or suspended one | `goto SESSION\|PID` (SESSION as for `resume`) |
@@ -503,7 +504,8 @@ is what a person types (issue #24). So:
 
 `chrome PROFILE CHROME` and the picker's `c` are the first things that
 write `config.json`; `new`, the picker's "+ new" and `apply` (setups)
-write it the same way.
+write it the same way, and so does `colour ACCOUNT` (below), which
+replaces one entry of `accounts` and nothing else.
 Most of its keys still have no command and are written by hand. The change keeps
 every key and the order of the keys at every level, replaces only
 `profiles.<p>.chromes` (the chosen Chrome first, the others the profile
@@ -544,6 +546,91 @@ config is the same with it and without it, and it is in no JSON output.
 A binary older than the key rejects a file that has it; the owner
 decided that needs no staging.
 
+### Setting an account's colour
+
+Issue #40. An account's colour was the last thing every new account needs
+that only a hand edit could set (issue #28 gave every account without one
+the same reserved grey, so "set a colour" became a step for each).
+
+Owner decisions (8 December 2026): the command is `colour`, with `color`
+accepted and not listed in help (the config key stays `color`); a colour
+is given as **one value, or picked from a list**.
+
+- `colour ACCOUNT VALUE`: VALUE is a hex value (six hex digits, the `#`
+  optional because a shell takes an unquoted one for a comment) or an
+  xterm-256 number, 16 to 255; one to three digits are a number. The
+  other two of `light`, `dark` and `xterm` are made from it, and
+  `--light`, `--dark`, `--xterm` replace any one.
+- With no colour, where the picker could open (`pickerTerminal`, the one
+  rule for both): a full-screen list. Elsewhere: a usage error that says
+  to give a colour, `--show` or `--clear`.
+- `--clear` removes the colour and leaves the account in `accounts`.
+
+Decided in the building, not by the owner:
+
+- **`--show`** prints the colour, since no value now means "choose";
+  `--json` goes with it and prints the `account_details` entry of `list
+  --json` (`{"email", "color", "color_source"}`), so there is one shape.
+- **Without VALUE, the flags edit.** `colour ACCOUNT --dark HEX` changes
+  that one value of the colour the account has. For an account without a
+  colour the rest is made from `--light`, else `--xterm`; `--dark` alone
+  is refused, because a light value cannot be made back from a dark one
+  by the rule below.
+- **The nearest xterm colour** is the least CIELAB distance (CIE 1976
+  ΔE\*ab; sRGB to linear light, to XYZ with a D65 white, to L\*a\*b\*)
+  among indices 16 to 255, the lower index of two equally near. It needs
+  thirty lines and no dependency, and unlike distance in RGB it does not
+  call two dark colours far apart that look alike. ΔE2000 would be closer
+  to what is seen still, at several times the code, for a choice among
+  240 colours that the user sees a swatch of and can override. The 240
+  values are all different, so each is its own nearest (tested for all).
+  0 to 15 are never the answer: a terminal's theme sets them, and
+  `config.json` refuses them.
+- **Dark from light**: each sRGB channel moved 15% of the way to 255,
+  rounded. The README's hand-made example (`#eb6834` light, `#f07a4a`
+  dark) moves its channels 11% to 25% of the way; 15% gives `#ee7f52`.
+  The hue stays, and the darker a channel the more it gains.
+- **The reserved colour** is refused in each of the three values, given
+  or made, as a usage error that names every value that is reserved (an
+  xterm of 243 makes a light of `#767676`, so both are named). A hex
+  value whose nearest xterm colour is 243 is refused with that said, and
+  `--xterm N` as the way to keep the hex value. The writer
+  (`config.SetAccountColour`) checks again, and the file is loaded before
+  it replaces the old one, as for every write.
+- **An account that is in no profile and not in `accounts`** is allowed:
+  `accounts` exists to show accounts that have no profile. The command
+  says that it was added. An ACCOUNT that is not an email address is
+  refused (the rule `new --account` has), and one that is a profile's
+  name is told the account to give.
+- **A colour another account has** is allowed, with a warning naming the
+  account and the value they share (`xterm`, `light` or `dark`); the list
+  does not offer it.
+- **The list's colours** (`colour.Palette`, the one place they are
+  defined: twelve xterm numbers, their values made as `colour ACCOUNT N`
+  makes them) were picked from the colour cube by taking, one at a time,
+  the colour farthest from those already taken, among those with a
+  contrast of at least 3:1 with black and with white and at least 30 from
+  the reserved grey. They are at least 35 apart; the tests hold them to
+  all of that.
+- **The list is its own model**, `tui.Colours`, beside the profile
+  picker's `Model`, with its own action (`ActColour`), drawn by the same
+  loop (`run`, which `Run` and `RunColours` call), so it has the picker's
+  care of the terminal and of signals. Every cell has a fixed width.
+  Leaving it (`q`, Esc, Ctrl-C, or the terminal going away) changes
+  nothing, prints nothing and exits 1, as leaving the picker does. With
+  `NO_COLOR` it has no swatches and says so on its second line. The
+  swatch is the terminal's own colour of that number (`48;5;N`), which
+  every terminal the picker runs on shows; the command's printed swatches
+  of the two hex values need `COLORTERM` to say truecolor.
+- **`--clear`** makes the entry the bare email again: an entry holds only
+  `email` and `color` (any other key is refused on loading), so nothing
+  is lost.
+- **Not built: the same action in the profile picker.** The issue says
+  the picker "could offer" it. The picker's rows that can be selected are
+  profiles, configs and "+ new", not accounts, and the action would be a
+  further mode of `Model` with its own pane; it is left until someone
+  wants it. `colour ACCOUNT` at a terminal is the list.
+
 ### Code
 
 - `internal/term`: raw mode, window size, key decoding, column widths.
@@ -569,6 +656,10 @@ decided that needs no staging.
   picker's action into a launch; `internal/cli/sessions.go` holds the
   commands.
 - `internal/config/edit.go`: the order-keeping edit of `config.json`.
+- `internal/colour` (`derive.go`): a whole colour from one value, the
+  distance between two colours, and the list's palette;
+  `internal/tui/colours.go`: the list; `internal/cli/colour.go`: the
+  command.
 
 ## Piece 2: a new profile gets the normal setup (not built)
 

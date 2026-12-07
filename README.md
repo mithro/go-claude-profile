@@ -114,6 +114,7 @@ make build      # ./claude-profile and ./claude-chrome
 | `claude-profile resume [--window here \| new] <session-uuid \| session-name \| generated-title>` | Resume a session in the profile that owns it, from the directory it was started in. A session that is running is refused, with where it runs. A name is one given with `/rename` or `--name`; when no session has that name, it is tried against the titles Claude Code generated (see [below](#names-and-generated-titles)). |
 | `claude-profile goto <session-uuid \| session-name \| generated-title \| pid>` | Go to the tmux window a running or suspended session is in. A name is one given with `/rename` or `--name`, else a generated title, as for `resume`; only the running and suspended sessions' titles are tried. |
 | `claude-profile chrome PROFILE [CHROME]` | Show a profile's Chromes, or make CHROME its default (edits `config.json`). |
+| `claude-profile colour ACCOUNT [VALUE] [--light HEX] [--dark HEX] [--xterm N]`<br>`claude-profile colour ACCOUNT --show [--json]`<br>`claude-profile colour ACCOUNT --clear` | Set, show or remove an account's colour (edits `config.json`). VALUE is one hex value or one xterm number, from which the other values are made; with none, at a terminal, the colour is chosen from a list. `color` is the same command. See [Setting an account's colour](#setting-an-accounts-colour). |
 | `claude-profile settings [--path] PROFILE` | Open the profile's `settings.json` in `$VISUAL` or `$EDITOR` (split into words as a shell would, so a path with a space may be quoted; no shell is run); `--path` prints where it is. |
 | `claude-profile list [--json]` | Accounts, profiles, config directories, configs. Warns on stderr when limits set in `config.json` cannot take effect (the slice units are not set up, or `claude` is not claude-profile); the output and exit status are unchanged. |
 | `claude-profile which [--json] <session-uuid \| session-name \| pid>` | The profile, config directory and account that own a session or a running Claude. |
@@ -762,8 +763,8 @@ writes the second (and, with it, `_comment`).
 optional; unknown keys are an error.
 
 Both you and claude-profile write the file. Every command that writes it
-(`chrome PROFILE CHROME`, the picker's `c`, `new`, the picker's "+ new"
-and `apply`) makes this
+(`chrome PROFILE CHROME`, the picker's `c`, `colour ACCOUNT` with a
+colour or `--clear`, `new`, the picker's "+ new" and `apply`) makes this
 its first key, wherever a `_comment` was before and whatever it said (a
 file with an older text gets this one at the next write):
 
@@ -782,13 +783,15 @@ is there twice in one object`); delete one of the two. Reading the file,
 `_comment` is accepted at the top level only, must be a string, and its
 text is ignored; it is in no command's output.
 
-**Which keys have a command, and which you edit.** Two keys are set by
-a command: `profiles.<name>.chromes` (`chrome PROFILE CHROME`, the
-picker's `c`) and `profiles.<name>.setup` (`new`, the picker's "+ new",
-`apply`). Every other key in the table below, `_comment` apart, is set
+**Which keys have a command, and which you edit.** Three keys are set
+by a command: `profiles.<name>.chromes` (`chrome PROFILE CHROME`, the
+picker's `c`), `profiles.<name>.setup` (`new`, the picker's "+ new",
+`apply`) and an account's `color` in `accounts` (`colour ACCOUNT`, which
+also adds an account that is not in `accounts` yet; it removes none).
+Every other key in the table below, `_comment` apart, is set
 by editing the file, and that is the
-normal way to set it. A key that gains a command (`chromes`: issue #10;
-an account's `color`: issue #40) joins the two above. A hand edit is
+normal way to set it. A key that gains a command (`chromes`: issue #10)
+joins the three above. A hand edit is
 kept: the commands keep every key they find, and `claude-profile doctor`
 names a key or a value that does not load. Nothing locks the file, and a
 command replaces it whole from what it read a moment before: save your
@@ -824,7 +827,7 @@ the command wrote.
 | Key | Meaning | Default |
 |---|---|---|
 | `_comment` | The note on who writes the file. A string; its text is ignored. Top level only. Written first, with the text above, by every command that writes the file. | none |
-| `accounts` | Accounts the picker and `list` always show, even with no profile. Each entry is an email, or `{"email", "color"}` (see below). | none |
+| `accounts` | Accounts the picker and `list` always show, even with no profile. Each entry is an email, or `{"email", "color"}` (see below); `colour ACCOUNT` writes the `color`. | none |
 | `claude_path` | The real `claude` binary. | the first `claude` on `PATH`, else `~/.local/bin/claude` or `~/.claude/local/claude` (where Claude Code installs itself), that isn't claude-profile |
 | `tmp_dir` | Claude's temp directory (`CLAUDE_CODE_TMPDIR`, `TMPDIR`). Must be on disk, and `<tmp_dir>/claude-<uid>` at most 44 bytes. | `~/.claude-tmp` |
 | `link_dir` | Where `setup install` puts one symlink per config. | `~/bin` |
@@ -929,7 +932,8 @@ claude-profile does not read the variable.
 
 - **Colours.** An account's `color` has `light` and `dark` (`#rrggbb`, for
   light and dark backgrounds) and `xterm` (an xterm-256 index, 16 to 255);
-  all three are required.
+  all three are required. `claude-profile colour` writes it: see
+  [Setting an account's colour](#setting-an-accounts-colour).
 - **Accounts without a colour.** Every account without a `color` has the
   same one, the reserved colour, a neutral grey:
 
@@ -948,7 +952,8 @@ claude-profile does not read the variable.
     243 is reserved for accounts without a configured colour`. Like any
     other error in `config.json`, it stops every command of
     `claude-profile` and `claude-chrome` that needs the file, until it is
-    mended: choose another colour, or remove `color`.
+    mended: choose another colour, or remove `color`. `claude-profile
+    colour` refuses it before it writes anything.
   - A purpose Chrome's own `color` is not checked against it.
   - Other tools that keep their own copy of the colour, for when
     `claude-profile` cannot be run, should use exactly these three values.
@@ -999,6 +1004,108 @@ claude-profile does not read the variable.
   a `config.json` shared between hosts (a dotfiles repository) needs the
   new package on all of them first. To go back, delete the `_comment`
   line.
+
+### Setting an account's colour
+
+`claude-profile colour ACCOUNT …` (`color` is the same command) writes the
+`color` of one entry of `accounts`. ACCOUNT is the account's email, in any
+case.
+
+| Command | At a terminal | Elsewhere |
+|---|---|---|
+| `colour ACCOUNT VALUE` | Sets the colour made from VALUE. | The same. |
+| `colour ACCOUNT [VALUE] --light HEX --dark HEX --xterm N` (any of the three) | Sets the colour, with those values in place of the ones VALUE gives. | The same. |
+| `colour ACCOUNT` | Shows a list of colours to choose from. | Usage error (exit 2): give a colour, `--show` or `--clear`. |
+| `colour ACCOUNT --show [--json]` | Prints the colour; changes nothing. | The same. |
+| `colour ACCOUNT --clear` | Removes the colour. | The same. |
+
+- **VALUE** is one of the three values, and the other two are made from
+  it:
+  - a hex value, six hex digits: `d75f00`, or `'#d75f00'` in quotes (an
+    unquoted `#` starts a comment in a shell, and the command would then
+    see no VALUE). It becomes `light`; `dark` is it made a little lighter;
+    `xterm` is the xterm-256 colour that looks nearest to it.
+  - an xterm-256 number, 16 to 255. `light` is that colour's own value
+    and `dark` is it made a little lighter. One to three digits are a
+    number and six are a hex value, so `123456` is a hex value.
+- **How the values are made.**
+  - *Nearest xterm colour:* of the 240 colours 16 to 255, the one at the
+    least distance in CIELAB (CIE 1976 ΔE\*ab, from sRGB with a D65
+    white), which follows what is seen more closely than distance in
+    RGB; of two equally near, the lower number. 0 to 15 are never chosen:
+    a terminal's theme sets them. Each of the 240 is its own nearest.
+  - *Dark from light:* each of the red, green and blue values is moved
+    15% of the way to 255 and rounded to the nearest whole number.
+
+  | Given | `light` | `dark` | `xterm` |
+  |---|---|---|---|
+  | `d75f00` | `#d75f00` | `#dd7726` | 166 (whose own value is `#d75f00`) |
+  | `eb6834` | `#eb6834` | `#ee7f52` | 166 |
+  | `93` | `#8700ff` | `#9926ff` | 93 |
+
+- **`--light`, `--dark`, `--xterm`** each replace one value, whatever
+  VALUE gives (`colour ACCOUNT eb6834 --xterm 208`). Without VALUE they
+  change those values of the colour the account already has and keep the
+  others; for an account without a colour, the values not given are made
+  from `--light`, else from `--xterm` (`--dark` alone is then an error).
+  They may be given before or after ACCOUNT and VALUE.
+- **The list** (no colour given, at a terminal: the same rule as for
+  [the picker](#the-picker), which is stdin a terminal, `TERM` set and not
+  `dumb`, and a terminal to open) is one screen of twelve colours, each
+  with a swatch, its name, its three values and the account's email in
+  the colour. Up and Down (or `k` and `j`) move, Home, End, PgUp and PgDn
+  jump, Enter chooses, and `q`, Esc or Ctrl-C leave: nothing is changed
+  or printed then, and the exit status is 1. The cursor starts on the
+  colour the account has, when it is one of them.
+  - The twelve are xterm colours, each exactly what its number gives:
+    196 red, 166 orange, 137 tan, 100 olive, 28 green, 30 teal, 32 blue,
+    27 royal blue, 93 violet, 171 orchid, 162 magenta and 132 mauve. They
+    are at least 35 apart from each other by the distance above (black to
+    white is 100), 30 from the reserved grey, and each has a contrast of
+    at least 3:1 with both black and white.
+  - A colour another account has (the same `xterm`, `light` or `dark`) is
+    left out, and the list says how many were.
+  - With `NO_COLOR` set the list has no swatches and says so; the names
+    and values are still there to choose by.
+- **`--show`** prints the email, where the colour comes from, and the
+  three values, and `--show --json` prints `{"email", "color": {"light",
+  "dark", "xterm"}, "color_source"}`, the account's entry in `list
+  --json`'s `account_details`, all keys always present. An account
+  without a colour is shown with the reserved one (`color_source` is
+  `fallback`).
+- **`--clear`** removes the `color`. The account stays in `accounts`, as
+  its email alone, and has the reserved colour again. Clearing an account
+  that has no colour changes nothing (exit 0).
+- **What is written.** Only that account's entry: an entry that was an
+  email becomes `{"email", "color"}` with the email as it was spelt, and
+  every other key of the file keeps its place, as for `chrome PROFILE
+  CHROME` (the layout is normalised, and `_comment` is put first). An
+  account that is not in `accounts` is added at the end, and the command
+  says so; that includes one that is in no profile at all, which the
+  picker and `list` then show. Setting the colour the account already has
+  writes nothing. With no `config.json` the command makes one.
+- **What is printed.** On stdout the email and the three values, each
+  with a swatch when stdout is a terminal and `NO_COLOR` is not set (the
+  two hex values only where `COLORTERM` is `truecolor` or `24bit`: any
+  other swatch would not be the colour itself). On stderr where it was
+  written, a warning that names another account with the same `xterm`,
+  `light` or `dark` (that is allowed), and a reminder: the picker, `list`
+  and the status line show the colour from now on, and a Chrome takes it
+  at its next start, so one that is running keeps its theme until
+  `claude-chrome stop NAME` and `claude-chrome start NAME`.
+- **Refusals**, all usage errors (exit 2) before anything is written:
+  - a VALUE, `--light` or `--dark` that is not six hex digits, or a
+    number that is not 16 to 255 (0 to 15 are the terminal's own colours,
+    which differ from one terminal to the next);
+  - the reserved colour: xterm 243, or `#767676` as `light` or `dark`,
+    whether given or made (`colour ACCOUNT 243` makes `light` `#767676`).
+    A hex value whose nearest xterm colour is 243 (`777777`) is refused
+    too, unless `--xterm` gives another number;
+  - an ACCOUNT that is not an email address (a profile's name gets the
+    account to give instead);
+  - `--show` or `--clear` with a colour or with each other, and `--json`
+    without `--show`;
+  - a `config.json` that does not load.
 
 ## How it works
 
