@@ -393,9 +393,22 @@ reserved: it reports on it, and starts and changes nothing in it.
   session out, removing it from `~/.claude` once the copy is verified.
   That is how sessions leave it; `--copy` leaves it untouched.
 
-Another name for the same directory is reserved too: an `extra_profiles`
-entry that points at `~/.claude`, or a `~/.claude-<name>` that is a link
-to it.
+What is reserved is the directory, so other ways to it are closed too:
+
+- A profile whose directory resolves to `~/.claude`, to somewhere inside
+  it, or to the home directory itself (whose `.claude.json` is Claude
+  Desktop's) is reserved under its own name: an `extra_profiles` entry, or
+  a `~/.claude-<name>` that is a link.
+- A config cannot set `CLAUDE_CONFIG_DIR` or `CLAUDE_PROFILE` in `env` or
+  `env_default`: `config.json` is rejected.
+- `migrate` refuses a destination profile whose `projects`, another of
+  the directories it copies into, or `history.jsonl` is a link into
+  `~/.claude`.
+
+`claude-chrome` is outside this rule. It asks Claude Code for the login
+(`claude auth status`, `claude --claude-in-chrome-mcp`) in the environment
+it is run from; run with `CLAUDE_CONFIG_DIR` unset, those read
+`~/.claude.json`, and `claude auth status` creates it when it is missing.
 
 A bare `claude` still lands in `~/.claude`: that is Claude Code's own
 default, and `claude-profile` is not run. See
@@ -446,7 +459,7 @@ optional; unknown keys are an error.
 | `profiles.<name>.chromes` | The Chromes this profile's sessions may use, by name; the first is the default. Each must exist in `chromes`; a Chrome may be listed by several profiles. `claude-profile chrome` and the picker's `c` write this key. | none |
 | `configs.<name>.profile` | The profile the config launches in. | required |
 | `configs.<name>.args` | Arguments placed before the user's. | none |
-| `configs.<name>.env` / `env_default` | Variables always set / set only when unset. | none |
+| `configs.<name>.env` / `env_default` | Variables always set / set only when unset. Not `CLAUDE_CONFIG_DIR` or `CLAUDE_PROFILE`: those follow from the config's profile. | none |
 | `configs.<name>.path_prepend` | Directories put at the front of `PATH`. | none |
 | `configs.<name>.require_env` | Variables that must be set, or the launch fails. | none |
 | `configs.<name>.name_arg` | `{"env", "prefix"}`: when `env` is unset, the first argument is NAME, `env=prefix+NAME`, and `--name prefix+NAME` is added. | none |
@@ -574,7 +587,7 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
 - `claude-profile which --json <uuid|name|pid>` prints a list of
   objects. `profile`, `config_dir` and `account` are always present (an empty
   string when unknown), and so are `reserved` (true when the profile is
-  `default`) and `chromes` (the profile's Chromes, possibly
+  `default`, or another name for Claude Desktop's directory) and `chromes` (the profile's Chromes, possibly
   empty); `color` (`{light, dark, xterm}`) is the colour of the account the
   profile is logged in to, or of its configured `account` when it is not
   logged in, and is absent when neither is known; `session_id`, `transcript` and `pid` are
@@ -587,7 +600,8 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
     `{"email", "color": {"light", "dark", "xterm"}, "color_source"}` per
     account, in the same order; `color_source` is `config` or `fallback`.
   - Each profile has `name`, `dir`, `default`, `reserved` (true for
-    `default`: nothing is launched in it), `account`, `logged_in` and
+    `default` and any other name for Claude Desktop's directory: nothing
+    is launched in it), `account`, `logged_in` and
     `chromes` always, and `expected_account` and `note` only when
     non-empty.
   - Each config is `{"name", "profile"}`.

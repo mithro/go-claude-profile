@@ -260,9 +260,11 @@ func New(rows []Row, profiles map[string]Profile, last string) *Model {
 		m.lsel = m.nextSelectable(-1, 1)
 		// Not on the reserved profile, when there is another to start in.
 		for i, r := range rows {
+			if !m.row().Reserved {
+				break
+			}
 			if (r.Kind == RowProfile || r.Kind == RowConfig) && !r.Reserved {
 				m.lsel = i
-				break
 			}
 		}
 	}

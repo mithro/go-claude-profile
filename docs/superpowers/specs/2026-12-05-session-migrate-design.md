@@ -24,7 +24,9 @@ claude-profile migrate [--move | --copy] [--to PROFILE] [--from PROFILE]
 - `default` (`~/.claude`) is reserved for Claude Desktop: `--to default` is
   refused and the menus do not offer it as a destination. `--from default`
   works in both modes; a move out is the one change this tool makes there
-  (the owner's decision, 7 December 2026, issue #41).
+  (the owner's decision, 7 December 2026, issue #41). A destination whose
+  `projects`, other copied-into directory or `history.jsonl` is a link
+  into `~/.claude` is refused, as one that links into the source is.
 - The session is found the way `which` and `--resume` find it. `--from` is
   needed only when more than one profile (or more than one session) matches.
 - `--dry-run` prints what would be transferred and changes nothing.

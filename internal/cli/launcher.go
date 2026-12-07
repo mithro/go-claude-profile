@@ -247,8 +247,11 @@ func selectNonInteractive(d Deps, w *world, o launchOpts) (_ selection, note str
 		if inherited := d.Env["CLAUDE_PROFILE"]; inherited != "" {
 			// An inherited default (a session Claude Desktop or a bare
 			// claude started) chooses nothing: the menu asks.
-			if p, ok := profile.Find(w.profiles, inherited); ok && !p.Reserved() {
+			switch p, ok := profile.Find(w.profiles, inherited); {
+			case ok && !p.Reserved():
 				return selection{profile: inherited, args: o.args, inherited: true}, "", nil
+			case ok:
+				return selection{}, fmt.Sprintf("The inherited CLAUDE_PROFILE=%s is not used: that profile is %s.", inherited, profile.ReservedNote), nil
 			}
 		}
 		return selection{}, "", nil
@@ -304,6 +307,9 @@ func chooseInteractively(d Deps, w *world, o launchOpts, stripped map[string]str
 	tty, err := d.OpenTTY()
 	if err != nil {
 		names := strings.Join(profileNames(usableProfiles(w.profiles)), ", ")
+		if names == "" {
+			names = "none yet: make one with " + toolName + " new NAME"
+		}
 		msg := fmt.Sprintf("no profile selected and no terminal for the menu; use %s run --profile NAME (profiles: %s)",
 			toolName, names)
 		if o.menu {

@@ -110,7 +110,9 @@ func cmdMigrate(args []string, d Deps) int {
 	if r, err := filepath.EvalSymlinks(srcDir); err == nil {
 		srcDir = r
 	}
-	req := migrate.Request{SrcDir: srcDir, DstDir: dst.Dir, SessionID: hit.SessionID, Transcript: hit.Transcript}
+	req := migrate.Request{SrcDir: srcDir, DstDir: dst.Dir, SessionID: hit.SessionID, Transcript: hit.Transcript,
+		// A destination profile may hold links into Claude Desktop's.
+		KeepOut: func(path string) bool { return profile.InDesktop(w.home, path) }}
 	res := migrateResult{Action: "move", DryRun: *dryRun, From: src.Name, To: dst.Name, SourceSessionID: hit.SessionID}
 	if *cp {
 		res.Action = "copy"

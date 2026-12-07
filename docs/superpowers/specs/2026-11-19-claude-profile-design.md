@@ -105,8 +105,19 @@ there overwrote its login and settings. So `default` is reserved:
   marked as reserved (`"reserved": true` in the JSON of `list`, `which`
   and `show`). `doctor` fails a config that names it.
 - What is reserved is the directory: a profile whose directory resolves
-  to `~/.claude` (an `extra_profiles` entry, a `~/.claude-<name>` link)
-  is reserved under that name too.
+  to `~/.claude`, to somewhere inside it, or to the home directory
+  (whose `.claude.json` is Claude Desktop's) is reserved under that name
+  too (`profile.InDesktop`).
+- A config's `env` and `env_default` may not set `CLAUDE_CONFIG_DIR` or
+  `CLAUDE_PROFILE` (rejected when the config is loaded): they would
+  point a launch at another directory than its profile's.
+- `migrate` refuses to write through a link in the destination profile
+  that leads into the reserved directory (`migrate.Request.KeepOut`).
+- An inherited `CLAUDE_PROFILE=default` is not used, and the message
+  that follows says so.
+- Not covered: `claude-chrome` runs `claude auth status` and `claude
+  --claude-in-chrome-mcp` in its caller's environment; with
+  `CLAUDE_CONFIG_DIR` unset those use `~/.claude.json`.
 - There is no key to switch this off, and a bare `claude`, which lands in
   `~/.claude` without this tool running, is not intercepted.
 

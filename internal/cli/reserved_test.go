@@ -201,7 +201,8 @@ func TestInheritedReservedProfileIsNotTaken(t *testing.T) {
 				t.Errorf("exit %d, execs %+v, runs %q; stderr %s", code, f.execs, f.runs, f.errb)
 			}
 			// The profiles to use instead do not include the default.
-			if want := "claude-profile: no profile selected and no terminal for the menu; use claude-profile run --profile NAME (profiles: work)\n"; f.errb.String() != want {
+			// And it says why the inherited profile was not used.
+			if want := "claude-profile: The inherited CLAUDE_PROFILE=default is not used: that profile is reserved for Claude Desktop. no profile selected and no terminal for the menu; use claude-profile run --profile NAME (profiles: work)\n"; f.errb.String() != want {
 				t.Errorf("stderr:\n got %q\nwant %q", f.errb.String(), want)
 			}
 			if after := f.desktop(); !maps.Equal(before, after) {
@@ -818,5 +819,88 @@ func TestAnotherNameForTheReservedDirectoryIsReserved(t *testing.T) {
 				t.Errorf("run --profile work: exit %d, execs %+v; stderr %s", code, f.execs, f.errb)
 			}
 		})
+	}
+}
+
+// A profile whose directory is inside ~/.claude, or is the home directory
+// (whose .claude.json is Claude Desktop's), would have Claude write Claude
+// Desktop's files: it is reserved too.
+func TestAProfileInsideTheReservedDirectoryIsReserved(t *testing.T) {
+	for name, dir := range map[string]string{"nested": "~/.claude/sub", "homeprof": "~"} {
+		t.Run(name, func(t *testing.T) {
+			f, def := reservedFixture(t)
+			f.profile("work", "a@example.com")
+			if err := os.MkdirAll(filepath.Join(def, "sub"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			f.config(`{"extra_profiles": {"` + name + `": "` + dir + `"}}`)
+			before := f.desktop()
+			f.refused("run --profile "+name, f.run("claude-profile", "run", "--profile", name), before)
+			if code := f.run("claude-profile", "list", "--json"); code != exitOK ||
+				strings.Count(f.out.String(), `"reserved": true`) != 2 {
+				t.Errorf("list --json: exit %d, want default and %s reserved:\n%s", code, name, f.out)
+			}
+		})
+	}
+}
+
+// With no profile but the reserved one and no terminal, the message says
+// how to make one.
+func TestOnlyTheReservedProfileAndNoTerminal(t *testing.T) {
+	f, _ := reservedFixture(t)
+	before := f.desktop()
+	code := f.run("claude-profile")
+	if code != exitUsage || len(f.execs) != 0 {
+		t.Errorf("exit %d, execs %+v", code, f.execs)
+	}
+	if want := "(profiles: none yet: make one with claude-profile new NAME)"; !strings.Contains(f.errb.String(), want) {
+		t.Errorf("stderr lacks %q: %s", want, f.errb)
+	}
+	if after := f.desktop(); !maps.Equal(before, after) {
+		t.Errorf("the default profile changed: %q", after)
+	}
+}
+
+// A destination profile may hold links into Claude Desktop's directory
+// (shared project directories, a shared history): migrate writes through
+// neither.
+func TestMigrateDoesNotWriteIntoTheReservedProfileThroughLinks(t *testing.T) {
+	for _, shared := range []string{"projects", "history.jsonl"} {
+		t.Run(shared, func(t *testing.T) {
+			f, def := reservedFixture(t)
+			work := f.profile("work", "w@example.com")
+			other := f.profile("other", "o@example.com")
+			f.write(filepath.Join(other, "projects", "-p", sid2+".jsonl"),
+				`{"type":"custom-title","customTitle":"theirs","sessionId":"`+sid2+`"}`+"\n", 0o600)
+			f.write(filepath.Join(other, "history.jsonl"), `{"display":"hi","sessionId":"`+sid2+`"}`+"\n", 0o600)
+			f.write(filepath.Join(def, "history.jsonl"), `{"display":"desk","sessionId":"`+sid+`"}`+"\n", 0o600)
+			if err := os.Symlink(filepath.Join(def, shared), filepath.Join(work, shared)); err != nil {
+				t.Fatal(err)
+			}
+			before := f.desktop()
+			for _, mode := range []string{"--copy", "--move"} {
+				code := f.run("claude-profile", "migrate", mode, "--from", "other", "--to", "work", sid2)
+				if code == exitOK || !strings.Contains(f.errb.String(), "where nothing may be written") {
+					t.Errorf("%s: exit %d, stderr %s", mode, code, f.errb)
+				}
+				if after := f.desktop(); !maps.Equal(before, after) {
+					t.Errorf("%s: the default profile changed:\nbefore %q\n after %q", mode, before, after)
+				}
+				if _, err := os.Stat(filepath.Join(other, "projects", "-p", sid2+".jsonl")); err != nil {
+					t.Errorf("%s: the source lost its session: %v", mode, err)
+				}
+			}
+		})
+	}
+}
+
+// doctor does not judge the reserved profile's login: an account other
+// than the one config.json expects is Claude Desktop's business.
+func TestDoctorDoesNotFailTheReservedProfileOnItsAccount(t *testing.T) {
+	f, _ := reservedFixture(t)
+	f.config(`{"profiles": {"default": {"account": "other@example.com"}}}`)
+	f.run("claude-profile", "doctor")
+	if strings.Contains(f.out.String(), "FAIL  profile default") || !strings.Contains(f.out.String(), "note  profile default (me@example.com) is reserved for Claude Desktop") {
+		t.Errorf("doctor:\n%s", f.out)
 	}
 }

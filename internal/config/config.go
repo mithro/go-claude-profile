@@ -208,6 +208,11 @@ func (f *File) validate() error {
 				if k == "" || strings.Contains(k, "=") {
 					return fmt.Errorf("configs.%s: invalid environment variable name %q", name, k)
 				}
+				// These two say which profile a session is in: only the
+				// config's profile sets them.
+				if k == "CLAUDE_CONFIG_DIR" || k == "CLAUDE_PROFILE" {
+					return fmt.Errorf("configs.%s: %s cannot be set by a config: it follows from the config's profile", name, k)
+				}
 			}
 		}
 		if err := checkLimits("configs."+name+".session_limits", c.SessionLimits); err != nil {

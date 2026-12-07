@@ -74,11 +74,11 @@ func cmdDoctor(args []string, d Deps) int {
 	check("tmpfiles cleanup timer", checkTimer(d))
 	for _, p := range w.profiles {
 		switch {
-		case p.Mismatch():
-			check("profile "+p.Name, fmt.Errorf("logged in as %s, expected %s", p.Account, p.Expected))
 		case p.Reserved():
 			// Its login is Claude Desktop's business; it is only reported.
 			fmt.Fprintf(d.Stdout, "note  profile %s (%s) is %s: nothing is started or changed in it\n", p.Name, cmp.Or(p.Account, "not logged in"), profile.ReservedNote)
+		case p.Mismatch():
+			check("profile "+p.Name, fmt.Errorf("logged in as %s, expected %s", p.Account, p.Expected))
 		case p.Account == "":
 			fmt.Fprintf(d.Stdout, "note  profile %s is not logged in %s\n", p.Name, p.Note)
 		default:

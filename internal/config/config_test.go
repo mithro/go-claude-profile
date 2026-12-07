@@ -86,6 +86,8 @@ func TestLoadRejects(t *testing.T) {
 		"config no profile":    {`{"configs": {"c": {}}}`, "profile is required"},
 		"name_arg env":         {`{"configs": {"c": {"profile": "default", "name_arg": {"prefix": "x-"}}}}`, "name_arg.env is required"},
 		"env name":             {`{"configs": {"c": {"profile": "default", "env": {"A=B": "x"}}}}`, "invalid environment variable name"},
+		"env config dir":       {`{"configs": {"c": {"profile": "work", "env": {"CLAUDE_CONFIG_DIR": "/x"}}}}`, "CLAUDE_CONFIG_DIR cannot be set by a config"},
+		"env_default profile":  {`{"configs": {"c": {"profile": "work", "env_default": {"CLAUDE_PROFILE": "default"}}}}`, "CLAUDE_PROFILE cannot be set by a config"},
 		"slice limit":          {`{"profiles": {"w": {"slice_limits": {"Nice": "5"}}}}`, `"Nice" is not one of`},
 		"bad json":             {`{`, "unexpected EOF"},
 		"account unknown key":  {`{"accounts": [{"email": "a@example.com", "colour": {}}]}`, `accounts[0]: json: unknown field "colour"`},
