@@ -23,6 +23,7 @@ import (
 	"github.com/mithro/go-claude-profile/internal/slice"
 	"github.com/mithro/go-claude-profile/internal/term"
 	"github.com/mithro/go-claude-profile/internal/tmpdir"
+	"github.com/mithro/go-claude-profile/internal/tui"
 	"github.com/mithro/go-claude-profile/internal/usage"
 )
 
@@ -130,14 +131,14 @@ func launchClaude(d Deps, o launchOpts) int {
 	if err != nil {
 		return fail(d, err)
 	}
-	// A choice made in the picker is remembered only once
+	// What Enter, Enter in the picker repeats is remembered only once
 	// nothing is left that can refuse the launch: a config that cannot
 	// start must not be where the picker next starts. The path is worked
 	// out before the directory is changed.
 	window, dir := cmp.Or(sel.window, o.window), cmp.Or(sel.dir, o.dir)
 	statePath := menu.StatePath(d.Env, w.home)
 	remember := func() {
-		if sel.remember == "" {
+		if sel.remember == "" || (sel.typed && !atTerminal(d)) {
 			return
 		}
 		st := menu.LoadState(statePath)
@@ -179,16 +180,36 @@ func launchClaude(d Deps, o launchOpts) int {
 	return fail(d, fmt.Errorf("exec %s: %w", plan.Argv[0], err))
 }
 
+// atTerminal reports whether the program was started by someone at a
+// terminal: standard input is a terminal, and so is the controlling
+// terminal. It is the picker's own rule (pickerTerminal, with what it says
+// of TERM): a launch from the command line is remembered exactly where the
+// picker could have been shown to make the same choice. A script, cron, or
+// a program that runs claude -p has no such terminal, and changes nothing
+// of what Enter, Enter repeats for the person.
+func atTerminal(d Deps) bool {
+	tty, _ := pickerTerminal(d)
+	if tty == nil {
+		return false
+	}
+	tty.Close()
+	return true
+}
+
 // selection is what a launch runs: the profile, the config ("" for none),
 // the arguments for Claude, the key of the picker's row to remember once
-// the launch is built ("" when the picker was not used), and whether the profile
-// is the inherited CLAUDE_PROFILE (the environment is then passed on as it
-// is).
+// nothing can refuse the launch ("" for a launch that named no profile: an
+// inherited CLAUDE_PROFILE), and whether the profile is the inherited
+// CLAUDE_PROFILE (the environment is then passed on as it is).
 type selection struct {
 	profile, config string
 	args            []string
 	remember        string
 	inherited       bool
+	// typed: the profile was named on the command line (run --profile or
+	// --config, a launcher named like a config, a session to resume), not
+	// chosen in the picker. It is remembered only at a terminal: atTerminal.
+	typed bool
 	// From the picker: what was done there (a new session or a resume),
 	// where to start it, where its Tab switch stood, and the directory to
 	// start it in.
@@ -219,8 +240,17 @@ func selectProfile(d Deps, w *world, o launchOpts, stripped map[string]string) (
 // choose.
 func selectNonInteractive(d Deps, w *world, o launchOpts) (_ selection, note string, err error) {
 	profName, cfgName := o.profile, o.config
+	// What the picker would remember of the same choice: the row, and
+	// whether a session was resumed in it.
 	chosen := func(p, c string) (selection, string, error) {
-		return selection{profile: p, config: c, args: o.args}, "", nil
+		item, did := menu.Item{Kind: menu.KindProfile, Profile: p}, tui.DoNew
+		if c != "" {
+			item = menu.Item{Kind: menu.KindConfig, Profile: p, Config: c}
+		}
+		if _, resuming := resume.Value(o.args); resuming {
+			did = tui.DoResume
+		}
+		return selection{profile: p, config: c, args: o.args, remember: item.Key(), did: did, typed: true}, "", nil
 	}
 	if cfgName == "" && o.invoked != toolName {
 		if _, ok := w.cfg.Configs[o.invoked]; ok {

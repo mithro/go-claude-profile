@@ -1,0 +1,297 @@
+package cli
+
+import (
+	"errors"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/mithro/go-claude-profile/internal/menu"
+)
+
+// terminalRun runs the program as someone typing the command at a terminal
+// does: stdin is a terminal and so is the controlling one. No picker is
+// expected, and nothing is typed.
+func (f *fixture) terminalRun(argv0 string, args ...string) int {
+	f.t.Helper()
+	code, p := f.pickerRun("", "", argv0, args...)
+	if p.pickerShown() {
+		f.t.Errorf("%s %q: the picker was shown", argv0, args)
+	}
+	return code
+}
+
+func (f *fixture) state() menu.State {
+	return menu.LoadState(menu.StatePath(f.d.Env, f.home))
+}
+
+// rememberFixture is bareFixture with a past session in work, and no
+// inherited CLAUDE_PROFILE.
+func rememberFixture(t *testing.T) *fixture {
+	t.Helper()
+	f := bareFixture(t)
+	delete(f.d.Env, "CLAUDE_PROFILE")
+	f.transcript(filepath.Join(f.home, ".claude-work"), sidPast, filepath.Join(f.root, "src", "past"), "past-one", 0)
+	return f
+}
+
+// A launch that names a profile, typed at a terminal, is what Enter, Enter
+// in the picker repeats next: the profile or config, and whether a session
+// was resumed.
+func TestALaunchFromATerminalIsRemembered(t *testing.T) {
+	for name, tc := range map[string]struct {
+		argv      []string
+		last, did string
+	}{
+		"run --profile":                     {[]string{"claude-profile", "run", "--profile", "work"}, "profile:work", "new"},
+		"run --config":                      {[]string{"claude-profile", "run", "--config", "claude-w"}, "config:claude-w", "new"},
+		"run --config with a NAME":          {[]string{"claude-profile", "run", "--config", "claude-ac", "issues"}, "config:claude-ac", "new"},
+		"a launcher named a config":         {[]string{"claude-w"}, "config:claude-w", "new"},
+		"run --profile, --resume":           {[]string{"claude-profile", "run", "--profile", "work", "--", "--resume", sidPast}, "profile:work", "resume"},
+		"a launcher, --resume":              {[]string{"claude-w", "--resume", sidPast}, "config:claude-w", "resume"},
+		"resume":                            {[]string{"claude-profile", "resume", sidPast}, "profile:work", "resume"},
+		"resume by name":                    {[]string{"claude-profile", "resume", "past-one"}, "profile:work", "resume"},
+		"a launcher, the session's profile": {[]string{"claude-launch", "--resume", sidPast}, "profile:work", "resume"},
+		// Someone at the terminal typed it: -p is theirs too.
+		"run --profile, -p": {[]string{"claude-profile", "run", "--profile", "work", "--", "-p", "hello"}, "profile:work", "new"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := rememberFixture(t)
+			f.terminalRun(tc.argv[0], tc.argv[1:]...)
+			if len(f.execs) != 1 {
+				t.Fatalf("execs = %+v; stderr %s", f.execs, f.errb)
+			}
+			st := f.state()
+			if st.Last != tc.last || st.Did[tc.last] != tc.did || st.Window != "" {
+				t.Errorf("last.json = %+v, want last %q, did %q and no window", st, tc.last, tc.did)
+			}
+			if strings.Contains(f.errb.String(), "warning") {
+				t.Errorf("stderr = %q", f.errb)
+			}
+		})
+	}
+}
+
+// The whole path: a config started from the command line is where the
+// picker's Enter, Enter starts next.
+func TestEnterEnterRepeatsALaunchFromTheCommandLine(t *testing.T) {
+	f := rememberFixture(t)
+	f.terminalRun("claude-profile", "run", "--config", "claude-w")
+	f.pickerRun("\r\r", "", "claude-profile")
+	if len(f.execs) != 2 {
+		t.Fatalf("execs = %+v; stderr %s", f.execs, f.errb)
+	}
+	typed, repeated := f.execs[0], f.execs[1]
+	if !slices.Equal(typed.argv, repeated.argv) || !slices.Equal(typed.env, repeated.env) {
+		t.Errorf("Enter, Enter started %q %q\nthe command line started %q %q", repeated.argv, repeated.env, typed.argv, typed.env)
+	}
+}
+
+// What a launch from the command line records is what the picker records:
+// the rest of the file, and a file an older version wrote, are kept.
+func TestALaunchFromATerminalKeepsTheRestOfTheState(t *testing.T) {
+	f := rememberFixture(t)
+	path := menu.StatePath(f.d.Env, f.home)
+	// What an older version wrote.
+	f.write(path, `{"last":"profile:home"}`+"\n", 0o600)
+	f.terminalRun("claude-profile", "run", "--profile", "work")
+	if st := f.state(); st.Last != "profile:work" || st.Did["profile:work"] != "new" {
+		t.Errorf("after an older version's file: %+v", st)
+	}
+	if err := menu.SaveState(path, menu.State{Last: "profile:home", Window: windowNew,
+		Did: map[string]string{"profile:home": "resume", "config:claude-w": "resume"}}); err != nil {
+		t.Fatal(err)
+	}
+	f.terminalRun("claude-w")
+	want := menu.State{Last: "config:claude-w", Window: windowNew,
+		Did: map[string]string{"profile:home": "resume", "config:claude-w": "new"}}
+	if st := f.state(); st.Last != want.Last || st.Window != want.Window || !maps.Equal(st.Did, want.Did) {
+		t.Errorf("last.json = %+v, want %+v", st, want)
+	}
+}
+
+// --window new from the command line: the launch is remembered when tmux
+// is started, and where the picker's Tab switch stood is not changed.
+func TestALaunchFromATerminalInANewWindowIsRemembered(t *testing.T) {
+	f := rememberFixture(t)
+	f.terminalRun("claude-profile", "run", "--profile", "work", "--window", "new")
+	if len(f.execs) != 0 || f.lastChoice() != "" {
+		t.Fatalf("outside tmux: execs %+v, last %q", f.execs, f.lastChoice())
+	}
+	f.d.Env["TMUX"] = "/sock,1,0"
+	f.terminalRun("claude-profile", "run", "--profile", "work", "--window", "new")
+	if len(f.execs) != 1 || f.execs[0].argv[3] != "new-window" {
+		t.Fatalf("no new window: %+v\n%s", f.execs, f.errb)
+	}
+	if st := f.state(); st.Last != "profile:work" || st.Window != "" {
+		t.Errorf("last.json = %+v", st)
+	}
+}
+
+// Only someone at a terminal changes what Enter, Enter repeats: stdin and
+// the controlling terminal are both terminals, as for the picker. A script,
+// cron or a program running claude -p does not.
+func TestALaunchWithoutATerminalIsNotRemembered(t *testing.T) {
+	commands := [][]string{
+		{"claude-profile", "run", "--profile", "work"},
+		{"claude-profile", "run", "--profile", "work", "--", "-p", "hello"},
+		{"claude-profile", "run", "--config", "claude-w"},
+		{"claude-w", "-p", "hello"},
+		{"claude-profile", "resume", sidPast},
+		{"claude-launch", "--resume", sidPast},
+	}
+	for name, where := range map[string]func(f *fixture, p *terminal){
+		"no terminal at all": func(f *fixture, p *terminal) {},
+		"stdin is a pipe, the terminal is there": func(f *fixture, p *terminal) {
+			f.d.OpenTTY = p.open
+		},
+		"stdin is a terminal, there is no controlling terminal": func(f *fixture, p *terminal) {
+			f.d.StdinTTY = func() bool { return true }
+		},
+		"stdin is a terminal, what opens is not one": func(f *fixture, p *terminal) {
+			f.d.StdinTTY = func() bool { return true }
+			f.d.OpenTTY = func() (io.ReadCloser, error) { return os.Open(os.DevNull) }
+		},
+		"TERM is dumb": func(f *fixture, p *terminal) {
+			f.d.StdinTTY = func() bool { return true }
+			f.d.OpenTTY = p.open
+			f.d.Env["TERM"] = "dumb"
+		},
+		"TERM is not set": func(f *fixture, p *terminal) {
+			f.d.StdinTTY = func() bool { return true }
+			f.d.OpenTTY = p.open
+			delete(f.d.Env, "TERM")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := rememberFixture(t)
+			f.d.Env["TERM"] = "xterm-256color"
+			where(f, openTerminal(t))
+			for _, argv := range commands {
+				f.execs = nil
+				f.run(argv[0], argv[1:]...)
+				if len(f.execs) != 1 {
+					t.Fatalf("%q: execs = %+v; stderr %s", argv, f.execs, f.errb)
+				}
+				if st := f.state(); st.Last != "" || len(st.Did) != 0 {
+					t.Errorf("%q was remembered: %+v", argv, st)
+				}
+			}
+		})
+	}
+}
+
+// A launch that takes the profile of the session it is run from names no
+// profile: it is not remembered, at a terminal either.
+func TestAnInheritedProfileIsNotRemembered(t *testing.T) {
+	for _, argv := range [][]string{{"claude-launch"}, {"claude-profile", "run"}, {"claude-launch", "-p", "hello"}} {
+		f := rememberFixture(t)
+		f.d.Env["CLAUDE_PROFILE"] = "work"
+		f.terminalRun(argv[0], argv[1:]...)
+		if len(f.execs) != 1 {
+			t.Fatalf("%q: execs = %+v; stderr %s", argv, f.execs, f.errb)
+		}
+		if st := f.state(); st.Last != "" || len(st.Did) != 0 {
+			t.Errorf("%q was remembered: %+v", argv, st)
+		}
+	}
+}
+
+// A launch that is refused, or that fails before anything is started, is
+// not remembered: what was remembered before stays.
+func TestARefusedLaunchFromATerminalIsNotRemembered(t *testing.T) {
+	for name, tc := range map[string]struct {
+		argv  []string
+		broke func(f *fixture)
+	}{
+		"no such profile":                  {[]string{"claude-profile", "run", "--profile", "nosuch"}, nil},
+		"no such config":                   {[]string{"claude-profile", "run", "--config", "nosuch"}, nil},
+		"the reserved profile":             {[]string{"claude-profile", "run", "--profile", "default"}, nil},
+		"a config of the reserved profile": {[]string{"claude-d"}, nil},
+		"require_env unset":                {[]string{"claude-bl"}, nil},
+		"no NAME":                          {[]string{"claude-profile", "run", "--config", "claude-ac"}, nil},
+		"a session of another profile":     {[]string{"claude-profile", "run", "--profile", "home", "--", "--resume", sidPast}, nil},
+		"--window new outside tmux":        {[]string{"claude-profile", "run", "--profile", "work", "--window", "new"}, nil},
+		"the temp directory check": {[]string{"claude-profile", "run", "--profile", "work"}, func(f *fixture) {
+			f.d.CheckTmp = func(string, int) error { return errors.New("on tmpfs") }
+		}},
+		"the temp directory cannot be made": {[]string{"claude-profile", "run", "--profile", "work"}, func(f *fixture) {
+			if err := os.RemoveAll(filepath.Join(f.home, ".claude-tmp")); err != nil {
+				f.t.Fatal(err)
+			}
+			f.write(filepath.Join(f.home, ".claude-tmp"), "in the way\n", 0o644)
+		}},
+		"the session's directory is gone": {[]string{"claude-profile", "resume", sidPast}, func(f *fixture) {
+			f.d.Chdir = func(dir string) error { return errors.New("no such directory") }
+		}},
+		"no systemd-run": {[]string{"claude-profile", "run", "--profile", "work"}, func(f *fixture) {
+			f.d.LookPath = func(name string) (string, error) { return "", errors.New("not found") }
+		}},
+		"the slice units cannot be reloaded": {[]string{"claude-profile", "run", "--profile", "work"}, func(f *fixture) {
+			// The units the launch before wrote: they are written again.
+			if err := os.RemoveAll(filepath.Join(f.home, ".config", "systemd")); err != nil {
+				f.t.Fatal(err)
+			}
+			f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
+				if slices.Equal(argv, []string{"systemctl", "--user", "daemon-reload"}) {
+					return errors.New("no user manager")
+				}
+				return nil
+			}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := rememberFixture(t)
+			f.profile("default", "me@example.com")
+			f.config(strings.Replace(mustRead(t, filepath.Join(f.home, ".config", "claude-profile", "config.json")),
+				`"configs": {`, `"configs": {"claude-d": {"profile": "default"},`, 1))
+			// The session's directory, for resume to start in.
+			if err := os.MkdirAll(filepath.Join(f.root, "src", "past"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			f.terminalRun("claude-profile", "run", "--config", "claude-w")
+			before := f.state()
+			if before.Last != "config:claude-w" {
+				t.Fatalf("setup: %+v; stderr %s", before, f.errb)
+			}
+			f.execs = nil
+			if tc.broke != nil {
+				tc.broke(f)
+			}
+			code := f.terminalRun(tc.argv[0], tc.argv[1:]...)
+			if code == exitOK || len(f.execs) != 0 {
+				t.Errorf("exit %d, execs %+v", code, f.execs)
+			}
+			if st := f.state(); st.Last != before.Last || !maps.Equal(st.Did, before.Did) {
+				t.Errorf("last.json = %+v after the refused launch, was %+v; stderr %s", st, before, f.errb)
+			}
+		})
+	}
+}
+
+// last.json that cannot be written is a warning: the launch goes on.
+func TestALaunchGoesOnWhenItCannotBeRemembered(t *testing.T) {
+	f := rememberFixture(t)
+	f.write(filepath.Join(f.root, "file"), "", 0o644)
+	f.d.Env["XDG_STATE_HOME"] = filepath.Join(f.root, "file")
+	f.terminalRun("claude-profile", "run", "--profile", "work")
+	if len(f.execs) != 1 {
+		t.Errorf("execs = %+v", f.execs)
+	}
+	if want := "claude-profile: warning: could not remember the choice: "; !strings.HasPrefix(f.errb.String(), want) {
+		t.Errorf("stderr = %q, want it to start %q", f.errb, want)
+	}
+}
+
+func mustRead(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
