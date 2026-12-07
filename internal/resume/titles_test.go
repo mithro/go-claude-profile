@@ -111,6 +111,8 @@ func TestMatchTitle(t *testing.T) {
 		{"Tidy up\u200btherepo", []string{"6"}}, // the picker's cell, copied
 		{"tidy uptherepo", []string{"6"}},       // and read off it
 		{"tidy upthe", []string{"6"}},
+		{"Tidy\x1b\x07up\u200bthe\u202erepo", []string{"6"}}, // as the transcript holds it (the JSON's label)
+		{"\ufe0f", nil},                                      // nothing in the cell, and no title's start as text
 		{"tidy up the r", []string{"6"}},
 		{"Star \u2b50\ufe0f chart", []string{"7"}},
 		{"star \u2b50 chart", []string{"7"}},

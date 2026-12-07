@@ -91,27 +91,30 @@ func unseen(s string) string {
 	}, s)
 }
 
+// shown is s as each list shows a title, folded: the text of sessions is
+// term.Line of it, the picker's cell term.Clean and then term.Printable (in
+// term.Fit), here without what cannot be seen in the cell.
+func shown(s string) (text, cell string) {
+	return foldTitle(term.Line(s)), foldTitle(unseen(term.Printable(term.Clean(s))))
+}
+
 // MatchTitle is the sessions of list that value names by title: the ones
 // whose title is value, else the ones whose title starts with it. Case is
 // ignored. More than one is for the caller to refuse.
 //
 // A title is compared as the lists show it, not as the transcript holds it,
-// and the two lists differ: the text of sessions is term.Line of it, the
-// picker's cell term.Clean and then term.Printable (in term.Fit). Either
-// names the session, the cell's also without what cannot be seen in it.
+// and the two lists differ (shown): either names the session. value is put
+// through the same, so that the title as the transcript holds it (the label
+// in the JSON of sessions) names it too.
 func MatchTitle(list []Titled, value string) []Titled {
-	want, wantCell := foldTitle(value), foldTitle(unseen(value))
-	if want == "" || wantCell == "" {
-		return nil
-	}
+	wantText, wantCell := shown(value)
 	var exact, prefix []Titled
 	for _, t := range list {
-		text := foldTitle(term.Line(t.Title))
-		cell := foldTitle(unseen(term.Printable(term.Clean(t.Title))))
+		text, cell := shown(t.Title)
 		switch {
-		case text == want || cell == wantCell:
+		case wantText != "" && text == wantText, wantCell != "" && cell == wantCell:
 			exact = append(exact, t)
-		case strings.HasPrefix(text, want) || strings.HasPrefix(cell, wantCell):
+		case wantText != "" && strings.HasPrefix(text, wantText), wantCell != "" && strings.HasPrefix(cell, wantCell):
 			prefix = append(prefix, t)
 		}
 	}

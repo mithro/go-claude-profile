@@ -445,7 +445,9 @@ is what a person types (issue #24). So:
     `term.Printable`. NAME may match either; for the cell, format
     characters (a zero-width space is drawn as nothing) are left out of
     both sides, so what is read off the screen and what is copied from
-    it both match.
+    it both match. NAME is put through the same two functions as the
+    title, so the title as the transcript holds it, which is `label` in
+    `sessions --json`, matches too.
 - **The mark may be typed.** A title copied from a list has `~ ` before
   it. When NAME matches no title as it is and starts with the mark, it
   is tried once more without it (`matchTitle` in `internal/cli`). As it

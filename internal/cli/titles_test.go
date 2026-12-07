@@ -395,11 +395,37 @@ func TestATitleIsFoundAsEachListShowsIt(t *testing.T) {
 			t.Errorf("resume %q started %q, want %s: %s", arg, got, want, f.errb)
 		}
 	}
+	// sessions --json has the title as the transcript holds it: a tool
+	// that passes that label on names the session too.
+	if code := f.run("claude-profile", "sessions", "--state", "all", "--json"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	var out struct {
+		Sessions []struct {
+			ID    string `json:"session_id"`
+			Label string
+		}
+	}
+	if err := json.Unmarshal(f.out.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	raw := map[string]string{}
+	for _, s := range out.Sessions {
+		raw[s.ID] = s.Label
+	}
+	if raw[sidFix] != "Fix\x1bthe\u200bbug" {
+		t.Fatalf("label in the JSON: %q", raw[sidFix])
+	}
+	for _, id := range []string{sidFix, sidDocs} {
+		if got := f.resumes(raw[id]); got != id {
+			t.Errorf("resume %q (the JSON's label) started %q, want %s: %s", raw[id], got, id, f.errb)
+		}
+	}
 	// goto compares the same way.
 	f.process(800, 1, "1", "bash")
 	f.process(801, 800, "2", "claude-resume "+sidFix)
 	f.runOut["tmux -S /sock list-panes"] += "%12:@11:5:800:main:fix\n"
-	for _, arg := range []string{"Fix the bug", inPicker, "fix thebug"} {
+	for _, arg := range []string{"Fix the bug", inPicker, "fix thebug", raw[sidFix]} {
 		if got := f.selects(arg); !slices.Equal(got, []string{"main:@11"}) {
 			t.Errorf("goto %q selected %v: %s", arg, got, f.errb)
 		}
