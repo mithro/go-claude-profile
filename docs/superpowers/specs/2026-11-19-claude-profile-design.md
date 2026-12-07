@@ -228,7 +228,7 @@ its text is ignored.
       "profile": "west-corp",
       "env_default": {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet"},
       "path_prepend": ["~/src/west/scratch/bin/ssh-wrappers"],
-      "name_arg": {"env": "AC_SESSION", "prefix": "ac-"}
+      "require_env": ["AC_SESSION"]
     },
     "claude-bl": {
       "profile": "beta-lab",
@@ -252,11 +252,16 @@ its text is ignored.
   - `env`: always set. `env_default`: set only when the variable is unset.
   - `path_prepend`: directories put at the front of `PATH`.
   - `require_env`: launch fails with a usage error if any is unset.
-  - `name_arg`: reproduces `claude-ac NAME`. If the named variable is unset,
-    the first user argument is consumed as NAME, the variable is set to
-    prefix + NAME and `--name <prefix><NAME>` is added. If the variable is
-    already set, nothing is consumed or added.
   - `session_limits`: overrides.
+  - There is no `name_arg` (removed, issue #19). It reproduced the old
+    `claude-ac NAME` script: with its variable unset, the first user
+    argument was consumed as NAME, the variable set to prefix + NAME and
+    `--name <prefix><NAME>` added, so a prompt was taken as a name. It was
+    the only place a launcher took one of Claude's arguments for itself.
+    The loader refuses the key by name, with the config it is in and what
+    to do (`configs.<name>.name_arg: this key was removed: …`), instead of
+    the unknown-key error, which does not say where a key is. No other
+    removed key is treated so.
 - A leading `~/` in any path is expanded to the home directory.
 
 ## Command line
@@ -295,8 +300,13 @@ Claude).
 
 ### Invoked under any other name: launcher
 
-Every argument is passed to Claude unchanged (apart from `name_arg`). If the
-name matches a config, that config is used. Otherwise it is the generic
+Every argument is passed to Claude unchanged, with no exception: a launcher
+is `claude` with the profile chosen. The arguments Claude gets are the
+config's `args` followed by exactly the arguments given, so a positional
+argument is Claude's prompt and `--name`, `-n`, `-p`, `--resume` and `--`
+are Claude's own (the resume lookup reads `--resume`; it does not change
+it). The launcher takes no argument as a session's name and adds none. If
+the name matches a config, that config is used. Otherwise it is the generic
 launcher. This allows a later `claude` symlink earlier on `PATH`; `setup`
 never creates one.
 
@@ -406,15 +416,11 @@ removed, and that variable does nothing.
   in the picker and for a launch from a terminal that names its profile
   (the picker's design, "Enter, Enter", has the rule), and only once
   nothing can refuse the launch any more, so one that cannot launch (a
-  `require_env` variable unset, a NAME not given, a temp directory that
-  cannot be made) is not where it starts next.
-- Choosing a config with `name_arg` in the picker, when the arguments give
-  no NAME and its variable is not set (after taking out a parent session's
-  record, see "Launch"), asks for the NAME on the terminal once the picker
-  has given it back; an empty answer cancels. Nothing else asks for a
-  NAME: a launch that does not go through the picker and lacks one is the
-  usage error `<config> needs a NAME as its first argument (or set
-  <VAR>)`.
+  `require_env` variable unset, a temp directory that cannot be made) is
+  not where it starts next.
+- Nothing is asked on the terminal once the picker has given it back: a
+  launch chosen there is built from the arguments given, as one that does
+  not go through the picker is.
 - `migrate` with no session named asks its own numbered questions on
   `/dev/tty` (`internal/cli/migrate_pick.go`, with `menu.Choose` and
   `menu.List`). They are not part of choosing a launch's profile and this
@@ -426,14 +432,13 @@ removed, and that variable does nothing.
    or config (1 to 3 of "Selecting the profile", or the picker) first takes
    out what the parent session's config put there, as recorded in
    `CLAUDE_PROFILE_SET` (below), so it does not inherit that config's
-   variables, `name_arg` session name or `PATH` entries. A launch that
+   variables or `PATH` entries. A launch that
    takes the inherited `CLAUDE_PROFILE` (4: a plain `claude -p` from a hook
    inside a config's session, or `run` with nothing chosen) keeps the
    environment unchanged, the records included, so a later chosen launch
    can still take them out. Everything below (the `PATH` searched for
    Claude, the scope decision, the environment built) uses this
-   environment, and the picker uses the stripped one to decide whether a
-   `name_arg` config still needs its NAME. A new profile's login (`new`, or
+   environment. A new profile's login (`new`, or
    the picker's "new profile") also runs in the stripped environment: it is
    not a continuation of the session it is started from.
 1. Resolve the real Claude binary: `claude_path` if set, otherwise the first
@@ -447,7 +452,7 @@ removed, and that variable does nothing.
    `{"env": {VAR: value, …}, "path": "<dirs put in front of PATH>"}`
    naming the variables it set (the `env` ones it changed or added, not one
    that already had the config's value; the `env_default` ones that were
-   unset; the `name_arg` variable when the NAME came from the arguments).
+   unset).
    When taking them out (step 0), a variable is removed only if it still has the
    recorded value, and the `PATH` entries only if `PATH` still starts with
    them as whole entries; anything changed since was set by someone else and is kept. A
