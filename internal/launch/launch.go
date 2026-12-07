@@ -32,7 +32,7 @@ const ConfigEnv = "CLAUDE_PROFILE_CONFIG"
 // (see setRecord), so that a launch from inside the session that chooses
 // its own profile or config can take it out again (StripInherited): that
 // session starts from the environment its parent started from, not with
-// the parent config's variables, session name and PATH entries.
+// the parent config's variables and PATH entries.
 const SetEnv = "CLAUDE_PROFILE_SET"
 
 // setRecord is SetEnv's value.
