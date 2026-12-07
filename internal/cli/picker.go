@@ -523,7 +523,7 @@ func editSettings(d Deps, w *world, name string, tty *os.File) error {
 func editorFor(d Deps, w *world, name string) (bin string, argv []string, err error) {
 	p, ok := profile.Find(w.profiles, name)
 	if !ok {
-		return "", nil, usage.Errorf("no profile named %q (see %s list)", name, toolName)
+		return "", nil, noProfile(name)
 	}
 	if p.Reserved() {
 		return "", nil, w.reserved(p, "edits no settings")

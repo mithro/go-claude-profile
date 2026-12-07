@@ -180,7 +180,7 @@ func launchIn(d Deps, w *world, o launchOpts) int {
 	env := d.Env
 	p, ok := profile.Find(w.profiles, sel.profile)
 	if !ok {
-		return fail(d, usage.Errorf("no profile named %q (see %s list)", sel.profile, toolName))
+		return fail(d, noProfile(sel.profile))
 	}
 	// Every launch comes through here: whatever chose the profile, nothing
 	// is started in Claude Desktop's.
@@ -387,7 +387,7 @@ func selectNonInteractive(d Deps, w *world, o launchOpts) (_ selection, note str
 	if profName != "" {
 		p, ok := profile.Find(w.profiles, profName)
 		if !ok {
-			return selection{}, "", usage.Errorf("no profile named %q (see %s list)", profName, toolName)
+			return selection{}, "", noProfile(profName)
 		}
 		if p.Reserved() {
 			return selection{}, "", w.reserved(p, "starts nothing")
@@ -412,8 +412,17 @@ func selectNonInteractive(d Deps, w *world, o launchOpts) (_ selection, note str
 			case ok:
 				return selection{}, fmt.Sprintf("The inherited CLAUDE_PROFILE=%s is not used: that profile is %s.", inherited, profile.ReservedNote), nil
 			default:
-				// The value is whatever the environment held.
-				return selection{}, fmt.Sprintf("The inherited CLAUDE_PROFILE=%s is not used: there is no such profile.", term.Printable(inherited)), nil
+				// The value is whatever the environment held. A reserved
+				// name says why, as noProfile does: it may be a profile's
+				// from before the name was reserved. Any other invalid
+				// value is only said to be none: the picker shows this
+				// note on one line.
+				why := ""
+				var r *config.ReservedError
+				if errors.As(config.ValidProfileName(inherited), &r) {
+					why = " (" + r.Error() + ")"
+				}
+				return selection{}, fmt.Sprintf("The inherited CLAUDE_PROFILE=%s is not used: there is no such profile%s.", term.Printable(inherited), why), nil
 			}
 		}
 		return selection{}, "", nil

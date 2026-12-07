@@ -79,7 +79,7 @@ func cmdMigrate(args []string, d Deps) int {
 	}
 	for _, name := range []string{*to, *from} {
 		if _, ok := profile.Find(w.profiles, name); name != "" && !ok {
-			return fail(d, usage.Errorf("no profile named %q (see %s list)", name, toolName))
+			return fail(d, noProfile(name))
 		}
 	}
 	// A session may be moved or copied out of the profile reserved for

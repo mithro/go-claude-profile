@@ -84,7 +84,7 @@ func cmdSessions(args []string, d Deps) int {
 	}
 	if *prof != "" {
 		if _, ok := profile.Find(w.profiles, *prof); !ok {
-			return fail(d, usage.Errorf("no profile named %q (see %s list)", *prof, toolName))
+			return fail(d, noProfile(*prof))
 		}
 	}
 	installed := installedVersion(d, w, d.Env)
@@ -216,7 +216,7 @@ func cmdShow(args []string, d Deps) int {
 	}
 	p, ok := profile.Find(w.profiles, fs.Arg(0))
 	if !ok {
-		return fail(d, usage.Errorf("no profile named %q (see %s list)", fs.Arg(0), toolName))
+		return fail(d, noProfile(fs.Arg(0)))
 	}
 	installed := installedVersion(d, w, d.Env)
 	counts := sessions.Scan(w.profiles, d.ProcRoot, d.panes()).Count(p.Name, installed)
@@ -319,7 +319,7 @@ func cmdChrome(args []string, d Deps) int {
 	}
 	p, ok := profile.Find(w.profiles, args[0])
 	if !ok {
-		return fail(d, usage.Errorf("no profile named %q (see %s list)", args[0], toolName))
+		return fail(d, noProfile(args[0]))
 	}
 	if len(args) == 2 {
 		if p.Reserved() {
@@ -377,7 +377,7 @@ func cmdSettings(args []string, d Deps) int {
 	}
 	p, ok := profile.Find(w.profiles, fs.Arg(0))
 	if !ok {
-		return fail(d, usage.Errorf("no profile named %q (see %s list)", fs.Arg(0), toolName))
+		return fail(d, noProfile(fs.Arg(0)))
 	}
 	if *pathOnly {
 		fmt.Fprintln(d.Stdout, settingsPath(p))

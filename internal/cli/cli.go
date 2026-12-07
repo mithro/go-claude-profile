@@ -229,6 +229,17 @@ func load(d Deps) (*world, error) {
 	return &world{home: home, cfg: cfg, profiles: ps}, nil
 }
 
+// noProfile is the refusal of a profile name that names none. A name no
+// profile may have says why: a directory ~/.claude-profile-x that was a
+// profile before such names were reserved is not one now.
+func noProfile(name string) error {
+	msg := fmt.Sprintf("no profile named %q (see %s list)", name, toolName)
+	if err := config.ValidProfileName(name); err != nil {
+		msg += ": " + err.Error()
+	}
+	return usage.Errorf("%s", msg)
+}
+
 // reserved is the refusal to do what on p, the profile reserved for Claude
 // Desktop (or another name for its directory): a usage error that names
 // the profiles that can be used instead.

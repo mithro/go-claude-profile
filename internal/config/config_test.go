@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -721,5 +722,27 @@ func TestConfigAccountAndNames(t *testing.T) {
 		if c, ok := f.ConfigNamed(name); !ok || c.Account != "" {
 			t.Errorf("%s: %+v, %v", name, c, ok)
 		}
+	}
+}
+
+// A refusal of a reserved name is a ReservedError through the loader's
+// wrapping, which says whether the name is reserved by a prefix (a rule
+// newer than the exact words: doctor points at Upgrading for it).
+func TestReservedError(t *testing.T) {
+	for body, prefix := range map[string]bool{
+		`{"profiles": {"profile-x": {}}}`:                   true,
+		`{"configs": {"profiles": {"from": "clean"}}}`:      true,
+		`{"extra_profiles": {"profile@example.com": "/x"}}`: true,
+		`{"profiles": {"tmp": {}}}`:                         false,
+		`{"configs": {"tmp": {"from": "clean"}}}`:           false,
+	} {
+		_, err := Load(writeConfig(t, body), "/home/u")
+		var r *ReservedError
+		if !errors.As(err, &r) || r.Prefix != prefix {
+			t.Errorf("%s: %v, %+v; want a ReservedError with Prefix %v", body, err, r, prefix)
+		}
+	}
+	if _, err := Load(writeConfig(t, `{"profiles": {"Work": {}}}`), "/home/u"); errors.As(err, new(*ReservedError)) {
+		t.Errorf("an invalid name is a ReservedError: %v", err)
 	}
 }

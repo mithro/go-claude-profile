@@ -222,3 +222,41 @@ func TestProfileIsAReservedWord(t *testing.T) {
 		})
 	}
 }
+
+// A profile looked up by a name that no profile may have says why there is
+// none: a ~/.claude-profile-x that was a profile before such names were
+// reserved is not silently missing. A name that is only absent gets the
+// message it always had. The exit status is the usage error's either way.
+func TestNoProfileUnderAReservedNameSaysWhy(t *testing.T) {
+	const reason = `no profile named "profile-x" (see claude-profile list): profile name "profile-x" is reserved: names that start with "profile" belong to the claude-profile program`
+	f := newFixture(t)
+	f.profile("default", "me@example.com")
+	f.profile("work", "w@example.com")
+	f.profile("profile-x", "x@example.com")
+	for _, argv := range [][]string{
+		{"run", "--profile", "profile-x"},
+		{"show", "profile-x"},
+		{"apply", "profile-x"},
+		{"migrate", "--copy", "--to", "profile-x", sid},
+		{"sessions", "--profile", "profile-x"},
+		{"settings", "profile-x"},
+		{"chrome", "profile-x"},
+	} {
+		if code := f.run("claude-profile", argv...); code != exitUsage || !strings.Contains(f.errb.String(), reason) {
+			t.Errorf("%q: exit %d, stderr %q", argv, code, f.errb)
+		}
+	}
+	if code := f.run("claude-profile", "show", "nope"); code != exitUsage || f.errb.String() != "claude-profile: no profile named \"nope\" (see claude-profile list)\n" {
+		t.Errorf("show nope: exit %d, stderr %q", code, f.errb)
+	}
+	// An inherited CLAUDE_PROFILE is not used, and says why.
+	f.d.Env["CLAUDE_PROFILE"] = "profile-x"
+	if code := f.run("claude"); code != exitUsage || !strings.Contains(f.errb.String(),
+		`The inherited CLAUDE_PROFILE=profile-x is not used: there is no such profile (profile name "profile-x" is reserved: names that start with "profile" belong to the claude-profile program).`) {
+		t.Errorf("CLAUDE_PROFILE=profile-x claude: exit %d, stderr %q", code, f.errb)
+	}
+	f.d.Env["CLAUDE_PROFILE"] = "nope"
+	if code := f.run("claude"); code != exitUsage || !strings.Contains(f.errb.String(), "The inherited CLAUDE_PROFILE=nope is not used: there is no such profile. ") {
+		t.Errorf("CLAUDE_PROFILE=nope claude: exit %d, stderr %q", code, f.errb)
+	}
+}

@@ -169,14 +169,28 @@ var reservedNames = []struct {
 	{"profile", true, `names that start with "profile" belong to the claude-profile program`},
 }
 
-// reservedName says whether name is reserved, and why.
-func reservedName(name string) (why string, ok bool) {
+// ReservedError is the refusal of a reserved name, as a profile's or a
+// config's (What).
+type ReservedError struct {
+	What, Name, Why string
+	// Prefix: the name is reserved as one that starts with a reserved
+	// word, a rule newer than the exact words (Upgrading in the README).
+	Prefix bool
+}
+
+func (e *ReservedError) Error() string {
+	return fmt.Sprintf("%s %q is reserved: %s", e.What, e.Name, e.Why)
+}
+
+// reservedName says whether name is reserved: the refusal, as what's name,
+// or nil.
+func reservedName(what, name string) *ReservedError {
 	for _, r := range reservedNames {
 		if name == r.word || r.prefix && strings.HasPrefix(name, r.word) {
-			return r.why, true
+			return &ReservedError{What: what, Name: name, Why: r.why, Prefix: r.prefix}
 		}
 	}
-	return "", false
+	return nil
 }
 
 // ValidProfileName reports whether name may name a profile. Discovery
@@ -209,8 +223,8 @@ func ValidProfileName(name string) error {
 	if at == 0 && strings.Contains(name, ".") {
 		return fmt.Errorf("invalid profile name %q: a dot is only allowed in an email address (me@example.com)", name)
 	}
-	if why, ok := reservedName(name); ok {
-		return fmt.Errorf("profile name %q is reserved: %s", name, why)
+	if r := reservedName("profile name", name); r != nil {
+		return r
 	}
 	if escaped := len(name) + 3*(strings.Count(name, "-")+at); escaped > maxEscapedProfileName {
 		return fmt.Errorf("invalid profile name %q: too long (its systemd slice's name would be %d bytes too long)", name, escaped-maxEscapedProfileName)
@@ -318,8 +332,8 @@ func validateTemplate(name string, s Template) error {
 	}
 	// A config has a name a profile can have: the config named after a
 	// profile is the one new gives it.
-	if why, ok := reservedName(name); ok {
-		return fmt.Errorf("configs: config name %q is reserved: %s", name, why)
+	if r := reservedName("config name", name); r != nil {
+		return fmt.Errorf("configs: %w", r)
 	}
 	if ValidProfileName(name) != nil {
 		return fmt.Errorf("configs: invalid config name %q: use lower-case letters, digits and dashes, starting with a letter or digit, or an email address (me@example.com)", name)
