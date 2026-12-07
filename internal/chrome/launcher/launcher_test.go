@@ -342,9 +342,10 @@ func TestStartNewChromeNeedsUser(t *testing.T) {
 // A Chrome whose account has no configured colour gets the reserved colour:
 // its theme extension, and the seed colour when asked for, are that grey.
 func TestThemeOfAnAccountWithoutAColour(t *testing.T) {
+	// The theme is written by a plain start, the seed colour by one with
+	// --seed-colour, which writes no theme: one world for each.
 	w := newWorld(t)
 	w.loggedIn["work"] = true
-	w.l.SeedColour = true
 	if err := w.start("work", CreateOptions{}); err != nil {
 		t.Fatalf("%v\n%s\n%s", err, w.out.String(), w.err.String())
 	}
@@ -365,6 +366,13 @@ func TestThemeOfAnAccountWithoutAColour(t *testing.T) {
 	if m.Theme.Colors["frame"] != grey || m.Theme.Colors["frame_inactive"] != grey {
 		t.Errorf("theme frame = %v, inactive %v, want %v", m.Theme.Colors["frame"], m.Theme.Colors["frame_inactive"], grey)
 	}
+	w = newWorld(t)
+	w.loggedIn["work"] = true
+	w.l.SeedColour = true
+	if err := w.start("work", CreateOptions{}); err != nil {
+		t.Fatalf("%v\n%s\n%s", err, w.out.String(), w.err.String())
+	}
+	c = w.chrome("work")
 	var prefs struct {
 		Browser struct {
 			Theme struct {

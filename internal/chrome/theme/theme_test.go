@@ -14,6 +14,13 @@ import (
 	"github.com/mithro/go-claude-profile/internal/colour"
 )
 
+// Two colours an account may be configured with, for the tests that need
+// a theme and another one.
+var (
+	orange = colour.Colour{Light: "#eb6834", Dark: "#f07a4a", Xterm: 208}
+	blue   = colour.Colour{Light: "#2a78d6", Dark: "#3987e5", Xterm: 39}
+)
+
 func TestIDForPath(t *testing.T) {
 	// printf '%s' PATH | sha256sum | cut -c1-32 | tr 0-9a-f a-p
 	if got := IDForPath("/home/someone/.local/share/claude-chrome/themes/claude-example-com"); got != "anfjodibmphngiljbebkaaibdlobhngi" {
@@ -147,8 +154,8 @@ func TestWriteDropsChromesCacheOfOldColours(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	a, _ := NewManifest("a", colour.Palette[0])
-	b, _ := NewManifest("a", colour.Palette[1])
+	a, _ := NewManifest("a", orange)
+	b, _ := NewManifest("a", blue)
 	if _, err := Write(dir, a); err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +184,7 @@ func TestMade(t *testing.T) {
 	if Made(dir) {
 		t.Error("a directory without a manifest")
 	}
-	m, _ := NewManifest("me@example.invalid", colour.Palette[0])
+	m, _ := NewManifest("me@example.invalid", orange)
 	if _, err := Write(dir, m); err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +208,7 @@ func TestMade(t *testing.T) {
 // Install registers nothing that someone else could write: see Check.
 func TestInstallChecksWhoCanWrite(t *testing.T) {
 	uid := os.Getuid()
-	m, _ := NewManifest("me@example.invalid", colour.Palette[0])
+	m, _ := NewManifest("me@example.invalid", orange)
 	setup := func(t *testing.T) (themes, dir string) {
 		themes = filepath.Join(t.TempDir(), "claude-chrome", "themes")
 		dir = filepath.Join(themes, "me-example-invalid")
@@ -315,7 +322,7 @@ func TestInstallChecksWhoCanWrite(t *testing.T) {
 // The manifest holds a theme and nothing else: no key through which Chrome
 // would run a file of the directory (background, content_scripts, ...).
 func TestManifestKeys(t *testing.T) {
-	m, _ := NewManifest("x", colour.Palette[0])
+	m, _ := NewManifest("x", orange)
 	data, _ := json.Marshal(m)
 	var top map[string]json.RawMessage
 	json.Unmarshal(data, &top)
@@ -337,13 +344,13 @@ func TestStalePack(t *testing.T) {
 	dir := filepath.Join(themes, "x")
 	pack := filepath.Join(dir, CachedPack)
 	os.MkdirAll(filepath.Join(pack, "in the way"), 0o755)
-	m, _ := NewManifest("x", colour.Palette[0])
+	m, _ := NewManifest("x", orange)
 	changed, err := Write(dir, m)
 	var stale *StalePack
 	if !changed || !errors.As(err, &stale) || stale.Path != pack || !Made(dir) {
 		t.Fatalf("%v %v", changed, err)
 	}
-	m2, _ := NewManifest("x", colour.Palette[1])
+	m2, _ := NewManifest("x", blue)
 	path, id, err := Install(themes, dir, m2, os.Getuid())
 	stale = nil
 	if p, i, _ := Resolve(dir); !errors.As(err, &stale) || stale.Path != pack || path != p || id != i || id == "" {
