@@ -175,35 +175,25 @@ func TestColourFor(t *testing.T) {
 	if src != "config" || c != (colour.Colour{Light: "#eb6834", Dark: "#f07a4a", Xterm: 208}) {
 		t.Errorf("ColourFor(claude@) = %v, %q", c, src)
 	}
-	c, src = f.ColourFor("me@example.com")
-	if src != "fallback" || c != colour.Fallback("me@example.com", f.ConfiguredColours()) {
-		t.Errorf("ColourFor(me@) = %v, %q", c, src)
+	// Every account without a configured colour has the one reserved
+	// colour: listed without a colour, or not listed at all.
+	for _, email := range []string{"me@example.com", " ME@Example.com ", "nobody@example.net", ""} {
+		if c, src := f.ColourFor(email); src != "fallback" || c != colour.Reserved {
+			t.Errorf("ColourFor(%q) = %v, %q, want the reserved colour as a fallback", email, c, src)
+		}
 	}
-
-	// Configure every palette xterm but one, across accounts and a purpose
-	// Chrome: the fallback must be the one left.
-	p := colour.Palette
-	body := fmt.Sprintf(`{"accounts": [
-		{"email": "a@example.com", "color": {"light": "#000001", "dark": "#000002", "xterm": %d}},
-		{"email": "b@example.com", "color": {"light": "#000003", "dark": "#000004", "xterm": %d}},
-		{"email": "c@example.com", "color": {"light": "#000005", "dark": "#000006", "xterm": %d}},
-		{"email": "d@example.com", "color": {"light": "#000007", "dark": "#000008", "xterm": %d}},
-		"me@example.com"],
-		"chromes": {"p": {"purpose": "p", "account": "a@example.com",
-			"color": {"light": "#000009", "dark": "#00000a", "xterm": %d}}}}`,
-		p[0].Xterm, p[1].Xterm, p[2].Xterm, p[3].Xterm, p[4].Xterm)
-	f, err = Load(writeConfig(t, body), "/home/u")
+	// So does a Chrome of such an account; a Chrome of a configured account
+	// has that account's colour.
+	f, err = Load(writeConfig(t, `{"accounts": [{"email": "a@example.com", "color": {"light": "#eb6834", "dark": "#f07a4a", "xterm": 208}}],
+		"chromes": {"a": {"account": "a@example.com"}, "b": {"account": "b@example.com"}}}`), "/home/u")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(f.ConfiguredColours()) != 5 {
-		t.Errorf("ConfiguredColours = %v", f.ConfiguredColours())
+	if got := f.ChromeColour("b"); got != colour.Reserved {
+		t.Errorf("ChromeColour(b) = %v, want the reserved colour", got)
 	}
-	for i := range 20 {
-		email := fmt.Sprintf("user%d@example.com", i)
-		if c, src := f.ColourFor(email); src != "fallback" || c != p[5] {
-			t.Errorf("ColourFor(%s) = %v, %q, want %v", email, c, src, p[5])
-		}
+	if got := f.ChromeColour("a"); got.Xterm != 208 {
+		t.Errorf("ChromeColour(a) = %v", got)
 	}
 }
 

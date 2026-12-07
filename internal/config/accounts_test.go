@@ -58,10 +58,6 @@ func TestLoadAccountsTrimmed(t *testing.T) {
 	if _, src := f.ColourFor(" Claude@Example.com\n"); src != ColourFromConfig {
 		t.Errorf("ColourFor with spaces: source %q", src)
 	}
-	a, _ := f.ColourFor("me@example.com")
-	if b, _ := f.ColourFor("  ME@example.com "); a != b {
-		t.Errorf("fallback differs with spaces: %v vs %v", a, b)
-	}
 }
 
 func TestUnknownField(t *testing.T) {

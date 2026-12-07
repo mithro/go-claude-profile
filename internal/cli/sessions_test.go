@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mithro/go-claude-profile/internal/colour"
 	"github.com/mithro/go-claude-profile/internal/menu"
 	"github.com/mithro/go-claude-profile/internal/sessions"
 	"github.com/mithro/go-claude-profile/internal/tui"
@@ -494,8 +495,10 @@ func TestPickerRowsAndColours(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("rows:\n got %q\nwant %q", got, want)
 	}
-	if xb == 0 || xb == 208 || xp == 0 {
-		t.Errorf("fallback colours: %d %d", xb, xp)
+	// An account without a configured colour has the reserved one, logged
+	// in to or only listed.
+	if xb != colour.ReservedXterm || xp != colour.ReservedXterm {
+		t.Errorf("colours of accounts without one: %d %d, want %d", xb, xp, colour.ReservedXterm)
 	}
 	if code := f.run("claude-profile", "list", "--json"); code != exitOK {
 		t.Fatal(f.errb)

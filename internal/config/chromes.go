@@ -237,32 +237,17 @@ func (f *File) ProfileChromes(profile string) []string {
 	return out
 }
 
-// ConfiguredColours lists every colour set in the file: the accounts', then
-// the Chromes' by name.
-func (f *File) ConfiguredColours() []colour.Colour {
-	var out []colour.Colour
-	for _, a := range f.Accounts {
-		if a.Color != nil {
-			out = append(out, *a.Color)
-		}
-	}
-	for _, n := range f.ChromeNames() {
-		if c := f.Chromes[n].Color; c != nil {
-			out = append(out, *c)
-		}
-	}
-	return out
-}
-
-// Colour sources.
+// Colour sources, as `list --json` gives them in color_source: "fallback"
+// is an account without a configured colour, which has the reserved colour.
 const (
 	ColourFromConfig   = "config"
 	ColourFromFallback = "fallback"
 )
 
 // ColourFor is an account's colour, and where it came from: the accounts
-// entry for that email (trimmed, ignoring case) if it has a colour, else the
-// fallback palette, which never shares a colour with a configured one.
+// entry for that email (trimmed, ignoring case) if it has a colour, else
+// colour.Reserved, the one colour of every account without a configured
+// colour, which no accounts entry may have.
 func (f *File) ColourFor(email string) (colour.Colour, string) {
 	email = strings.TrimSpace(email)
 	for _, a := range f.Accounts {
@@ -270,7 +255,7 @@ func (f *File) ColourFor(email string) (colour.Colour, string) {
 			return *a.Color, ColourFromConfig
 		}
 	}
-	return colour.Fallback(email, f.ConfiguredColours()), ColourFromFallback
+	return colour.Reserved, ColourFromFallback
 }
 
 // ChromeColour is a Chrome's effective colour: a purpose Chrome's own color,

@@ -34,7 +34,7 @@ func TestExtensionIDResolvesLinks(t *testing.T) {
 
 func TestManifest(t *testing.T) {
 	cols := []colour.Colour{{Light: "#eb6834", Dark: "#f07a4a", Xterm: 208}, {Light: "#2a78d6", Dark: "#3987e5", Xterm: 39}}
-	cols = append(cols, colour.Palette...)
+	cols = append(cols, colour.Reserved) // an account without a configured colour
 	for _, c := range cols {
 		m, err := NewManifest("x", c)
 		if err != nil {
@@ -67,7 +67,7 @@ func TestManifest(t *testing.T) {
 
 func TestWriteAndStatus(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "themes", "a")
-	m, _ := NewManifest("a", colour.Palette[0])
+	m, _ := NewManifest("a", colour.Colour{Light: "#7a52cc", Dark: "#af87ff", Xterm: 141})
 	if changed, err := Write(dir, m); err != nil || !changed {
 		t.Fatalf("%v %v", changed, err)
 	}

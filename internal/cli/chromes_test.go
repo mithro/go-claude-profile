@@ -94,8 +94,21 @@ func TestListJSONChromes(t *testing.T) {
 	if d := out.AccountDetails[0]; d.ColorSource != "config" || d.Color != (colour.Colour{Light: "#eb6834", Dark: "#f07a4a", Xterm: 208}) {
 		t.Errorf("claude@example.com details = %+v", d)
 	}
-	if d := out.AccountDetails[2]; d.ColorSource != "fallback" || d.Color.Xterm == 208 || d.Color.Xterm == 39 {
-		t.Errorf("me@example.com details = %+v", d)
+	// The accounts without a configured colour all have the reserved one.
+	for _, i := range []int{2, 3} {
+		if d := out.AccountDetails[i]; d.ColorSource != "fallback" || d.Color != colour.Reserved {
+			t.Errorf("%s details = %+v, want the reserved colour as a fallback", d.Email, d)
+		}
+	}
+	// As other tools read it: the same keys as before, with the reserved
+	// values.
+	var rawDetails []map[string]any
+	if err := json.Unmarshal(raw["account_details"], &rawDetails); err != nil {
+		t.Fatal(err)
+	}
+	if want := (map[string]any{"email": "me@example.com", "color_source": "fallback",
+		"color": map[string]any{"light": "#767676", "dark": "#767676", "xterm": float64(243)}}); !reflect.DeepEqual(rawDetails[2], want) {
+		t.Errorf("account_details[2] = %v, want %v", rawDetails[2], want)
 	}
 
 	chromesOf := map[string][]string{}
@@ -165,8 +178,7 @@ func TestWhichChromes(t *testing.T) {
 	f.config(chromesConfig)
 	f.write(filepath.Join(f.root, "proc", "4242", "environ"), "CLAUDE_CONFIG_DIR="+work+"\x00", 0o644)
 	f.write(filepath.Join(f.root, "proc", "4243", "environ"), "CLAUDE_CONFIG_DIR="+solo+"\x00", 0o644)
-	cfg := f.loadConfig()
-	soloColour, _ := cfg.ColourFor("solo@example.com")
+	soloColour := colour.Reserved
 	for pid, want := range map[string]whichRow{
 		"4242": {Profile: "work", ConfigDir: work, Account: "Claude@example.com", PID: 4242, Chromes: []string{"claude-example-com"},
 			Color: &colour.Colour{Light: "#eb6834", Dark: "#f07a4a", Xterm: 208}},
@@ -200,10 +212,9 @@ func TestListJSONChromeColour(t *testing.T) {
 	if err := json.Unmarshal(f.out.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
-	meColour, _ := f.loadConfig().ColourFor("me@example.com")
 	want := map[string]colour.Colour{
 		"a": {Light: "#eb6834", Dark: "#f07a4a", Xterm: 208},
-		"b": meColour,
+		"b": colour.Reserved,
 		"p": {Light: "#2a78d6", Dark: "#3987e5", Xterm: 39},
 	}
 	for _, c := range out.Chromes {

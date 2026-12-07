@@ -22,6 +22,8 @@ import (
 	"github.com/mithro/go-claude-profile/internal/chrome/state"
 	"github.com/mithro/go-claude-profile/internal/chrome/sys"
 	"github.com/mithro/go-claude-profile/internal/chrome/sys/systest"
+	"github.com/mithro/go-claude-profile/internal/chrome/theme"
+	"github.com/mithro/go-claude-profile/internal/colour"
 	"github.com/mithro/go-claude-profile/internal/config"
 	"github.com/mithro/go-claude-profile/internal/x11"
 )
@@ -334,6 +336,51 @@ func TestStartNewChromeNeedsUser(t *testing.T) {
 	w.asked = nil
 	if err := w.start("work", CreateOptions{}); ExitCode(err) != 2 || len(w.asked) != 1 || w.asked[0] != "--no-startup-window" {
 		t.Errorf("%v %v", err, w.asked)
+	}
+}
+
+// A Chrome whose account has no configured colour gets the reserved colour:
+// its theme extension, and the seed colour when asked for, are that grey.
+func TestThemeOfAnAccountWithoutAColour(t *testing.T) {
+	w := newWorld(t)
+	w.loggedIn["work"] = true
+	w.l.SeedColour = true
+	if err := w.start("work", CreateOptions{}); err != nil {
+		t.Fatalf("%v\n%s\n%s", err, w.out.String(), w.err.String())
+	}
+	c := w.chrome("work")
+	dir, _, col := w.l.themeDir(c)
+	if col != colour.Reserved {
+		t.Errorf("theme colour = %v, want the reserved colour %v", col, colour.Reserved)
+	}
+	var m theme.Manifest
+	data, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &m); err != nil {
+		t.Fatal(err)
+	}
+	grey := theme.RGB{0x76, 0x76, 0x76}
+	if m.Theme.Colors["frame"] != grey || m.Theme.Colors["frame_inactive"] != grey {
+		t.Errorf("theme frame = %v, inactive %v, want %v", m.Theme.Colors["frame"], m.Theme.Colors["frame_inactive"], grey)
+	}
+	var prefs struct {
+		Browser struct {
+			Theme struct {
+				UserColor int32 `json:"user_color2"`
+			} `json:"theme"`
+		} `json:"browser"`
+	}
+	data, err = os.ReadFile(filepath.Join(c.Dest, "Default", "Preferences"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &prefs); err != nil {
+		t.Fatal(err)
+	}
+	if want, _ := colour.ChromeUserColor("#767676"); prefs.Browser.Theme.UserColor != want {
+		t.Errorf("seed colour = %d, want %d", prefs.Browser.Theme.UserColor, want)
 	}
 }
 
