@@ -195,7 +195,19 @@ widths.
 | / | filter the sessions by text |
 | Tab | start sessions in this window or a new tmux window (remembered) |
 | Ctrl-R | load everything again |
-| q, Ctrl-C | quit |
+| q, Ctrl-C | quit: nothing is started or printed, exit status 1 |
+
+Quitting (`q`, Esc on the left pane, Ctrl-C; also the terminal hanging
+up, SIGTERM and SIGHUP) puts the terminal back, prints nothing and exits
+1: it is what was asked for, not an error to report, and the status
+alone tells a script that nothing was started. What was last chosen is
+not changed. A non-zero status from the picker means that nothing was
+started (once Claude is started in this window it has replaced the
+process, and the status is its own); every other way the picker starts
+nothing prints its reason. The
+NAME asked in a line after the picker, for a config that needs one, is
+not the picker: leaving it empty prints `cancelled` and exits 1, as
+`migrate`'s questions do.
 
 The bottom line lists the keys that do something where the cursor is,
 in the longest form that fits; `?` has all of them.
