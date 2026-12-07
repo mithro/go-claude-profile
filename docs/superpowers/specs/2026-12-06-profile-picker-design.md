@@ -421,7 +421,10 @@ is what a person types (issue #24). So:
   else those whose title starts with it. Case is ignored and each run of
   white space is one space. `goto` tries only the running and suspended
   sessions' titles, so a past session with a like title is not in the
-  way.
+  way, and reads only their transcripts for a title (`resume.Generated`
+  is told which sessions to leave out before it reads one). The name
+  lookup before it still reads the last 256 KiB of every transcript, as
+  it always did.
 - **The lookup sees what the list shows, no more and no less.** A title
   that is listed and cannot be typed, or a session that is found and not
   listed, is a bug. So the lookup is built from the list's own parts:

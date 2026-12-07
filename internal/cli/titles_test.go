@@ -591,3 +591,33 @@ func TestATitleTypedWithItsMarkIsFound(t *testing.T) {
 		t.Errorf("goto selected %v: %s", got, f.errb)
 	}
 }
+
+// goto asks for the titles of the running and suspended sessions only: a
+// past session's transcript is not read for a title it cannot go to, nor
+// that of a running session its registry names.
+func TestGotoReadsTitlesOfActiveSessionsOnly(t *testing.T) {
+	f, work := titleWorld(t)
+	// sidFix runs without a name; sidDocs is suspended; sidAgain is past.
+	f.process(700, 1, "7", "claude")
+	f.write(filepath.Join(work, "sessions", "700.json"), `{"pid":700,"sessionId":"`+sidFix+`","procStart":"7","status":"idle"}`, 0o644)
+	f.process(800, 1, "1", "bash")
+	f.process(801, 800, "2", "claude-resume "+sidDocs)
+	f.runOut["tmux -S /sock list-panes"] += "%12:@11:5:800:main:docs\n"
+	w, err := load(f.d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	active := activeUnnamed(sessions.Scan(w.profiles, f.d.ProcRoot, f.d.panes()))
+	var got []string
+	for key := range active {
+		got = append(got, key[0]+" "+key[1])
+	}
+	slices.Sort(got)
+	// sidRun runs under the name its registry gives it, and sidSusp is
+	// suspended: its name is in its transcript, which is read to know.
+	want := []string{"work " + sidFix, "work " + sidDocs, "work " + sidSusp}
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("sessions read for a title:\n got %v\nwant %v", got, want)
+	}
+}

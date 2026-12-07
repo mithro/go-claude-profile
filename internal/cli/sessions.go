@@ -405,6 +405,22 @@ func listedByName(snap sessions.Snapshot) func(profile, id string) bool {
 	return func(profile, id string) bool { return named[[2]string{profile, id}] }
 }
 
+// activeUnnamed is the running and suspended sessions that the list shows
+// under what their transcript says, by profile and session ID: all but the
+// running ones whose registry names them. They are the only sessions goto
+// can find by a generated title, so the only ones whose transcripts it
+// reads for one.
+func activeUnnamed(snap sessions.Snapshot) map[[2]string]sessions.Session {
+	named := listedByName(snap)
+	out := map[[2]string]sessions.Session{}
+	for _, s := range slices.Concat(snap.Suspended, snap.Live) {
+		if !named(s.Profile, s.ID) {
+			out[[2]string{s.Profile, s.ID}] = s
+		}
+	}
+	return out
+}
+
 // matchTitle is the sessions of list that arg names by title
 // (resume.MatchTitle). A title copied from a list comes with the mark
 // before it: when arg matches nothing as it is and starts with the mark, it
@@ -459,19 +475,20 @@ func cmdGoto(args []string, d Deps) int {
 	}
 	if len(found) == 0 && !resume.IsUUID(args[0]) {
 		// No session has that name: the title Claude Code generated for
-		// one that is running or suspended, whole or its start.
-		titled, err := resume.Generated(w.profiles, listedByName(snap))
+		// one that is running or suspended, whole or its start. A past
+		// session's transcript is not read for its title.
+		active := activeUnnamed(snap)
+		titled, err := resume.Generated(w.profiles, func(profile, id string) bool {
+			_, ok := active[[2]string{profile, id}]
+			return !ok
+		})
 		if err != nil {
 			return fail(d, err)
 		}
-		active := map[string]sessions.Session{}
-		for _, s := range slices.Concat(snap.Suspended, snap.Live) {
-			active[s.ID] = s
-		}
 		var matches []resume.Titled
-		for _, t := range matchTitle(slices.DeleteFunc(titled, func(t resume.Titled) bool { _, ok := active[t.SessionID]; return !ok }), args[0]) {
+		for _, t := range matchTitle(titled, args[0]) {
 			// A session two profiles hold a transcript of is one session.
-			if s := active[t.SessionID]; !slices.ContainsFunc(found, func(f sessions.Session) bool { return f.ID == s.ID }) {
+			if s := active[[2]string{t.Profile, t.SessionID}]; !slices.ContainsFunc(found, func(f sessions.Session) bool { return f.ID == s.ID }) {
 				found = append(found, s)
 				matches = append(matches, resume.Titled{Hit: resume.Hit{Profile: s.Profile, SessionID: s.ID}, Title: t.Title})
 			}
