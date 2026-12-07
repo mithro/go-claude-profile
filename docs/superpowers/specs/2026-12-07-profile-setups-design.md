@@ -258,9 +258,10 @@ this exists gets a setup, and the repair for a failed `doctor`.
   setup's `links`). Found by review: without this, `apply` rewrote and
   removed links inside `~/.claude`.
 - A `.claude.json` that is a link is not changed: MCP steps for that
-  profile are failures. Where `plugins/`, `plugins/installed_plugins.json`,
-  `plugins/known_marketplaces.json` or `.claude.json` is a link, no
-  `claude plugin` command is run for the profile either (found by the
+  profile are failures; the same for `.credentials.json`. Where
+  `plugins/`, any direct entry of it, `.claude.json` or
+  `.credentials.json` is a link, no `claude plugin` command is run for
+  the profile either (found by the
   second review: with `plugins/` linked to the base's, `claude` would
   install into the base).
 - A name, ID or source that is empty or starts with a dash is not given

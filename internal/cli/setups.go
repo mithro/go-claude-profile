@@ -143,7 +143,16 @@ func applySetup(d Deps, w *world, dir setups.Dir, e *setups.Expected, dryRun boo
 	}
 	// A .claude.json that is a link is another profile's too (Claude
 	// Desktop's, if it leads to ~/.claude.json): not changed through here.
-	shared := isLink(dir.GlobalJSON)
+	// The login file likewise: claude may write a renewed token to it.
+	credentials := filepath.Join(dir.Path, ".credentials.json")
+	sharedFile := ""
+	for _, path := range []string{dir.GlobalJSON, credentials} {
+		if isLink(path) {
+			sharedFile = path
+			break
+		}
+	}
+	shared := sharedFile != ""
 	for _, name := range slices.Sorted(maps.Keys(e.MCP)) {
 		got, ok := have[name]
 		if ok && setups.Equal(got, e.MCP[name]) {
@@ -151,7 +160,7 @@ func applySetup(d Deps, w *world, dir setups.Dir, e *setups.Expected, dryRun boo
 		}
 		if shared {
 			res.changes++
-			res.failures = append(res.failures, fmt.Sprintf("MCP server %s: not changed, %s is a link to a file other profiles use", name, dir.GlobalJSON))
+			res.failures = append(res.failures, fmt.Sprintf("MCP server %s: not changed, %s is a link to a file other profiles use", name, sharedFile))
 			continue
 		}
 		if ok && !run("MCP server "+name+": removed, to be added again", nil, name, "mcp", "remove", "--scope", "user", name) {
@@ -176,15 +185,18 @@ func applySetup(d Deps, w *world, dir setups.Dir, e *setups.Expected, dryRun boo
 	// The same for plugins/ and the two files Claude Code keeps in it: a
 	// link there is another profile's store (the base's, if it is shared),
 	// and claude would install into it.
-	sharedStore := ""
-	for _, rel := range []string{"plugins", "plugins/installed_plugins.json", "plugins/known_marketplaces.json"} {
-		if isLink(filepath.Join(dir.Path, rel)) {
-			sharedStore = filepath.Join(dir.Path, rel)
-			break
+	// Any entry of plugins/ counts: claude clones marketplaces into one
+	// and unpacks plugins into another.
+	sharedStore := sharedFile
+	if store := filepath.Join(dir.Path, "plugins"); isLink(store) {
+		sharedStore = store
+	} else if entries, err := os.ReadDir(store); err == nil {
+		for _, entry := range entries {
+			if entry.Type()&os.ModeSymlink != 0 {
+				sharedStore = filepath.Join(store, entry.Name())
+				break
+			}
 		}
-	}
-	if sharedStore == "" && shared {
-		sharedStore = dir.GlobalJSON
 	}
 	failed := map[string]bool{}
 	for _, p := range e.Plugins {

@@ -1013,11 +1013,17 @@ func TestDoctorSetupsModes(t *testing.T) {
 // A profile whose plugins directory is a link to the base's: claude would
 // install into the base, so it is not asked to.
 func TestApplyInstallsNothingThroughALinkedPluginStore(t *testing.T) {
-	for _, linked := range []string{"plugins", "plugins/installed_plugins.json", ".claude.json"} {
+	for _, linked := range []string{"plugins", "plugins/installed_plugins.json", "plugins/known_marketplaces.json",
+		"plugins/marketplaces", "plugins/cache", ".claude.json", ".credentials.json"} {
 		t.Run(linked, func(t *testing.T) {
 			f, c, def := setupsFixture(t)
 			work := f.profile("work", "w@example.com")
 			target := filepath.Join(def, linked)
+			if strings.HasPrefix(linked, "plugins/") && !strings.HasSuffix(linked, ".json") {
+				if err := os.MkdirAll(target, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if linked == ".claude.json" {
 				target = filepath.Join(f.home, ".claude.json")
 				os.Remove(filepath.Join(work, linked))
@@ -1037,7 +1043,7 @@ func TestApplyInstallsNothingThroughALinkedPluginStore(t *testing.T) {
 				t.Errorf("exit %d, stderr %s", code, f.errb)
 			}
 			for _, call := range c.calls {
-				if strings.HasPrefix(call, "plugin ") {
+				if strings.HasPrefix(call, "plugin ") || strings.HasPrefix(linked, ".c") {
 					t.Errorf("claude was asked: %s", call)
 				}
 			}

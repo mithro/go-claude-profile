@@ -451,8 +451,10 @@ sessions. A base is only read. Where a profile shares a directory with
 its base through a link (a hand-made `~/.claude-x/skills` →
 `~/.claude/skills`), nothing is made, replaced or removed through that
 link: `doctor` and `apply` say the directory is not the profile's own.
-The same holds for `plugins/` and `.claude.json`: where one is a link,
-Claude Code is not asked to install plugins or add MCP servers there.
+The same holds for `plugins/` (and anything directly in it),
+`.claude.json` and `.credentials.json`: where one is a link, Claude Code
+is not asked to install plugins or add MCP servers there. A hard link is
+not noticed.
 A setup cannot be made from the profile it is given to.
 
 **What `new` does.** It works the setup out (an error stops it before
