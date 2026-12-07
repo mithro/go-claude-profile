@@ -502,3 +502,14 @@ func TestManagedCommentSaysWhatTheFileIs(t *testing.T) {
 		t.Errorf("the comment %q needs escaping in JSON: it would not read as written", ManagedComment)
 	}
 }
+
+// The README quotes the comment: it is the text the code writes.
+func TestTheREADMEQuotesTheComment(t *testing.T) {
+	readme, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `  "_comment": ` + strconv.Quote(ManagedComment) + ","; !strings.Contains(string(readme), want) {
+		t.Errorf("README.md does not have the line:\n%s", want)
+	}
+}

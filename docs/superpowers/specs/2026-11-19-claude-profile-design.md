@@ -154,7 +154,11 @@ there overwrote its login and settings. So `default` is reserved:
 ## Tool config
 
 `~/.config/claude-profile/config.json` (respects `XDG_CONFIG_HOME`). A
-missing file means all defaults. Unknown keys are an error.
+missing file means all defaults. Unknown keys are an error. The one key
+that configures nothing is `_comment`, at the top level: the warning that
+the file is managed, which every command that writes the file puts first
+(see the picker's design, "Writing config.json"). It must be a string and
+its text is ignored.
 
 ```json
 {
