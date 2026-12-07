@@ -81,6 +81,11 @@ func cmdMigrate(args []string, d Deps) int {
 			return fail(d, usage.Errorf("no profile named %q (see %s list)", name, toolName))
 		}
 	}
+	// A session may be moved or copied out of the profile reserved for
+	// Claude Desktop, never into it.
+	if p, _ := profile.Find(w.profiles, *to); *to != "" && p.Reserved() {
+		return fail(d, w.reserved(p, "puts no session"))
+	}
 	var hit resume.Hit
 	if pick {
 		choice, err := pickMigration(d, w, migrateChoice{from: *from, to: *to, move: *move, copy: *cp, dryRun: *dryRun})
@@ -105,7 +110,9 @@ func cmdMigrate(args []string, d Deps) int {
 	if r, err := filepath.EvalSymlinks(srcDir); err == nil {
 		srcDir = r
 	}
-	req := migrate.Request{SrcDir: srcDir, DstDir: dst.Dir, SessionID: hit.SessionID, Transcript: hit.Transcript}
+	req := migrate.Request{SrcDir: srcDir, DstDir: dst.Dir, SessionID: hit.SessionID, Transcript: hit.Transcript,
+		// A destination profile may hold links into Claude Desktop's.
+		KeepOut: func(path string) bool { return profile.InsideDesktop(w.home, path) }}
 	res := migrateResult{Action: "move", DryRun: *dryRun, From: src.Name, To: dst.Name, SourceSessionID: hit.SessionID}
 	if *cp {
 		res.Action = "copy"
@@ -210,12 +217,10 @@ func loggedIn(d Deps, w *world, p profile.Profile) bool {
 	if err != nil {
 		return true
 	}
+	// p is a destination, so never the default profile, which alone is
+	// used with the variable unset.
 	env := maps.Clone(d.Env)
-	if p.Default {
-		delete(env, "CLAUDE_CONFIG_DIR")
-	} else {
-		env["CLAUDE_CONFIG_DIR"] = p.Dir
-	}
+	env["CLAUDE_CONFIG_DIR"] = p.Dir
 	// It exits 1 when not logged in, having printed the same JSON. A Claude
 	// that does not answer is no answer: this is only for a warning.
 	answer := make(chan []byte, 1)

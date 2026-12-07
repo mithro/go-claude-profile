@@ -33,6 +33,10 @@ type Request struct {
 	SessionID      string
 	Transcript     string // the session's transcript, <project dir>/<SessionID>.jsonl
 	NewID          string // the fork's session ID; "" keeps SessionID
+	// KeepOut, if set, reports whether a path is somewhere nothing may be
+	// written (the profile reserved for Claude Desktop). A destination
+	// that leads there through a link is refused.
+	KeepOut func(path string) bool
 }
 
 // Item is one file or directory of the session.
@@ -163,6 +167,10 @@ func New(r Request) (*Plan, error) {
 			return nil, err
 		}
 	}
+	// Before anything is copied, and for a dry run too: Apply checks again.
+	if err := p.staysOut(filepath.Join(r.DstDir, "history.jsonl")); err != nil {
+		return nil, err
+	}
 	if p.history, err = historyLines(filepath.Join(r.SrcDir, "history.jsonl"), id, target); err != nil {
 		return nil, err
 	}
@@ -260,6 +268,9 @@ func (p *Plan) staysOut(dir string) error {
 	if rel, err := filepath.Rel(src, real); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return fmt.Errorf("%s is a link into the source profile (%s): the session would not leave it", at, real)
 	}
+	if p.KeepOut != nil && p.KeepOut(real) {
+		return fmt.Errorf("%s leads to %s, where nothing may be written", at, real)
+	}
 	return nil
 }
 
@@ -291,6 +302,10 @@ func (p *Plan) Apply() (err error) {
 	// Last, because an append is not undone: once the files are across, only
 	// this can still fail.
 	if len(p.history) > 0 {
+		// The file itself may be a link, as a project directory may.
+		if err := p.staysOut(filepath.Join(p.DstDir, "history.jsonl")); err != nil {
+			return err
+		}
 		if err := appendFile(filepath.Join(p.DstDir, "history.jsonl"), p.history); err != nil {
 			return err
 		}

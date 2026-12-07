@@ -41,7 +41,15 @@ type Row struct {
 	Xterm   int    // the account's xterm-256 colour; 0 for none
 	Warn    string // RowProfile: what is wrong with it, if anything
 	Detail  string // RowConfig: what the config adds, e.g. its arguments
+	// Reserved: the profile is Claude Desktop's. Its row can be looked at
+	// (its sessions, its plugins) and going to a running session's window
+	// works; nothing is started, resumed or changed in it.
+	Reserved bool
 }
+
+// ReservedNote is what a key that would start or change something says on
+// a reserved profile.
+const ReservedNote = "is reserved for Claude Desktop: nothing is started or changed in it."
 
 // Key identifies the row across runs, as menu.Item.Key does.
 func (r Row) Key() string {
@@ -242,12 +250,23 @@ func New(rows []Row, profiles map[string]Profile, last string) *Model {
 		inv: map[string]*inventory.Inventory{}}
 	m.lsel = -1
 	for i, r := range rows {
-		if r.Kind != RowHeading && r.Key() == last {
+		// A reserved profile remembered from before it was reserved is
+		// not where to start.
+		if r.Kind != RowHeading && r.Key() == last && !r.Reserved {
 			m.lsel = i
 		}
 	}
 	if m.lsel < 0 {
 		m.lsel = m.nextSelectable(-1, 1)
+		// Not on the reserved profile, when there is another to start in.
+		for i, r := range rows {
+			if !m.row().Reserved {
+				break
+			}
+			if (r.Kind == RowProfile || r.Kind == RowConfig) && !r.Reserved {
+				m.lsel = i
+			}
+		}
 	}
 	return m
 }
@@ -383,7 +402,7 @@ func (m *Model) moveRight(step int) {
 // jumpProfile selects the n-th profile (from 1) and enters it.
 func (m *Model) jumpProfile(n int) bool {
 	for i, r := range m.Rows {
-		if r.Kind != RowProfile {
+		if r.Kind != RowProfile || r.Reserved {
 			continue
 		}
 		if n--; n == 0 {
@@ -412,6 +431,12 @@ func (m *Model) otherWindow() string {
 func (m *Model) activate() Action {
 	r := m.row()
 	switch m.rsel {
+	case actNew, actSettings, actChrome:
+		if m.refuseReserved(r) {
+			return Action{}
+		}
+	}
+	switch m.rsel {
 	case actNew:
 		return m.launch(m.Window)
 	case actSettings:
@@ -430,6 +455,9 @@ func (m *Model) activate() Action {
 	}
 	s := list[i]
 	if s.State == sessions.Past {
+		if m.refuseReserved(r) {
+			return Action{}
+		}
 		return Action{Kind: ActResume, Profile: r.Profile, Config: r.Config, Session: s, Window: m.Window, WindowChoice: m.Window, Remember: r.Key(), Did: DoResume}
 	}
 	if s.Tmux == nil {
@@ -439,6 +467,15 @@ func (m *Model) activate() Action {
 		return Action{}
 	}
 	return Action{Kind: ActGoto, Profile: r.Profile, Session: s}
+}
+
+// refuseReserved says, on a reserved profile's row, that nothing is done
+// there, and reports whether it did.
+func (m *Model) refuseReserved(r Row) bool {
+	if r.Reserved {
+		m.note = r.Profile + " " + ReservedNote
+	}
+	return r.Reserved
 }
 
 func (m *Model) openChrome() {
@@ -670,6 +707,9 @@ func (m *Model) shortcut(c rune, r Row, onProfile bool) Action {
 	if !onProfile {
 		return Action{}
 	}
+	if strings.ContainsRune("nNrsc", c) && m.refuseReserved(r) {
+		return Action{}
+	}
 	switch c {
 	case 'n':
 		return m.launch(m.Window)
@@ -795,7 +835,7 @@ func (m *Model) keyInventory(k term.Key) Action {
 		case 'j':
 			m.scroll++
 		case 's':
-			if m.mode == modeInventory {
+			if m.mode == modeInventory && !m.refuseReserved(m.row()) {
 				return Action{Kind: ActSettings, Profile: m.Selected()}
 			}
 		}

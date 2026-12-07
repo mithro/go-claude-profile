@@ -55,8 +55,8 @@ func TestConfigSymlinkLaunchesInScope(t *testing.T) {
 
 func TestUsageErrorHasNoSideEffects(t *testing.T) {
 	f := newFixture(t)
-	f.profile("default", "me@example.com")
-	f.config(`{"configs": {"claude-r": {"profile": "default", "require_env": ["CP_TEST_REQUIRED"]}}}`)
+	f.profile("work", "me@example.com")
+	f.config(`{"configs": {"claude-r": {"profile": "work", "require_env": ["CP_TEST_REQUIRED"]}}}`)
 	if code := f.run("/home/u/bin/claude-r", "hello"); code != exitUsage {
 		t.Fatalf("exit %d, want %d; stderr %s", code, exitUsage, f.errb)
 	}
@@ -92,34 +92,41 @@ func TestResumeSelectsOwningProfile(t *testing.T) {
 func TestResumeConflictsWithExplicitProfile(t *testing.T) {
 	f := newFixture(t)
 	f.profile("default", "me@example.com")
+	f.profile("home", "me@example.com")
 	work := f.profile("work", "c@example.com")
 	f.write(filepath.Join(work, "projects", "-src", sid+".jsonl"), "{}\n", 0o644)
 
-	if code := f.run("claude-profile", "run", "--profile", "default", "--", "--resume", sid); code != exitUsage {
+	if code := f.run("claude-profile", "run", "--profile", "home", "--", "--resume", sid); code != exitUsage {
 		t.Fatalf("exit %d, want %d", code, exitUsage)
 	}
-	if !strings.Contains(f.errb.String(), "belongs to profile work, not default") {
+	if !strings.Contains(f.errb.String(), "belongs to profile work, not home") {
 		t.Errorf("stderr = %q", f.errb.String())
+	}
+	if len(f.execs) != 0 {
+		t.Errorf("launched: %+v", f.execs)
 	}
 }
 
 func TestNoSelectionWithoutTerminal(t *testing.T) {
 	f := newFixture(t)
 	f.profile("default", "me@example.com")
+	f.profile("home", "me@example.com")
 	f.profile("work", "c@example.com")
 	if code := f.run("claude-launch"); code != exitUsage {
 		t.Fatalf("exit %d, want %d", code, exitUsage)
 	}
-	if !strings.Contains(f.errb.String(), "profiles: default, work") {
+	// The default profile is reserved for Claude Desktop: it is not one of
+	// the profiles to run with.
+	if !strings.Contains(f.errb.String(), "(profiles: home, work)") {
 		t.Errorf("stderr = %q", f.errb.String())
 	}
 }
 
 func TestMenuChoiceIsRemembered(t *testing.T) {
 	f := newFixture(t)
-	f.profile("default", "me@example.com")
+	f.profile("home", "me@example.com")
 	work := f.profile("work", "w@example.com")
-	// 1 default, 2 new for me@, 3 work, 4 new for w@, 5 new.
+	// 1 home, 2 new for me@, 3 work, 4 new for w@, 5 new.
 	f.tty = "3\n"
 	f.run("claude-launch")
 	if len(f.execs) != 1 || envOf(f.execs[0].env)["CLAUDE_CONFIG_DIR"] != work {

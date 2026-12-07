@@ -58,7 +58,7 @@ make test              # go test -race ./...
 make vet fmt-check
 make test-live         # tag systemdlive: real systemd user scopes (internal/launch)
 make test-chrome-live  # tag chromelive: real Chromes, Xephyr, Xtigervnc on private displays
-make test-migrate-live MIGRATE_LIVE_FROM=default MIGRATE_LIVE_TO=other
+make test-migrate-live MIGRATE_LIVE_FROM=work MIGRATE_LIVE_TO=other
                        # tag claudelive: a real session moved and forked between
                        # two logged-in profiles and resumed in the real Claude Code
 ```

@@ -134,3 +134,73 @@ func TestCreate(t *testing.T) {
 		}
 	}
 }
+
+// The default profile (~/.claude) is reserved for Claude Desktop; a profile
+// elsewhere is not. (TestInDesktop has the other names for its directory.)
+func TestReserved(t *testing.T) {
+	home := t.TempDir()
+	mkfile(t, filepath.Join(home, ".claude.json"), account("me@example.com"))
+	mkfile(t, filepath.Join(home, ".claude", "settings.json"), `{}`)
+	mkfile(t, filepath.Join(home, ".claude-work", ".claude.json"), account("me@example.com"))
+	mkfile(t, filepath.Join(home, ".claude-fresh", ".credentials.json"), `{}`)
+	extra := filepath.Join(home, "elsewhere")
+	mkfile(t, filepath.Join(extra, ".claude.json"), account("extra@example.com"))
+	got, err := Discover(home, &config.File{ExtraProfiles: map[string]string{"far": extra}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reserved := map[string]bool{}
+	for _, p := range got {
+		reserved[p.Name] = p.Reserved()
+	}
+	if want := map[string]bool{"default": true, "far": false, "fresh": false, "work": false}; !reflect.DeepEqual(reserved, want) {
+		t.Errorf("Reserved: got %v, want %v", reserved, want)
+	}
+	if (Profile{}).Reserved() || (Profile{Name: "default"}).Reserved() || !(Profile{Name: "x", Default: true}).Reserved() {
+		t.Error("Reserved does not follow Default")
+	}
+	if ReservedNote != "reserved for Claude Desktop" {
+		t.Errorf("ReservedNote = %q", ReservedNote)
+	}
+}
+
+func TestInDesktop(t *testing.T) {
+	home := t.TempDir()
+	mkfile(t, filepath.Join(home, ".claude", "sub", "x"), "")
+	mkfile(t, filepath.Join(home, ".claude-work", "x"), "")
+	mkfile(t, filepath.Join(home, ".claudex", "x"), "")
+	link := func(target, name string) string {
+		t.Helper()
+		if err := os.Symlink(target, filepath.Join(home, name)); err != nil {
+			t.Fatal(err)
+		}
+		return filepath.Join(home, name)
+	}
+	cases := []struct {
+		path           string
+		in, insideOnly bool // InDesktop, InsideDesktop
+	}{
+		{filepath.Join(home, ".claude"), true, true},
+		{filepath.Join(home, ".claude") + "/", true, true},
+		{filepath.Join(home, ".claude", "sub"), true, true},
+		{filepath.Join(home, ".claude", "not", "there", "yet"), true, true},
+		{filepath.Join(home, ".claude-work", "..", ".claude"), true, true},
+		{link(filepath.Join(home, ".claude"), "alias"), true, true},
+		{link(filepath.Join(home, ".claude", "sub"), "into"), true, true},
+		{home, true, false},
+		{link(home, "homelink"), true, false},
+		{filepath.Join(home, ".claude-work"), false, false},
+		{filepath.Join(home, ".claudex"), false, false},
+		{filepath.Join(home, "not-there"), false, false},
+		{filepath.Dir(home), false, false},
+		{"/", false, false},
+	}
+	for _, c := range cases {
+		if got := InDesktop(home, c.path); got != c.in {
+			t.Errorf("InDesktop(%s) = %v, want %v", c.path, got, c.in)
+		}
+		if got := InsideDesktop(home, c.path); got != c.insideOnly {
+			t.Errorf("InsideDesktop(%s) = %v, want %v", c.path, got, c.insideOnly)
+		}
+	}
+}

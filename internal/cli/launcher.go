@@ -89,6 +89,11 @@ func launchClaude(d Deps, o launchOpts) int {
 	if !ok {
 		return fail(d, usage.Errorf("no profile named %q (see %s list)", profName, toolName))
 	}
+	// Every launch comes through here: whatever chose the profile, nothing
+	// is started in Claude Desktop's.
+	if p.Reserved() {
+		return fail(d, w.reserved(p, "starts nothing"))
+	}
 	var c *config.Config
 	if cfgName != "" {
 		cc := w.cfg.Configs[cfgName]
@@ -223,8 +228,15 @@ func selectNonInteractive(d Deps, w *world, o launchOpts) (_ selection, note str
 		profName = c.Profile
 	}
 	if profName != "" {
-		if _, ok := profile.Find(w.profiles, profName); !ok {
+		p, ok := profile.Find(w.profiles, profName)
+		if !ok {
 			return selection{}, "", usage.Errorf("no profile named %q (see %s list)", profName, toolName)
+		}
+		if p.Reserved() {
+			if cfgName != "" {
+				return selection{}, "", usage.Errorf("config %s names profile %s: %v", cfgName, p.Name, w.reserved(p, "starts nothing"))
+			}
+			return selection{}, "", w.reserved(p, "starts nothing")
 		}
 	}
 	v, resuming := resume.Value(o.args)
@@ -233,8 +245,13 @@ func selectNonInteractive(d Deps, w *world, o launchOpts) (_ selection, note str
 			return chosen(profName, cfgName)
 		}
 		if inherited := d.Env["CLAUDE_PROFILE"]; inherited != "" {
-			if _, ok := profile.Find(w.profiles, inherited); ok {
+			// An inherited default (a session Claude Desktop or a bare
+			// claude started) chooses nothing: the menu asks.
+			switch p, ok := profile.Find(w.profiles, inherited); {
+			case ok && !p.Reserved():
 				return selection{profile: inherited, args: o.args, inherited: true}, "", nil
+			case ok:
+				return selection{}, fmt.Sprintf("The inherited CLAUDE_PROFILE=%s is not used: that profile is %s.", inherited, profile.ReservedNote), nil
 			}
 		}
 		return selection{}, "", nil
@@ -244,6 +261,19 @@ func selectNonInteractive(d Deps, w *world, o launchOpts) (_ selection, note str
 		return selection{}, "", err
 	}
 	owners := hitOwners(hits)
+	// A session only the reserved profile holds cannot be resumed; one that
+	// another profile holds too is resumed there.
+	usable := slices.DeleteFunc(slices.Clone(owners), func(n string) bool {
+		p, _ := profile.Find(w.profiles, n)
+		return p.Reserved()
+	})
+	if profName == "" && len(owners) > 0 && len(usable) == 0 {
+		p, _ := profile.Find(w.profiles, owners[0])
+		return selection{}, "", w.reservedSession(p, v)
+	}
+	if profName == "" {
+		owners = usable
+	}
 	switch {
 	case profName != "":
 		if len(owners) > 0 && !slices.Contains(owners, profName) {
@@ -276,7 +306,10 @@ func hitOwners(hits []resume.Hit) []string {
 func chooseInteractively(d Deps, w *world, o launchOpts, stripped map[string]string, note string) (selection, error) {
 	tty, err := d.OpenTTY()
 	if err != nil {
-		names := strings.Join(profileNames(w.profiles), ", ")
+		names := strings.Join(profileNames(usableProfiles(w.profiles)), ", ")
+		if names == "" {
+			names = "none yet: make one with " + toolName + " new NAME"
+		}
 		msg := fmt.Sprintf("no profile selected and no terminal for the menu; use %s run --profile NAME (profiles: %s)",
 			toolName, names)
 		if o.menu {

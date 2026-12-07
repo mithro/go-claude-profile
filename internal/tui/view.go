@@ -330,6 +330,12 @@ func (m *Model) footer() string {
 		help = []string{" ↑↓ PgUp PgDn scroll  Esc back"}
 	case m.mode == modeChrome:
 		help = []string{" ↑↓ move  Enter make it this profile's default Chrome  Esc back", " ↑↓ move  Enter make default  Esc back"}
+	case m.row().Reserved:
+		help = []string{
+			" Reserved for Claude Desktop: nothing is started or changed here.  ↑↓ move  p plugins  / filter  ? help  q quit",
+			" Reserved for Claude Desktop.  ↑↓ move  p plugins  / filter  ? help  q quit",
+			" Reserved for Claude Desktop.  ↑↓ move  ? help  q quit",
+		}
 	case m.row().Kind == RowNew:
 		help = []string{" ↑↓ move  Enter name the new profile and log it in  ? keys and symbols  q quit", " ↑↓ move  Enter name it  ? help  q quit"}
 	case m.focus == focusLeft:
@@ -373,7 +379,7 @@ func (m *Model) helpLines(w int) []string {
 	row("↑ ↓  j k", key, "move; also PgUp PgDn Home End")
 	row("Enter  →", key, "open the profile; do the row")
 	row("←  Esc", key, "back; Esc on the left quits")
-	row("1-9", key, "that profile")
+	row("1-9", key, "that profile (not Claude Desktop's)")
 	row("n", key, "new session (where Tab says)")
 	row("N", key, "the same, in a new tmux window")
 	row("r", key, "jump to the session to resume")
@@ -422,8 +428,8 @@ func (m *Model) leftPane(rows int) []string {
 	out := make([]string, 0, rows)
 	number := 0
 	for i, r := range m.Rows {
-		if r.Kind == RowProfile {
-			number++
+		if r.Kind == RowProfile && !r.Reserved {
+			number++ // as jumpProfile counts: a reserved profile has no number
 		}
 		if i < m.loff || len(out) >= rows {
 			continue
@@ -439,7 +445,7 @@ func (m *Model) leftPane(rows int) []string {
 			l.add(" "+term.Fit(r.Text, leftW-1), m.xterm(r.Xterm, true))
 		case RowProfile:
 			digit := " "
-			if number <= 9 {
+			if number <= 9 && !r.Reserved {
 				digit = fmt.Sprint(number)
 			}
 			l.add(mark, bold)
@@ -601,6 +607,10 @@ func (m *Model) rightPane(w, rows int) []string {
 	d.add(where, dim)
 	if r.Detail != "" {
 		d.add("  · "+r.Detail, dim)
+	}
+	if r.Reserved {
+		d = nil
+		d.add("not here: reserved for Claude Desktop", m.fg(yellow))
 	}
 	out = append(out, m.actionLine(w, actNew, "n", label(w, "New session", "New session"), d))
 

@@ -394,26 +394,26 @@ func TestResumeCommand(t *testing.T) {
 func TestRunWindow(t *testing.T) {
 	f, _ := sessionWorld(t)
 	f.d.Env["PWD"] = "/somewhere"
-	f.run("claude-profile", "run", "--profile", "default", "--window", "new", "--", "--model", "opus")
-	want := []string{"tmux", "-S", "/sock", "new-window", "-n", "default", "-c", "/somewhere", "--",
-		f.d.Self, "run", "--profile", "default", "--", "--model", "opus"}
+	f.run("claude-profile", "run", "--profile", "work", "--window", "new", "--", "--model", "opus")
+	want := []string{"tmux", "-S", "/sock", "new-window", "-n", "work", "-c", "/somewhere", "--",
+		f.d.Self, "run", "--profile", "work", "--", "--model", "opus"}
 	if len(f.execs) != 1 || f.execs[0].path != "/usr/bin/tmux" || !slices.Equal(f.execs[0].argv, want) {
 		t.Errorf("new window:\n got %+v\nwant %v", f.execs, want)
 	}
 	// --window here is a plain launch.
 	f.execs = nil
-	f.run("claude-profile", "run", "--profile", "default", "--window", "here")
+	f.run("claude-profile", "run", "--profile", "work", "--window", "here")
 	if len(f.execs) != 1 || f.execs[0].path != "/usr/bin/systemd-run" {
 		t.Errorf("here: %+v", f.execs)
 	}
 	// Outside tmux there is no window to open.
 	f.execs = nil
 	delete(f.d.Env, "TMUX")
-	if code := f.run("claude-profile", "run", "--profile", "default", "--window", "new"); code != exitUsage || len(f.execs) != 0 ||
+	if code := f.run("claude-profile", "run", "--profile", "work", "--window", "new"); code != exitUsage || len(f.execs) != 0 ||
 		!strings.Contains(f.errb.String(), "not inside a tmux session") {
 		t.Errorf("outside tmux: %d %s %+v", code, f.errb, f.execs)
 	}
-	if code := f.run("claude-profile", "run", "--profile", "default", "--window", "bogus"); code != exitUsage {
+	if code := f.run("claude-profile", "run", "--profile", "work", "--window", "bogus"); code != exitUsage {
 		t.Errorf("--window bogus: exit %d", code)
 	}
 }
@@ -518,7 +518,7 @@ func TestPickerRowsAndColours(t *testing.T) {
 
 func TestThePlainMenuStaysWithoutATerminal(t *testing.T) {
 	f := newFixture(t)
-	f.profile("default", "a@example.com")
+	f.profile("work", "a@example.com")
 	f.tty = "1\n"
 	f.run("claude-profile")
 	if len(f.execs) != 1 {
@@ -677,22 +677,22 @@ func TestSplitCommand(t *testing.T) {
 // tmux takes over, and not when the window cannot be opened.
 func TestNewWindowLaunchRemembersOnlyWhenTmuxIsStarted(t *testing.T) {
 	f := newFixture(t)
-	f.profile("default", "a@example.com")
+	f.profile("work", "a@example.com")
 	remembered := 0
 	before := func() { remembered++ }
 	// Not in tmux: refused, nothing remembered, nothing run.
-	if code := launchInWindow(f.d, "default", "", "", nil, before); code != exitUsage || remembered != 0 || len(f.execs) != 0 {
+	if code := launchInWindow(f.d, "work", "", "", nil, before); code != exitUsage || remembered != 0 || len(f.execs) != 0 {
 		t.Fatalf("outside tmux: exit %d, remembered %d, execs %+v", code, remembered, f.execs)
 	}
 	f.d.Env["TMUX"] = "/sock,1,0"
 	// tmux cannot be found.
 	look := f.d.LookPath
 	f.d.LookPath = func(name string) (string, error) { return "", errors.New("not found") }
-	if code := launchInWindow(f.d, "default", "", "", nil, before); code == exitOK || remembered != 0 || len(f.execs) != 0 {
+	if code := launchInWindow(f.d, "work", "", "", nil, before); code == exitOK || remembered != 0 || len(f.execs) != 0 {
 		t.Fatalf("no tmux program: exit %d, remembered %d, execs %+v", code, remembered, f.execs)
 	}
 	f.d.LookPath = look
-	launchInWindow(f.d, "default", "", "", []string{"--resume", "x"}, before)
+	launchInWindow(f.d, "work", "", "", []string{"--resume", "x"}, before)
 	if remembered != 1 || len(f.execs) != 1 || f.execs[0].argv[3] != "new-window" {
 		t.Fatalf("in tmux: remembered %d, execs %+v", remembered, f.execs)
 	}
@@ -848,13 +848,15 @@ func TestStartWindow(t *testing.T) {
 // the whole path, from the choice to the file.
 func TestAMenuChoiceInANewWindowIsRemembered(t *testing.T) {
 	f, _ := sessionWorld(t)
-	f.tty = "1\n"
+	// default (reserved for Claude Desktop) has no number: 1 new for a@,
+	// 2 work.
+	f.tty = "2\n"
 	f.run("claude-profile", "run", "--window", "new")
 	if len(f.execs) != 1 || f.execs[0].argv[3] != "new-window" {
 		t.Fatalf("no new window: %+v\n%s", f.execs, f.errb)
 	}
 	st := menu.LoadState(menu.StatePath(f.d.Env, f.home))
-	if st.Last == "" {
+	if st.Last != "profile:work" {
 		t.Errorf("the choice was not remembered: %+v", st)
 	}
 }

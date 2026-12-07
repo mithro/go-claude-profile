@@ -73,7 +73,8 @@ Out of scope, each a later spec:
 
 ### Discovery
 
-- `~/.claude` is the profile named `default`.
+- `~/.claude` is the profile named `default`. It is reserved for Claude
+  Desktop (see below): discovered and reported, never launched in.
 - Each directory `~/.claude-<name>` containing `.claude.json` or
   `.credentials.json` is the profile `<name>`.
 - The tool config can add directories outside this pattern
@@ -82,11 +83,51 @@ Out of scope, each a later spec:
 - Profile names match `^[a-z0-9][a-z0-9-]*$`. `default` and `tmp` are
   reserved.
 
+### The reserved profile
+
+Decided by the owner on 7 December 2026 (issue #41). Claude Desktop
+starts its own Claude Code sessions in `~/.claude`; command-line sessions
+there overwrote its login and settings. So `default` is reserved:
+
+- Nothing is started, resumed or continued in it, whatever chose it:
+  `run --profile`, a config, `resume`, an inherited `CLAUDE_PROFILE`
+  (ignored, so the picker asks), the picker or the menu. The refusal is
+  made once, where every launch passes (`launchClaude`), and earlier
+  where a clearer message can be given.
+- Nothing under `~/.claude`, and not `~/.claude.json`, is written:
+  `migrate --to default`, setting its Chrome and opening its settings
+  are refused.
+- The one exception: `migrate --move --from default` removes the session
+  it has copied out and verified. That is how sessions leave the
+  profile.
+- It is still discovered and reported: `list`, `sessions`, `show`,
+  `which`, `doctor` and the picker show its account and its sessions,
+  marked as reserved (`"reserved": true` in the JSON of `list`, `which`
+  and `show`). `doctor` fails a config that names it.
+- What is reserved is the directory: a profile whose directory resolves
+  to `~/.claude`, to somewhere inside it, or to the home directory
+  (whose `.claude.json` is Claude Desktop's) is reserved under that name
+  too (`profile.InDesktop`).
+- A config's `env` and `env_default` may not set `CLAUDE_CONFIG_DIR` or
+  `CLAUDE_PROFILE` (rejected when the config is loaded): they would
+  point a launch at another directory than its profile's.
+- `migrate` refuses to write through a link in the destination profile
+  that leads into the reserved directory (`migrate.Request.KeepOut`).
+- An inherited `CLAUDE_PROFILE=default` is not used, and the message
+  that follows says so.
+- Not covered: `claude-chrome` runs `claude auth status` and `claude
+  --claude-in-chrome-mcp` in its caller's environment; with
+  `CLAUDE_CONFIG_DIR` unset those use `~/.claude.json`.
+- There is no key to switch this off, and a bare `claude`, which lands in
+  `~/.claude` without this tool running, is not intercepted.
+
 ### Config directory handed to Claude
 
-- For `default`, `CLAUDE_CONFIG_DIR` is removed from the environment. Claude
-  then reads `~/.claude.json`. Setting the variable to `~/.claude` would make
-  Claude read `~/.claude/.claude.json` instead, which is a different file.
+- `default` is never handed to Claude by this tool (see "The reserved
+  profile"). Claude itself, run with `CLAUDE_CONFIG_DIR` unset, reads
+  `~/.claude.json`; with the variable set to `~/.claude` it would read
+  `~/.claude/.claude.json`, a different file. That is why the profile's
+  account is read from `~/.claude.json`.
 - For every other profile, `CLAUDE_CONFIG_DIR` is set to the profile
   directory and Claude reads `<dir>/.claude.json`.
 

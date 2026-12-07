@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"flag"
 	"fmt"
@@ -83,6 +84,9 @@ func cmdDoctor(args []string, d Deps) int {
 	check("tmpfiles cleanup timer", checkTimer(d))
 	for _, p := range w.profiles {
 		switch {
+		case p.Reserved():
+			// Its login is Claude Desktop's business; it is only reported.
+			fmt.Fprintf(d.Stdout, "note  profile %s (%s) is %s: nothing is started or changed in it\n", p.Name, cmp.Or(p.Account, "not logged in"), profile.ReservedNote)
 		case p.Mismatch():
 			check("profile "+p.Name, fmt.Errorf("logged in as %s, expected %s", p.Account, p.Expected))
 		case p.Account == "":
@@ -96,8 +100,11 @@ func cmdDoctor(args []string, d Deps) int {
 	}
 	for _, name := range w.cfg.ConfigNames() {
 		var err error
-		if c := w.cfg.Configs[name]; !hasProfile(w.profiles, c.Profile) {
+		c := w.cfg.Configs[name]
+		if p, ok := profile.Find(w.profiles, c.Profile); !ok {
 			err = fmt.Errorf("names profile %q, which does not exist", c.Profile)
+		} else if p.Reserved() {
+			err = fmt.Errorf("names profile %s, which is %s: it cannot be launched", c.Profile, profile.ReservedNote)
 		}
 		check("config "+name, err)
 	}

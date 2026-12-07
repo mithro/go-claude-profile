@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -204,6 +205,33 @@ func load(d Deps) (*world, error) {
 	return &world{home: home, cfg: cfg, profiles: ps}, nil
 }
 
+// reserved is the refusal to do what on p, the profile reserved for Claude
+// Desktop (or another name for its directory): a usage error that names
+// the profiles that can be used instead.
+func (w *world) reserved(p profile.Profile, what string) error {
+	others := profileNames(usableProfiles(w.profiles))
+	instead := "make a profile with " + toolName + " new NAME"
+	if len(others) > 0 {
+		instead = "use another profile: " + strings.Join(others, ", ")
+	}
+	return usage.Errorf("profile %s (%s) is %s: %s %s there (%s)", p.Name, w.tilde(p.Dir), profile.ReservedNote, toolName, what, instead)
+}
+
+// reservedSession is the refusal to resume a session that is in p, the
+// profile reserved for Claude Desktop.
+func (w *world) reservedSession(p profile.Profile, id string) error {
+	return usage.Errorf("session %s is in profile %s (%s), which is %s: %s resumes nothing there (move it out with %s migrate --move --to PROFILE %s)",
+		id, p.Name, w.tilde(p.Dir), profile.ReservedNote, toolName, toolName, id)
+}
+
+// tilde is path with the home directory written as ~.
+func (w *world) tilde(path string) string {
+	if rest, ok := strings.CutPrefix(path, w.home+"/"); ok {
+		return "~/" + rest
+	}
+	return path
+}
+
 // parseFlags parses args; when ok is false, return code.
 func parseFlags(fs *flag.FlagSet, args []string) (code int, ok bool) {
 	if err := fs.Parse(args); err != nil {
@@ -222,6 +250,11 @@ func writeJSON(d Deps, v any) int {
 	}
 	fmt.Fprintf(d.Stdout, "%s\n", data)
 	return exitOK
+}
+
+// usableProfiles is ps without the profile reserved for Claude Desktop.
+func usableProfiles(ps []profile.Profile) []profile.Profile {
+	return slices.DeleteFunc(slices.Clone(ps), profile.Profile.Reserved)
 }
 
 func profileNames(ps []profile.Profile) []string {
