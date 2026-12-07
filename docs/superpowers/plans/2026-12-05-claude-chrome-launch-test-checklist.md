@@ -103,6 +103,7 @@ Abbreviations: `launcher` is `internal/chrome/launcher`, `prep`
 | no_colour_leaves_the_theme_alone | prep `TestHardenPrefs/seed colour only when asked` |
 | general_profiles_unchanged | prep `TestHardenPrefs/account Chromes keep the defaults` |
 | (new) the profile name is the usage and the account | `internal/config` `TestChromeProfileName` |
+| (new) config.json's `_comment` (the warning claude-profile writes first) is accepted at the top level, and is still an unknown key inside a Chrome | chromecli `TestConfigWithTheManagedComment`; `internal/config` `TestLoadIgnoresTheComment`, `TestLoadRejects/comment_*` |
 | (new) every start names the profile in Preferences and Local State | prep `TestSetProfileName`; launcher `TestStartNamesTheProfile`, `TestStartRenamesAnExistingProfile` (an older name is replaced; the `deviceId` stays) |
 | (new) Preferences and Local State are replaced atomically, keeping their mode; an empty one reads as `{}` | prep `TestWriteJSONIsAtomic`, `TestReadJSONEmptyFile`, `TestSetProfileName` (missing `Default/`, empty Local State, entries that are not objects) |
 | (new) status and `claude-profile list --json` show the name | launcher `TestStatusShowsTheProfileName`; `internal/cli` `TestListJSONChromes` (`profile_name`) |
