@@ -92,6 +92,9 @@ Abbreviations: `launcher` is `internal/chrome/launcher`, `prep`
 | Python | Go |
 |---|---|
 | tests_cannot_touch_the_grants_of_real_sessions | state `TestRuntimeOverride`: `CLAUDE_CHROME_RUNTIME_DIR` moves every record; all tests set it to a temporary directory |
+| (new) a relative path in `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME`, `XDG_RUNTIME_DIR` or `CLAUDE_CHROME_RUNTIME_DIR` is ignored: the directory is the one used when the variable is unset (the Python used it as it was) | state `TestRelativeXDGPathsAreIgnored` |
+| (new) with a relative `XDG_RUNTIME_DIR` the session bus is not looked for below the current directory: refused as with an unset one | launcher `TestSessionBusIgnoresARelativeXDGRuntimeDir` |
+| (new) with a relative `XDG_RUNTIME_DIR` the display manager's `Xauthority` is not looked for below the current directory | display `TestXauthoritiesIgnoreARelativeXDGRuntimeDir` |
 
 ### PurposeProfile
 

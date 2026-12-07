@@ -260,3 +260,37 @@ func TestMkPrivateDir(t *testing.T) {
 		t.Error("a symbolic link was taken")
 	}
 }
+
+// A relative path in an XDG variable is ignored, as the specification
+// says: the directory is the one used when the variable is unset. The
+// records must be the same ones from whatever directory claude-chrome and
+// its hook are run in.
+func TestRelativeXDGPathsAreIgnored(t *testing.T) {
+	want := NewPaths(map[string]string{"HOME": "/h"})
+	if want.ConfigHome != "/h/.config" || want.CacheHome != "/h/.cache" || want.DataHome != "/h/.local/share" || want.Runtime != "/h/.cache" {
+		t.Fatalf("the defaults: %+v", want)
+	}
+	for _, rel := range []string{"rel", "./rel", "../rel"} {
+		got := NewPaths(map[string]string{"HOME": "/h", "XDG_CONFIG_HOME": rel, "XDG_CACHE_HOME": rel,
+			"XDG_DATA_HOME": rel, "XDG_RUNTIME_DIR": rel})
+		if got != want {
+			t.Errorf("every XDG variable %q: %+v, want %+v", rel, got, want)
+		}
+		// The override is read the same way: a relative one is not an
+		// override.
+		if got := NewPaths(map[string]string{"HOME": "/h", RuntimeEnv: rel}); got != want {
+			t.Errorf("%s=%q: %+v, want %+v", RuntimeEnv, rel, got, want)
+		}
+		if got := NewPaths(map[string]string{"HOME": "/h", RuntimeEnv: rel, "XDG_RUNTIME_DIR": "/run/user/1"}); got.Runtime != "/run/user/1" {
+			t.Errorf("%s=%q with XDG_RUNTIME_DIR: Runtime = %q", RuntimeEnv, rel, got.Runtime)
+		}
+		if got := NewPaths(map[string]string{"HOME": "/h", RuntimeEnv: "/o", "XDG_RUNTIME_DIR": rel}); got.Runtime != "/o" {
+			t.Errorf("%s=/o with XDG_RUNTIME_DIR=%q: Runtime = %q", RuntimeEnv, rel, got.Runtime)
+		}
+	}
+	abs := NewPaths(map[string]string{"HOME": "/h", "XDG_CONFIG_HOME": "/c", "XDG_CACHE_HOME": "/k",
+		"XDG_DATA_HOME": "/d", "XDG_RUNTIME_DIR": "/r"})
+	if abs != (Paths{Home: "/h", ConfigHome: "/c", CacheHome: "/k", DataHome: "/d", Runtime: "/r"}) {
+		t.Errorf("absolute ones: %+v", abs)
+	}
+}

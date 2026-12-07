@@ -23,6 +23,7 @@ import (
 	"github.com/mithro/go-claude-profile/internal/chrome/sys"
 	"github.com/mithro/go-claude-profile/internal/config"
 	"github.com/mithro/go-claude-profile/internal/x11"
+	"github.com/mithro/go-claude-profile/internal/xdg"
 )
 
 // Session is a graphical login session of this user, as loginctl lists it.
@@ -131,7 +132,7 @@ func (h *Host) xauthorities() []string {
 	}
 	add(h.Env["XAUTHORITY"])
 	add(filepath.Join(h.Paths.Home, ".Xauthority"))
-	if rt := h.Env["XDG_RUNTIME_DIR"]; rt != "" {
+	if rt := xdg.Dir(h.Env, "XDG_RUNTIME_DIR", ""); rt != "" {
 		add(filepath.Join(rt, "gdm", "Xauthority"))
 	}
 	return out

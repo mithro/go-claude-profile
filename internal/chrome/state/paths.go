@@ -12,10 +12,13 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/mithro/go-claude-profile/internal/xdg"
 )
 
 // RuntimeEnv overrides $XDG_RUNTIME_DIR for claude-chrome's own records
-// only; systemd still uses the real one. Tests use it.
+// only; systemd still uses the real one. Tests use it. It is read as the
+// XDG variables are: a relative path is not an override.
 const RuntimeEnv = "CLAUDE_CHROME_RUNTIME_DIR"
 
 // Paths are the directories claude-chrome uses.
@@ -27,22 +30,19 @@ type Paths struct {
 	Runtime    string // RuntimeEnv, else $XDG_RUNTIME_DIR, else ~/.cache
 }
 
-// NewPaths derives the directories from an environment.
+// NewPaths derives the directories from an environment. A variable that
+// holds a relative path is ignored (xdg.Dir): the records are the same ones
+// from whatever directory claude-chrome, its hook and the unit that closes
+// a Chrome are run in.
 func NewPaths(env map[string]string) Paths {
 	home := env["HOME"]
-	or := func(k, dflt string) string {
-		if v := env[k]; v != "" {
-			return v
-		}
-		return dflt
-	}
 	p := Paths{
 		Home:       home,
-		ConfigHome: or("XDG_CONFIG_HOME", filepath.Join(home, ".config")),
-		CacheHome:  or("XDG_CACHE_HOME", filepath.Join(home, ".cache")),
-		DataHome:   or("XDG_DATA_HOME", filepath.Join(home, ".local", "share")),
+		ConfigHome: xdg.Dir(env, "XDG_CONFIG_HOME", filepath.Join(home, ".config")),
+		CacheHome:  xdg.Dir(env, "XDG_CACHE_HOME", filepath.Join(home, ".cache")),
+		DataHome:   xdg.Dir(env, "XDG_DATA_HOME", filepath.Join(home, ".local", "share")),
 	}
-	p.Runtime = or(RuntimeEnv, or("XDG_RUNTIME_DIR", filepath.Join(home, ".cache")))
+	p.Runtime = xdg.Dir(env, RuntimeEnv, xdg.Dir(env, "XDG_RUNTIME_DIR", filepath.Join(home, ".cache")))
 	return p
 }
 

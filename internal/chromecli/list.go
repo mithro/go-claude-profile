@@ -10,6 +10,7 @@ import (
 
 	"github.com/mithro/go-claude-profile/internal/chrome/discovery"
 	"github.com/mithro/go-claude-profile/internal/usage"
+	"github.com/mithro/go-claude-profile/internal/xdg"
 )
 
 func init() {
@@ -30,10 +31,7 @@ func cmdList(args []string, d Deps) int {
 	if home == "" {
 		return fail(d, errors.New("HOME is not set"))
 	}
-	cfg := d.Env["XDG_CONFIG_HOME"]
-	if cfg == "" {
-		cfg = filepath.Join(home, ".config")
-	}
+	cfg := xdg.Dir(d.Env, "XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	rep := discovery.Collect(discovery.Roots{Home: home, ConfigHome: cfg, ProcRoot: d.ProcRoot, Hostname: d.Hostname})
 	if *asJSON {
 		return writeJSON(d, rep)

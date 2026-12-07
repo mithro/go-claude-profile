@@ -13,6 +13,7 @@ import (
 	"github.com/mithro/go-claude-profile/internal/chrome/sys"
 	"github.com/mithro/go-claude-profile/internal/chrome/theme"
 	"github.com/mithro/go-claude-profile/internal/colour"
+	"github.com/mithro/go-claude-profile/internal/xdg"
 )
 
 // CreateOptions choose how a missing account Chrome is made.
@@ -240,7 +241,7 @@ func (l *Launcher) sessionBus() (string, error) {
 	if a := l.Env["DBUS_SESSION_BUS_ADDRESS"]; a != "" {
 		return a, nil
 	}
-	if rt := l.Env["XDG_RUNTIME_DIR"]; rt != "" && exists(filepath.Join(rt, "bus")) {
+	if rt := xdg.Dir(l.Env, "XDG_RUNTIME_DIR", ""); rt != "" && exists(filepath.Join(rt, "bus")) {
 		return "unix:path=" + filepath.Join(rt, "bus"), nil
 	}
 	return "", refuse("there is no session bus (DBUS_SESSION_BUS_ADDRESS is unset): run claude-chrome from a desktop session")
