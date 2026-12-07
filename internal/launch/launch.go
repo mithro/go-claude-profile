@@ -79,15 +79,6 @@ func StripInherited(env map[string]string) (_ map[string]string, warning string)
 	return env, ""
 }
 
-// NeedsName says whether Build, given env, c and args, would stop for want
-// of c's name_arg NAME.
-func NeedsName(env map[string]string, c *config.Config, args []string) bool {
-	if c == nil || c.NameArg == nil {
-		return false
-	}
-	return env[c.NameArg.Env] == "" && (len(args) == 0 || strings.HasPrefix(args[0], "-"))
-}
-
 // Request is everything a launch depends on.
 type Request struct {
 	Env        map[string]string // the caller's environment
@@ -135,18 +126,6 @@ func Build(r Request) (Plan, error) {
 	label := r.ConfigName
 	if label == "" {
 		label = r.Profile.Name
-	}
-	args := slices.Clone(r.Args)
-	var nameArgs []string
-	if c.NameArg != nil && env[c.NameArg.Env] == "" {
-		if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-			return Plan{}, usage.Errorf("%s needs a NAME as its first argument (or set %s)", label, c.NameArg.Env)
-		}
-		name := c.NameArg.Prefix + args[0]
-		args = args[1:]
-		env[c.NameArg.Env] = name
-		rec.Env[c.NameArg.Env] = name
-		nameArgs = []string{"--name", name}
 	}
 	for _, k := range c.RequireEnv {
 		if env[k] == "" {
@@ -206,8 +185,7 @@ func Build(r Request) (Plan, error) {
 			r.Profile.Name, r.Profile.Account, r.Profile.Expected))
 	}
 	claudeArgv := append([]string{r.Claude}, c.Args...)
-	claudeArgv = append(claudeArgv, nameArgs...)
-	claudeArgv = append(claudeArgv, args...)
+	claudeArgv = append(claudeArgv, r.Args...)
 	if r.SystemdRun == "" {
 		if r.Env[NoCgroupEnv] == "1" {
 			plan.Warnings = append(plan.Warnings, NoCgroupEnv+"=1: Claude runs without resource limits")

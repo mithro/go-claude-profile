@@ -120,7 +120,7 @@ func launchClaude(d Deps, o launchOpts) int {
 			return fail(d, fmt.Errorf("systemd-run: %w (set %s=1 to run without limits)", err, launch.NoCgroupEnv))
 		}
 	}
-	// Build first: usage errors (a missing NAME, an unset required variable)
+	// Build first: usage errors (an unset required variable)
 	// are reported before any side effect.
 	plan, err := launch.Build(launch.Request{
 		Env: env, Profile: p, ConfigName: cfgName, Config: c, Args: sel.args,

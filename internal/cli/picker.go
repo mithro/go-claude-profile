@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bufio"
 	"bytes"
 	"cmp"
 	"errors"
@@ -402,16 +401,6 @@ func pick(d Deps, w *world, o launchOpts, stripped map[string]string, note strin
 			sel.args = append([]string{"--resume", act.Session.ID}, withoutResume(o.args)...)
 			if sel.dir = sessions.LaunchDir(act.Session); sel.dir == "" {
 				warn(d, "the directory session %s was started in is gone; Claude may not find it from here", act.Session.ID)
-			}
-		}
-		if act.Config != "" {
-			c := w.cfg.Configs[act.Config]
-			if launch.NeedsName(stripped, &c, sel.args) {
-				name, err := menu.Prompt(bufio.NewReader(tty), d.Stderr, fmt.Sprintf("NAME for %s (%s=%sNAME): ", act.Config, c.NameArg.Env, c.NameArg.Prefix))
-				if err != nil {
-					return selection{}, err
-				}
-				sel.args = append([]string{name}, sel.args...)
 			}
 		}
 		return sel, nil

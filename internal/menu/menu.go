@@ -93,7 +93,7 @@ func (g Group) Title() string {
 }
 
 // ErrCancelled is returned when the user quits one of the questions asked
-// in lines: migrate's, or the NAME asked after the picker.
+// in lines: migrate's.
 var ErrCancelled = errors.New("cancelled")
 
 // Build groups the profiles by account: logged-in accounts (sorted), then
