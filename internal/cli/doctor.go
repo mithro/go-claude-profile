@@ -46,7 +46,7 @@ func cmdDoctor(args []string, d Deps) int {
 		// unknown key means the file was written for a newer claude-profile,
 		// or for an older one that had a key this one has not (the launch
 		// presets and "setups": Upgrading in the README), or is a typo.
-		fmt.Fprintf(d.Stdout, "FAIL  config: %v\n", err)
+		fmt.Fprintf(d.Stdout, "FAIL  config.json: %v\n", err)
 		if key, ok := config.UnknownField(err); ok {
 			fmt.Fprintf(d.Stdout, "      config.json uses a key this %s (%s) doesn't know (%q): "+
 				"a newer %s's key, one an older version had (the README's Upgrading section says what replaced it), or a typo; "+

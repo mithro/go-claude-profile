@@ -238,7 +238,7 @@ func writeOrdered(b *strings.Builder, v any, indent string) {
 // or is added there. The other Chromes the profile may use stay, in their
 // order. chrome must be one of the file's chromes. The result is checked
 // as Load checks a config before it replaces the file, so a change that
-// would leave a config Load rejects changes nothing.
+// would leave a config.json Load rejects changes nothing.
 func SetDefaultChrome(path, home, profile, chrome string) error {
 	return edit(path, home, func(root *object, f *File) error {
 		if _, ok := f.Chromes[chrome]; !ok {
@@ -500,7 +500,7 @@ func edit(path, home string, change func(root *object, f *File) error, check fun
 	}
 	after, err := Load(tmp.Name(), home)
 	if err != nil {
-		return fmt.Errorf("the change would leave a config that does not load, so nothing was written: %w", err)
+		return fmt.Errorf("the change would leave a config.json that does not load, so nothing was written: %w", err)
 	}
 	if err := check(after); err != nil {
 		return fmt.Errorf("%s was not changed: %w (is a key there in two spellings?)", path, err)

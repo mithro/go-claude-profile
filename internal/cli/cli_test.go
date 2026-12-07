@@ -175,7 +175,7 @@ func TestConfigOfAnOlderVersionIsRefused(t *testing.T) {
 			}
 			// doctor reports a config.json it cannot load as one of its
 			// checks, and says the key may be an older version's.
-			if got := f.run("claude-profile", "doctor"); got != exitFail || !strings.Contains(f.out.String(), "FAIL  config: "+msg+"\n") ||
+			if got := f.run("claude-profile", "doctor"); got != exitFail || !strings.Contains(f.out.String(), "FAIL  config.json: "+msg+"\n") ||
 				!strings.Contains(f.out.String(), `doesn't know ("`+tc.key+`"): a newer claude-profile's key, one an older version had (the README's Upgrading section`) {
 				t.Errorf("doctor: exit %d, stdout %q", got, f.out.String())
 			}
