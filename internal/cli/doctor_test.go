@@ -143,13 +143,14 @@ func TestDoctorClaudeCommand(t *testing.T) {
 			[]string{"ok    claude binary ", "/home/.local/bin/claude\n", "warn  claude command: ", "/home/.local/bin/claude " + bypass}, []string{"FAIL"}},
 		"bypassed, slice_limits": {`{"profiles": {"default": {"slice_limits": {"MemoryMax": "20G"}}}}`, false, false, exitFail,
 			[]string{"FAIL  claude command: ", bypass + ", and profiles.default.slice_limits do not take effect for them; to fix"}, nil},
-		"bypassed, session_limits": {`{"session_limits": {"MemoryMax": "4G"}, "configs": {"claude-w": {"profile": "default", "session_limits": {"TasksMax": "10"}}}}`, false, false, exitFail,
+		"bypassed, session_limits": {`{"session_limits": {"MemoryMax": "4G"}, "configs": {"claude-w": {"profile": "work", "session_limits": {"TasksMax": "10"}}}}`, false, false, exitFail,
 			[]string{"FAIL  claude command: ", ", and configs.claude-w.session_limits, session_limits do not take effect for them"}, nil},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
 			f.profile("default", "me@example.com")
+			f.profile("work", "w@example.com")
 			f.controllers()
 			f.config(tc.config)
 			if tc.isProfile {

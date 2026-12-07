@@ -243,7 +243,7 @@ func TestRunExportsChromes(t *testing.T) {
 		want               string
 		wantSet            bool
 	}{
-		"default first":        {"default", "", "claude-example-com,discord", true},
+		"default first":        {"both", "", "claude-example-com,discord", true},
 		"one":                  {"work", "", "claude-example-com", true},
 		"replaces inherited":   {"work", "discord", "claude-example-com", true},
 		"none":                 {"solo", "", "", false},
@@ -253,9 +253,16 @@ func TestRunExportsChromes(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
 			f.profile("default", "claude@example.com")
+			f.profile("both", "claude@example.com")
 			f.profile("work", "claude@example.com")
 			f.profile("solo", "claude@example.com")
-			f.config(chromesConfig)
+			// Nothing is launched in the default profile (it is reserved for
+			// Claude Desktop): profile both has what the example gives it.
+			config := strings.Replace(chromesConfig, `"default": {"account"`, `"both": {"account"`, 1)
+			if config == chromesConfig {
+				t.Fatal("chromesConfig has no default profile to rename")
+			}
+			f.config(config)
 			if tc.inherited != "" {
 				f.d.Env["CLAUDE_CHROMES"] = tc.inherited
 			}

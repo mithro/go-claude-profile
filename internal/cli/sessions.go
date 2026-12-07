@@ -172,9 +172,11 @@ type chromeState struct {
 }
 
 type showOutput struct {
-	Profile          string         `json:"profile"`
-	ConfigDir        string         `json:"config_dir"`
-	Account          string         `json:"account"`
+	Profile   string `json:"profile"`
+	ConfigDir string `json:"config_dir"`
+	Account   string `json:"account"`
+	// Reserved: the profile is Claude Desktop's; nothing is started in it.
+	Reserved         bool           `json:"reserved"`
 	Color            *colour.Colour `json:"color,omitempty"`
 	Chromes          []chromeState  `json:"chromes"`
 	Running          int            `json:"running"`
@@ -207,7 +209,7 @@ func cmdShow(args []string, d Deps) int {
 	installed := installedVersion(d, w, d.Env)
 	counts := sessions.Scan(w.profiles, d.ProcRoot, d.panes()).Count(p.Name, installed)
 	row := w.whichRow(p)
-	out := showOutput{Profile: p.Name, ConfigDir: p.Dir, Account: p.Account, Color: row.Color, Chromes: []chromeState{},
+	out := showOutput{Profile: p.Name, ConfigDir: p.Dir, Account: p.Account, Reserved: p.Reserved(), Color: row.Color, Chromes: []chromeState{},
 		Running: counts.Running, Busy: counts.Busy, Suspended: counts.Suspended, RemoteAttached: counts.Remote,
 		Outdated: counts.Outdated, InstalledVersion: installed, Inventory: inventory.Read(p, w.home)}
 	running := runningChromes(d, w)
@@ -221,7 +223,11 @@ func cmdShow(args []string, d Deps) int {
 	// Each value is made one line of plain text before it is put in its
 	// place: a newline in a skill's name must not start a line of its own.
 	say := func(format string, args ...any) { fmt.Fprintf(o, format, plainArgs(args)...) }
-	say("profile          %s\nconfig directory %s\naccount          %s\n", p.Name, p.Dir, cmp.Or(p.Account, "(not logged in)"))
+	name := p.Name
+	if p.Reserved() {
+		name += "  (" + profile.ReservedNote + ": nothing is started or changed in it)"
+	}
+	say("profile          %s\nconfig directory %s\naccount          %s\n", name, p.Dir, cmp.Or(p.Account, "(not logged in)"))
 	say("sessions         %d running (%d busy), %d suspended", counts.Running, counts.Busy, counts.Suspended)
 	if counts.Outdated > 0 {
 		say(", %d not on the installed Claude Code %s", counts.Outdated, installed)
@@ -297,6 +303,9 @@ func cmdChrome(args []string, d Deps) int {
 		return fail(d, usage.Errorf("no profile named %q (see %s list)", args[0], toolName))
 	}
 	if len(args) == 2 {
+		if p.Reserved() {
+			return fail(d, w.reserved(p, "sets no Chrome"))
+		}
 		if _, ok := w.cfg.Chromes[args[1]]; !ok {
 			return fail(d, usage.Errorf("no Chrome named %q in config.json (chromes: %s)", args[1], cmp.Or(strings.Join(w.cfg.ChromeNames(), ", "), "none")))
 		}
@@ -453,6 +462,15 @@ func cmdResume(args []string, d Deps) int {
 	// that is running and has written nothing yet, which is said to be
 	// running rather than not to exist.
 	hits = slices.DeleteFunc(hits, func(h resume.Hit) bool { return h.Transcript == "" })
+	// A session that another profile holds too is resumed there, not in
+	// the profile reserved for Claude Desktop.
+	inReserved := func(h resume.Hit) bool {
+		p, _ := profile.Find(w.profiles, h.Profile)
+		return p.Reserved()
+	}
+	if slices.ContainsFunc(hits, func(h resume.Hit) bool { return !inReserved(h) }) {
+		hits = slices.DeleteFunc(hits, inReserved)
+	}
 	switch owners := hitOwners(hits); {
 	case len(hits) == 0:
 		if live := findActive(sessions.Snapshot{Live: snap.Live}, arg); len(live) == 1 && live[0].ID != "" {
@@ -468,6 +486,9 @@ func cmdResume(args []string, d Deps) int {
 			arg, strings.Join(where, ", "), toolName))
 	}
 	hit := hits[0]
+	if p, _ := profile.Find(w.profiles, hit.Profile); p.Reserved() {
+		return fail(d, w.reservedSession(p, hit.SessionID))
+	}
 	if s, ok := running(hit.SessionID); ok {
 		return refuse(s)
 	}

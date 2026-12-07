@@ -21,9 +21,11 @@ func init() {
 }
 
 type whichRow struct {
-	Profile    string         `json:"profile"`
-	ConfigDir  string         `json:"config_dir"`
-	Account    string         `json:"account"`
+	Profile   string `json:"profile"`
+	ConfigDir string `json:"config_dir"`
+	Account   string `json:"account"`
+	// Reserved: the profile is Claude Desktop's; nothing is started in it.
+	Reserved   bool           `json:"reserved"`
 	SessionID  string         `json:"session_id,omitempty"`
 	Transcript string         `json:"transcript,omitempty"`
 	PID        int            `json:"pid,omitempty"`
@@ -124,7 +126,7 @@ func whichPID(d Deps, w *world, pid int) (whichRow, error) {
 // whichRow describes profile p: its directory, account, Chromes and the
 // account's colour.
 func (w *world) whichRow(p profile.Profile) whichRow {
-	row := whichRow{Profile: p.Name, ConfigDir: p.Dir, Account: p.Account, Chromes: w.cfg.ProfileChromes(p.Name)}
+	row := whichRow{Profile: p.Name, ConfigDir: p.Dir, Account: p.Account, Reserved: p.Reserved(), Chromes: w.cfg.ProfileChromes(p.Name)}
 	// A profile that is not logged in still has the colour of the account
 	// config.json expects it to be.
 	if acct := cmp.Or(p.Account, p.Expected); acct != "" {

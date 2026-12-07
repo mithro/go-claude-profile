@@ -26,7 +26,7 @@ test-chrome-live: | _tmp
 
 # Migrates a throwaway session between two of your real, logged-in profiles
 # and resumes it in the real Claude Code on each side (four small requests):
-#   make test-migrate-live MIGRATE_LIVE_FROM=default MIGRATE_LIVE_TO=other
+#   make test-migrate-live MIGRATE_LIVE_FROM=work MIGRATE_LIVE_TO=other
 # See internal/cli/live_migrate_test.go.
 test-migrate-live: | _tmp
 	$(GO) test -race -tags claudelive -count=1 -v -run TestLiveMigrateResume ./internal/cli/

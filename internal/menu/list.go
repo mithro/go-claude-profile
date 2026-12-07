@@ -10,15 +10,18 @@ import (
 
 // OnlyProfiles keeps the profile entries of groups: no configs, no "+ new
 // profile", not the profile named skip, and no group left empty. suffix, if
-// not nil, is appended to each label.
-func OnlyProfiles(groups []Group, skip string, suffix func(profile string) string) []Group {
+// not nil, is appended to each label. A reserved profile is left out
+// unless reserved is true, and then it can be chosen: a session may be
+// taken out of it, and nothing else.
+func OnlyProfiles(groups []Group, skip string, reserved bool, suffix func(profile string) string) []Group {
 	var out []Group
 	for _, g := range groups {
 		kept := Group{Heading: g.Heading}
 		for _, e := range g.Entries {
-			if e.Item.Kind != KindProfile || e.Item.Profile == skip {
+			if e.Item.Kind != KindProfile || e.Item.Profile == skip || (e.Reserved && !reserved) {
 				continue
 			}
+			e.Reserved = false
 			if suffix != nil {
 				e.Label += suffix(e.Item.Profile)
 			}

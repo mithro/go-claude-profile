@@ -29,10 +29,10 @@ func TestVersion(t *testing.T) {
 // inside a session), and launches the choice as run --profile would.
 func TestNoArgumentsOpensMenu(t *testing.T) {
 	f := newFixture(t)
-	f.profile("default", "me@example.com")
+	f.profile("home", "me@example.com")
 	work := f.profile("work", "w@example.com")
-	f.d.Env["CLAUDE_PROFILE"] = "default"
-	// 1 default, 2 new for me@, 3 work, 4 new for w@, 5 new.
+	f.d.Env["CLAUDE_PROFILE"] = "home"
+	// 1 home, 2 new for me@, 3 work, 4 new for w@, 5 new.
 	f.tty = "3\n"
 	if got := f.run("claude-profile"); got != exitFail {
 		t.Fatalf("exit %d, want the recorded exec's %d; stderr %s", got, exitFail, f.errb)
@@ -56,13 +56,13 @@ func TestNoArgumentsOpensMenu(t *testing.T) {
 
 func TestNoArgumentsWithoutTerminal(t *testing.T) {
 	f := newFixture(t)
-	f.profile("default", "me@example.com")
+	f.profile("home", "me@example.com")
 	f.profile("work", "w@example.com")
 	f.d.Env["CLAUDE_PROFILE"] = "work"
 	if got := f.run("claude-profile"); got != exitUsage {
 		t.Fatalf("exit %d, want %d; stderr %s", got, exitUsage, f.errb)
 	}
-	if !strings.Contains(f.errb.String(), "profiles: default, work") || !strings.Contains(f.errb.String(), "claude-profile help") ||
+	if !strings.Contains(f.errb.String(), "profiles: home, work") || !strings.Contains(f.errb.String(), "claude-profile help") ||
 		strings.Contains(f.errb.String(), "no profile selected") {
 		t.Errorf("stderr = %q", f.errb.String())
 	}
@@ -131,13 +131,13 @@ func TestBrokenConfigStopsCommands(t *testing.T) {
 	}
 }
 
-// bareMenuFixture: me@ has default; w@ has work and its configs.
-// Menu: 1 default, 2 new for me@, 3 work, 4 claude-ac (name_arg),
+// bareMenuFixture: me@ has home; w@ has work and its configs.
+// Menu: 1 home, 2 new for me@, 3 work, 4 claude-ac (name_arg),
 // 5 claude-bl (require_env), 6 claude-w, 7 new for w@, 8 new.
 func bareMenuFixture(t *testing.T) *fixture {
 	t.Helper()
 	f := newFixture(t)
-	f.profile("default", "me@example.com")
+	f.profile("home", "me@example.com")
 	f.profile("work", "w@example.com")
 	// claude-ac's wrapper directory holds another claude, which a launch
 	// that chooses its own profile or config must not pick up from PATH.
@@ -147,7 +147,7 @@ func bareMenuFixture(t *testing.T) *fixture {
 			"env": {"AC_FLAG": "1"}, "path_prepend": ["` + filepath.Join(f.root, "wrap") + `"]},
 		"claude-bl": {"profile": "work", "require_env": ["BL_SESSION"]},
 		"claude-w": {"profile": "work", "args": ["--model", "opus"]}}}`)
-	f.d.Env["CLAUDE_PROFILE"] = "default"
+	f.d.Env["CLAUDE_PROFILE"] = "home"
 	return f
 }
 

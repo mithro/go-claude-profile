@@ -77,10 +77,10 @@ func TestWhichJSONKeys(t *testing.T) {
 		arg  string
 		want []string
 	}{
-		{sid, []string{"account", "chromes", "color", "config_dir", "profile", "session_id", "transcript"}},
-		{"4242", []string{"account", "chromes", "color", "config_dir", "pid", "profile", "session_id"}},
-		{"77", []string{"account", "chromes", "color", "config_dir", "pid", "profile"}}, // no registry entry: session_id omitted
-		{"999", []string{"account", "chromes", "config_dir", "pid", "profile"}},         // unknown profile: no account, no color
+		{sid, []string{"account", "chromes", "color", "config_dir", "profile", "reserved", "session_id", "transcript"}},
+		{"4242", []string{"account", "chromes", "color", "config_dir", "pid", "profile", "reserved", "session_id"}},
+		{"77", []string{"account", "chromes", "color", "config_dir", "pid", "profile", "reserved"}}, // no registry entry: session_id omitted
+		{"999", []string{"account", "chromes", "config_dir", "pid", "profile", "reserved"}},         // unknown profile: no account, no color
 	}
 	for _, tc := range cases {
 		if got := keys(decode(tc.arg)); !reflect.DeepEqual(got, tc.want) {

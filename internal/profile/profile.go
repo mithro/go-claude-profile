@@ -24,6 +24,42 @@ type Profile struct {
 	Account  string // the logged-in email; "" when not logged in
 	Note     string // why the account could not be read, if it could not
 	Expected string // the account config.json expects; "" for none
+	// Desktop: the directory is Claude Desktop's under another name: it
+	// resolves to ~/.claude or to somewhere inside it, or to the home
+	// directory itself (whose .claude.json is Claude Desktop's). An
+	// extra_profiles entry or a ~/.claude-<name> link can be any of these.
+	Desktop bool
+}
+
+// ReservedNote says why the default profile is never launched in.
+const ReservedNote = "reserved for Claude Desktop"
+
+// Reserved reports whether the profile belongs to Claude Desktop: ~/.claude,
+// which Claude Desktop starts its own sessions in. claude-profile reports on
+// it (its account, its sessions) and starts and changes nothing in it; the
+// one exception is migrate, which may move a session out of it. Another name
+// for the same directory is reserved too: what is protected is the
+// directory, not the name.
+func (p Profile) Reserved() bool { return p.Default || p.Desktop }
+
+// InDesktop reports whether path, with symlinks resolved, is Claude
+// Desktop's config directory (~/.claude), inside it, or the home directory
+// itself: a Claude started with any of these as its config directory
+// writes Claude Desktop's files.
+func InDesktop(home, path string) bool {
+	return realPath(path) == realPath(home) || InsideDesktop(home, path)
+}
+
+// InsideDesktop reports whether path, with symlinks resolved, is ~/.claude
+// or inside it: where nothing may be written.
+func InsideDesktop(home, path string) bool {
+	return within(realPath(filepath.Join(home, ".claude")), realPath(path))
+}
+
+// within reports whether path is dir or inside it.
+func within(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // GlobalJSON is the .claude.json Claude Code reads for this profile. With
@@ -76,6 +112,7 @@ func Discover(home string, cfg *config.File) ([]Profile, error) {
 	}
 	out := make([]Profile, 0, len(found))
 	for _, p := range found {
+		p.Desktop = !p.Default && InDesktop(home, p.Dir)
 		p.Account, p.Note = ReadAccount(p.GlobalJSON(home))
 		p.Expected = cfg.Profiles[p.Name].Account
 		out = append(out, p)
@@ -152,11 +189,21 @@ func Create(home, name string) (string, error) {
 	return dir, nil
 }
 
+// realPath is p with symlinks resolved as far as it exists: the part that
+// does not exist yet is kept as it is written.
 func realPath(p string) string {
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		return r
+	p = filepath.Clean(p)
+	rest := ""
+	for at := p; ; {
+		if r, err := filepath.EvalSymlinks(at); err == nil {
+			return filepath.Join(r, rest)
+		}
+		parent := filepath.Dir(at)
+		if parent == at {
+			return p
+		}
+		rest, at = filepath.Join(filepath.Base(at), rest), parent
 	}
-	return filepath.Clean(p)
 }
 
 func isDir(p string) bool {
