@@ -49,7 +49,7 @@ func pickMigration(d Deps, w *world, c migrateChoice) (migrateChoice, error) {
 	groups := menu.Build(w.profiles, w.cfg)
 
 	if c.from == "" {
-		item, err := menu.Choose(menu.OnlyProfiles(groups, "", count), br, out, "Migrate a session from which profile?", "")
+		item, err := menu.Choose(menu.OnlyProfiles(groups, "", true, count), br, out, "Migrate a session from which profile?", "")
 		if err != nil {
 			return c, err
 		}
@@ -96,7 +96,7 @@ func pickMigration(d Deps, w *world, c migrateChoice) (migrateChoice, error) {
 	c.hit = resume.Hit{Profile: c.from, SessionID: s.ID, Transcript: s.Transcript}
 
 	if c.to == "" {
-		others := menu.OnlyProfiles(groups, c.from, count)
+		others := menu.OnlyProfiles(groups, c.from, false, count)
 		if len(others) == 0 {
 			return c, fmt.Errorf("there is no other profile to migrate to (make one with %s new)", toolName)
 		}

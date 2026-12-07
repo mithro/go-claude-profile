@@ -52,6 +52,9 @@ func (i Item) Key() string {
 type Entry struct {
 	Label string
 	Item  Item
+	// Reserved: the entry is shown but cannot be chosen (the profile
+	// reserved for Claude Desktop, and a config that names it).
+	Reserved bool
 }
 
 // Group is the entries for one account.
@@ -138,10 +141,13 @@ func profileEntries(p profile.Profile, cfg *config.File) []Entry {
 	if p.Note != "" {
 		label += "  (" + p.Note + ")"
 	}
-	entries := []Entry{{Label: label, Item: Item{Kind: KindProfile, Profile: p.Name}}}
+	if p.Reserved() {
+		label += "  (" + profile.ReservedNote + ")"
+	}
+	entries := []Entry{{Label: label, Item: Item{Kind: KindProfile, Profile: p.Name}, Reserved: p.Reserved()}}
 	for _, name := range cfg.ConfigNames() {
 		if cfg.Configs[name].Profile == p.Name {
-			entries = append(entries, Entry{Label: "  " + name + "  (config)", Item: Item{Kind: KindConfig, Profile: p.Name, Config: name}})
+			entries = append(entries, Entry{Label: "  " + name + "  (config)", Item: Item{Kind: KindConfig, Profile: p.Name, Config: name}, Reserved: p.Reserved()})
 		}
 	}
 	return entries
@@ -156,7 +162,8 @@ func newEntry(account string) Entry {
 }
 
 // Choose prints the menu to w and reads a choice from br. def is the key of
-// the item Enter chooses. note, if any, is printed above the menu.
+// the item Enter chooses. note, if any, is printed above the menu. A
+// reserved entry is printed without a number and cannot be chosen.
 func Choose(groups []Group, br *bufio.Reader, w io.Writer, note, def string) (Item, error) {
 	if note != "" {
 		fmt.Fprintln(w, note)
@@ -166,6 +173,10 @@ func Choose(groups []Group, br *bufio.Reader, w io.Writer, note, def string) (It
 	for _, g := range groups {
 		fmt.Fprintln(w, g.Title())
 		for _, e := range g.Entries {
+			if e.Reserved {
+				fmt.Fprintf(w, "       %s\n", e.Label)
+				continue
+			}
 			items = append(items, e.Item)
 			if e.Item.Key() == def {
 				defNum = len(items)

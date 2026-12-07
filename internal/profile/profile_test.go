@@ -134,3 +134,31 @@ func TestCreate(t *testing.T) {
 		}
 	}
 }
+
+// Only the default profile (~/.claude) is reserved for Claude Desktop.
+func TestReserved(t *testing.T) {
+	home := t.TempDir()
+	mkfile(t, filepath.Join(home, ".claude.json"), account("me@example.com"))
+	mkfile(t, filepath.Join(home, ".claude", "settings.json"), `{}`)
+	mkfile(t, filepath.Join(home, ".claude-work", ".claude.json"), account("me@example.com"))
+	mkfile(t, filepath.Join(home, ".claude-fresh", ".credentials.json"), `{}`)
+	extra := filepath.Join(home, "elsewhere")
+	mkfile(t, filepath.Join(extra, ".claude.json"), account("extra@example.com"))
+	got, err := Discover(home, &config.File{ExtraProfiles: map[string]string{"far": extra}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reserved := map[string]bool{}
+	for _, p := range got {
+		reserved[p.Name] = p.Reserved()
+	}
+	if want := map[string]bool{"default": true, "far": false, "fresh": false, "work": false}; !reflect.DeepEqual(reserved, want) {
+		t.Errorf("Reserved: got %v, want %v", reserved, want)
+	}
+	if (Profile{}).Reserved() || (Profile{Name: "default"}).Reserved() || !(Profile{Name: "x", Default: true}).Reserved() {
+		t.Error("Reserved does not follow Default")
+	}
+	if ReservedNote != "reserved for Claude Desktop" {
+		t.Errorf("ReservedNote = %q", ReservedNote)
+	}
+}

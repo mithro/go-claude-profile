@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -65,11 +66,17 @@ func TestChoose(t *testing.T) {
 		want       string // item key, or "cancel"
 	}{
 		{"2\n", "", "config:claude-ac"},
-		{"\n", "profile:default", "profile:default"},
-		{"x\n0\n99\n5\n", "", "profile:default"},
+		// The default profile is reserved and has no number: 5 is the entry
+		// after it, 7 is fresh, 8 the last.
+		{"\n", "profile:fresh", "profile:fresh"},
+		{"x\n0\n99\n7\n", "", "profile:fresh"},
+		{"5\n", "", "new:me@example.com"},
+		{"9\n8\n", "", "new:"},
 		{"q\n", "", "cancel"},
 		{"", "", "cancel"},
-		{"", "profile:default", "cancel"}, // EOF must not pick the default
+		{"", "profile:fresh", "cancel"}, // EOF must not pick the default
+		// A remembered choice that is reserved now is not what Enter chooses.
+		{"\n", "profile:default", "cancel"},
 		{"\n", "", "cancel"},
 	}
 	for _, tc := range cases {
@@ -92,9 +99,70 @@ func TestChoose(t *testing.T) {
 
 func TestChooseShowsDefault(t *testing.T) {
 	var out bytes.Buffer
-	Choose(Build(fixture()), bufio.NewReader(strings.NewReader("q\n")), &out, "", "profile:default")
-	if !strings.Contains(out.String(), "  5) default") || !strings.Contains(out.String(), "[5]") {
+	Choose(Build(fixture()), bufio.NewReader(strings.NewReader("q\n")), &out, "", "profile:fresh")
+	if !strings.Contains(out.String(), "  7) fresh") || !strings.Contains(out.String(), "Choose 1-8 [7], q to quit: ") {
 		t.Errorf("menu = %q", out.String())
+	}
+}
+
+// The profile reserved for Claude Desktop, and a config that names it, are
+// printed without a number, and no number or default chooses them.
+func TestChooseReserved(t *testing.T) {
+	ps, cfg := fixture()
+	cfg.Configs["claude-desktop"] = config.Config{Profile: "default"}
+	groups := Build(ps, cfg)
+	var reserved []string
+	for _, g := range groups {
+		for _, e := range g.Entries {
+			if e.Reserved {
+				reserved = append(reserved, e.Item.Key())
+			}
+		}
+	}
+	if want := []string{"profile:default", "config:claude-desktop"}; !reflect.DeepEqual(reserved, want) {
+		t.Fatalf("reserved entries = %q, want %q", reserved, want)
+	}
+	var out bytes.Buffer
+	if _, err := Choose(groups, bufio.NewReader(strings.NewReader("q\n")), &out, "", "profile:default"); !errors.Is(err, ErrCancelled) {
+		t.Fatalf("err = %v", err)
+	}
+	want := `c@example.com
+    1) west-corp        /h/.claude-west-corp  !! expected w@example.com
+    2)   claude-ac  (config)
+    3)   claude-ac-coordinator  (config)
+    4) + new profile for c@example.com
+me@example.com
+       default          /h/.claude  (reserved for Claude Desktop)
+         claude-desktop  (config)
+    5) + new profile for me@example.com
+w@example.com  (no profile yet)
+    6) + new profile for w@example.com
+not logged in
+    7) fresh            /h/.claude-fresh
+    8) + new profile
+Choose 1-8, q to quit: `
+	if out.String() != want {
+		t.Errorf("menu:\n got %q\nwant %q", out.String(), want)
+	}
+	// Every number chooses something that is not reserved.
+	for n := 1; n <= 8; n++ {
+		item, err := Choose(groups, bufio.NewReader(strings.NewReader(fmt.Sprintf("%d\n", n))), &bytes.Buffer{}, "", "")
+		if err != nil {
+			t.Fatalf("%d: %v", n, err)
+		}
+		if item.Profile == "default" || item.Config == "claude-desktop" {
+			t.Errorf("%d chose the reserved %s", n, item.Key())
+		}
+	}
+	for _, def := range []string{"profile:default", "config:claude-desktop"} {
+		out.Reset()
+		item, err := Choose(groups, bufio.NewReader(strings.NewReader("\n")), &out, "", def)
+		if !errors.Is(err, ErrCancelled) {
+			t.Errorf("Enter with the remembered %s chose %s (%v)", def, item.Key(), err)
+		}
+		if strings.Contains(out.String(), "[") {
+			t.Errorf("a default is offered for %s:\n%s", def, out.String())
+		}
 	}
 }
 

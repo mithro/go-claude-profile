@@ -11,22 +11,59 @@ import (
 )
 
 func TestOnlyProfiles(t *testing.T) {
-	groups := OnlyProfiles(Build(fixture()), "default", func(name string) string { return "  [" + name + "]" })
-	var got []string
-	for _, g := range groups {
-		got = append(got, g.Heading)
-		for _, e := range g.Entries {
-			got = append(got, e.Item.Key()+" "+e.Label)
+	const (
+		west  = "profile:west-corp west-corp        /h/.claude-west-corp  !! expected w@example.com  [west-corp]"
+		def   = "profile:default default          /h/.claude  (reserved for Claude Desktop)  [default]"
+		fresh = "profile:fresh fresh            /h/.claude-fresh  [fresh]"
+	)
+	// No configs, no "+ new profile", no account left without a profile, and
+	// not the skipped profile. The reserved profile is there only when asked
+	// for.
+	for _, tc := range []struct {
+		skip     string
+		reserved bool
+		want     []string
+	}{
+		{"default", false, []string{"c@example.com", west, "not logged in", fresh}},
+		{"default", true, []string{"c@example.com", west, "not logged in", fresh}},
+		{"", false, []string{"c@example.com", west, "not logged in", fresh}},
+		{"", true, []string{"c@example.com", west, "me@example.com", def, "not logged in", fresh}},
+		{"fresh", false, []string{"c@example.com", west}},
+		{"west-corp", true, []string{"me@example.com", def, "not logged in", fresh}},
+	} {
+		groups := OnlyProfiles(Build(fixture()), tc.skip, tc.reserved, func(name string) string { return "  [" + name + "]" })
+		var got []string
+		for _, g := range groups {
+			got = append(got, g.Heading)
+			for _, e := range g.Entries {
+				got = append(got, e.Item.Key()+" "+e.Label)
+				if e.Reserved {
+					t.Errorf("skip %q, reserved %v: %s is kept but cannot be chosen", tc.skip, tc.reserved, e.Item.Key())
+				}
+			}
+		}
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("OnlyProfiles(skip %q, reserved %v):\n got %q\nwant %q", tc.skip, tc.reserved, got, tc.want)
 		}
 	}
-	// No configs, no "+ new profile", no account left without a profile, and
-	// not the skipped profile.
-	want := []string{
-		"c@example.com", "profile:west-corp west-corp        /h/.claude-west-corp  !! expected w@example.com  [west-corp]",
-		"not logged in", "profile:fresh fresh            /h/.claude-fresh  [fresh]",
+	// Kept, the reserved profile has a number and is what it chooses: a
+	// session may be taken out of it.
+	var out bytes.Buffer
+	item, err := Choose(OnlyProfiles(Build(fixture()), "", true, nil), bufio.NewReader(strings.NewReader("2\n")), &out, "", "")
+	if err != nil || item.Key() != "profile:default" || !strings.Contains(out.String(), "  2) default ") {
+		t.Errorf("chose %s (%v) from:\n%s", item.Key(), err, out.String())
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("OnlyProfiles:\n got %q\nwant %q", got, want)
+	// Left out, no number reaches it.
+	out.Reset()
+	item, err = Choose(OnlyProfiles(Build(fixture()), "", false, nil), bufio.NewReader(strings.NewReader("2\n")), &out, "", "")
+	if err != nil || item.Key() != "profile:fresh" || strings.Contains(out.String(), "default") {
+		t.Errorf("chose %s (%v) from:\n%s", item.Key(), err, out.String())
+	}
+	// The groups given are not changed.
+	groups := Build(fixture())
+	OnlyProfiles(groups, "", true, nil)
+	if e := groups[1].Entries[0]; e.Item.Key() != "profile:default" || !e.Reserved {
+		t.Errorf("OnlyProfiles changed its argument: %+v", e)
 	}
 }
 

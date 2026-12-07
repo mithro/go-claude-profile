@@ -24,7 +24,21 @@ type Profile struct {
 	Account  string // the logged-in email; "" when not logged in
 	Note     string // why the account could not be read, if it could not
 	Expected string // the account config.json expects; "" for none
+	// Desktop: the directory is ~/.claude under another name (an
+	// extra_profiles entry, or a ~/.claude-<name> that links to it).
+	Desktop bool
 }
+
+// ReservedNote says why the default profile is never launched in.
+const ReservedNote = "reserved for Claude Desktop"
+
+// Reserved reports whether the profile belongs to Claude Desktop: ~/.claude,
+// which Claude Desktop starts its own sessions in. claude-profile reports on
+// it (its account, its sessions) and starts and changes nothing in it; the
+// one exception is migrate, which may move a session out of it. Another name
+// for the same directory is reserved too: what is protected is the
+// directory, not the name.
+func (p Profile) Reserved() bool { return p.Default || p.Desktop }
 
 // GlobalJSON is the .claude.json Claude Code reads for this profile. With
 // CLAUDE_CONFIG_DIR unset (the default profile) that is ~/.claude.json;
@@ -75,7 +89,9 @@ func Discover(home string, cfg *config.File) ([]Profile, error) {
 		}
 	}
 	out := make([]Profile, 0, len(found))
+	desktop := realPath(filepath.Join(home, ".claude"))
 	for _, p := range found {
+		p.Desktop = !p.Default && realPath(p.Dir) == desktop
 		p.Account, p.Note = ReadAccount(p.GlobalJSON(home))
 		p.Expected = cfg.Profiles[p.Name].Account
 		out = append(out, p)

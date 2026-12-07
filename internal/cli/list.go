@@ -32,9 +32,11 @@ type accountOut struct {
 }
 
 type profileOut struct {
-	Name            string   `json:"name"`
-	Dir             string   `json:"dir"`
-	Default         bool     `json:"default"`
+	Name    string `json:"name"`
+	Dir     string `json:"dir"`
+	Default bool   `json:"default"`
+	// Reserved: the profile is Claude Desktop's; nothing is started in it.
+	Reserved        bool     `json:"reserved"`
 	Account         string   `json:"account"`
 	ExpectedAccount string   `json:"expected_account,omitempty"`
 	LoggedIn        bool     `json:"logged_in"`
@@ -126,7 +128,7 @@ func buildList(w *world, procs []chromeproc.Process) listOutput {
 		out.AccountDetails = append(out.AccountDetails, accountOut{Email: a, Color: c, ColorSource: src})
 	}
 	for _, p := range w.profiles {
-		out.Profiles = append(out.Profiles, profileOut{Name: p.Name, Dir: p.Dir, Default: p.Default, Account: p.Account,
+		out.Profiles = append(out.Profiles, profileOut{Name: p.Name, Dir: p.Dir, Default: p.Default, Reserved: p.Reserved(), Account: p.Account,
 			ExpectedAccount: p.Expected, LoggedIn: p.Account != "", Note: p.Note, Chromes: w.cfg.ProfileChromes(p.Name)})
 	}
 	for _, n := range w.cfg.ConfigNames() {

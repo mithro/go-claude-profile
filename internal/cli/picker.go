@@ -144,13 +144,13 @@ func pickerRows(w *world) []tui.Row {
 		for _, e := range g.Entries {
 			switch e.Item.Kind {
 			case menu.KindProfile:
-				rows = append(rows, tui.Row{Kind: tui.RowProfile, Profile: e.Item.Profile, Account: g.Account, Xterm: x, Warn: warnings[e.Item.Profile]})
+				rows = append(rows, tui.Row{Kind: tui.RowProfile, Profile: e.Item.Profile, Account: g.Account, Xterm: x, Warn: warnings[e.Item.Profile], Reserved: e.Reserved})
 			case menu.KindConfig:
 				detail := ""
 				if args := w.cfg.Configs[e.Item.Config].Args; len(args) > 0 {
 					detail = "claude " + strings.Join(args, " ")
 				}
-				rows = append(rows, tui.Row{Kind: tui.RowConfig, Profile: e.Item.Profile, Config: e.Item.Config, Account: g.Account, Xterm: x, Detail: detail})
+				rows = append(rows, tui.Row{Kind: tui.RowConfig, Profile: e.Item.Profile, Config: e.Item.Config, Account: g.Account, Xterm: x, Detail: detail, Reserved: e.Reserved})
 			case menu.KindNew:
 				rows = append(rows, tui.Row{Kind: tui.RowNew, Account: e.Item.Account, Xterm: x})
 			}
@@ -315,6 +315,10 @@ func pick(d Deps, w *world, o launchOpts, stripped map[string]string, note strin
 			loadPicker(d, &again, stripped, m.Selected(), m.Load, msgs, done, cancel)
 			send(tui.MsgNote{Text: "Reloaded."})
 		case tui.ActSetChrome:
+			if p, _ := profile.Find(w.profiles, a.Profile); p.Reserved() {
+				send(tui.MsgNote{Text: "Not changed: " + w.reserved(p, "sets no Chrome").Error()})
+				return
+			}
 			current := w.cfg
 			if newCfg != nil {
 				current = newCfg
@@ -519,6 +523,9 @@ func editorFor(d Deps, w *world, name string) (bin string, argv []string, err er
 	p, ok := profile.Find(w.profiles, name)
 	if !ok {
 		return "", nil, usage.Errorf("no profile named %q (see %s list)", name, toolName)
+	}
+	if p.Reserved() {
+		return "", nil, w.reserved(p, "edits no settings")
 	}
 	path := settingsPath(p)
 	var editor []string
