@@ -29,8 +29,8 @@ func init() {
 	register(command{"show", "one profile's Chrome, remote control, plugins, skills and MCP servers: show [--json] PROFILE", cmdShow})
 	register(command{"chrome", "show or set a profile's default Chrome: chrome PROFILE [CHROME]", cmdChrome})
 	register(command{"settings", "open a profile's settings.json in $EDITOR: settings [--path] PROFILE", cmdSettings})
-	register(command{"resume", "resume a session in its profile, from its directory: resume [--window here|new] SESSION", cmdResume})
-	register(command{"goto", "go to the tmux window of a running or suspended session: goto SESSION|PID", cmdGoto})
+	register(command{"resume", "resume a session in its profile, from its directory, by ID, name or generated title: resume [--window here|new] SESSION", cmdResume})
+	register(command{"goto", "go to the tmux window of a running or suspended session, by ID, name or generated title: goto SESSION|PID", cmdGoto})
 }
 
 // generatedMark is put before a label that is a title Claude Code
@@ -449,10 +449,10 @@ func ambiguousTitle(arg string, matches []resume.Titled) error {
 func cmdGoto(args []string, d Deps) int {
 	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
 		if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
-			fmt.Fprintf(d.Stdout, "usage: %s goto SESSION-UUID|SESSION-NAME|PID\n", toolName)
+			fmt.Fprintf(d.Stdout, "usage: %s goto SESSION-UUID|SESSION-NAME|GENERATED-TITLE|PID\n", toolName)
 			return exitOK
 		}
-		return fail(d, usage.Errorf("usage: %s goto SESSION-UUID|SESSION-NAME|PID", toolName))
+		return fail(d, usage.Errorf("usage: %s goto SESSION-UUID|SESSION-NAME|GENERATED-TITLE|PID", toolName))
 	}
 	w, err := load(d)
 	if err != nil {
@@ -518,7 +518,7 @@ func cmdResume(args []string, d Deps) int {
 		return code
 	}
 	if fs.NArg() != 1 || fs.Arg(0) == "" {
-		return fail(d, usage.Errorf("usage: %s resume [--window here|new] SESSION-UUID|SESSION-NAME", toolName))
+		return fail(d, usage.Errorf("usage: %s resume [--window here|new] SESSION-UUID|SESSION-NAME|GENERATED-TITLE", toolName))
 	}
 	if err := validWindow(*window); err != nil {
 		return fail(d, err)

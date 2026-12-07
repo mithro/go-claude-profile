@@ -388,8 +388,8 @@ fixed text before and after each kind of data arrives.
 | the right pane, `p` | `show [--json] PROFILE` |
 | `c` | `chrome PROFILE [CHROME]` |
 | `s` | `settings [--path] PROFILE` |
-| Enter on a past session | `resume [--window here\|new] SESSION` |
-| Enter on a running or suspended one | `goto SESSION\|PID` |
+| Enter on a past session | `resume [--window here\|new] SESSION` (an ID, a name or a generated title) |
+| Enter on a running or suspended one | `goto SESSION\|PID` (SESSION as for `resume`) |
 | `n`, `N`, Tab | `run [--window here\|new] …` |
 | `+` | `new [--account EMAIL] NAME` (existing) |
 

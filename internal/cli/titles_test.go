@@ -621,3 +621,28 @@ func TestGotoReadsTitlesOfActiveSessionsOnly(t *testing.T) {
 		t.Errorf("sessions read for a title:\n got %v\nwant %v", got, want)
 	}
 }
+
+// The usage of resume and goto says a generated title is taken.
+func TestUsageOfResumeAndGotoNamesTheGeneratedTitle(t *testing.T) {
+	f, _ := sessionWorld(t)
+	if code := f.run("claude-profile", "resume"); code != exitUsage ||
+		f.errb.String() != "claude-profile: usage: claude-profile resume [--window here|new] SESSION-UUID|SESSION-NAME|GENERATED-TITLE\n" {
+		t.Errorf("resume: exit %d: %q", code, f.errb)
+	}
+	if code := f.run("claude-profile", "goto"); code != exitUsage ||
+		f.errb.String() != "claude-profile: usage: claude-profile goto SESSION-UUID|SESSION-NAME|GENERATED-TITLE|PID\n" {
+		t.Errorf("goto: exit %d: %q", code, f.errb)
+	}
+	if code := f.run("claude-profile", "goto", "--help"); code != exitOK ||
+		f.out.String() != "usage: claude-profile goto SESSION-UUID|SESSION-NAME|GENERATED-TITLE|PID\n" {
+		t.Errorf("goto --help: exit %d: %q", code, f.out)
+	}
+	if code := f.run("claude-profile", "help"); code != exitOK {
+		t.Fatalf("help: exit %d: %s", code, f.errb)
+	}
+	for _, line := range strings.Split(f.out.String(), "\n") {
+		if cmd := strings.Fields(line); len(cmd) > 0 && (cmd[0] == "resume" || cmd[0] == "goto") && !strings.Contains(line, "generated title") {
+			t.Errorf("help: %q does not say a generated title is taken", line)
+		}
+	}
+}
