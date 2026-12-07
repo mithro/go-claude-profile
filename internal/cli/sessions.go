@@ -630,7 +630,7 @@ func cmdResume(args []string, d Deps) int {
 	if dir == "" {
 		warn(d, "the directory session %s was started in is gone; Claude may not find it from here", hit.SessionID)
 	}
-	return launchClaude(d, launchOpts{invoked: toolName, profile: hit.Profile, window: *window, dir: dir,
+	return launchClaude(d, launchOpts{profile: hit.Profile, window: *window, dir: dir,
 		args: []string{"--resume", hit.SessionID}})
 }
 

@@ -33,7 +33,6 @@ func init() {
 }
 
 type launchOpts struct {
-	invoked string // the name the program was invoked as
 	profile string // run --profile
 	bare    bool   // claude-profile with no command: always ask, ignoring CLAUDE_PROFILE
 	window  string // run --window: "", here or new
@@ -41,8 +40,11 @@ type launchOpts struct {
 	args    []string
 }
 
+// runLauncher is the program under any name but its own. The name chooses
+// nothing yet: claude-XXX meaning the profile XXX is step 2 of the names
+// design, which is where name gets its use.
 func runLauncher(name string, args []string, d Deps) int {
-	return launchClaude(d, launchOpts{invoked: name, args: args})
+	return launchClaude(d, launchOpts{args: args})
 }
 
 func cmdRun(args []string, d Deps) int {
@@ -56,7 +58,7 @@ func cmdRun(args []string, d Deps) int {
 	if err := validWindow(*window); err != nil {
 		return fail(d, err)
 	}
-	return launchClaude(d, launchOpts{invoked: toolName, profile: *prof, window: *window, args: fs.Args()})
+	return launchClaude(d, launchOpts{profile: *prof, window: *window, args: fs.Args()})
 }
 
 func launchClaude(d Deps, o launchOpts) int {

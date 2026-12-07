@@ -134,7 +134,7 @@ func runManagement(args []string, d Deps) int {
 	if len(args) == 0 {
 		// Only no arguments at all: an unknown word or flag stays an
 		// error, so a typo starts nothing.
-		return launchClaude(d, launchOpts{invoked: toolName, bare: true})
+		return launchClaude(d, launchOpts{bare: true})
 	}
 	switch args[0] {
 	case "version", "--version", "-v":
