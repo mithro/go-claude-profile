@@ -313,52 +313,116 @@ func TestRunInAnotherProcess(t *testing.T) {
 	os.Exit(7) // Run returned, as it does for q
 }
 
+// picker is the picker in a process of its own, on p.
+type picker struct {
+	cmd    *exec.Cmd
+	stderr bytes.Buffer
+	waited chan error
+}
+
+// startPicker starts TestRunInAnotherProcess on p, with the signals named
+// in ignored (as a shell's trap names them: INT, HUP, QUIT) set to be
+// ignored before the test binary starts, as nohup and a shell's & in a
+// script do, and returns once the picker is drawn and reads the keys.
+func startPicker(t *testing.T, p *pty, ignored string) *picker {
+	t.Helper()
+	k := &picker{waited: make(chan error, 1)}
+	k.cmd = exec.Command(os.Args[0], "-test.run=^TestRunInAnotherProcess$")
+	if ignored != "" {
+		if _, err := exec.LookPath("sh"); err != nil {
+			t.Skipf("no sh here: %v", err)
+		}
+		k.cmd = exec.Command("sh", "-c", `trap "" `+ignored+`; exec "$0" "$@"`, os.Args[0], "-test.run=^TestRunInAnotherProcess$")
+	}
+	k.cmd.Env = append(os.Environ(), "TUI_TEST_RUN_ON="+p.tty.Name())
+	k.cmd.Stderr = &k.stderr
+	if err := k.cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go func() { k.waited <- k.cmd.Wait() }()
+	t.Cleanup(func() {
+		if k.cmd.ProcessState == nil {
+			_ = k.cmd.Process.Kill()
+			<-k.waited
+		}
+	})
+	p.shown(enterScreen)
+	if raw := p.termios(); raw.Lflag&syscall.ICANON != 0 {
+		t.Fatal("the terminal is not raw while the picker runs: the test checks nothing")
+	}
+	return k
+}
+
+// end waits for the picker's process to end, and reports whether it did.
+func (k *picker) end(wait time.Duration) bool {
+	select {
+	case <-k.waited:
+		return true
+	case <-time.After(wait):
+		return false
+	}
+}
+
+// takes reports whether the picker's process has a handler for sig, and
+// whether it ignores it, as the kernel says.
+func (k *picker) takes(t *testing.T, sig syscall.Signal) (caught, ignored bool) {
+	t.Helper()
+	status, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", k.cmd.Process.Pid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mask := func(key string) bool {
+		for _, l := range strings.Split(string(status), "\n") {
+			if v, ok := strings.CutPrefix(l, key+":"); ok {
+				var m uint64
+				if _, err := fmt.Sscanf(strings.TrimSpace(v), "%x", &m); err != nil {
+					t.Fatalf("%s: %v", l, err)
+				}
+				return m&(1<<(uint(sig)-1)) != 0
+			}
+		}
+		t.Fatalf("no %s in /proc/%d/status", key, k.cmd.Process.Pid)
+		return false
+	}
+	return mask("SigCgt"), mask("SigIgn")
+}
+
 // SIGINT and SIGQUIT from another process (in raw mode Ctrl-C and Ctrl-\
 // are keys, not signals) do what they do to any program, a death by SIGINT
 // and Go's dump of every goroutine with exit status 2, but only after the
 // terminal is put back: the dump can be read, and the shell that follows
-// is not left raw on the alternate screen.
+// is not left raw on the alternate screen. SIGQUIT does so also when it
+// was ignored as the process started, and SIGTERM then still ends the
+// picker as q does: Go does not keep to that for these two, with or
+// without the picker.
 func TestRunPutsTheTerminalBackBeforeASignalsOwnEnd(t *testing.T) {
-	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGQUIT} {
+	for _, c := range []struct {
+		sig     syscall.Signal
+		ignored string
+	}{{syscall.SIGINT, ""}, {syscall.SIGQUIT, ""}, {syscall.SIGQUIT, "QUIT"}, {syscall.SIGTERM, "TERM"}} {
+		sig := c.sig
 		p := openPty(t)
 		before := p.termios()
-		var stderr bytes.Buffer
-		cmd := exec.Command(os.Args[0], "-test.run=^TestRunInAnotherProcess$")
-		cmd.Env = append(os.Environ(), "TUI_TEST_RUN_ON="+p.tty.Name())
-		cmd.Stderr = &stderr
-		if err := cmd.Start(); err != nil {
+		k := startPicker(t, p, c.ignored)
+		if err := k.cmd.Process.Signal(sig); err != nil {
 			t.Fatal(err)
 		}
-		waited := make(chan error, 1)
-		go func() { waited <- cmd.Wait() }()
-		end := func() {
-			select {
-			case <-waited:
-			case <-time.After(10 * time.Second):
-				_ = cmd.Process.Kill()
-				<-waited
-				t.Fatalf("%v: the picker's process did not end: %s", sig, &stderr)
-			}
+		if !k.end(10 * time.Second) {
+			t.Fatalf("%v (ignored at the start: %q): the picker's process did not end: %s", sig, c.ignored, &k.stderr)
 		}
-		p.shown(enterScreen)
-		if raw := p.termios(); raw.Lflag&syscall.ICANON != 0 {
-			_ = cmd.Process.Kill()
-			end()
-			t.Fatalf("%v: the terminal is not raw while the picker runs: the test checks nothing", sig)
-		}
-		if err := cmd.Process.Signal(sig); err != nil {
-			t.Fatal(err)
-		}
-		end()
-		ws := cmd.ProcessState.Sys().(syscall.WaitStatus)
+		ws := k.cmd.ProcessState.Sys().(syscall.WaitStatus)
 		switch sig {
 		case syscall.SIGINT:
 			if !ws.Signaled() || ws.Signal() != syscall.SIGINT {
-				t.Errorf("SIGINT: the process ended with %v, not by the signal: %s", cmd.ProcessState, &stderr)
+				t.Errorf("SIGINT: the process ended with %v, not by the signal: %s", k.cmd.ProcessState, &k.stderr)
 			}
 		case syscall.SIGQUIT:
-			if ws.ExitStatus() != 2 || !strings.Contains(stderr.String(), "SIGQUIT") || !strings.Contains(stderr.String(), "goroutine ") {
-				t.Errorf("SIGQUIT: the process ended with %v and no dump of its goroutines: %s", cmd.ProcessState, &stderr)
+			if ws.ExitStatus() != 2 || !strings.Contains(k.stderr.String(), "SIGQUIT") || !strings.Contains(k.stderr.String(), "goroutine ") {
+				t.Errorf("SIGQUIT (ignored at the start: %q): the process ended with %v and no dump of its goroutines: %s", c.ignored, k.cmd.ProcessState, &k.stderr)
+			}
+		case syscall.SIGTERM:
+			if ws.Signaled() || ws.ExitStatus() != 7 {
+				t.Errorf("SIGTERM (ignored at the start): the process ended with %v, want Run returning a quit (status 7): %s", k.cmd.ProcessState, &k.stderr)
 			}
 		}
 		if after := p.termios(); after != before {
@@ -369,6 +433,54 @@ func TestRunPutsTheTerminalBackBeforeASignalsOwnEnd(t *testing.T) {
 		p.mu.Unlock()
 		if !left {
 			t.Errorf("%v: the alternate screen was not left", sig)
+		}
+	}
+}
+
+// A process started with SIGINT or SIGHUP ignored (under nohup, by a
+// parent that ignores it, by a script's &) goes on ignoring it while the
+// picker is shown, and the picker goes on: it draws what the next key asks
+// for, and ends when it is told to.
+func TestRunLeavesASignalIgnoredAtTheStartIgnored(t *testing.T) {
+	for _, c := range []struct {
+		sig  syscall.Signal
+		trap string
+	}{{syscall.SIGINT, "INT"}, {syscall.SIGHUP, "HUP"}} {
+		p := openPty(t)
+		before := p.termios()
+		k := startPicker(t, p, c.trap)
+		if caught, ignored := k.takes(t, c.sig); caught || !ignored {
+			t.Errorf("%v: while the picker is shown the signal is caught: %v, ignored: %v; want ignored only", c.sig, caught, ignored)
+		}
+		if err := k.cmd.Process.Signal(c.sig); err != nil {
+			t.Fatal(err)
+		}
+		p.typed("?")
+		const help = "load everything again"
+		for end := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+			p.mu.Lock()
+			out := p.out.String()
+			p.mu.Unlock()
+			if strings.Contains(out, help) {
+				break
+			}
+			if strings.Contains(out, leaveScreen) || time.Now().After(end) {
+				t.Errorf("%v: the picker did not go on after the signal: the help was not drawn", c.sig)
+				break
+			}
+		}
+		if raw := p.termios(); raw == before {
+			t.Errorf("%v: the terminal was put back while the picker should still be shown", c.sig)
+		}
+		p.typed("\x03") // Ctrl-C, a key here: quit
+		if !k.end(10 * time.Second) {
+			t.Fatalf("%v: the picker's process did not end when told to quit: %s", c.sig, &k.stderr)
+		}
+		if ws := k.cmd.ProcessState.Sys().(syscall.WaitStatus); ws.Signaled() || ws.ExitStatus() != 7 {
+			t.Errorf("%v: the process ended with %v, want Run returning for the quit (status 7): %s", c.sig, k.cmd.ProcessState, &k.stderr)
+		}
+		if after := p.termios(); after != before {
+			t.Errorf("%v: the terminal was not put back", c.sig)
 		}
 	}
 }

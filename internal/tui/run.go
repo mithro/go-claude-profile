@@ -21,6 +21,10 @@ const partWait = 50 * time.Millisecond
 // hanging up. A hang-up was seen to take at most two.
 const hangupTries = 100
 
+// endWait is how long a SIGINT or SIGQUIT given back to the process is
+// waited for to end it.
+const endWait = 5 * time.Second
+
 const (
 	enterScreen = "\x1b[?1049h\x1b[?25l\x1b[2J" // alternate screen, no cursor
 	leaveScreen = "\x1b[?25h\x1b[?1049l"
@@ -35,7 +39,15 @@ const (
 // or View panics, and on SIGTERM and SIGHUP, which end the picker as q
 // does), and nothing is left reading it: the caller may hand it to another program straight away.
 // On SIGINT and SIGQUIT the terminal is put back and the signal then does
-// what it does to a program that does not handle it: Run does not return.
+// what it does to a program that does not handle it, which ends the
+// process: Run does not return. Should the process still be there
+// endWait later (the signal is blocked, or was set to be ignored
+// meanwhile), Run returns a quit, as for SIGTERM.
+//
+// A SIGINT or SIGHUP that the process was started ignoring (under nohup,
+// by a script's &) stays ignored, and the picker goes on. The other two
+// cannot be inherited as ignored: Go's runtime handles SIGTERM and SIGQUIT
+// whatever they were set to when the process started.
 func Run(tty *os.File, m *Model, msgs <-chan any, stay func(Action)) (Action, error) {
 	fd := int(tty.Fd())
 	old, err := term.MakeRaw(fd)
@@ -63,9 +75,15 @@ func Run(tty *os.File, m *Model, msgs <-chan any, stay func(Action)) (Action, er
 	defer restore()
 
 	// A signal that would end the process ends the picker instead, so that
-	// the terminal is not left raw on the alternate screen.
+	// the terminal is not left raw on the alternate screen. One that would
+	// not, because the process was started ignoring it, is left alone:
+	// Notify would make it one that does.
 	ending := make(chan os.Signal, 1)
-	signal.Notify(ending, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT, syscall.SIGQUIT)
+	for _, sig := range []os.Signal{syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT, syscall.SIGQUIT} {
+		if !signal.Ignored(sig) {
+			signal.Notify(ending, sig)
+		}
+	}
 	defer signal.Stop(ending)
 
 	winch := make(chan os.Signal, 1)
@@ -129,7 +147,7 @@ func Run(tty *os.File, m *Model, msgs <-chan any, stay func(Action)) (Action, er
 				// so that the caller does not report a quit first.
 				signal.Reset(sig)
 				if syscall.Kill(syscall.Getpid(), sig.(syscall.Signal)) == nil {
-					time.Sleep(5 * time.Second)
+					time.Sleep(endWait)
 				}
 			}
 			return Action{Kind: ActQuit}, nil

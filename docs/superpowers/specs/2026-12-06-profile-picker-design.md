@@ -231,6 +231,12 @@ Ctrl-\ are keys. A signal from another process finds the terminal put
 back first: SIGTERM and SIGHUP then end the picker as `q` does, and
 SIGINT and SIGQUIT do what they do to a program that does not handle
 them (a death by SIGINT; Go's dump of every goroutine and exit status 2).
+Should the signal given back not have ended the process after 5 seconds
+(it is blocked), the picker ends as `q` does. A SIGINT or SIGHUP that the
+process was started ignoring (under `nohup`, by a parent that ignores it,
+by a script's `&`) stays ignored and the picker goes on. That holds for
+those two only: a Go program handles SIGTERM and SIGQUIT whatever they
+were set to when it started.
 
 ### Keys as they arrive
 
