@@ -40,6 +40,57 @@ func monitorWorld(t *testing.T) *fixture {
 	return f
 }
 
+// A session held by claude-resume in a tmux pane is listed, under the
+// profile whose directory has its transcript, as suspended.
+func TestMonitorSuspended(t *testing.T) {
+	f := monitorWorld(t)
+	const held = "dddddddd-0000-4000-8000-00000000000d"
+	work := filepath.Join(f.home, ".claude-work")
+	f.transcript(work, held, filepath.Join(f.root, "docs"), "write-the-docs", time.Hour)
+	f.d.Env["TMUX"] = "/sock,1,0"
+	f.process(800, 1, "1", "bash")
+	f.process(801, 800, "2", "claude-resume "+held)
+	f.runOut = map[string]string{"tmux -S /sock list-panes": "%12:@11:5:800:main:docs\n"}
+	if code := f.run("claude-profile", "monitor", "--once"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	lines := strings.Split(strings.TrimRight(f.out.String(), "\n"), "\n")
+	if len(lines) != 5 || !strings.Contains(lines[2], "work  (slice, 1 running, 1 suspended)") {
+		t.Fatalf("the table:\n%s", f.out)
+	}
+	for _, want := range []string{"○", "main 5:docs", "write-the-docs", "suspended"} {
+		if !strings.Contains(lines[4], want) {
+			t.Errorf("the suspended session's line has no %q: %q", want, lines[4])
+		}
+	}
+	if code := f.run("claude-profile", "monitor", "--json", "--sample", "0"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	var out struct {
+		Profiles []struct {
+			Profile   string `json:"profile"`
+			Sessions  int    `json:"sessions"`
+			Suspended int    `json:"suspended"`
+		} `json:"profiles"`
+		Sessions []struct {
+			ID        string `json:"session_id"`
+			State     string `json:"state"`
+			UsageFrom string `json:"usage_from"`
+		} `json:"sessions"`
+	}
+	if err := json.Unmarshal(f.out.Bytes(), &out); err != nil {
+		t.Fatalf("%v\n%s", err, f.out)
+	}
+	if len(out.Sessions) != 2 || out.Sessions[1].ID != held || out.Sessions[1].State != "suspended" || out.Sessions[1].UsageFrom != "" {
+		t.Errorf("sessions: %+v", out.Sessions)
+	}
+	for _, p := range out.Profiles {
+		if p.Profile == "work" && (p.Sessions != 1 || p.Suspended != 1) {
+			t.Errorf("work: %+v", p)
+		}
+	}
+}
+
 func TestMonitorJSON(t *testing.T) {
 	f := monitorWorld(t)
 	if code := f.run("claude-profile", "monitor", "--json"); code != exitOK {
