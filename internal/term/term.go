@@ -55,6 +55,19 @@ func Restore(fd int, s *State) error {
 	return ioctl(fd, syscall.TCSETS, unsafe.Pointer(&s.termios))
 }
 
+// FlushInput discards what was typed on the terminal and not read yet
+// (tcflush with TCIFLUSH).
+func FlushInput(fd int) error {
+	// Not in package syscall. TCFLSH is this number wherever Linux uses its
+	// generic ioctl numbers: amd64, arm64 and arm among them, which are
+	// what this is built for.
+	const tcflsh, tciflush = 0x540B, 0
+	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), tcflsh, tciflush); errno != 0 {
+		return errno
+	}
+	return nil
+}
+
 // Size is the terminal's size in columns and rows.
 func Size(fd int) (cols, rows int, err error) {
 	var ws struct{ Row, Col, Xpixel, Ypixel uint16 }
