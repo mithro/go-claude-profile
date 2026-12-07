@@ -201,7 +201,7 @@ func cmdColour(args []string, d Deps) int {
 	fmt.Fprintf(d.Stderr, "Written to %s.\n", w.tilde(path))
 	switch {
 	case !acct.known():
-		fmt.Fprintf(d.Stderr, "%s is in no profile and was not in accounts: it was added to accounts, so the picker and list show it from now on.\n", acct.email)
+		fmt.Fprintf(d.Stderr, "%s is in no profile and was not in accounts: it was added to accounts, which makes it one the picker and list show.\n", acct.email)
 	case !acct.listed:
 		fmt.Fprintf(d.Stderr, "%s was not in accounts: it was added there, to hold the colour.\n", acct.email)
 	}
@@ -487,7 +487,8 @@ func colourLines(c colour.Colour, swatches, truecolor bool) []string {
 }
 
 // colourFollows says on stderr where a changed colour shows at once, and
-// where not: a running Chrome has its theme from when it was started.
+// where not: the status line's script keeps list's answer for 30 seconds,
+// and a running Chrome has its theme from when it was started.
 func (w *world) colourFollows(d Deps, email string) {
 	var chromes []string
 	for _, n := range w.cfg.ChromeNames() {
@@ -499,7 +500,8 @@ func (w *world) colourFollows(d Deps, email string) {
 	if len(chromes) > 0 {
 		of = " (this account's: " + strings.Join(chromes, ", ") + ")"
 	}
-	fmt.Fprintf(printableWriter{d.Stderr}, "The picker, list and the status line show it from now on.\n"+
+	fmt.Fprintf(printableWriter{d.Stderr}, "The picker and list show it at once, the status line within half a minute (it caches the answer).\n"+
 		"A Chrome%s takes it at its next start: one that is running keeps its theme until it is\n"+
-		"stopped and started again (claude-chrome stop NAME, then claude-chrome start NAME).\n", of)
+		"stopped and started again (claude-chrome stop NAME, then claude-chrome start NAME; other\n"+
+		"sessions may be using it).\n", of)
 }

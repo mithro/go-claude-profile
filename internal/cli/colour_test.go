@@ -89,8 +89,8 @@ func TestColourSetsFromOneValue(t *testing.T) {
 			if f.out.String() != wantOut {
 				t.Errorf("stdout %q, want %q", f.out, wantOut)
 			}
-			for _, want := range []string{"Written to ~/.config/claude-profile/config.json.", "The picker, list and the status line show it from now on.",
-				"A Chrome (this account's: one) takes it at its next start", "claude-chrome stop NAME, then claude-chrome start NAME"} {
+			for _, want := range []string{"Written to ~/.config/claude-profile/config.json.", "The picker and list show it at once, the status line within half a minute (it caches the answer).\n",
+				"A Chrome (this account's: one) takes it at its next start", "(claude-chrome stop NAME, then claude-chrome start NAME; other\nsessions may be using it).\n"} {
 				if !strings.Contains(f.errb.String(), want) {
 					t.Errorf("stderr lacks %q: %s", want, f.errb)
 				}
@@ -330,7 +330,8 @@ func TestColourOfAnAccountThatIsNotListed(t *testing.T) {
 	}
 	// In neither: allowed, and said.
 	if code := f.run("claude-profile", "colour", "new@example.com", "d75f00"); code != exitOK ||
-		!strings.Contains(f.errb.String(), "new@example.com is in no profile and was not in accounts: it was added to accounts, so the picker and list show it from now on.") {
+		!strings.Contains(f.errb.String(), "new@example.com is in no profile and was not in accounts: it was added to accounts, which makes it one the picker and list show.\n"+
+			"The picker and list show it at once, the status line within half a minute (it caches the answer).\n") {
 		t.Errorf("exit %d: %s", code, f.errb)
 	}
 	if got, _ := f.colourOf("new@example.com"); got != orange {
