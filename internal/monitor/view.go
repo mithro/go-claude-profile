@@ -82,12 +82,40 @@ const (
 	minName = 12
 )
 
-// fullWidth is the narrowest the whole table fits in. Narrower than that,
-// WHERE, then PEAK, then AGENTS are left out, down to MinWidth.
+// The table fits itself to the terminal. Narrower than fullWidth, columns
+// are left out one at a time, the least needed first, down to MinWidth:
+// where the session is, its peak, its sub-agents, the context size, the
+// model with the output tokens, the tasks, and last the word for its state
+// (the mark still says busy or not). What is always there is the name, the
+// CPU and the memory against its limit. Wider than fullWidth, the name has
+// the rest.
 const (
 	fullWidth = 2 + 2 + wState + 1 + minName + 1 + wCPU + 1 + wMem + 1 + wPeak + 1 + wTasks + 1 + wModel + 1 + 2*wTokens + 1 + wAgents + 1 + wWhere
-	MinWidth  = fullWidth - (wWhere + 1) - (wPeak + 1) - (wAgents + 1)
+	MinWidth  = 2 + 2 + minName + 1 + wCPU + 1 + wMem
 )
+
+// layout is which columns a width has room for, and how wide the name is.
+type layout struct {
+	where, peak, agents, ctx, model, tasks, state bool
+	name                                          int
+}
+
+func layoutFor(width int) layout {
+	l := layout{where: true, peak: true, agents: true, ctx: true, model: true, tasks: true, state: true}
+	used := fullWidth
+	for _, drop := range []struct {
+		on   *bool
+		cost int
+	}{{&l.where, wWhere + 1}, {&l.peak, wPeak + 1}, {&l.agents, wAgents + 1}, {&l.ctx, wTokens},
+		{&l.model, wModel + 1 + wTokens + 1}, {&l.tasks, wTasks + 1}, {&l.state, wState + 1}} {
+		if width >= used {
+			break
+		}
+		*drop.on, used = false, used-drop.cost
+	}
+	l.name = max(width-(used-minName), minName)
+	return l
+}
 
 // AlertAt is the share of its memory limit at which a session is marked.
 const AlertAt = 0.9
@@ -105,35 +133,41 @@ type Row struct {
 // Rows lays a snapshot out: accounts, each one's profiles with their
 // slices, each profile's sessions. Profiles with nothing running and no
 // slice are left out. width is the terminal's; every row is exactly as wide
-// (or MinWidth, if that is more).
+// (or MinWidth, if that is more), with the columns that fit (layoutFor).
 func Rows(snap Snapshot, width int) []Row {
 	width = max(width, MinWidth)
-	used := fullWidth
-	withWhere, withPeak, withAgents := true, true, true
-	if width < used {
-		withWhere, used = false, used-(wWhere+1)
-	}
-	if width < used {
-		withPeak, used = false, used-(wPeak+1)
-	}
-	if width < used {
-		withAgents, used = false, used-(wAgents+1)
-	}
-	wName := width - (used - minName)
+	l := layoutFor(width)
 	cells := func(mark, state, name, cpu, mem, peak, tasks, model, out, ctx, agents, where string) string {
-		c := []string{"  " + term.Fit(mark, 1), term.Fit(state, wState), term.Fit(name, wName), term.FitRight(cpu, wCPU),
-			term.FitRight(mem, wMem)}
-		if withPeak {
+		c := []string{"  " + term.Fit(mark, 1)}
+		if l.state {
+			c = append(c, term.Fit(state, wState))
+		}
+		c = append(c, term.Fit(name, l.name), term.FitRight(cpu, wCPU), term.FitRight(mem, wMem))
+		if l.peak {
 			c = append(c, term.FitRight(peak, wPeak))
 		}
-		c = append(c, term.FitRight(tasks, wTasks), term.Fit(model, wModel), term.FitRight(out, wTokens)+term.FitRight(ctx, wTokens))
-		if withAgents {
+		if l.tasks {
+			c = append(c, term.FitRight(tasks, wTasks))
+		}
+		if l.model {
+			tokens := term.FitRight(out, wTokens)
+			if l.ctx {
+				tokens += term.FitRight(ctx, wTokens)
+			}
+			c = append(c, term.Fit(model, wModel), tokens)
+		}
+		if l.agents {
 			c = append(c, term.FitRight(agents, wAgents))
 		}
-		if withWhere {
+		if l.where {
 			c = append(c, term.Fit(where, wWhere))
 		}
 		return term.Fit(strings.Join(c, " "), width)
+	}
+	// The cells before the CPU: a profile's name is written over them.
+	lead := 2 + 1 + 1 + l.name
+	if l.state {
+		lead += wState + 1
 	}
 	rows := []Row{{Kind: "head", Text: cells("", "", "", "CPU", "MEM/MAX", "PEAK", "TASKS/MAX", "MODEL", "OUT", "CTX", "AGENTS", "WHERE")}}
 	var accounts []string
@@ -163,7 +197,7 @@ func Rows(snap Snapshot, width int) []Row {
 			}
 			// The profile's name runs from the left edge over the mark,
 			// state and name cells.
-			head := term.Fit(" "+name, 2+1+1+wState+1+wName)
+			head := term.Fit(" "+name, lead)
 			body = append(body, Row{Kind: "profile", Account: account, Text: term.Fit(head+line[term.Width(head):], width)})
 			for _, s := range snap.Sessions {
 				if s.Profile != p.Profile {

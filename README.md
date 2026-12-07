@@ -420,8 +420,16 @@ me@mith.ro
   the conversation as the last request sent it (input and cached input).
 - **`AGENTS`** is sub-agents at work (their transcript was written in the
   last 30 seconds) over sub-agents started.
-- **`WHERE`** is the tmux window. On a terminal narrower than 96 columns
-  `WHERE`, then `PEAK`, then `AGENTS` are left out; the least is 74.
+- **`WHERE`** is the tmux window.
+- **The table fits the terminal**, and fits it again when the terminal is
+  resized. From 96 columns up it is all there, and the name has whatever
+  is over. Narrower, columns are left out one at a time: `WHERE`, `PEAK`,
+  `AGENTS`, `CTX`, `MODEL` with `OUT`, `TASKS/MAX`, and last the word for
+  the state (the mark still says busy). The name, the CPU and the memory
+  against its limit are always there. The least is 33 columns and 4 rows;
+  smaller than that it says so. With more sessions than rows it scrolls.
+  `--once` uses the terminal's width, and 120 columns when its output is
+  not a terminal.
 - A session at 90% of its memory limit or more, or one in whose scope the
   kernel has killed a process for memory, is shown in red.
 

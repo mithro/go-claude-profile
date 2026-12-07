@@ -301,7 +301,11 @@ func TestTheTable(t *testing.T) {
 			{Session: sessions.Session{Profile: "home", ID: sidC, Label: "outside", Status: "idle"}, UsageFrom: FromProcesses},
 		},
 	}
-	for _, width := range []int{MinWidth, MinWidth + 5, fullWidth - 1, fullWidth, 200} {
+	var widths []int
+	for width := MinWidth; width <= fullWidth+2; width++ {
+		widths = append(widths, width)
+	}
+	for _, width := range append(widths, 200) {
 		rows := Rows(snap, width)
 		for _, r := range rows {
 			if got := term.Width(r.Text); got != width {
@@ -319,12 +323,42 @@ func TestTheTable(t *testing.T) {
 		if got, want := strings.Join(kinds, " "), "head account profile session session account profile session"; got != want {
 			t.Errorf("width %d: rows are %s, want %s", width, got, want)
 		}
-		head := rows[0].Text
-		for column, from := range map[string]int{"WHERE": fullWidth, "PEAK": fullWidth - wWhere - 1, "AGENTS": fullWidth - wWhere - wPeak - 2} {
-			if got := strings.Contains(head, column); got != (width >= from) {
-				t.Errorf("width %d: %s shown is %v", width, column, got)
+		// Columns go one at a time as the width does, the name is never
+		// narrower than its least, and what is always there is there.
+		head, session := rows[0].Text, rows[3].Text
+		from := fullWidth
+		for _, c := range []struct {
+			column string
+			cost   int
+		}{{"WHERE", wWhere + 1}, {"PEAK", wPeak + 1}, {"AGENTS", wAgents + 1}, {"CTX", wTokens}, {"MODEL", wModel + 1 + wTokens + 1}, {"TASKS/MAX", wTasks + 1}} {
+			if got := strings.Contains(head, c.column); got != (width >= from) {
+				t.Errorf("width %d: %s shown is %v", width, c.column, got)
+			}
+			from -= c.cost
+		}
+		if got := strings.Contains(session, "● busy"); got != (width >= from) {
+			t.Errorf("width %d: the state word shown is %v", width, got)
+		}
+		if strings.Contains(head, "OUT") != strings.Contains(head, "MODEL") {
+			t.Errorf("width %d: OUT goes with MODEL: %q", width, head)
+		}
+		for _, want := range []string{"●", "a ", "96%", "7.5G/8.0G"} {
+			if !strings.Contains(session, want) {
+				t.Errorf("width %d: %q is not in %q", width, want, session)
 			}
 		}
+		if !strings.Contains(head, "CPU") || !strings.Contains(head, "MEM/MAX") || !strings.Contains(rows[2].Text, " work") {
+			t.Errorf("width %d: head %q, profile %q", width, head, rows[2].Text)
+		}
+	}
+	// Wider than the whole table, the name has the rest.
+	wide := Session{Session: sessions.Session{Profile: "work", ID: sidA, Label: strings.Repeat("n", 60), Status: "idle"}}
+	wideSnap := Snapshot{Profiles: snap.Profiles[:1], Sessions: []Session{wide}}
+	if text := Rows(wideSnap, fullWidth+50)[3].Text; !strings.Contains(text, strings.Repeat("n", 60)) {
+		t.Errorf("a wide terminal does not give the name the room: %q", text)
+	}
+	if text := Rows(wideSnap, fullWidth)[3].Text; strings.Contains(text, strings.Repeat("n", minName+1)) {
+		t.Errorf("the name is wider than its cell: %q", text)
 	}
 	rows := Rows(snap, 200)
 	first := rows[3]

@@ -52,6 +52,10 @@ func NewMonitor() *Monitor {
 	return m
 }
 
+// minMonitorRows is the title, the table's heading, one row of it and the
+// footer.
+const minMonitorRows = 4
+
 // room is how many rows of the table fit: the screen less the title, the
 // table's heading and the footer.
 func (m *Monitor) room() int { return max(m.H-3, 0) }
@@ -120,9 +124,8 @@ func (m *Monitor) View() []string {
 		return nil
 	}
 	lines := make([]string, 0, h)
-	if w < monitor.MinWidth || h < 5 {
-		lines = append(lines, term.Fit(fmt.Sprintf("The monitor needs %d columns and 5 rows: this terminal has %d and %d. q quits.",
-			monitor.MinWidth, w, h), w))
+	if w < monitor.MinWidth || h < minMonitorRows {
+		lines = append(lines, term.Fit(fmt.Sprintf("Too small: %dx%d, needs %dx%d. q quits.", w, h, monitor.MinWidth, minMonitorRows), w))
 		for len(lines) < h {
 			lines = append(lines, strings.Repeat(" ", w))
 		}
@@ -154,6 +157,10 @@ func (m *Monitor) View() []string {
 			parts = parts[1:]
 		}
 		right = strings.Join(parts, "")
+		// Narrower still, the program's name gives way to it.
+		if term.Width(title)+1+term.Width(right) > w {
+			title = " monitor"
+		}
 	}
 	gap := w - term.Width(title) - term.Width(right)
 	if gap < 1 {
@@ -199,11 +206,21 @@ func (m *Monitor) View() []string {
 	for len(lines) < h-1 {
 		lines = append(lines, strings.Repeat(" ", w))
 	}
+	// The footer says what fits: how much is below before the keys, and
+	// how to leave before the rest of them.
 	more := ""
 	if hidden := len(body) - m.top - m.room(); hidden > 0 {
 		more = fmt.Sprintf("   %d more below", hidden)
 	}
-	lines = append(lines, m.style("2")(term.Fit(" ↑↓ PgUp PgDn scroll   r read now   q quit"+more, w)))
+	foot := " q quit"
+	for _, keys := range []string{" ↑↓ PgUp PgDn scroll   r read now   q quit" + more, " ↑↓ scroll   r read   q quit" + more,
+		" ↑↓  r  q quit" + more, " q quit" + more} {
+		if term.Width(keys) <= w {
+			foot = keys
+			break
+		}
+	}
+	lines = append(lines, m.style("2")(term.Fit(foot, w)))
 	return lines
 }
 

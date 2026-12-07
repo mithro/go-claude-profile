@@ -634,9 +634,14 @@ not; `--once` and `--json` print one reading. It only reads.
 - **The first screen** is a reading without transcripts, which takes a
   quarter of a second; the full one replaces it, and a quick one never
   replaces a full one.
-- **The table** (`monitor.Rows`) has every cell at a fixed width, and
-  drops `WHERE`, `PEAK`, then `AGENTS` below 96 columns, to 74 at the
-  least. `internal/tui.Monitor` scrolls and colours it.
+- **The table** (`monitor.Rows`) has every cell at a fixed width and
+  fits itself to the width it is given (`layoutFor`): all of it from 96
+  columns, the name taking what is over; below that `WHERE`, `PEAK`,
+  `AGENTS`, `CTX`, `MODEL` with `OUT`, `TASKS/MAX` and the state word go
+  one at a time, to 33 columns at the least. `internal/tui.Monitor`
+  scrolls and colours it, shortens its title and footer the same way,
+  and draws again on every change of size (the loop's `SIGWINCH`), with
+  the scroll position kept inside the table.
 - **The timer** is in `internal/cli/monitor.go`: it looks at the wait
   again every second, so losing the focus lengthens it and getting it
   back (or `r`) ends it.

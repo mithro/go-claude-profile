@@ -44,7 +44,11 @@ func stripSGR(s string) string {
 // Every line is the terminal's width and there are as many as rows, at
 // every size, with and without colour and before a reading has come.
 func TestMonitorFillsTheScreen(t *testing.T) {
-	for _, size := range [][2]int{{monitor.MinWidth, 5}, {80, 24}, {100, 10}, {150, 40}, {40, 10}, {100, 3}} {
+	sizes := [][2]int{{monitor.MinWidth, minMonitorRows}, {80, 24}, {100, 10}, {150, 40}, {250, 60}, {20, 10}, {100, 3}, {1, 1}}
+	for w := monitor.MinWidth - 2; w < 100; w += 3 {
+		sizes = append(sizes, [2]int{w, 12})
+	}
+	for _, size := range sizes {
 		for _, colour := range []bool{false, true} {
 			m := NewMonitor()
 			m.Colour = colour
@@ -183,5 +187,64 @@ func TestPickerIgnoresFocusReports(t *testing.T) {
 	}
 	if after := strings.Join(m.View(), "\n"); after != before {
 		t.Errorf("the picker changed on a focus report")
+	}
+}
+
+// One screen through many sizes, as a terminal being resized: at each it
+// is exactly that size, scrolled no further than its end, with the columns
+// that fit; and a size too small to draw in says so and comes back.
+func TestMonitorResizes(t *testing.T) {
+	m := NewMonitor()
+	m.Update(MsgResize{150, 40})
+	m.Update(MsgMonitor{Snap: monitorSnap(30), Full: true})
+	for _, size := range [][2]int{{150, 12}, {100, 8}, {60, 6}, {40, 5}, {monitor.MinWidth, minMonitorRows}, {30, 4}, {120, 3}, {170, 14}, {96, 50}, {200, 7}} {
+		w, h := size[0], size[1]
+		// A change of size keeps the row the screen starts at, where
+		// that still leaves it inside the table.
+		top := m.top
+		m.Update(MsgResize{w, h})
+		if want := max(0, min(top, 32-m.room())); m.top != want {
+			t.Errorf("%dx%d: the screen starts at row %d, want %d", w, h, m.top, want)
+		}
+		m.Update(term.Key{Type: term.KeyEnd})
+		lines := m.View()
+		if len(lines) != h {
+			t.Fatalf("%dx%d: %d lines", w, h, len(lines))
+		}
+		for i, l := range lines {
+			if got := term.Width(l); got != w {
+				t.Errorf("%dx%d: line %d is %d wide: %q", w, h, i, got, l)
+			}
+		}
+		screen := strings.Join(lines, "\n")
+		if w < monitor.MinWidth || h < minMonitorRows {
+			if !strings.Contains(screen, "Too small") {
+				t.Errorf("%dx%d:\n%s", w, h, screen)
+			}
+			continue
+		}
+		// At the end, the last session is on the last row of the table,
+		// and nothing is said to be below.
+		last := lines[h-2]
+		if m.room() > 32 {
+			last = screen // the whole table is shown, with room over
+		}
+		if !strings.Contains(last, "session-29") || strings.Contains(screen, "more below") {
+			t.Errorf("%dx%d: not at the end:\n%s", w, h, screen)
+		}
+		if !strings.Contains(lines[1], "MEM/MAX") || !strings.Contains(lines[h-1], "q quit") || !strings.Contains(lines[0], "monitor") {
+			t.Errorf("%dx%d: heading, footer or title:\n%s", w, h, screen)
+		}
+		if got, want := strings.Contains(lines[1], "MODEL"), w >= 69; got != want {
+			t.Errorf("%dx%d: MODEL shown is %v", w, h, got)
+		}
+		if w >= 34 && !strings.Contains(lines[0], "every 5s") {
+			t.Errorf("%dx%d: the title does not say how often it is read: %q", w, h, lines[0])
+		}
+	}
+	// A screen that has grown past the table shows all of it.
+	m.Update(MsgResize{120, 60})
+	if screen := strings.Join(m.View(), "\n"); !strings.Contains(screen, "session-00") || !strings.Contains(screen, "session-29") {
+		t.Errorf("grown past the table:\n%s", screen)
 	}
 }
