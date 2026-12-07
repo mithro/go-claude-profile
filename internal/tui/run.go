@@ -79,21 +79,7 @@ func Run(tty *os.File, m *Model, msgs <-chan any, stay func(Action)) (Action, er
 		restore()
 		return Action{}, err
 	}
-	// View's lines fill the screen: each is the terminal's width and there
-	// are as many as rows. So nothing is erased after one: an erase with
-	// the cursor on the last column, the wrap pending, may take that
-	// column's character.
-	draw := func() {
-		var b strings.Builder
-		b.WriteString("\x1b[H")
-		for i, l := range m.View() {
-			if i > 0 {
-				b.WriteString("\r\n")
-			}
-			b.WriteString(l)
-		}
-		_, _ = tty.WriteString(b.String())
-	}
+	draw := func() { _, _ = tty.WriteString(frame(m.View())) }
 	draw()
 	for {
 		var act Action
@@ -162,6 +148,29 @@ func Run(tty *os.File, m *Model, msgs <-chan any, stay func(Action)) (Action, er
 		restore()
 		return act, nil
 	}
+}
+
+// frame is what is written to the terminal to draw View's lines over the
+// frame before. There are as many lines as rows, and each is the
+// terminal's width by this program's measure (term.Width). The terminal's
+// own measure may be smaller (a sequence of emoji joined by U+200D is one
+// character of two columns to some), so each row is erased before its
+// text is written, and such a row keeps nothing of the frame before.
+// Before, not after: there the cursor is on the first column, whereas
+// after a line that fills its row it is on the last one with the wrap
+// pending, where an erase may take that column's character. Nothing is
+// erased below the last line: there is no row there.
+func frame(lines []string) string {
+	var b strings.Builder
+	b.WriteString("\x1b[H")
+	for i, l := range lines {
+		if i > 0 {
+			b.WriteString("\r\n")
+		}
+		b.WriteString("\x1b[K")
+		b.WriteString(l)
+	}
+	return b.String()
 }
 
 // readKeys sends what is typed on fd until stop is set. It waits for input

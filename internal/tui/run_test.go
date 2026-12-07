@@ -250,16 +250,26 @@ func TestRunReturnsAFailedReadAsAnError(t *testing.T) {
 	p.shown(leaveScreen)
 }
 
-// Every line Run writes fills its row, and there are as many lines as
-// rows, so nothing is erased after one: with the cursor on the last column
-// and the wrap pending, an erase to the end of the line or of the screen
-// may take that column's character with it.
-func TestRunErasesNothingAfterAFullLine(t *testing.T) {
+// A row is erased before its text is written, with the cursor on the first
+// column, and never after it: a line fills its row by this program's
+// measure, and with the cursor on the last column and the wrap pending, an
+// erase to the end of the line or of the screen may take that column's
+// character with it.
+func TestRunErasesARowBeforeItsTextNeverAfter(t *testing.T) {
 	p := openPty(t)
 	m := testModel("default")
 	load(m)
 	done := runOn(p, m, nil)
+	p.shown("\x1b[H")
 	p.typed("\x12") // Ctrl-R: drawn once more
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		p.mu.Lock()
+		frames := strings.Count(p.out.String(), "\x1b[H")
+		p.mu.Unlock()
+		if frames >= 2 {
+			break
+		}
+	}
 	p.typed("q")
 	if r := p.ended(done); r.err != nil || r.act.Kind != ActQuit {
 		t.Fatalf("Run = %+v, %v; want quit", r.act, r.err)
@@ -271,10 +281,18 @@ func TestRunErasesNothingAfterAFullLine(t *testing.T) {
 	if !strings.Contains(out, "claude-profile") {
 		t.Fatalf("nothing was drawn: %q", out)
 	}
-	for _, erase := range []string{"\x1b[K", "\x1b[0K", "\x1b[J", "\x1b[0J"} {
+	for _, erase := range []string{"\x1b[0K", "\x1b[J", "\x1b[0J"} {
 		if strings.Contains(out, erase) {
-			t.Errorf("%q is written after a line that fills its row", erase)
+			t.Errorf("%q is written", erase)
 		}
+	}
+	// What is left after the rows' own starts must hold no erase.
+	starts := strings.Count(out, "\x1b[H\x1b[K") + strings.Count(out, "\r\n\x1b[K")
+	if all := strings.Count(out, "\x1b[K"); all != starts {
+		t.Errorf("%d of %d erases are not at the start of a row: after a line's text", all-starts, all)
+	}
+	if rows := strings.Count(out, "\x1b[H") + strings.Count(out, "\r\n"); starts != rows || rows < 2*m.H {
+		t.Errorf("%d of %d rows are erased before their text (two frames of %d rows were expected)", starts, rows, m.H)
 	}
 }
 

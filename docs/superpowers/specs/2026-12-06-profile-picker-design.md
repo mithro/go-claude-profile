@@ -262,9 +262,17 @@ writer: it may name a session's ID or a tmux session, which come from a
 registry file and from tmux. Widths come from
 Unicode's East_Asian_Width (W and F are two columns): a width that is
 wrong by one moves every row below it. A frame is as many lines as the
-terminal has rows, each exactly the terminal's width by that measure, and
-is written over the one before with nothing erased after a line: an erase
-with the cursor on the last column may take that column's character.
+terminal has rows, each exactly the terminal's width by that measure,
+which is this program's and not always the terminal's: emoji joined by
+U+200D are counted one by one here (only a session's directory, label and
+window name have the joiner dropped) and drawn as one character of two
+columns by tmux. So a frame is written over the one before with each row
+erased first (`ESC [ K` with the cursor on the row's first column), and a
+row the terminal draws narrower keeps nothing of the frame before.
+Nothing is erased after a line: there the cursor is on the last column
+with the wrap pending, where an erase may take that column's character.
+A row the terminal draws wider than it is counted (a character newer
+than the width table) still wraps, and moves the rows below it.
 
 ### Narrow terminals
 
@@ -365,7 +373,8 @@ opening windows that each run one), so the file has two rules, both in
 ### Nothing moves
 
 Every cell is cut or padded to a fixed number of columns before it is
-styled, and every line is exactly the terminal's width. A profile's
+styled, and every line is exactly the terminal's width by this program's
+measure (see "What is drawn"). A profile's
 sessions arrive as one message, already in order, into a region whose
 height is fixed by the terminal; the labels that need each transcript
 read arrive later into their own cells. The list is not re-sorted while
