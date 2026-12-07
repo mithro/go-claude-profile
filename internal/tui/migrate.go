@@ -679,7 +679,12 @@ func (m *Migrate) confirmLines(w int) []string {
 	s, _ := m.chosenSession()
 	var id, what line
 	id.add("   "+s.ID+"  ", plain)
-	id.add(m.sessionName(s), bold)
+	// Not the ID a second time, where the session has nothing to call it by.
+	if label := term.Clean(s.Label); label != "" {
+		id.add(label, bold)
+	} else {
+		id.add("(untitled)", dim)
+	}
 	verb := "move"
 	if m.Copy {
 		verb = "copy"

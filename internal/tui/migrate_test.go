@@ -286,6 +286,10 @@ func TestMigrateFiltersTheSessions(t *testing.T) {
 	if _, s, _, _ := m.Chosen(); s.ID != "id-old" {
 		t.Errorf("chosen %s", s.ID)
 	}
+	// A session with nothing to call it by is named by its ID, once.
+	m = migrateModel("work", "other", true, false, false)
+	pressM(m, term.KeyEnd, term.KeyEnter)
+	wantScreen(t, m, "the go-ahead for an untitled session", "from work · session id-old · to other · move", "   id-old  (untitled)")
 }
 
 // What a transcript says arrives after the list is drawn: its cells show
