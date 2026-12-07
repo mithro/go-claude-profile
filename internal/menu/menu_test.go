@@ -171,6 +171,31 @@ func TestState(t *testing.T) {
 	}
 }
 
+// A last.json written when there were launch presets may name one
+// ("config:<name>"): what it says of presets is not read, and the rest is.
+func TestStateIgnoresPresetKeys(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "last.json")
+	old := `{"last":"config:claude-ac","did":{"config:claude-ac":"resume","profile:work":"resume"},"window":"new"}`
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := LoadState(path)
+	if want := (State{Last: "", Did: map[string]string{"profile:work": "resume"}, Window: "new"}); !reflect.DeepEqual(got, want) {
+		t.Errorf("LoadState = %+v, want %+v", got, want)
+	}
+	// The next update writes the file without them.
+	if err := UpdateState(path, func(st *State) { st.Last = "profile:work" }); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "config:") {
+		t.Errorf("last.json still names a preset: %s", data)
+	}
+}
+
 // SaveState puts a whole new file in place: the file before is never cut
 // short, so a reader sees the state before or the state after, and never
 // half of one. The mode of the file is kept.

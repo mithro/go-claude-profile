@@ -223,8 +223,13 @@ type State struct {
 	Window string            `json:"window,omitempty"`
 }
 
+// presetKey is how a file written when there were launch presets names
+// one, as the last choice or in Did: such a key is not read.
+const presetKey = "config:"
+
 // LoadState returns what is remembered; the zero State if nothing is, or
-// if the file does not parse. SaveState never leaves half a file, so one
+// if the file does not parse. What an older file says of a launch preset
+// (presetKey) is left out, and so is gone at the next update. SaveState never leaves half a file, so one
 // that does not parse was written by something else and holds nothing to
 // keep: the next update replaces it.
 func LoadState(path string) State {
@@ -237,6 +242,10 @@ func LoadState(path string) State {
 	if st.Did == nil {
 		st.Did = map[string]string{}
 	}
+	if strings.HasPrefix(st.Last, presetKey) {
+		st.Last = ""
+	}
+	maps.DeleteFunc(st.Did, func(key, _ string) bool { return strings.HasPrefix(key, presetKey) })
 	return st
 }
 
