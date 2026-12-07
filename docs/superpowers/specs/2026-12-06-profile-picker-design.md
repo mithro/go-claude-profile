@@ -118,13 +118,13 @@ environment.
 ```
  claude-profile                              launch in: this window (Tab: new tmux window)   claude 2.1.337
 ──────────────────────────────────┬──────────────────────────────────────────────────────────────────────────
- claude@example.com               │ default  ~/.claude                                   claude@example.com
-▸1 default            ●4  ‖1  ▲1  │
- 2 work               ○   ‖1      │ ▸ n  New session             in this window
-     claude-ac (config)           │   s  Settings                ~/.claude/settings.json
+ claude@example.com               │ work  ~/.claude-work                                 claude@example.com
+   default            ○   ‖1      │
+▸1 work               ●4  ‖1  ▲1  │ ▸ n  New session             in this window
+     claude-ac (config)           │   s  Settings                ~/.claude-work/settings.json
    + new profile                  │   c  Chrome                  claude-example ● running  (+1 more it may use)
  me@example.org                   │   p  Plugins, skills, MCPs   30 on · 2 off · 3 skills · 1 MCP
- 3 personal           ●1      ▲1  │      Remote control          on at startup · ⇄ 1 of 4 running attached
+ 2 personal           ●1      ▲1  │      Remote control          on at startup · ⇄ 1 of 4 running attached
    + new profile                  │
  not logged in                    │     state active window    version       directory          session  (66)
    + new profile                  │   ● busy      1m 1         2.1.337     ⇄ ~/src/project-1    fix-the-build
@@ -152,6 +152,19 @@ environment.
   are the basic ones: yellow busy and out of date, green recently active,
   dim idle and past, cyan suspended, magenta remote control. `NO_COLOR`
   turns colours off; bold, dim and reverse stay.
+
+### The reserved profile
+
+`default` (`~/.claude`) is Claude Desktop's (issue #41; the rule is in
+`2026-11-19-claude-profile-design.md`). Its row is drawn like any
+profile's, without a number, and can be entered: its sessions and its
+plugins are information. `n`, `N`, `r`, `s`, `c`, Enter on New session,
+Settings or Chrome, and Enter on a past session do nothing but say so in
+the note line; Enter on a running or suspended session still goes to its
+tmux window, which starts nothing. Its New session row reads "not here:
+reserved for Claude Desktop". With nothing remembered the cursor starts
+on the first profile that is not reserved. The row's cells keep their
+widths.
 
 ### Keys
 

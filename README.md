@@ -116,7 +116,7 @@ make build      # ./claude-profile and ./claude-chrome
 | `claude-profile settings [--path] PROFILE` | Open the profile's `settings.json` in `$VISUAL` or `$EDITOR` (split into words as a shell would, so a path with a space may be quoted; no shell is run); `--path` prints where it is. |
 | `claude-profile list [--json]` | Accounts, profiles, config directories, configs. Warns on stderr when limits set in `config.json` cannot take effect (the slice units are not set up, or `claude` is not claude-profile); the output and exit status are unchanged. |
 | `claude-profile which [--json] <session-uuid \| session-name \| pid>` | The profile, config directory and account that own a session or a running Claude. |
-| `claude-profile migrate [--move \| --copy] [--to P] [--from P] [--dry-run] [--json] [session-uuid \| session-name]` | Move a session to another profile, or fork it there; with no session, pick everything from menus (see [Migrating a session](#migrating-a-session)). |
+| `claude-profile migrate [--move \| --copy] [--to P] [--from P] [--dry-run] [--json] [session-uuid \| session-name]` | Move a session to another profile (never into `default`), or fork it there; with no session, pick everything from menus (see [Migrating a session](#migrating-a-session)). |
 | `claude-profile new [--account EMAIL] NAME` | Create `~/.claude-NAME` and run Claude's own login in it. An `--account` that is not an email address is a usage error. |
 | `claude-profile setup install \| status \| uninstall` | Per-user files: slice units, the temp-dir cleanup rule, config symlinks. |
 | `claude-profile doctor` | Check that launching will work, that the config loads, that `setup install`'s files are there and current ("not set up" or "out of date"), that `claude` runs claude-profile (see [above](#make-claude-run-claude-profile)), and that each Chrome matches its profiles' accounts (with a warning for a Chrome whose account is neither in `accounts` nor logged in to any profile). |
@@ -153,13 +153,13 @@ a full-screen picker:
 ```
  claude-profile                              launch in: this window (Tab: new tmux window)   claude 2.1.337
 ──────────────────────────────────┬──────────────────────────────────────────────────────────────────────────
- claude@example.com               │ default  ~/.claude                                   claude@example.com
-▸1 default            ●4  ‖1  ▲1  │
- 2 work               ○   ‖1      │ ▸ n  New session             in this window
-     claude-ac (config)           │   s  Settings                ~/.claude/settings.json
+ claude@example.com               │ work  ~/.claude-work                                 claude@example.com
+   default            ○   ‖1      │
+▸1 work               ●4  ‖1  ▲1  │ ▸ n  New session             in this window
+     claude-ac (config)           │   s  Settings                ~/.claude-work/settings.json
    + new profile                  │   c  Chrome                  claude-example ● running  (+1 more it may use)
  me@example.org                   │   p  Plugins, skills, MCPs   30 on · 2 off · 3 skills · 1 MCP
- 3 personal           ●1      ▲1  │      Remote control          on at startup · ⇄ 1 of 4 running attached
+ 2 personal           ●1      ▲1  │      Remote control          on at startup · ⇄ 1 of 4 running attached
    + new profile                  │
  not logged in                    │     state active window    version       directory          session  (66)
    + new profile                  │   ● busy      1m 1         2.1.337     ⇄ ~/src/project-1    fix-the-build
@@ -197,7 +197,7 @@ a full-screen picker:
 |---|---|
 | ↑ ↓ (`j` `k`), PgUp PgDn, Home End | Move. |
 | Enter, → on a profile | Into the profile. ← or Esc goes back; Esc on the left quits. |
-| `1`-`9` | That profile. |
+| `1`-`9` | That profile (`default`, which is Claude Desktop's, has no number). |
 | `n` / `N` | A new session: where the Tab switch says / in a new tmux window. |
 | `r` | Onto the newest session that can be resumed. |
 | Enter on a session | Running or suspended: go to its tmux window. Past: resume it, from the directory it was started in. |
@@ -354,8 +354,9 @@ Limits:
 
 ## Profiles and accounts
 
-- `~/.claude` is the profile `default`; it is launched with
-  `CLAUDE_CONFIG_DIR` **unset**, so Claude reads `~/.claude.json`.
+- `~/.claude` is the profile `default`. It is **reserved for Claude
+  Desktop** and never launched in: see
+  [below](#default-is-claude-desktops).
 - Every `~/.claude-<name>` holding `.claude.json` or `.credentials.json` is
   the profile `<name>`, launched with `CLAUDE_CONFIG_DIR=~/.claude-<name>`.
 - A profile's account is read from `oauthAccount.emailAddress` in its
@@ -363,6 +364,42 @@ Limits:
   logged into another account simply moves to that account's group.
 - Credentials are never copied between profiles: each one does its own
   `/login`.
+
+
+### `default` is Claude Desktop's
+
+Claude Desktop starts its own Claude Code sessions in `~/.claude` (with
+`~/.claude.json`). Command-line sessions sharing that directory can
+overwrite its login and settings, so `claude-profile` treats `default` as
+reserved: it reports on it, and starts and changes nothing in it.
+
+- **Refused** (a usage error, exit 2, naming the profiles that can be
+  used): `run --profile default`; a config whose `profile` is `default`,
+  by `--config` or by its own name; `resume`, and `run -- --resume`, of a
+  session only `default` holds; `migrate --to default`; `chrome default
+  CHROME`; `settings default`.
+- **Ignored:** an inherited `CLAUDE_PROFILE=default` (a session Claude
+  Desktop or a bare `claude` started). The picker asks instead.
+- **Not offered:** the picker shows `default` without a number, and on it
+  `n`, `N`, `r`, `s`, `c` and Enter on a past session only say that it is
+  reserved. Its sessions and its plugins can still be looked at, and
+  Enter on a running one goes to its tmux window. The numbered menu
+  prints it without a number.
+- **Still reported:** `list`, `sessions`, `show`, `which` and `doctor`
+  show it, its account and its sessions; `chrome default` and `settings
+  --path default` print what is set. The JSON of `list`, `which` and
+  `show` says `"reserved": true`. `doctor` fails a config that names it.
+- **The one change made in it:** `migrate --move --from default` takes a
+  session out, removing it from `~/.claude` once the copy is verified.
+  That is how sessions leave it; `--copy` leaves it untouched.
+
+Another name for the same directory is reserved too: an `extra_profiles`
+entry that points at `~/.claude`, or a `~/.claude-<name>` that is a link
+to it.
+
+A bare `claude` still lands in `~/.claude`: that is Claude Code's own
+default, and `claude-profile` is not run. See
+[Make `claude` run claude-profile](#make-claude-run-claude-profile).
 
 ## Configuration
 
@@ -437,8 +474,8 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
      "color": {"light": "#eb6834", "dark": "#f07a4a", "xterm": 208}}
   ],
   "profiles": {
-    "default": {"account": "claude@example.com",
-                "chromes": ["claude-example-com", "discord"]}
+    "work": {"account": "claude@example.com",
+             "chromes": ["claude-example-com", "discord"]}
   },
   "chromes": {
     "claude-example-com": {"account": "claude@example.com"},
@@ -536,7 +573,8 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
   unchanged, these two variables included.
 - `claude-profile which --json <uuid|name|pid>` prints a list of
   objects. `profile`, `config_dir` and `account` are always present (an empty
-  string when unknown), and so is `chromes` (the profile's Chromes, possibly
+  string when unknown), and so are `reserved` (true when the profile is
+  `default`) and `chromes` (the profile's Chromes, possibly
   empty); `color` (`{light, dark, xterm}`) is the colour of the account the
   profile is logged in to, or of its configured `account` when it is not
   logged in, and is absent when neither is known; `session_id`, `transcript` and `pid` are
@@ -548,7 +586,8 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
   - `account_details` has one
     `{"email", "color": {"light", "dark", "xterm"}, "color_source"}` per
     account, in the same order; `color_source` is `config` or `fallback`.
-  - Each profile has `name`, `dir`, `default`, `account`, `logged_in` and
+  - Each profile has `name`, `dir`, `default`, `reserved` (true for
+    `default`: nothing is launched in it), `account`, `logged_in` and
     `chromes` always, and `expected_account` and `note` only when
     non-empty.
   - Each config is `{"name", "profile"}`.
@@ -580,7 +619,7 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
   `transcript`, `last_written`, `size` and `last_active`. Times are
   RFC 3339.
 - `claude-profile show --json <profile>` prints one object: `profile`,
-  `config_dir`, `account`, `chromes` (a list of `{"name", "default",
+  `config_dir`, `account`, `reserved`, `chromes` (a list of `{"name", "default",
   "running"}`), `running`, `busy`, `suspended`, `remote_attached` and
   `outdated` (counts of its sessions), `installed_version`, `settings`,
   `settings_exists`, `remote_control_at_startup` (`on`, `off` or
@@ -1106,7 +1145,7 @@ config.json has to describe each one exactly:
 make test        # unit tests; temp files go to ./_tmp, never /tmp
 make test-live   # also starts real systemd user scopes
 make test-chrome-live  # real Chromes on private displays (see internal/chromecli/live_test.go)
-make test-migrate-live MIGRATE_LIVE_FROM=default MIGRATE_LIVE_TO=other
+make test-migrate-live MIGRATE_LIVE_FROM=work MIGRATE_LIVE_TO=other
                  # moves and forks a throwaway session between two of your
                  # logged-in profiles and resumes it in the real Claude Code
                  # on each side (four small requests; see
