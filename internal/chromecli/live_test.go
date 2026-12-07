@@ -22,6 +22,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"image/png"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -527,7 +528,8 @@ func TestLive(t *testing.T) {
 	// A new account Chrome: made fresh, identified by one restart (a real
 	// graceful close and relaunch), validated and granted.
 	out := w.claudeChrome(0, "start", "live", "--fresh")
-	if !strings.Contains(out, "deviceId=live-dev") || !strings.Contains(out, "theme: missing") {
+	if !strings.Contains(out, "deviceId=live-dev") || !strings.Contains(out, "theme: "+theme.OK) ||
+		strings.Contains(out, "colour theme") {
 		t.Fatalf("%s", out)
 	}
 	st := w.chromeState()
@@ -539,6 +541,10 @@ func TestLive(t *testing.T) {
 		t.Errorf("nested display :%d", n)
 	}
 	w.shot("started")
+
+	// The theme start registered in the new profile: Chrome draws its frame
+	// in the account's colour, with nothing done in chrome://extensions.
+	t.Run("Chrome shows the account's colour", func(t *testing.T) { w.framed(t) })
 
 	t.Run("Chrome runs on the filtered bus in a scope, without a debugging port", func(t *testing.T) {
 		cl := cmdline(st.Chrome)
@@ -636,10 +642,53 @@ func TestLive(t *testing.T) {
 		t.Error("status")
 	}
 
-	// Developer mode on, for Load unpacked (while Chrome is stopped).
 	l := w.launcher()
 	dest := l.Cfg.Chromes["live"].UserDataDir(l.Paths.Home, "live")
 	prefsPath := filepath.Join(dest, "Default", "Preferences")
+
+	t.Run("Chrome took the theme as its own", func(t *testing.T) {
+		dir, _, _ := themeDir(l)
+		path, id, err := theme.Resolve(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var p struct {
+			Extensions struct {
+				Settings map[string]map[string]any `json:"settings"`
+				Theme    map[string]any            `json:"theme"`
+			} `json:"extensions"`
+		}
+		data, _ := os.ReadFile(prefsPath)
+		if err := json.Unmarshal(data, &p); err != nil {
+			t.Fatal(err)
+		}
+		e := p.Extensions.Settings[id]
+		t.Logf("extensions.theme %v, extensions.settings.%s %v", p.Extensions.Theme, id, e)
+		if p.Extensions.Theme["id"] != id || e["path"] != path || e["location"] != float64(4) {
+			t.Error("Chrome did not keep the theme")
+		}
+		// What Chrome writes when it has loaded the extension: it was not
+		// merely left as start wrote it.
+		if e["active_permissions"] == nil || p.Extensions.Theme["pack"] == nil {
+			t.Error("Chrome did not load the theme extension")
+		}
+		if _, err := os.Stat(filepath.Join(dir, theme.CachedPack)); err != nil {
+			t.Errorf("Chrome's cache of the colours: %v", err)
+		}
+		if out := w.claudeChrome(0, "status", "live"); !strings.Contains(out, "theme: "+theme.OK) {
+			t.Errorf("%s", out)
+		}
+	})
+
+	// The account's colour changes while its Chrome is stopped.
+	before := w.manifest()
+	cfgPath := filepath.Join(w.env["HOME"], ".config", "claude-profile", "config.json")
+	if err := os.WriteFile(cfgPath, []byte(`{"accounts": [{"email": "`+liveAccount+`", "color": {"light": "#14a03c", "dark": "#0a6e28", "xterm": 34}}], `+
+		`"chromes": {"live": {"account": "`+liveAccount+`"}}, "display": {"mode": "xephyr"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Developer mode on, for Load unpacked (while Chrome is stopped).
 	var prefs map[string]any
 	data, _ := os.ReadFile(prefsPath)
 	if err := json.Unmarshal(data, &prefs); err != nil {
@@ -660,6 +709,17 @@ func TestLive(t *testing.T) {
 		t.Errorf("%s", out)
 	}
 	st = w.chromeState()
+
+	t.Run("a changed colour shows at the next start", func(t *testing.T) {
+		after := w.manifest()
+		if after.Theme.Colors["frame"] != (theme.RGB{0x14, 0xa0, 0x3c}) || after.Theme.Colors["frame"] == before.Theme.Colors["frame"] {
+			t.Fatalf("the manifest was not rewritten: %v", after.Theme.Colors["frame"])
+		}
+		w.framed(t)
+		if !strings.Contains(out, "theme: "+theme.OK) {
+			t.Errorf("%s", out)
+		}
+	})
 
 	t.Run("the extension directory chooser opens inside the nested display", func(t *testing.T) {
 		w.loadUnpacked(t, n, st.Chrome)
@@ -735,6 +795,56 @@ func TestLive(t *testing.T) {
 
 func themeDir(l *launcher.Launcher) (string, string, error) {
 	return filepath.Join(l.Paths.ThemesDir(), theme.Slug(liveAccount)), "", nil
+}
+
+// manifest is the live account's theme manifest, as start wrote it.
+func (w *live) manifest() theme.Manifest {
+	w.t.Helper()
+	dir, _, _ := themeDir(w.launcher())
+	var m theme.Manifest
+	data, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &m); err != nil {
+		w.t.Fatal(err)
+	}
+	return m
+}
+
+// framed checks that the running Chrome draws its window frame in the
+// colour of the theme manifest: a pixel of the tab strip, right of the
+// tabs, in a screenshot of the nested display (the window is at 0,0 and
+// 1280 wide). Without a window manager the window may count as inactive.
+func (w *live) framed(t *testing.T) {
+	t.Helper()
+	m := w.manifest()
+	file := filepath.Join(w.root, "frame.png")
+	want := []theme.RGB{m.Theme.Colors["frame"], m.Theme.Colors["frame_inactive"]}
+	var got theme.RGB
+	for end := time.Now().Add(15 * time.Second); ; time.Sleep(500 * time.Millisecond) {
+		w.claudeChrome(0, "screenshot", "live", "-o", file)
+		f, err := os.Open(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		img, err := png.Decode(f)
+		f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, g, b, _ := img.At(900, 8).RGBA()
+		got = theme.RGB{int(r >> 8), int(g >> 8), int(b >> 8)}
+		if slices.Contains(want, got) {
+			t.Logf("the frame is %v (the theme's frame and inactive frame: %v)", got, want)
+			return
+		}
+		if time.Now().After(end) {
+			break
+		}
+	}
+	w.shot("frame")
+	t.Errorf("the frame is %v, not the theme's %v", got, want)
 }
 
 func runQuiet(c *exec.Cmd) ([]byte, error) {
