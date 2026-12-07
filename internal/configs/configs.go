@@ -1,9 +1,9 @@
-// Package setups works out what a profile made from a setup should hold
+// Package configs works out what a profile made from a config should hold
 // (Resolve), how a profile's directory differs from that (Diff), and makes
 // the files and links right (ApplyFiles). It runs no program: adding
 // marketplaces, plugins and MCP servers is Claude Code's own job, and the
 // caller's to ask for.
-package setups
+package configs
 
 import (
 	"bytes"
@@ -46,7 +46,7 @@ type Dir struct {
 // Lookup finds a profile's directory by its name.
 type Lookup func(profile string) (Dir, bool)
 
-// Plugin is a plugin the setup switches on.
+// Plugin is a plugin the config switches on.
 type Plugin struct {
 	ID          string // name@marketplace
 	Marketplace string
@@ -57,9 +57,9 @@ type Plugin struct {
 	Source string
 }
 
-// Expected is what a profile made from a setup holds.
+// Expected is what a profile made from a config holds.
 type Expected struct {
-	Setup string
+	Config string
 	// Settings is settings.json, decoded with json.Number for numbers.
 	Settings map[string]any
 	// ClaudeMD is CLAUDE.md's content; HasClaudeMD is false when the
@@ -76,25 +76,25 @@ type Expected struct {
 	Plugins []Plugin
 	// Notes say what was left out, and why.
 	Notes []string
-	// Base is the directory the setup is made from; "" for a clean one.
+	// Base is the directory the config is made from; "" for a clean one.
 	Base string
 }
 
-// Resolve works out what the setup named name gives a profile now: bases
+// Resolve works out what the config named name gives a profile now: bases
 // are read as they are at this moment. home is the home directory; lookup
-// finds the profiles a setup may be made from.
+// finds the profiles a config may be made from.
 func Resolve(cfg *config.File, home string, lookup Lookup, name string) (*Expected, error) {
-	s, ok := cfg.SetupNamed(name)
+	s, ok := cfg.ConfigNamed(name)
 	if !ok {
-		return nil, fmt.Errorf("no setup named %q (setups: %s)", name, strings.Join(cfg.SetupNames(), ", "))
+		return nil, fmt.Errorf("no config named %q (configs: %s)", name, strings.Join(cfg.ConfigNames(), ", "))
 	}
-	e := &Expected{Setup: name, Settings: map[string]any{}, Links: map[string]string{}, MCP: map[string]any{}}
+	e := &Expected{Config: name, Settings: map[string]any{}, Links: map[string]string{}, MCP: map[string]any{}}
 	def := Dir{Path: filepath.Join(home, ".claude"), GlobalJSON: filepath.Join(home, ".claude.json")}
 	// Where the marketplaces' sources are looked up: the base, or for a
-	// clean setup the default profile.
+	// clean config the default profile.
 	known := def.Path
 	switch {
-	case s.From == config.SetupClean:
+	case s.From == config.ConfigClean:
 		settings, err := readObject(filepath.Join(def.Path, "settings.json"))
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
@@ -109,7 +109,7 @@ func Resolve(cfg *config.File, home string, lookup Lookup, name string) (*Expect
 			base = Dir{Path: s.From, GlobalJSON: filepath.Join(s.From, ".claude.json")}
 		case s.From != "default":
 			if base, ok = lookup(s.From); !ok {
-				return nil, fmt.Errorf("setup %s is made from profile %q, which does not exist", name, s.From)
+				return nil, fmt.Errorf("config %s is made from profile %q, which does not exist", name, s.From)
 			}
 		}
 		fi, err := os.Stat(base.Path)
@@ -117,16 +117,16 @@ func Resolve(cfg *config.File, home string, lookup Lookup, name string) (*Expect
 		case errors.Is(err, fs.ErrNotExist) && s.From == "default":
 			// A machine with no ~/.claude: the first profile can still
 			// be made, from nothing.
-			e.Notes = append(e.Notes, base.Path+" does not exist: the setup is empty")
+			e.Notes = append(e.Notes, base.Path+" does not exist: the config is empty")
 			return e, e.finish(s, known)
 		case err != nil:
-			return nil, fmt.Errorf("setup %s: %w", name, err)
+			return nil, fmt.Errorf("config %s: %w", name, err)
 		case !fi.IsDir():
-			return nil, fmt.Errorf("setup %s: %s is not a directory", name, base.Path)
+			return nil, fmt.Errorf("config %s: %s is not a directory", name, base.Path)
 		}
 		known, e.Base = base.Path, base.Path
 		if err := e.fromBase(base); err != nil {
-			return nil, fmt.Errorf("setup %s: %w", name, err)
+			return nil, fmt.Errorf("config %s: %w", name, err)
 		}
 	}
 	return e, e.finish(s, known)
@@ -184,17 +184,17 @@ func (e *Expected) fromBase(base Dir) error {
 	return nil
 }
 
-// finish lays the setup's own changes over what the base gave, and works
+// finish lays the config's own changes over what the base gave, and works
 // out the plugins and their marketplaces. known is the directory whose
 // plugins/known_marketplaces.json gives the sources of marketplaces the
 // settings do not list.
-func (e *Expected) finish(s config.Setup, known string) error {
+func (e *Expected) finish(s config.Template, known string) error {
 	for _, key := range slices.Sorted(maps.Keys(s.Settings)) {
 		var val any
 		dec := json.NewDecoder(bytes.NewReader(s.Settings[key]))
 		dec.UseNumber()
 		if err := dec.Decode(&val); err != nil {
-			return fmt.Errorf("setup %s: settings.%s: %w", e.Setup, key, err)
+			return fmt.Errorf("config %s: settings.%s: %w", e.Config, key, err)
 		}
 		switch {
 		case val == nil:
@@ -232,7 +232,7 @@ func (e *Expected) finish(s config.Setup, known string) error {
 	if s.ClaudeMD != "" {
 		data, err := os.ReadFile(s.ClaudeMD)
 		if err != nil {
-			return fmt.Errorf("setup %s: claude_md: %w", e.Setup, err)
+			return fmt.Errorf("config %s: claude_md: %w", e.Config, err)
 		}
 		e.ClaudeMD, e.HasClaudeMD = data, true
 	}
@@ -242,13 +242,13 @@ func (e *Expected) finish(s config.Setup, known string) error {
 	links := slices.Sorted(maps.Keys(e.Links))
 	for _, link := range links {
 		if _, err := os.Stat(e.Links[link]); err != nil {
-			return fmt.Errorf("setup %s: the link %s would lead nowhere: %w", e.Setup, link, err)
+			return fmt.Errorf("config %s: the link %s would lead nowhere: %w", e.Config, link, err)
 		}
 		// A link inside a link would be made in what the outer one leads
 		// to: in the base, for a link to one of the base's directories.
 		for _, other := range links {
 			if strings.HasPrefix(link, other+"/") {
-				return fmt.Errorf("setup %s: the link %s is inside the link %s (the base gives one, the setup's links the other)", e.Setup, link, other)
+				return fmt.Errorf("config %s: the link %s is inside the link %s (the base gives one, the config's links the other)", e.Config, link, other)
 			}
 		}
 	}
@@ -259,7 +259,7 @@ func (e *Expected) finish(s config.Setup, known string) error {
 // of its marketplace. A marketplace the settings do not list themselves is
 // added to them from the base's own list of known marketplaces: that is
 // what `claude plugin marketplace add` writes, and a profile made from the
-// setup must not differ from it for that.
+// config must not differ from it for that.
 func (e *Expected) plugins(known string) error {
 	enabled, _ := e.Settings[keyPlugins].(map[string]any)
 	if len(enabled) == 0 {
@@ -493,12 +493,12 @@ const (
 	KindLink     = "link"
 	KindPlugin   = "plugin" // switched on, and not installed
 	KindMCP      = "mcp"
-	// KindExtraMCP is an MCP server the profile has and the setup does
+	// KindExtraMCP is an MCP server the profile has and the config does
 	// not: reported, and not a mismatch.
 	KindExtraMCP = "extra-mcp"
 )
 
-// Difference is one way a profile differs from its setup.
+// Difference is one way a profile differs from its config.
 type Difference struct {
 	Kind string
 	// Key is the settings key, the link's path, the plugin's ID or the
@@ -513,7 +513,7 @@ type Difference struct {
 }
 
 // Mismatch reports whether the difference means the profile does not match
-// its setup.
+// its config.
 func (d Difference) Mismatch() bool { return d.Kind != KindExtraMCP }
 
 // Name is what the difference is about, for a line of output.
@@ -534,7 +534,7 @@ func (d Difference) Name() string {
 	return "MCP server " + d.Key
 }
 
-// Diff compares the profile in dir with what its setup expects.
+// Diff compares the profile in dir with what its config expects.
 func Diff(e *Expected, dir Dir) ([]Difference, error) {
 	var out []Difference
 	settingsPath := filepath.Join(dir.Path, "settings.json")
@@ -601,7 +601,7 @@ func Diff(e *Expected, dir Dir) ([]Difference, error) {
 		out = append(out, Difference{Kind: KindClaudeMD, What: "missing", Want: e.ClaudeMD})
 	case lerr != nil:
 	case !e.HasClaudeMD:
-		out = append(out, Difference{Kind: KindClaudeMD, What: "the setup gives none", Have: data})
+		out = append(out, Difference{Kind: KindClaudeMD, What: "the config gives none", Have: data})
 	case fi.Mode()&fs.ModeSymlink != 0:
 		target, _ := os.Readlink(path)
 		out = append(out, Difference{Kind: KindClaudeMD, What: "a link to " + target + ", not a copy", Have: data, Want: e.ClaudeMD})
@@ -642,7 +642,7 @@ func Diff(e *Expected, dir Dir) ([]Difference, error) {
 	}
 	for _, link := range stale {
 		target, _ := os.Readlink(filepath.Join(dir.Path, link))
-		out = append(out, Difference{Kind: KindLink, Key: link, What: "a link the setup does not give (to " + target + ")"})
+		out = append(out, Difference{Kind: KindLink, Key: link, What: "a link the config does not give (to " + target + ")"})
 	}
 
 	installed, err := Installed(dir.Path)
@@ -671,12 +671,12 @@ func Diff(e *Expected, dir Dir) ([]Difference, error) {
 		w, wok := e.MCP[name]
 		switch {
 		case !wok:
-			out = append(out, Difference{Kind: KindExtraMCP, Key: name, What: "not in the setup"})
+			out = append(out, Difference{Kind: KindExtraMCP, Key: name, What: "not in the config"})
 		case !hok:
 			out = append(out, Difference{Kind: KindMCP, Key: name, What: "missing"})
 		case !Equal(h, w):
 			// The definitions are not shown: one may hold a token.
-			out = append(out, Difference{Kind: KindMCP, Key: name, What: "differs from the setup's"})
+			out = append(out, Difference{Kind: KindMCP, Key: name, What: "differs from the config's"})
 		}
 	}
 	return out, nil
@@ -692,13 +692,13 @@ func valueDiff(h any, hok bool, w any, wok bool) (Difference, bool) {
 	case !hok:
 		return Difference{What: "missing", Want: pretty(w)}, true
 	case !wok:
-		return Difference{What: "not in the setup", Have: pretty(h)}, true
+		return Difference{What: "not in the config", Have: pretty(h)}, true
 	}
 	return Difference{What: "differs", Have: pretty(h), Want: pretty(w)}, true
 }
 
 // staleLinks are the symlinks in the profile's link directories that the
-// setup does not give. Regular files and directories there are the
+// config does not give. Regular files and directories there are the
 // profile's own, and are not listed.
 func staleLinks(e *Expected, dir string) ([]string, error) {
 	var out []string
@@ -787,7 +787,7 @@ type Change struct {
 var ErrInTheWay = errors.New("a file or directory is where a link belongs")
 
 // ApplyFiles makes the profile's settings.json, CLAUDE.md and links what
-// the setup expects, and returns what it changed. With dryRun it changes
+// the config expects, and returns what it changed. With dryRun it changes
 // nothing and returns what it would change. A file that is replaced or
 // removed is kept beside itself as <name>.before-apply. Nothing is made,
 // changed or removed through a directory of the profile that is a link.
@@ -865,9 +865,9 @@ func applyFiles(e *Expected, dir string, dryRun, keep bool) ([]Change, error) {
 			}
 		}
 	case !e.HasClaudeMD && lerr == nil:
-		what := "removed: the setup gives none (kept as CLAUDE.md.before-apply)"
+		what := "removed: the config gives none (kept as CLAUDE.md.before-apply)"
 		if isLink {
-			what = "the link removed: the setup gives none"
+			what = "the link removed: the config gives none"
 		}
 		out = append(out, Change{Path: "CLAUDE.md", What: what, Have: old})
 		if !dryRun {
@@ -924,7 +924,7 @@ func applyFiles(e *Expected, dir string, dryRun, keep bool) ([]Change, error) {
 		return out, err
 	}
 	for _, link := range stale {
-		out = append(out, Change{Path: link, What: "the link removed: the setup does not give it"})
+		out = append(out, Change{Path: link, What: "the link removed: the config does not give it"})
 		if !dryRun {
 			if err := os.Remove(filepath.Join(dir, link)); err != nil {
 				return out, err

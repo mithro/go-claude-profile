@@ -46,10 +46,10 @@ func TestChromeCommandWritesTheComment(t *testing.T) {
 	}
 }
 
-// `new` makes the config.json that records the profile's setup when there
+// `new` makes the config.json that records the profile's config when there
 // is none: that file has the note too. So does one `apply` writes.
 func TestNewAndApplyWriteTheComment(t *testing.T) {
-	f, _, _ := setupsFixture(t)
+	f, _, _ := configsFixture(t)
 	path := filepath.Join(f.home, ".config", "claude-profile", "config.json")
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
@@ -57,21 +57,21 @@ func TestNewAndApplyWriteTheComment(t *testing.T) {
 	if code := f.run("claude-profile", "new", "fresh"); code != exitOK {
 		t.Fatalf("new: exit %d: %s", code, f.errb)
 	}
-	if got := f.recordedSetup("fresh"); got != "default" || !f.commentFirst() {
+	if got := f.recordedConfig("fresh"); got != "default" || !f.commentFirst() {
 		data, _ := os.ReadFile(path)
-		t.Errorf("after new (setup %q):\n%s", got, data)
+		t.Errorf("after new (config %q):\n%s", got, data)
 	}
 
 	// apply, on a file written by hand without the comment.
 	work := f.profile("work", "w@example.com")
 	f.write(filepath.Join(work, "settings.json"), `{}`, 0o644)
-	f.config(`{"profiles": {"fresh": {"setup": "default"}}}`)
-	if code := f.run("claude-profile", "apply", "--setup", "clean", "work"); code != exitOK {
+	f.config(`{"profiles": {"fresh": {"config": "default"}}}`)
+	if code := f.run("claude-profile", "apply", "--config", "clean", "work"); code != exitOK {
 		t.Fatalf("apply: exit %d: %s", code, f.errb)
 	}
-	if got := f.recordedSetup("work"); got != "clean" || !f.commentFirst() {
+	if got := f.recordedConfig("work"); got != "clean" || !f.commentFirst() {
 		data, _ := os.ReadFile(path)
-		t.Errorf("after apply (setup %q):\n%s", got, data)
+		t.Errorf("after apply (config %q):\n%s", got, data)
 	}
 }
 

@@ -78,7 +78,6 @@ func TestLoadRejects(t *testing.T) {
 		"profile name":         {`{"profiles": {"Work": {}}}`, `invalid profile name "Work"`},
 		"reserved name":        {`{"profiles": {"tmp": {}}}`, `"tmp" is reserved`},
 		"extra default":        {`{"extra_profiles": {"default": "/x"}}`, "cannot be redefined"},
-		"launch presets":       {`{"configs": {"claude-w": {"profile": "work"}}}`, `unknown field "configs"`},
 		"slice limit":          {`{"profiles": {"w": {"slice_limits": {"Nice": "5"}}}}`, `"Nice" is not one of`},
 		"bad json":             {`{`, "unexpected EOF"},
 		"account unknown key":  {`{"accounts": [{"email": "a@example.com", "colour": {}}]}`, `accounts[0]: json: unknown field "colour"`},
@@ -101,7 +100,7 @@ func TestLoadRejects(t *testing.T) {
 		"comment list":         {`{"_comment": ["x"]}`, "_comment: must be a string"},
 		"comment in profile":   {`{"profiles": {"w": {"_comment": "x"}}}`, `unknown field "_comment"`},
 		"comment as profile":   {`{"profiles": {"_comment": {}}}`, `invalid profile name "_comment"`},
-		"comment in setup":     {`{"setups": {"s": {"from": "clean", "_comment": "x"}}}`, `unknown field "_comment"`},
+		"comment in config":    {`{"configs": {"s": {"from": "clean", "_comment": "x"}}}`, `unknown field "_comment"`},
 		"comment in chrome":    {`{"chromes": {"a": {"account": "a@example.com", "_comment": "x"}}}`, `unknown field "_comment"`},
 		"comment in display":   {`{"display": {"_comment": "x"}}`, `unknown field "_comment"`},
 		"comment in account":   {`{"accounts": [{"email": "a@example.com", "_comment": "x"}]}`, `unknown field "_comment"`},
@@ -114,6 +113,36 @@ func TestLoadRejects(t *testing.T) {
 			_, err := Load(writeConfig(t, tc.body), "/home/u")
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// What an older config.json had, and this one has not, is an unknown key
+// like any other: the launch presets' keys under configs.<name>, name_arg
+// among them, and the names configs had as "setups". No key has a message
+// of its own, and none is converted.
+func TestLoadRejectsTheKeysOfOlderVersions(t *testing.T) {
+	for name, tc := range map[string]struct{ body, key string }{
+		"a preset's profile":        {`{"configs": {"claude-w": {"profile": "work"}}}`, "profile"},
+		"a preset's args":           {`{"configs": {"claude-w": {"from": "clean", "args": ["--model", "opus"]}}}`, "args"},
+		"a preset's env":            {`{"configs": {"claude-w": {"from": "clean", "env": {"A": "b"}}}}`, "env"},
+		"a preset's env_default":    {`{"configs": {"claude-w": {"from": "clean", "env_default": {"A": "b"}}}}`, "env_default"},
+		"a preset's require_env":    {`{"configs": {"claude-w": {"from": "clean", "require_env": ["A"]}}}`, "require_env"},
+		"a preset's path_prepend":   {`{"configs": {"claude-w": {"from": "clean", "path_prepend": ["~/bin"]}}}`, "path_prepend"},
+		"a preset's session_limits": {`{"configs": {"claude-w": {"from": "clean", "session_limits": {"TasksMax": "10"}}}}`, "session_limits"},
+		"a preset's name_arg":       {`{"configs": {"claude-w": {"from": "clean", "name_arg": {"env": "A"}}}}`, "name_arg"},
+		"setups":                    {`{"setups": {"lean": {"from": "clean"}}}`, "setups"},
+		"a profile's setup":         {`{"profiles": {"work": {"setup": "clean"}}}`, "setup"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := writeConfig(t, tc.body)
+			_, err := Load(path, "/home/u")
+			if want := path + `: json: unknown field "` + tc.key + `"`; err == nil || err.Error() != want {
+				t.Fatalf("err:\n got %v\nwant %s", err, want)
+			}
+			if key, ok := UnknownField(err); !ok || key != tc.key {
+				t.Errorf("UnknownField = %q, %v", key, ok)
 			}
 		})
 	}
@@ -165,9 +194,9 @@ func TestConfiguredLimits(t *testing.T) {
 	}
 }
 
-func TestLoadSetups(t *testing.T) {
+func TestLoadConfigs(t *testing.T) {
 	f, err := Load(writeConfig(t, `{
-		"setups": {
+		"configs": {
 			"work": {"from": "default", "settings": {"model": "opus", "ratio": 1.50, "theme": null,
 				"enabledPlugins": {"a@m": true, "b@m": null}, "extraKnownMarketplaces": {"m": {"source": {"source": "github", "repo": "o/r"}}}},
 				"plugins": ["code-review@claude-plugins-official"],
@@ -181,10 +210,10 @@ func TestLoadSetups(t *testing.T) {
 			"n0-dash": {"from": "default"}
 		},
 		"profiles": {
-			"review": {"setup": "bare-review"},
-			"a": {"setup": "default"},
-			"b": {"setup": "clean"},
-			"c": {"setup": "work", "account": "c@example.com"},
+			"review": {"config": "bare-review"},
+			"a": {"config": "default"},
+			"b": {"config": "clean"},
+			"c": {"config": "work", "account": "c@example.com"},
 			"none": {},
 			"default": {"slice_limits": {"MemoryMax": "24G"}}
 		}
@@ -193,15 +222,15 @@ func TestLoadSetups(t *testing.T) {
 		t.Fatal(err)
 	}
 	for prof, want := range map[string]string{"review": "bare-review", "a": "default", "b": "clean", "c": "work", "none": "", "default": "", "absent": ""} {
-		if got := f.Profiles[prof].Setup; got != want {
-			t.Errorf("profiles.%s.setup = %q, want %q", prof, got, want)
+		if got := f.Profiles[prof].Config; got != want {
+			t.Errorf("profiles.%s.config = %q, want %q", prof, got, want)
 		}
 	}
 	if got := f.Profiles["c"].Account; got != "c@example.com" {
 		t.Errorf("profiles.c.account = %q", got)
 	}
 
-	work := f.Setups["work"]
+	work := f.Configs["work"]
 	if work.From != "default" || work.FromDir() {
 		t.Errorf("work.From = %q, FromDir %v", work.From, work.FromDir())
 	}
@@ -239,78 +268,78 @@ func TestLoadSetups(t *testing.T) {
 		"bare-review": {"clean", false},
 		"n0-dash":     {"default", false},
 	} {
-		s := f.Setups[name]
+		s := f.Configs[name]
 		if s.From != want.from || s.FromDir() != want.dir {
-			t.Errorf("setups.%s: from = %q, FromDir %v; want %q, %v", name, s.From, s.FromDir(), want.from, want.dir)
+			t.Errorf("configs.%s: from = %q, FromDir %v; want %q, %v", name, s.From, s.FromDir(), want.from, want.dir)
 		}
 	}
-	if got := f.Setups["tilde-dir"].ClaudeMD; got != "/abs/notes.md" {
+	if got := f.Configs["tilde-dir"].ClaudeMD; got != "/abs/notes.md" {
 		t.Errorf("tilde-dir.claude_md = %q", got)
 	}
-	if got := f.Setups["like-zed"]; got.ClaudeMD != "" || len(got.Links) != 0 || len(got.Settings) != 0 || len(got.Plugins) != 0 {
+	if got := f.Configs["like-zed"]; got.ClaudeMD != "" || len(got.Links) != 0 || len(got.Settings) != 0 || len(got.Plugins) != 0 {
 		t.Errorf("like-zed = %+v, want only from", got)
 	}
 }
 
-func TestLoadRejectsSetups(t *testing.T) {
-	setup := func(body string) string { return `{"setups": {"w": ` + body + `}}` }
+func TestLoadRejectsConfigs(t *testing.T) {
+	entry := func(body string) string { return `{"configs": {"w": ` + body + `}}` }
 	cases := map[string]struct{ body, want string }{
-		"profile unknown setup":       {`{"setups": {"work": {"from": "clean"}, "alpha": {"from": "clean"}}, "profiles": {"p": {"setup": "nope"}}}`, `profiles.p.setup: no setup named "nope" (setups: default, clean, alpha, work)`},
-		"profile unknown, no setups":  {`{"profiles": {"p": {"setup": "work"}}}`, `profiles.p.setup: no setup named "work" (setups: default, clean)`},
-		"default profile with setup":  {`{"profiles": {"default": {"setup": "clean"}}}`, "profiles.default.setup: the default profile is what setups are made from"},
-		"default profile own setup":   {`{"profiles": {"default": {"setup": "default"}}}`, "profiles.default.setup"},
-		"setup not a string":          {`{"profiles": {"p": {"setup": ["clean"]}}}`, "cannot unmarshal"},
-		"setup named default":         {`{"setups": {"default": {"from": "clean"}}}`, `setups: "default" is built in and cannot be redefined`},
-		"setup named clean":           {`{"setups": {"clean": {"from": "clean"}}}`, `setups: "clean" is built in and cannot be redefined`},
-		"setup name upper case":       {`{"setups": {"Work": {"from": "clean"}}}`, `setups: invalid setup name "Work"`},
-		"setup name with a space":     {`{"setups": {"my work": {"from": "clean"}}}`, `setups: invalid setup name "my work"`},
-		"setup name leading dash":     {`{"setups": {"-w": {"from": "clean"}}}`, `setups: invalid setup name "-w"`},
-		"setup name with a slash":     {`{"setups": {"a/b": {"from": "clean"}}}`, `setups: invalid setup name "a/b"`},
-		"setup name empty":            {`{"setups": {"": {"from": "clean"}}}`, `setups: invalid setup name ""`},
-		"no from":                     {setup(`{}`), "setups.w: from is required"},
-		"empty from":                  {setup(`{"from": "", "plugins": ["a@m"]}`), "setups.w: from is required"},
-		"from not a name or path":     {setup(`{"from": "Not A Name"}`), `setups.w.from: "Not A Name" is not clean, a profile's name, or a directory`},
-		"from relative path":          {setup(`{"from": "./base"}`), `setups.w.from: "./base" is not clean`},
-		"from relative path 2":        {setup(`{"from": "bases/one"}`), `setups.w.from: "bases/one" is not clean`},
-		"from another's home":         {setup(`{"from": "~other/base"}`), `setups.w.from: "~other/base" is not clean`},
-		"from the reserved name":      {setup(`{"from": "tmp"}`), `setups.w.from: "tmp" is not clean`},
-		"from not a string":           {setup(`{"from": 5}`), "cannot unmarshal"},
-		"enabledPlugins a list":       {setup(`{"from": "clean", "settings": {"enabledPlugins": ["a@m"]}}`), "setups.w.settings.enabledPlugins: must be an object"},
-		"enabledPlugins a bool":       {setup(`{"from": "clean", "settings": {"enabledPlugins": true}}`), "setups.w.settings.enabledPlugins: must be an object"},
-		"enabledPlugins a string":     {setup(`{"from": "clean", "settings": {"enabledPlugins": "a@m"}}`), "setups.w.settings.enabledPlugins: must be an object"},
-		"marketplaces a list":         {setup(`{"from": "clean", "settings": {"extraKnownMarketplaces": []}}`), "setups.w.settings.extraKnownMarketplaces: must be an object"},
-		"settings an empty key":       {setup(`{"from": "clean", "settings": {"": 1}}`), "setups.w.settings: an empty key"},
-		"settings not an object":      {setup(`{"from": "clean", "settings": ["model"]}`), "cannot unmarshal"},
-		"plugin without @":            {setup(`{"from": "clean", "plugins": ["a@m", "code-review"]}`), `setups.w.plugins: "code-review" is not NAME@MARKETPLACE`},
-		"plugin without a name":       {setup(`{"from": "clean", "plugins": ["@m"]}`), `setups.w.plugins: "@m" is not NAME@MARKETPLACE`},
-		"plugin without marketplace":  {setup(`{"from": "clean", "plugins": ["a@"]}`), `setups.w.plugins: "a@" is not NAME@MARKETPLACE`},
-		"plugin with a space":         {setup(`{"from": "clean", "plugins": ["a b@m"]}`), `setups.w.plugins: "a b@m" is not NAME@MARKETPLACE`},
-		"plugin empty":                {setup(`{"from": "clean", "plugins": [""]}`), `setups.w.plugins: "" is not NAME@MARKETPLACE`},
-		"plugins not a list":          {setup(`{"from": "clean", "plugins": {"a@m": true}}`), "cannot unmarshal"},
-		"claude_md relative":          {setup(`{"from": "clean", "claude_md": "notes/CLAUDE.md"}`), `setups.w.claude_md: "notes/CLAUDE.md" must be absolute, or start with ~/`},
-		"claude_md dot relative":      {setup(`{"from": "clean", "claude_md": "./CLAUDE.md"}`), `setups.w.claude_md: "./CLAUDE.md" must be absolute`},
-		"claude_md another's home":    {setup(`{"from": "clean", "claude_md": "~other/CLAUDE.md"}`), `setups.w.claude_md: "~other/CLAUDE.md" must be absolute`},
-		"link absolute":               {setup(`{"from": "clean", "links": {"/etc/x": "/t"}}`), `setups.w.links: "/etc/x" is not a path inside the profile`},
-		"link up":                     {setup(`{"from": "clean", "links": {"../x": "/t"}}`), `setups.w.links: "../x" is not a path inside the profile`},
-		"link up from inside":         {setup(`{"from": "clean", "links": {"skills/../../x": "/t"}}`), `setups.w.links: "skills/../../x" is not a path inside the profile`},
-		"link with .. inside":         {setup(`{"from": "clean", "links": {"skills/../x": "/t"}}`), `setups.w.links: "skills/../x" is not a path inside the profile`},
-		"link only ..":                {setup(`{"from": "clean", "links": {"..": "/t"}}`), `setups.w.links: ".." is not a path inside the profile`},
-		"link empty":                  {setup(`{"from": "clean", "links": {"": "/t"}}`), `setups.w.links: "" is not a path inside the profile`},
-		"link settings.json":          {setup(`{"from": "clean", "links": {"settings.json": "/t"}}`), `setups.w.links: "settings.json" cannot be a link`},
-		"link CLAUDE.md":              {setup(`{"from": "clean", "links": {"CLAUDE.md": "/t"}}`), `setups.w.links: "CLAUDE.md" cannot be a link`},
-		"link plugins/x":              {setup(`{"from": "clean", "links": {"plugins/x": "/t"}}`), `setups.w.links: "plugins/x" cannot be a link`},
-		"link plugins":                {setup(`{"from": "clean", "links": {"plugins": "/t"}}`), `setups.w.links: "plugins" cannot be a link`},
-		"link .credentials.json":      {setup(`{"from": "clean", "links": {".credentials.json": "/t"}}`), `setups.w.links: ".credentials.json" cannot be a link`},
-		"link .claude.json":           {setup(`{"from": "clean", "links": {".claude.json": "/t"}}`), `setups.w.links: ".claude.json" cannot be a link`},
-		"link projects/x":             {setup(`{"from": "clean", "links": {"projects/x": "/t"}}`), `setups.w.links: "projects/x" cannot be a link`},
-		"link target relative":        {setup(`{"from": "clean", "links": {"skills/x": "rel/t"}}`), `setups.w.links.skills/x: "rel/t" must be absolute, or start with ~/`},
-		"link target dot relative":    {setup(`{"from": "clean", "links": {"skills/x": "../t"}}`), `setups.w.links.skills/x: "../t" must be absolute`},
-		"link target empty":           {setup(`{"from": "clean", "links": {"skills/x": ""}}`), `setups.w.links.skills/x: "" must be absolute`},
-		"link target not a string":    {setup(`{"from": "clean", "links": {"skills/x": ["/t"]}}`), "cannot unmarshal"},
-		"unknown key in a setup":      {setup(`{"from": "clean", "plugin": ["a@m"]}`), `unknown field "plugin"`},
-		"unknown key in a setup 2":    {setup(`{"frm": "clean"}`), `unknown field "frm"`},
-		"setups not an object":        {`{"setups": ["work"]}`, "cannot unmarshal"},
-		"second setup is the bad one": {`{"setups": {"ok": {"from": "clean"}, "bad": {}}}`, "setups.bad: from is required"},
+		"profile unknown config":       {`{"configs": {"work": {"from": "clean"}, "alpha": {"from": "clean"}}, "profiles": {"p": {"config": "nope"}}}`, `profiles.p.config: no config named "nope" (configs: default, clean, alpha, work)`},
+		"profile unknown, no configs":  {`{"profiles": {"p": {"config": "work"}}}`, `profiles.p.config: no config named "work" (configs: default, clean)`},
+		"default profile with config":  {`{"profiles": {"default": {"config": "clean"}}}`, "profiles.default.config: the default profile is what configs are made from"},
+		"default profile own config":   {`{"profiles": {"default": {"config": "default"}}}`, "profiles.default.config"},
+		"config not a string":          {`{"profiles": {"p": {"config": ["clean"]}}}`, "cannot unmarshal"},
+		"config named default":         {`{"configs": {"default": {"from": "clean"}}}`, `configs: "default" is built in and cannot be redefined`},
+		"config named clean":           {`{"configs": {"clean": {"from": "clean"}}}`, `configs: "clean" is built in and cannot be redefined`},
+		"config name upper case":       {`{"configs": {"Work": {"from": "clean"}}}`, `configs: invalid config name "Work"`},
+		"config name with a space":     {`{"configs": {"my work": {"from": "clean"}}}`, `configs: invalid config name "my work"`},
+		"config name leading dash":     {`{"configs": {"-w": {"from": "clean"}}}`, `configs: invalid config name "-w"`},
+		"config name with a slash":     {`{"configs": {"a/b": {"from": "clean"}}}`, `configs: invalid config name "a/b"`},
+		"config name empty":            {`{"configs": {"": {"from": "clean"}}}`, `configs: invalid config name ""`},
+		"no from":                      {entry(`{}`), "configs.w: from is required"},
+		"empty from":                   {entry(`{"from": "", "plugins": ["a@m"]}`), "configs.w: from is required"},
+		"from not a name or path":      {entry(`{"from": "Not A Name"}`), `configs.w.from: "Not A Name" is not clean, a profile's name, or a directory`},
+		"from relative path":           {entry(`{"from": "./base"}`), `configs.w.from: "./base" is not clean`},
+		"from relative path 2":         {entry(`{"from": "bases/one"}`), `configs.w.from: "bases/one" is not clean`},
+		"from another's home":          {entry(`{"from": "~other/base"}`), `configs.w.from: "~other/base" is not clean`},
+		"from the reserved name":       {entry(`{"from": "tmp"}`), `configs.w.from: "tmp" is not clean`},
+		"from not a string":            {entry(`{"from": 5}`), "cannot unmarshal"},
+		"enabledPlugins a list":        {entry(`{"from": "clean", "settings": {"enabledPlugins": ["a@m"]}}`), "configs.w.settings.enabledPlugins: must be an object"},
+		"enabledPlugins a bool":        {entry(`{"from": "clean", "settings": {"enabledPlugins": true}}`), "configs.w.settings.enabledPlugins: must be an object"},
+		"enabledPlugins a string":      {entry(`{"from": "clean", "settings": {"enabledPlugins": "a@m"}}`), "configs.w.settings.enabledPlugins: must be an object"},
+		"marketplaces a list":          {entry(`{"from": "clean", "settings": {"extraKnownMarketplaces": []}}`), "configs.w.settings.extraKnownMarketplaces: must be an object"},
+		"settings an empty key":        {entry(`{"from": "clean", "settings": {"": 1}}`), "configs.w.settings: an empty key"},
+		"settings not an object":       {entry(`{"from": "clean", "settings": ["model"]}`), "cannot unmarshal"},
+		"plugin without @":             {entry(`{"from": "clean", "plugins": ["a@m", "code-review"]}`), `configs.w.plugins: "code-review" is not NAME@MARKETPLACE`},
+		"plugin without a name":        {entry(`{"from": "clean", "plugins": ["@m"]}`), `configs.w.plugins: "@m" is not NAME@MARKETPLACE`},
+		"plugin without marketplace":   {entry(`{"from": "clean", "plugins": ["a@"]}`), `configs.w.plugins: "a@" is not NAME@MARKETPLACE`},
+		"plugin with a space":          {entry(`{"from": "clean", "plugins": ["a b@m"]}`), `configs.w.plugins: "a b@m" is not NAME@MARKETPLACE`},
+		"plugin empty":                 {entry(`{"from": "clean", "plugins": [""]}`), `configs.w.plugins: "" is not NAME@MARKETPLACE`},
+		"plugins not a list":           {entry(`{"from": "clean", "plugins": {"a@m": true}}`), "cannot unmarshal"},
+		"claude_md relative":           {entry(`{"from": "clean", "claude_md": "notes/CLAUDE.md"}`), `configs.w.claude_md: "notes/CLAUDE.md" must be absolute, or start with ~/`},
+		"claude_md dot relative":       {entry(`{"from": "clean", "claude_md": "./CLAUDE.md"}`), `configs.w.claude_md: "./CLAUDE.md" must be absolute`},
+		"claude_md another's home":     {entry(`{"from": "clean", "claude_md": "~other/CLAUDE.md"}`), `configs.w.claude_md: "~other/CLAUDE.md" must be absolute`},
+		"link absolute":                {entry(`{"from": "clean", "links": {"/etc/x": "/t"}}`), `configs.w.links: "/etc/x" is not a path inside the profile`},
+		"link up":                      {entry(`{"from": "clean", "links": {"../x": "/t"}}`), `configs.w.links: "../x" is not a path inside the profile`},
+		"link up from inside":          {entry(`{"from": "clean", "links": {"skills/../../x": "/t"}}`), `configs.w.links: "skills/../../x" is not a path inside the profile`},
+		"link with .. inside":          {entry(`{"from": "clean", "links": {"skills/../x": "/t"}}`), `configs.w.links: "skills/../x" is not a path inside the profile`},
+		"link only ..":                 {entry(`{"from": "clean", "links": {"..": "/t"}}`), `configs.w.links: ".." is not a path inside the profile`},
+		"link empty":                   {entry(`{"from": "clean", "links": {"": "/t"}}`), `configs.w.links: "" is not a path inside the profile`},
+		"link settings.json":           {entry(`{"from": "clean", "links": {"settings.json": "/t"}}`), `configs.w.links: "settings.json" cannot be a link`},
+		"link CLAUDE.md":               {entry(`{"from": "clean", "links": {"CLAUDE.md": "/t"}}`), `configs.w.links: "CLAUDE.md" cannot be a link`},
+		"link plugins/x":               {entry(`{"from": "clean", "links": {"plugins/x": "/t"}}`), `configs.w.links: "plugins/x" cannot be a link`},
+		"link plugins":                 {entry(`{"from": "clean", "links": {"plugins": "/t"}}`), `configs.w.links: "plugins" cannot be a link`},
+		"link .credentials.json":       {entry(`{"from": "clean", "links": {".credentials.json": "/t"}}`), `configs.w.links: ".credentials.json" cannot be a link`},
+		"link .claude.json":            {entry(`{"from": "clean", "links": {".claude.json": "/t"}}`), `configs.w.links: ".claude.json" cannot be a link`},
+		"link projects/x":              {entry(`{"from": "clean", "links": {"projects/x": "/t"}}`), `configs.w.links: "projects/x" cannot be a link`},
+		"link target relative":         {entry(`{"from": "clean", "links": {"skills/x": "rel/t"}}`), `configs.w.links.skills/x: "rel/t" must be absolute, or start with ~/`},
+		"link target dot relative":     {entry(`{"from": "clean", "links": {"skills/x": "../t"}}`), `configs.w.links.skills/x: "../t" must be absolute`},
+		"link target empty":            {entry(`{"from": "clean", "links": {"skills/x": ""}}`), `configs.w.links.skills/x: "" must be absolute`},
+		"link target not a string":     {entry(`{"from": "clean", "links": {"skills/x": ["/t"]}}`), "cannot unmarshal"},
+		"unknown key in a config":      {entry(`{"from": "clean", "plugin": ["a@m"]}`), `unknown field "plugin"`},
+		"unknown key in a config 2":    {entry(`{"frm": "clean"}`), `unknown field "frm"`},
+		"configs not an object":        {`{"configs": ["work"]}`, "cannot unmarshal"},
+		"second config is the bad one": {`{"configs": {"ok": {"from": "clean"}, "bad": {}}}`, "configs.bad: from is required"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -322,8 +351,8 @@ func TestLoadRejectsSetups(t *testing.T) {
 	}
 }
 
-// What Load accepts in a setup that is close to what it rejects.
-func TestLoadAcceptsSetups(t *testing.T) {
+// What Load accepts in a config that is close to what it rejects.
+func TestLoadAcceptsConfigs(t *testing.T) {
 	for name, body := range map[string]string{
 		"enabledPlugins null":      `{"from": "clean", "settings": {"enabledPlugins": null}}`,
 		"enabledPlugins empty":     `{"from": "clean", "settings": {"enabledPlugins": {}}}`,
@@ -336,73 +365,73 @@ func TestLoadAcceptsSetups(t *testing.T) {
 		"plugin with dots":         `{"from": "clean", "plugins": ["a.b_c-d@claude-plugins.official"]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := Load(writeConfig(t, `{"setups": {"w": `+body+`}}`), "/home/u"); err != nil {
+			if _, err := Load(writeConfig(t, `{"configs": {"w": `+body+`}}`), "/home/u"); err != nil {
 				t.Errorf("rejected: %v", err)
 			}
 		})
 	}
 }
 
-func TestSetupNames(t *testing.T) {
+func TestConfigNames(t *testing.T) {
 	// With no config file there are still the two built in.
 	f, err := Load(filepath.Join(t.TempDir(), "absent.json"), "/home/u")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := f.SetupNames(); !reflect.DeepEqual(got, []string{"default", "clean"}) {
-		t.Errorf("SetupNames with no config = %q", got)
+	if got := f.ConfigNames(); !reflect.DeepEqual(got, []string{"default", "clean"}) {
+		t.Errorf("ConfigNames with no config = %q", got)
 	}
 	// default first, then clean, then the file's by name: not all sorted.
-	f, err = Load(writeConfig(t, `{"setups": {"work": {"from": "default"}, "alpha": {"from": "clean"}, "b2": {"from": "/x"}}}`), "/home/u")
+	f, err = Load(writeConfig(t, `{"configs": {"work": {"from": "default"}, "alpha": {"from": "clean"}, "b2": {"from": "/x"}}}`), "/home/u")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := f.SetupNames(); !reflect.DeepEqual(got, []string{"default", "clean", "alpha", "b2", "work"}) {
-		t.Errorf("SetupNames = %q", got)
+	if got := f.ConfigNames(); !reflect.DeepEqual(got, []string{"default", "clean", "alpha", "b2", "work"}) {
+		t.Errorf("ConfigNames = %q", got)
 	}
 	// The list is the caller's own: appending to it changes no other.
-	_ = append(f.SetupNames(), "x")
-	if got := f.SetupNames(); len(got) != 5 {
-		t.Errorf("SetupNames after an append = %q", got)
+	_ = append(f.ConfigNames(), "x")
+	if got := f.ConfigNames(); len(got) != 5 {
+		t.Errorf("ConfigNames after an append = %q", got)
 	}
 }
 
-func TestSetupNamed(t *testing.T) {
-	f, err := Load(writeConfig(t, `{"setups": {"work": {"from": "~/base", "plugins": ["a@m"]}}}`), "/home/u")
+func TestConfigNamed(t *testing.T) {
+	f, err := Load(writeConfig(t, `{"configs": {"work": {"from": "~/base", "plugins": ["a@m"]}}}`), "/home/u")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s, ok := f.SetupNamed("default"); !ok || !reflect.DeepEqual(s, Setup{From: "default"}) {
-		t.Errorf("SetupNamed(default) = %+v, %v", s, ok)
+	if s, ok := f.ConfigNamed("default"); !ok || !reflect.DeepEqual(s, Template{From: "default"}) {
+		t.Errorf("ConfigNamed(default) = %+v, %v", s, ok)
 	}
-	if s, ok := f.SetupNamed("clean"); !ok || !reflect.DeepEqual(s, Setup{From: "clean"}) {
-		t.Errorf("SetupNamed(clean) = %+v, %v", s, ok)
+	if s, ok := f.ConfigNamed("clean"); !ok || !reflect.DeepEqual(s, Template{From: "clean"}) {
+		t.Errorf("ConfigNamed(clean) = %+v, %v", s, ok)
 	}
-	if s, ok := f.SetupNamed("work"); !ok || s.From != "/home/u/base" || !reflect.DeepEqual(s.Plugins, []string{"a@m"}) {
-		t.Errorf("SetupNamed(work) = %+v, %v", s, ok)
+	if s, ok := f.ConfigNamed("work"); !ok || s.From != "/home/u/base" || !reflect.DeepEqual(s.Plugins, []string{"a@m"}) {
+		t.Errorf("ConfigNamed(work) = %+v, %v", s, ok)
 	}
 	for _, name := range []string{"nope", "", "Default", "WORK"} {
-		if s, ok := f.SetupNamed(name); ok {
-			t.Errorf("SetupNamed(%q) = %+v, want none", name, s)
+		if s, ok := f.ConfigNamed(name); ok {
+			t.Errorf("ConfigNamed(%q) = %+v, want none", name, s)
 		}
 	}
-	// The built-in ones are there with no setups, and with no file.
-	for _, f := range []*File{{}, {Setups: map[string]Setup{}}} {
-		if _, ok := f.SetupNamed("default"); !ok {
-			t.Error("no default setup in an empty config")
+	// The built-in ones are there with no configs, and with no file.
+	for _, f := range []*File{{}, {Configs: map[string]Template{}}} {
+		if _, ok := f.ConfigNamed("default"); !ok {
+			t.Error("no default config in an empty config")
 		}
-		if _, ok := f.SetupNamed("clean"); !ok {
-			t.Error("no clean setup in an empty config")
+		if _, ok := f.ConfigNamed("clean"); !ok {
+			t.Error("no clean config in an empty config")
 		}
 	}
-	if SetupDefault != "default" || SetupClean != "clean" {
-		t.Errorf("SetupDefault, SetupClean = %q, %q", SetupDefault, SetupClean)
+	if ConfigDefault != "default" || ConfigClean != "clean" {
+		t.Errorf("ConfigDefault, ConfigClean = %q, %q", ConfigDefault, ConfigClean)
 	}
 }
 
-func TestSetupFromDir(t *testing.T) {
+func TestConfigFromDir(t *testing.T) {
 	for from, want := range map[string]bool{"/abs": true, "~": true, "~/x": true, "clean": false, "default": false, "work": false, "~x": false, "": false, "rel/x": false} {
-		if got := (Setup{From: from}).FromDir(); got != want {
+		if got := (Template{From: from}).FromDir(); got != want {
 			t.Errorf("FromDir(%q) = %v, want %v", from, got, want)
 		}
 	}
@@ -410,17 +439,17 @@ func TestSetupFromDir(t *testing.T) {
 
 // A link's key is a path inside the profile; "." is the profile itself.
 func TestLoadRejectsALinkThatIsTheProfile(t *testing.T) {
-	t.Skip(`BUG: validateSetup accepts the links key ".": filepath.IsLocal(".") is true and it is its own Clean, so the profile's directory is taken as a link's place (ApplyFiles then always fails with ErrInTheWay, and Diff always reports "not a link")`)
-	_, err := Load(writeConfig(t, `{"setups": {"w": {"from": "clean", "links": {".": "/t"}}}}`), "/home/u")
-	if err == nil || !strings.Contains(err.Error(), `setups.w.links: "." is not a path inside the profile`) {
+	t.Skip(`BUG: validateConfig accepts the links key ".": filepath.IsLocal(".") is true and it is its own Clean, so the profile's directory is taken as a link's place (ApplyFiles then always fails with ErrInTheWay, and Diff always reports "not a link")`)
+	_, err := Load(writeConfig(t, `{"configs": {"w": {"from": "clean", "links": {".": "/t"}}}}`), "/home/u")
+	if err == nil || !strings.Contains(err.Error(), `configs.w.links: "." is not a path inside the profile`) {
 		t.Fatalf("err = %v", err)
 	}
 }
 
 // Review fixes: a link inside another link, names that are Claude Code's
 // own, control characters, and a plugin ID that would read as an option.
-func TestLoadRejectsMoreSetupMistakes(t *testing.T) {
-	for name, tc := range map[string]struct{ setup, want string }{
+func TestLoadRejectsMoreConfigMistakes(t *testing.T) {
+	for name, tc := range map[string]struct{ config, want string }{
 		"a link inside a link":  {`{"from": "clean", "links": {"a": "/t", "a/b": "/u"}}`, `"a/b" is inside the link "a"`},
 		"history":               {`{"from": "clean", "links": {"history.jsonl": "/t"}}`, "cannot be a link"},
 		"local settings":        {`{"from": "clean", "links": {"settings.local.json": "/t"}}`, "cannot be a link"},
@@ -433,7 +462,7 @@ func TestLoadRejectsMoreSetupMistakes(t *testing.T) {
 	} {
 		home := t.TempDir()
 		path := filepath.Join(home, "config.json")
-		if err := os.WriteFile(path, []byte(`{"setups": {"s": `+tc.setup+`}}`), 0o644); err != nil {
+		if err := os.WriteFile(path, []byte(`{"configs": {"s": `+tc.config+`}}`), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := Load(path, home); err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -603,7 +632,7 @@ func TestValidProfileName(t *testing.T) {
 	}
 }
 
-// TestNamesThatAreNotProfiles: a Chrome, a purpose and a setup keep their
+// TestNamesThatAreNotProfiles: a Chrome, a purpose and a config keep their
 // own rule (their names are in directory names and records other programs
 // read); only a profile's name takes an address.
 func TestNamesThatAreNotProfiles(t *testing.T) {
@@ -613,7 +642,7 @@ func TestNamesThatAreNotProfiles(t *testing.T) {
 	for name, tc := range map[string]struct{ body, want string }{
 		"chrome":  {`{"chromes": {"me@example.com": {"account": "me@example.com"}}}`, `invalid Chrome name "me@example.com"`},
 		"purpose": {`{"chromes": {"docs": {"account": "me@example.com", "purpose": "docs@example.com"}}}`, `invalid purpose "docs@example.com"`},
-		"setup":   {`{"setups": {"me@example.com": {"from": "clean"}}}`, `invalid setup name "me@example.com"`},
+		"config":  {`{"configs": {"me@example.com": {"from": "clean"}}}`, `invalid config name "me@example.com"`},
 	} {
 		if _, err := Load(writeConfig(t, tc.body), "/home/u"); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v, want it to contain %q", name, err, tc.want)
@@ -628,7 +657,7 @@ func TestLoadProfileNamedAfterAccount(t *testing.T) {
 		"profiles": {"me@example.com": {"account": "me@example.com", "slice_limits": {"MemoryMax": "8G"}}},
 		"ignore_profiles": ["old@example.com"],
 		"extra_profiles": {"far@example.com": "~/elsewhere"},
-		"setups": {"mine": {"from": "me@example.com"}}
+		"configs": {"mine": {"from": "me@example.com"}}
 	}`), "/home/u")
 	if err != nil {
 		t.Fatal(err)

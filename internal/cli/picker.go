@@ -167,7 +167,7 @@ func pickerRows(w *world) []tui.Row {
 func pickerProfiles(w *world) map[string]tui.Profile {
 	out := map[string]tui.Profile{}
 	for _, p := range w.profiles {
-		out[p.Name] = tui.Profile{Name: p.Name, Dir: p.Dir, Account: p.Account, Xterm: w.xterm(p.Account), Chromes: w.cfg.ProfileChromes(p.Name), Setup: w.cfg.Profiles[p.Name].Setup}
+		out[p.Name] = tui.Profile{Name: p.Name, Dir: p.Dir, Account: p.Account, Xterm: w.xterm(p.Account), Chromes: w.cfg.ProfileChromes(p.Name), Config: w.cfg.Profiles[p.Name].Config}
 	}
 	return out
 }
@@ -282,7 +282,7 @@ func pick(d Deps, w *world, o launchOpts, note string, tty *os.File) (selection,
 	st := menu.LoadState(statePath)
 	m := tui.New(pickerRows(w), pickerProfiles(w), st.Last)
 	m.Chromes, m.Home, m.Title = pickerChromes(w), w.home, note
-	m.Setups = pickerSetups(w)
+	m.Configs = pickerConfigs(w)
 	m.Colour = d.Env["NO_COLOR"] == ""
 	m.LastDid = st.Did
 	m.CheckName = func(name string) string {
@@ -399,7 +399,7 @@ func pick(d Deps, w *world, o launchOpts, note string, tty *os.File) (selection,
 		}
 		return sel, nil
 	case tui.ActNewProfile:
-		if err := createProfile(d, w, act.Name, act.Account, cmp.Or(act.Setup, config.SetupDefault)); err != nil {
+		if err := createProfile(d, w, act.Name, act.Account, cmp.Or(act.Config, config.ConfigDefault)); err != nil {
 			return selection{}, err
 		}
 		return selection{profile: act.Name, args: o.args, remember: menu.Item{Kind: menu.KindProfile, Profile: act.Name}.Key(),

@@ -65,7 +65,7 @@ type Profile struct {
 	Name, Dir, Account string
 	Xterm              int
 	Chromes            []string // default first
-	Setup              string   // the setup recorded for it; "" for none
+	Config             string   // the config recorded for it; "" for none
 }
 
 // Chrome is one Chrome of config.json.
@@ -74,9 +74,9 @@ type Chrome struct {
 	Xterm               int
 }
 
-// Setup is one thing a new profile can start with, and what it is in a
+// Config is one thing a new profile can start with, and what it is in a
 // few words.
-type Setup struct {
+type Config struct {
 	Name, About string
 }
 
@@ -118,9 +118,9 @@ type Action struct {
 	WindowChoice string
 	Account      string
 	Name         string
-	// Setup is what a new profile starts with; "" when the caller gave no
-	// setups to choose from.
-	Setup  string
+	// Config is what a new profile starts with; "" when the caller gave no
+	// configs to choose from.
+	Config string
 	Chrome string
 	// Remember is the row's key and what was done there, for next time.
 	Remember string
@@ -181,7 +181,7 @@ const (
 	modeChrome
 	modeHelp
 	modeName   // typing a new profile's name
-	modeSetup  // choosing what the new profile starts with
+	modeConfig // choosing what the new profile starts with
 	modeFilter // typing a filter for the sessions
 )
 
@@ -205,9 +205,9 @@ type Model struct {
 	Rows     []Row
 	Profiles map[string]Profile
 	Chromes  []Chrome
-	// Setups are what a new profile can start with, the first one being
+	// Configs are what a new profile can start with, the first one being
 	// the usual. With none, a new profile is not asked about.
-	Setups      []Setup
+	Configs     []Config
 	Home        string
 	InTmux      bool
 	TmuxSession string // the tmux session the picker itself is in, "" outside tmux
@@ -244,7 +244,7 @@ type Model struct {
 	// What the panes drew last has above and below it, for the borders.
 	leftUp, leftDown, rightUp, rightDown int
 	csel                                 int // of the Chrome chooser
-	ssel                                 int // of the setup chooser
+	ssel                                 int // of the config chooser
 	newName                              string
 	note                                 string
 
@@ -600,8 +600,8 @@ func (m *Model) key(k term.Key) Action {
 		return m.keyInventory(k)
 	case modeChrome:
 		return m.keyChrome(k)
-	case modeSetup:
-		return m.keySetup(k)
+	case modeConfig:
+		return m.keyConfig(k)
 	}
 	return m.keyMain(k)
 }
@@ -797,18 +797,18 @@ func (m *Model) keyName(k term.Key) Action {
 				return Action{}
 			}
 		}
-		if len(m.Setups) == 0 {
+		if len(m.Configs) == 0 {
 			return Action{Kind: ActNewProfile, Account: m.row().Account, Name: name, Window: m.Window, WindowChoice: m.Window}
 		}
 		// The name stays in the input: Esc in the chooser goes back to it.
-		m.newName, m.mode, m.ssel = name, modeSetup, 0
+		m.newName, m.mode, m.ssel = name, modeConfig, 0
 	}
 	return Action{}
 }
 
-// keySetup is the chooser of what the new profile starts with.
-func (m *Model) keySetup(k term.Key) Action {
-	last := len(m.Setups) - 1
+// keyConfig is the chooser of what the new profile starts with.
+func (m *Model) keyConfig(k term.Key) Action {
+	last := len(m.Configs) - 1
 	switch k.Type {
 	case term.KeyEsc, term.KeyLeft:
 		m.mode = modeName
@@ -821,7 +821,7 @@ func (m *Model) keySetup(k term.Key) Action {
 	case term.KeyEnd, term.KeyPgDn:
 		m.ssel = last
 	case term.KeyEnter:
-		return Action{Kind: ActNewProfile, Account: m.row().Account, Name: m.newName, Setup: m.Setups[m.ssel].Name,
+		return Action{Kind: ActNewProfile, Account: m.row().Account, Name: m.newName, Config: m.Configs[m.ssel].Name,
 			Window: m.Window, WindowChoice: m.Window}
 	case term.KeyRune:
 		switch k.Rune {

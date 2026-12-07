@@ -268,14 +268,14 @@ func SetDefaultChrome(path, home, profile, chrome string) error {
 	})
 }
 
-// SetProfileSetup records setup as the setup of profile in the config file
-// at path (profiles.<profile>.setup). setup must be one the file knows.
+// SetProfileConfig records name as the config of profile in the config.json
+// at path (profiles.<profile>.config). name must be a config the file knows.
 // Like SetDefaultChrome, a change the result of which Load would reject
 // changes nothing.
-func SetProfileSetup(path, home, profile, setup string) error {
+func SetProfileConfig(path, home, profile, name string) error {
 	return edit(path, home, func(root *object, f *File) error {
-		if _, ok := f.SetupNamed(setup); !ok {
-			return fmt.Errorf("no setup named %q in %s (setups: %s)", setup, path, strings.Join(f.SetupNames(), ", "))
+		if _, ok := f.ConfigNamed(name); !ok {
+			return fmt.Errorf("no config named %q in %s (configs: %s)", name, path, strings.Join(f.ConfigNames(), ", "))
 		}
 		profiles, err := root.child(root.field("profiles"))
 		if err != nil {
@@ -285,11 +285,11 @@ func SetProfileSetup(path, home, profile, setup string) error {
 		if err != nil {
 			return err
 		}
-		prof.set(prof.field("setup"), setup)
+		prof.set(prof.field("config"), name)
 		return nil
 	}, func(after *File) error {
-		if got := after.Profiles[profile].Setup; got != setup {
-			return fmt.Errorf("the setup of %s would be %q, not %q", profile, got, setup)
+		if got := after.Profiles[profile].Config; got != name {
+			return fmt.Errorf("the config of %s would be %q, not %q", profile, got, name)
 		}
 		return nil
 	})

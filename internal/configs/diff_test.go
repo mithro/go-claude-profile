@@ -1,4 +1,4 @@
-package setups
+package configs
 
 import (
 	"fmt"

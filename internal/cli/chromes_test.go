@@ -290,7 +290,8 @@ func TestRunExportsChromes(t *testing.T) {
 }
 
 func TestDoctorConfig(t *testing.T) {
-	const newer = "a newer claude-profile's key, or a typo; upgrade the package or fix the key"
+	const newer = "a newer claude-profile's key, one an older version had (the README's Upgrading section says what replaced it), or a typo; " +
+		"upgrade the package or fix the key"
 	discord := `"discord": {"purpose": "discord", "account": "claude@example.org"}`
 	cases := map[string]struct {
 		config   string
@@ -300,7 +301,7 @@ func TestDoctorConfig(t *testing.T) {
 	}{
 		"unknown key": {`{"chromez": {}}`, exitFail,
 			[]string{`FAIL  config: `, `unknown field "chromez"`,
-				`the config uses a key this claude-profile (dev) doesn't know ("chromez"): ` + newer}, nil},
+				`config.json uses a key this claude-profile (dev) doesn't know ("chromez"): ` + newer}, nil},
 		"unknown key in account": {`{"accounts": [{"email": "a@example.com", "colour": {}}]}`, exitFail,
 			[]string{`unknown field "colour"`, `doesn't know ("colour"): ` + newer}, nil},
 		"unknown Chrome": {`{"profiles": {"work": {"chromes": ["nope"]}}}`, exitFail,

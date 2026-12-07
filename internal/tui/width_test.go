@@ -33,7 +33,7 @@ func wideModel() *Model {
 		{Kind: RowNew},
 	}
 	profiles := map[string]Profile{
-		cjk:             {Name: cjk, Dir: "/home/u/.claude-" + all, Account: acct, Xterm: 208, Chromes: []string{emoji + cjk, "x" + cjk}, Setup: all},
+		cjk:             {Name: cjk, Dir: "/home/u/.claude-" + all, Account: acct, Xterm: 208, Chromes: []string{emoji + cjk, "x" + cjk}, Config: all},
 		accents + emoji: {Name: accents + emoji, Dir: "/home/u/.claude-" + accents, Account: acct, Xterm: 208},
 	}
 	m := New(rows, profiles, cjk)
@@ -41,7 +41,7 @@ func wideModel() *Model {
 	m.Now = func() time.Time { return now }
 	m.Chromes = []Chrome{{Name: emoji + cjk, Kind: "account", Account: acct, Xterm: 208},
 		{Name: "x" + cjk, Kind: "purpose", Account: all, Xterm: 99}}
-	m.Setups = []Setup{{Name: all, About: all}, {Name: "x" + cjk, About: "y" + emoji}}
+	m.Configs = []Config{{Name: all, About: all}, {Name: "x" + cjk, About: "y" + emoji}}
 	refused := false
 	m.CheckName = func(name string) string {
 		if refused {
@@ -108,8 +108,8 @@ func TestEveryLineIsTheTerminalsWidthWithWideAndCombiningCharacters(t *testing.T
 		{"a filter that matches nothing", []any{"漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢"}},
 		{"naming a profile", []any{term.KeyEsc, term.KeyEsc, '+', "name"}},
 		{"a name that is refused", []any{"日本語🚀e\u0301", term.KeyEnter}},
-		{"the setups", []any{term.KeyEnter}},
-		{"the second setup", []any{term.KeyDown}},
+		{"the configs", []any{term.KeyEnter}},
+		{"the second config", []any{term.KeyDown}},
 	}
 	lines := 0
 	for w := minW; w <= 190; w++ {

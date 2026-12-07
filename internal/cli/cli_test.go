@@ -147,25 +147,74 @@ func TestBrokenConfigStopsCommands(t *testing.T) {
 	}
 }
 
-// A config.json that still has launch presets stops every command: its
-// keys are unknown ones like any other, and it is mended by hand.
-func TestConfigWithLaunchPresetsIsRefused(t *testing.T) {
-	f := newFixture(t)
-	f.profile("work", "w@example.com")
-	f.config(`{"configs": {"claude-ac": {"profile": "work", "args": ["--model", "opus"]}}}`)
-	msg := filepath.Join(f.home, ".config", "claude-profile", "config.json") + `: json: unknown field "configs"`
-	want := "claude-profile: " + msg + "\n"
-	for _, argv := range [][]string{{"claude-ac", "issues"}, {"claude-profile", "run", "--profile", "work"}, {"claude-profile", "list"}} {
-		if got := f.run(argv[0], argv[1:]...); got != exitUsage || f.errb.String() != want {
-			t.Errorf("%q: exit %d, stderr:\n got %q\nwant %q", argv, got, f.errb.String(), want)
-		}
-		if len(f.execs) != 0 {
-			t.Errorf("%q: started %+v", argv, f.execs)
-		}
+// A config.json from an older version stops every command: a launch
+// preset's keys, and "setups", are unknown keys like any other, and the
+// file is mended by hand. Nothing is started, and the file is not changed.
+func TestConfigOfAnOlderVersionIsRefused(t *testing.T) {
+	for name, tc := range map[string]struct{ body, key string }{
+		"a launch preset":   {`{"configs": {"claude-ac": {"profile": "work", "args": ["--model", "opus"]}}}`, "profile"},
+		"setups":            {`{"setups": {"lean": {"from": "clean"}}, "profiles": {"work": {"setup": "lean"}}}`, "setups"},
+		"a profile's setup": {`{"profiles": {"work": {"setup": "clean"}}}`, "setup"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.profile("work", "w@example.com")
+			f.d.Env["CLAUDE_PROFILE"] = "work"
+			f.config(tc.body)
+			path := filepath.Join(f.home, ".config", "claude-profile", "config.json")
+			msg := path + `: json: unknown field "` + tc.key + `"`
+			want := "claude-profile: " + msg + "\n"
+			for _, argv := range [][]string{{"claude-ac", "issues"}, {"claude-profile", "run", "--profile", "work"}, {"claude-profile", "list"},
+				{"claude-profile", "new", "fresh"}, {"claude-profile", "apply", "work"}, {"claude-profile", "setup", "install"}} {
+				if got := f.run(argv[0], argv[1:]...); got != exitUsage || f.errb.String() != want {
+					t.Errorf("%q: exit %d, stderr:\n got %q\nwant %q", argv, got, f.errb.String(), want)
+				}
+				if len(f.execs) != 0 || len(f.runs) != 0 {
+					t.Errorf("%q: started %+v, ran %q", argv, f.execs, f.runs)
+				}
+			}
+			// doctor reports a config.json it cannot load as one of its
+			// checks, and says the key may be an older version's.
+			if got := f.run("claude-profile", "doctor"); got != exitFail || !strings.Contains(f.out.String(), "FAIL  config: "+msg+"\n") ||
+				!strings.Contains(f.out.String(), `doesn't know ("`+tc.key+`"): a newer claude-profile's key, one an older version had (the README's Upgrading section`) {
+				t.Errorf("doctor: exit %d, stdout %q", got, f.out.String())
+			}
+			if got := mustRead(t, path); got != tc.body {
+				t.Errorf("config.json was changed: %s", got)
+			}
+		})
 	}
-	// doctor reports a config it cannot load as one of its checks.
-	if got := f.run("claude-profile", "doctor"); got != exitFail || !strings.Contains(f.out.String(), msg) {
-		t.Errorf("doctor: exit %d, stdout %q, want it to contain %q", got, f.out.String(), msg)
+}
+
+// The flags of older versions are not flags: --setup of new and apply,
+// --setups of doctor and --config of run are refused as any unknown flag
+// is, and nothing is made or started.
+func TestFlagsOfOlderVersionsAreRefused(t *testing.T) {
+	for name, tc := range map[string]struct {
+		argv []string
+		flag string
+	}{
+		"new --setup":      {[]string{"new", "--setup", "clean", "fresh"}, "-setup"},
+		"new NAME --setup": {[]string{"new", "fresh", "--setup", "clean"}, "-setup"},
+		"apply --setup":    {[]string{"apply", "--setup", "clean", "work"}, "-setup"},
+		"doctor --setups":  {[]string{"doctor", "--setups=warn"}, "-setups"},
+		"run --config":     {[]string{"run", "--config", "work"}, "-config"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.profile("work", "w@example.com")
+			f.fakeLogin()
+			got := f.run("claude-profile", tc.argv...)
+			if got != exitUsage || !strings.HasPrefix(f.errb.String(), "flag provided but not defined: "+tc.flag+"\n") {
+				t.Errorf("exit %d, want %d; stderr %q", got, exitUsage, f.errb.String())
+			}
+			if len(f.execs) != 0 || len(f.runs) != 0 || f.out.Len() != 0 {
+				t.Errorf("started %+v, ran %q, printed %q", f.execs, f.runs, f.out.String())
+			}
+			if _, err := os.Lstat(filepath.Join(f.home, ".claude-fresh")); !os.IsNotExist(err) {
+				t.Errorf("a profile was made: %v", err)
+			}
+		})
 	}
 }
 
@@ -186,7 +235,7 @@ func bareFixture(t *testing.T) *fixture {
 const (
 	keysHome = "1n"
 	keysWork = "2n"
-	// "+ new profile" for work's account, named fresh, with the setup the
+	// "+ new profile" for work's account, named fresh, with the config the
 	// chooser starts on.
 	keysNewFresh = "2+fresh\r\r"
 )
