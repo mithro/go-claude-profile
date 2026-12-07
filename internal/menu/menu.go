@@ -4,6 +4,7 @@
 package menu
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -158,14 +159,140 @@ func StatePath(env map[string]string, home string) string {
 	return filepath.Join(base, "claude-profile", "last.json")
 }
 
-// State is what is remembered between runs: the last choice, what was done
-// in each choice (a new session or a resume), and where sessions were last
-// started (this window or a new tmux window). Older versions wrote and read
-// only Last, and ignore the rest.
+// State is what is remembered between runs, for the whole machine and for
+// each terminal: the last choice, what was done in each choice (a new
+// session or a resume), and where sessions were last started (this window
+// or a new tmux window). The machine's is Last, Did and Window; each
+// terminal's is in Terminals, by Place.Key. Older versions wrote and read
+// only the machine's, and ignore the rest (and so drop Terminals when they
+// write the file).
 type State struct {
-	Last   string            `json:"last"`
+	Last      string               `json:"last"`
+	Did       map[string]string    `json:"did,omitempty"`
+	Window    string               `json:"window,omitempty"`
+	Terminals map[string]*Terminal `json:"terminals,omitempty"`
+}
+
+// Terminal is what is remembered of one terminal: the same as the
+// machine's, with what tells this terminal apart from a later one given
+// the same name (Guard, Place.Guard) and when it was last written (Time,
+// Unix seconds), which says which records go first when there are too
+// many (Prune).
+type Terminal struct {
+	Guard  string            `json:"guard"`
+	Time   int64             `json:"time"`
+	Last   string            `json:"last,omitempty"`
 	Did    map[string]string `json:"did,omitempty"`
 	Window string            `json:"window,omitempty"`
+}
+
+// Place is the terminal a launch is typed at. Key names it (a tmux pane,
+// or a terminal device); Guard is what changes when the name is given to
+// another terminal (the process whose life is the terminal's, with its
+// start time): a record whose Guard is not the terminal's now is another
+// terminal's, and is not read. The zero Place is no terminal that can be
+// told apart: only the machine's record is read and written.
+type Place struct {
+	Key, Guard string
+}
+
+// MaxTerminals is how many terminals' records are kept: past it, the ones
+// written longest ago go (Prune).
+const MaxTerminals = 64
+
+// Seen is what the picker starts from at one place: the terminal's
+// record where it has one, else the machine's, value by value.
+type Seen struct {
+	Last   string
+	Did    map[string]string // row key → what was done there
+	Window string
+}
+
+// At is what is remembered for the place p: each value from p's own
+// record when it has one, else from the machine's. Did is the machine's
+// with p's laid over it, so a row p never chose repeats what was last
+// done in it anywhere.
+func (st State) At(p Place) Seen {
+	s := Seen{Last: st.Last, Did: maps.Clone(st.Did), Window: st.Window}
+	if s.Did == nil {
+		s.Did = map[string]string{}
+	}
+	t := st.terminal(p)
+	if t == nil {
+		return s
+	}
+	s.Last = cmp.Or(t.Last, s.Last)
+	s.Window = cmp.Or(t.Window, s.Window)
+	maps.Copy(s.Did, t.Did)
+	return s
+}
+
+// terminal is p's record, nil when it has none (or one that is another
+// terminal's: Guard).
+func (st State) terminal(p Place) *Terminal {
+	if p.Key == "" {
+		return nil
+	}
+	if t := st.Terminals[p.Key]; t != nil && t.Guard == p.Guard {
+		return t
+	}
+	return nil
+}
+
+// Remember records a choice for the machine and for the place p, at now:
+// last is the row chosen and did what was done in it ("" for neither),
+// window where the picker's Tab switch stood ("" when it was not shown).
+// A record p's Key holds for another terminal is replaced.
+func (st *State) Remember(p Place, now time.Time, last, did, window string) {
+	set := func(l *string, d map[string]string, w *string) {
+		if last != "" {
+			*l = last
+			if did != "" {
+				d[last] = did
+			}
+		}
+		if window != "" {
+			*w = window
+		}
+	}
+	if st.Did == nil {
+		st.Did = map[string]string{}
+	}
+	set(&st.Last, st.Did, &st.Window)
+	if p.Key == "" {
+		return
+	}
+	t := st.terminal(p)
+	if t == nil {
+		t = &Terminal{Guard: p.Guard}
+		if st.Terminals == nil {
+			st.Terminals = map[string]*Terminal{}
+		}
+		st.Terminals[p.Key] = t
+	}
+	if t.Did == nil {
+		t.Did = map[string]string{}
+	}
+	t.Time = now.Unix()
+	set(&t.Last, t.Did, &t.Window)
+}
+
+// Prune drops the records of terminals that are gone (gone reports it of
+// a place), then, past keep, the ones written longest ago.
+func (st *State) Prune(gone func(Place) bool, keep int) {
+	maps.DeleteFunc(st.Terminals, func(key string, t *Terminal) bool {
+		return t == nil || gone(Place{Key: key, Guard: t.Guard})
+	})
+	if len(st.Terminals) <= keep {
+		return
+	}
+	keys := slices.SortedFunc(maps.Keys(st.Terminals), func(a, b string) int {
+		// Newest first; the key breaks a tie, so the same file prunes the same.
+		return cmp.Or(cmp.Compare(st.Terminals[b].Time, st.Terminals[a].Time), strings.Compare(a, b))
+	})
+	for _, key := range keys[keep:] {
+		delete(st.Terminals, key)
+	}
 }
 
 // presetKey is how a file written when there were launch presets names
@@ -187,10 +314,18 @@ func LoadState(path string) State {
 	if st.Did == nil {
 		st.Did = map[string]string{}
 	}
-	if strings.HasPrefix(st.Last, presetKey) {
-		st.Last = ""
+	notPreset := func(last *string, did map[string]string) {
+		if strings.HasPrefix(*last, presetKey) {
+			*last = ""
+		}
+		maps.DeleteFunc(did, func(key, _ string) bool { return strings.HasPrefix(key, presetKey) })
 	}
-	maps.DeleteFunc(st.Did, func(key, _ string) bool { return strings.HasPrefix(key, presetKey) })
+	notPreset(&st.Last, st.Did)
+	for _, t := range st.Terminals {
+		if t != nil {
+			notPreset(&t.Last, t.Did)
+		}
+	}
 	return st
 }
 
