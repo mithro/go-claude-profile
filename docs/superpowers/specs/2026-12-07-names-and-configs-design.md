@@ -4,17 +4,15 @@ Status: approved by the owner on 7 December 2026. It covers issues #42,
 #43, #22 and the change to #26, and is built in the three steps under
 "Order of work"; a part that is not built yet says so here until it is.
 
-**Built so far: steps 1 and 2** (section 2, "Configs": launch presets
+**Built: steps 1, 2 and 3** (section 2, "Configs": launch presets
 are gone, setups are configs, a config has an `account`, and the config
 named after a profile is its default; section 1, "The name": `claude-XXX`
 is the profile XXX, a missing profile is made from the config XXX, a
 help or version request does not open the picker; and `setup install`'s
-links). **Not built: step 3** (section 3, "used last"). Until then what
-is remembered is as it was: one record for the machine, a `claude-XXX`
-launch is remembered as `run --profile XXX` is (at a terminal), and a
-help or version request that names its profile is remembered like any
-other launch. Where a step was built differently from the text below,
-the text says so in a note marked *(as built)*.
+links; section 3, "used last": a record per terminal and one for the
+machine, written by `claude` and `claude-profile` launches only). Where
+a step was built differently from the text below, the text says so in a
+note marked *(as built)*.
 
 ## Why
 
@@ -184,8 +182,9 @@ not a request. `default` cannot be the fallback: it is reserved for
 Claude Desktop and nothing is started there, so the order is the last
 profile used when it can still be started in, then the first profile
 that can; with no such profile the picker's rule applies. `run` with no
-`--profile` does the same as `claude`. Until step 3 there is one "last",
-the global one; it is read and not written. The scan does not know which
+`--profile` does the same as `claude`. The "last" is this terminal's,
+else the machine's, as the picker reads it (step 3); it is read and not
+written. The scan does not know which
 of Claude's options take a value, so `-h` or `-v` as another option's
 value (`--append-system-prompt -v`) counts as a request and, with
 nothing naming a profile, runs in the last-used profile without the
@@ -330,6 +329,45 @@ terminal is gone are dropped when the file is next written.
    Keeps `args` and `path_prepend` working, but then a profile behaves
    differently depending on which name started it, which is the thing
    being removed.
+
+*(as built)* Step 3:
+
+- **Who records** (`remembers`): a launch not run as `claude-XXX`, typed
+  at a terminal (`atTerminal`, the picker's rule: stdin a terminal, a
+  controlling terminal, `TERM` set and not `dumb`), that is not a help
+  or version request (`asksHelpOrVersion`, also when its profile was
+  named: `run --profile P -- --version` records nothing), just before
+  the exec. The picker, `run --profile`, `resume`, a `--resume` that
+  finds its profile and an inherited `CLAUDE_PROFILE` all count; before
+  step 3 the last did not, and `claude-XXX` did. *(my call)* Commands
+  that start no Claude record nothing, those that read a profile too
+  (`apply`, `migrate`, `settings`, `show`, `chrome`, `new`): decision 5's
+  "anything which does read/change behaviour based on the settings" is
+  read as the launches, since what is remembered is where the next
+  `claude` lands, and the design's own rule speaks only of launches.
+- **The terminal** (`terminalPlace`): in tmux, the key
+  `tmux:<socket>:<pane>` with the server's pid and start time as its
+  guard; else `tty:<device of stdin>` with the pid and start time of the
+  session's leader (the terminal's shell) as its guard. *(my call)* Not
+  the device node's inode and ctime: on devpts the inode is the pty's
+  number, reused with it, and the ctime moves on `mesg`; the session's
+  leader changes exactly when the device goes to another terminal.
+  Without either, only the machine's record is used.
+- **Where** *(my call)*: in `last.json` itself, a key `terminals` beside
+  the machine's `last`, `did` and `window`, so both records are written
+  in one rename under the one lock. An older binary reads the machine's
+  record and drops `terminals` when it writes. A record whose guard is
+  not the terminal's is not read and is replaced by the next write there.
+- **Pruning** *(my call)*: each write drops the records whose guard's
+  process is gone, then keeps the 64 written last (a pane closed while
+  its server runs is only dropped that way).
+- **Reading**: each value (`last`, `window`, each row's `did`) from this
+  terminal's record when it has it, else from the machine's
+  (`menu.State.At`), for the picker, Enter, Enter, the Tab switch and
+  `profileForHelp`.
+- **A new tmux window**: the `run` there records under its own pane; the
+  program that asked for it records only the Tab switch, under its own
+  terminal.
 
 For "used last": per directory was offered and not chosen; global only is
 what exists; per terminal then global is decision 7.

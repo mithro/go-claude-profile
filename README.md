@@ -269,9 +269,9 @@ hand works the same.
 A launch that only prints Claude's help or version (`--help`, `-h`,
 `--version` or `-v` among the arguments, before any `--`) and gets as far
 as 4 asks nothing: the answer is the same in every profile. It runs in
-the profile used last (see below), else in the first profile by name,
-and needs no terminal. The picker is not opened, and what was used last
-is not changed. (`default` is never the one: it is Claude Desktop's. With
+the profile used last (this terminal's, else the machine's: see below),
+else in the first profile by name, and needs no terminal. The picker is
+not opened, and what was used last is not changed. (`default` is never the one: it is Claude Desktop's. With
 no other profile, 4 applies.) The arguments are scanned without knowing
 which of Claude's options take a value, so `-h` or `-v` given as another
 option's value (`--append-system-prompt -v`) counts as such a request
@@ -329,11 +329,12 @@ a full-screen picker:
   generated for it, after a `~`; one without either under its last prompt,
   in quotes.
 - **Enter, Enter repeats the last use.** The cursor starts on the profile
-  used last; Enter goes into it, onto what was done there last (New
-  session, or the newest session that can be resumed); Enter again does
-  it. "Used last" is the last choice made in the picker, or the last
-  launch that named its profile on the command line from a terminal,
-  whichever is newer: see [What "used last" is](#what-used-last-is).
+  used last in this terminal (else on the one used last anywhere); Enter
+  goes into it, onto what was done there last (New session, or the newest
+  session that can be resumed); Enter again does it. "Used last" is the
+  last launch through `claude` or `claude-profile` typed at a terminal,
+  however its profile was chosen: see
+  [What "used last" is](#what-used-last-is).
 - **Nothing waits and nothing jumps.** The screen is drawn at once; what
   takes time (sessions, tmux windows, titles, `claude --version`) fills
   in where a dim `·` held its place.
@@ -407,48 +408,74 @@ claude-profile: a profile must be named: the profile picker cannot open (stdin i
 #### What "used last" is
 
 `$XDG_STATE_HOME/claude-profile/last.json` (`~/.local/state/…` by
-default; see "XDG directories" below) holds the profile used
-last, and for each one whether a new session was started or one was
-resumed. It is written by:
+default; see "XDG directories" below) holds two records of what was used
+last: one for each terminal, and one for the machine. Each holds the
+profile used last, for each profile whether a new session was started or
+one was resumed, and where the picker's Tab switch stood. The picker,
+Enter, Enter, the Tab switch and the help or version shortcut read this
+terminal's record, and the machine's where this terminal has none (or
+for what its record does not say). So typing `claude` again in the same
+terminal lands in the same profile, and a new terminal starts on the
+profile used last anywhere.
 
-- a choice made in the picker;
-- a launch that names its profile, made from a terminal:
-  `claude-profile run --profile P`, `claude-XXX`,
-  `claude-profile resume ID`, and a
-  `--resume ID` that finds the profile the session is in. A launch whose
-  arguments name a session to resume (`--resume ID`, `-r ID`) counts as a
-  resume, any other as a new session.
+A launch writes both records when all of these hold:
+
+- it was run as `claude-profile` (or a release's `claude-profile-…`
+  name) or as a name that works the profile out (`claude`, `cc`), and
+  never as `claude-XXX`, which names its profile itself;
+- it was typed at a terminal (below);
+- it reads the profile: a help or version request does not (`--help`,
+  `-h`, `--version`, `-v` among Claude's arguments, before any `--`),
+  whatever chose its profile;
+- it goes ahead: nothing is written for a launch that is refused or fails
+  before anything is started (no such profile, the profile reserved for
+  Claude Desktop, the temp directory, a directory that cannot be entered,
+  `--window new` outside tmux), in this window or in the new one.
+
+How the profile was chosen does not matter: the picker, `run --profile
+P`, `claude-profile resume ID`, a `--resume ID` that finds the profile
+the session is in, and an inherited `CLAUDE_PROFILE` all count. A launch
+whose arguments name a session to resume (`--resume ID`, `-r ID`) counts
+as a resume, any other as a new session. Commands that start no Claude
+(`list`, `show`, `sessions`, `doctor`, `apply`, `migrate`, `settings`,
+`new` on its own, …) write nothing, even when they name a profile.
+
+**A terminal** is the tmux pane when `TMUX` and `TMUX_PANE` are set (the
+server's socket and the pane's id; a tmux server started again on the
+same socket is another terminal), else the terminal device of standard
+input (`/dev/pts/N`) together with the shell that leads its session: a
+terminal opened later that is given the same device has another shell,
+and does not inherit the choice. Where neither can be read, only the
+machine's record is written and read. The records of terminals that are
+gone (the shell, or the tmux server, has ended) are dropped the next time
+the file is written, and past 64 records the ones written longest ago
+go; a pane closed while its server runs is dropped that way.
+
+**Typed at a terminal** means what the picker needs to open: standard
+input is a terminal, the program has a controlling terminal, and `TERM`
+is set and is not `dumb`. A script, a cron job, an agent's shell, or a
+program that runs `claude -p` has no such terminal, so automation does
+not change what Enter, Enter does for you. Two consequences of the one
+rule: `claude-profile run --profile work -- -p "…"` typed at a terminal
+is remembered, and `echo … | claude-profile run --profile work -- -p` is
+not (its stdin is a pipe). A session started with `--window new`, or in
+a new window from the picker, is recorded by the `claude-profile run`
+that tmux starts in the new window, under that window's pane: so it is
+remembered whatever asked for the window, and only once it has passed
+the checks made there. The program that asked for the window records
+nothing of the launch (the picker records where its Tab switch stood, for
+its own terminal). `--window` on the command line does not move the Tab
+switch.
 
 What an older version wrote there about a launch preset (a key that
 starts `config:`) is not read, and is gone at the next write.
 
-**From a terminal** means what the picker needs to open: standard input
-is a terminal, the program has a controlling terminal, and `TERM` is set
-and is not `dumb`. A script, a cron job, or a program that runs
-`claude -p` has no such terminal, so automation does not change what
-Enter, Enter does for you. Two consequences of the one rule:
-`claude-profile run --profile work -- -p "…"` typed at a terminal is
-remembered, and `echo … | claude-profile run --profile work -- -p` is
-not (its stdin is a pipe). A session started with `--window new`, or in
-a new window from the picker, is recorded by the `claude-profile run`
-that tmux starts in the new window, which is a terminal: so it is
-remembered whatever asked for the window, and only once it has passed
-the checks made there. The program that asked for the window records
-nothing of the launch (the picker records where its Tab switch stood).
-
-Not remembered:
-
-- a launch that only takes the inherited `CLAUDE_PROFILE` (number 3 in
-  [How the profile is chosen](#how-the-profile-is-chosen)): it names no profile;
-- a help or version request that ran in the profile used last because
-  nothing said which;
-- a launch that is refused or fails before anything is started (no such
-  profile, the profile reserved for Claude Desktop,
-  the temp directory, a directory that cannot be
-  entered, `--window new` outside tmux), in this window or in the new
-  one;
-- where sessions start: `--window` on the command line does not move the
-  picker's Tab switch.
+**Upgrading.** The per-terminal records are a new key, `terminals`, in
+the same file; what was there before is the machine's record and is read
+as it was. A `claude-profile` from before this keeps the file readable
+but drops `terminals` when it writes it. A launcher named `claude-XXX`
+and an inherited `CLAUDE_PROFILE` changed sides: the first is no longer
+remembered, the second is.
 
 The file is replaced whole each time (a temporary file renamed into
 place), and it is read, changed and written holding a lock,

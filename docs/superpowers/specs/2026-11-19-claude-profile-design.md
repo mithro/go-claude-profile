@@ -336,8 +336,9 @@ and refusals are the same, with two differences that follow from "the
 name says which profile": an inherited `CLAUDE_PROFILE` was never read
 when a profile is named, and the resume lookup is not made
 (`launchOpts.named`), so a session in another profile is Claude's to
-report and not a usage error. What is remembered is what `run --profile`
-remembers (section 3 of the names design changes that).
+report and not a usage error. Nothing is remembered of it, at a terminal
+either (`remembers`; section 3 of the names design: "The `claude-XXX`
+items should not update the last profile used any time").
 
 - XXX must pass `config.ValidProfileName`. `claude-tmp`, `claude-` and
   the like are usage errors (exit 2) that say the name names no profile;
@@ -402,8 +403,10 @@ profiles.
 A help or version request (`--help`, `-h`, `--version` or `-v` among the
 arguments before any `--`: Claude Code's own spellings, it has no `-V`)
 that reaches 4 does not open the picker and needs no terminal
-(`profileForHelp`): it runs in the profile `last.json` names, when that
-one can still be started in, else in the first profile that can. The
+(`profileForHelp`): it runs in the profile used last as the picker reads
+it (`lastSeen`: this terminal's record in `last.json`, else the
+machine's), when that one can still be started in, else in the first
+profile that can. The
 names design says "then `default`"; `default` is reserved for Claude
 Desktop and nothing is started there, so it is the first usable profile
 instead, and with none the picker's rule applies. `last.json` is read and
@@ -491,13 +494,14 @@ removed, and that variable does nothing.
   then pinned accounts with no profile, then "not logged in". Within a
   group: each profile, and "new profile
   under this account". `list` prints the same groups.
-- The row used last time is where the picker starts (stored in
-  `$XDG_STATE_HOME/claude-profile/last.json`). It is stored for a choice
-  in the picker and for a launch from a terminal that names its profile
-  (the picker's design, "Enter, Enter", has the rule), and only once
-  nothing can refuse the launch any more, so one that cannot launch (a
-  temp directory that cannot be made) is
-  not where it starts next.
+- The row used last is where the picker starts: this terminal's, else
+  the machine's (stored in `$XDG_STATE_HOME/claude-profile/last.json`).
+  Both are stored for every launch through `claude` or `claude-profile`
+  typed at a terminal that reads the profile, however it was chosen, and
+  never for `claude-XXX` (the picker's design, "Enter, Enter", has the
+  rule and the terminal's identity), and only once nothing can refuse the
+  launch any more, so one that cannot launch (a temp directory that
+  cannot be made) is not where it starts next.
 - Nothing is asked on the terminal once the picker has given it back: a
   launch chosen there is built from the arguments given, as one that does
   not go through the picker is.
