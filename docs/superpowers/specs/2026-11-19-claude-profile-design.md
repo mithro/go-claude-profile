@@ -101,7 +101,8 @@ Out of scope, each a later spec:
     nothing that could not be made is discovered, and nothing discovered
     is refused later.
   - Every name that was valid before is valid, with the same directory,
-    slice and records.
+    slice and records, except one so long that its slice name never
+    fitted systemd's limit (it could not be launched in a slice).
   - The name is only a name: it is not compared with the account the
     profile is logged in to.
   - A Chrome, a purpose and a setup keep `^[a-z0-9][a-z0-9-]*$`: a

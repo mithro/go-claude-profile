@@ -517,8 +517,9 @@ Limits:
     logged in as that account (`profiles.<name>.account` does that for any
     profile).
   - Such a name needs no quotes in a shell (`claude-profile run --profile
-    me@example.com`, `CLAUDE_PROFILE=me@example.com`). Its slice is `claude-me\x40example.com.slice`, the `@` escaped
-    as `systemd-escape` does, and that one does need quotes in a shell
+    me@example.com`, `CLAUDE_PROFILE=me@example.com`). Its slice is
+    `claude-me\x40example.com.slice`, the `@` escaped as `systemd-escape`
+    does, and that one does need quotes in a shell
     (`systemctl --user status 'claude-me\x40example.com.slice'`).
 - A profile's account is read from `oauthAccount.emailAddress` in its
   `.claude.json` every time. Nothing stores it, so a profile that gets

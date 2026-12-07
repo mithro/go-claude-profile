@@ -169,7 +169,9 @@ so `display` is a host setting.
 
 ### `chromes.<name>`
 
-- The name follows the profile-name rule.
+- The name is lower-case letters, digits and dashes, starting with a
+  letter or digit (`^[a-z0-9][a-z0-9-]*$`). It is not the profile-name
+  rule: a Chrome's name cannot be an address.
 - Exactly one of two shapes:
   - an account Chrome: `account` only;
   - a purpose Chrome: `purpose`, plus optional `hosts` and `home`.
