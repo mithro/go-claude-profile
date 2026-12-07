@@ -85,7 +85,7 @@ Out of scope:
 | Profile ↔ Chrome mapping | Many-to-many. A profile lists its Chromes, and the first is its default. A Chrome may be listed by several profiles |
 | Display, in order of preference | 1. nested in a desktop session that already exists, locally or through Chrome Remote Desktop; 2. (same mechanism) Chrome Remote Desktop's session; 3. a dedicated VNC server started for the purpose |
 | Copy or fresh | Detected per host: copy the user's signed-in Chrome profile for the account if one exists there, else start fresh |
-| Colour in Chrome | Exact. A generated theme extension per account, loaded once per profile with "Load unpacked"; not Chrome's seed colour (`user_color2`), which Chrome turns into a muted Material palette |
+| Colour in Chrome | Exact. A generated theme extension per account, which `start` registers in the profile while its Chrome is stopped (changed 2026-12-07, issue #30; before, it was loaded by hand with "Load unpacked"); not Chrome's seed colour (`user_color2`), which Chrome turns into a muted Material palette |
 | Scripting a Chrome (the Python's `--cdp`/`cdp_eval.py`) | Opt-in per Chrome with `chromes.<name>.cdp` (added 2026-12-06). The DevTools protocol runs over `--remote-debugging-pipe` to a broker in the Chrome's scope, which serves it on a 0600 Unix socket to its own uid; `claude-chrome cdp` needs the session's grant. Never a TCP port |
 
 ## Config
@@ -300,7 +300,8 @@ Adds checks:
 5. **Prepare** (only while Chrome is stopped):
    - write the purpose prefs and the host limit;
    - name the Chrome profile (see Profile names);
-   - write the theme extension (see Colours).
+   - write the theme extension and register it in the profile (see
+     Colours).
 6. **Pick the display** (see below), then launch Chrome:
    - in a `systemd-run --user --scope` with `display.limits`;
    - with the logout guard unit, as today;
@@ -511,28 +512,69 @@ to replace `nested_chrome.py --cdp/--port` and `cdp_eval.py`.
     `tab_text` and `ntp_background`.
   - Values are derived from `light` and `dark`, with contrast-checked text
     colours.
-- **Installing it (spike, 2026-12-05, Google Chrome 156).**
+- **Routes tried (spikes 2026-12-05, Google Chrome 156, and 2026-12-07, Chrome 158).**
   - `--load-extension` is ignored, with or without
     `--disable-features=DisableLoadExtensionCommandLineSwitch`.
-  - "Load unpacked" works and gives the exact colour.
-    - It persists across restarts, also when the page is in dark mode.
-    - Installing takes, in `chrome://extensions`: turn on Developer mode,
-      click Load unpacked, then in the file chooser press Ctrl+L, type the
-      theme directory and click Open.
-    - The agent does this once per profile, with screenshots and clicks, as
-      for any other NEEDS USER step it can do itself.
-  - That file chooser only appears inside the nested display because of the
-    filtered bus (next section). Without it, the dialog opened on the user's
-    own desktop.
+  - "Load unpacked" works and gives the exact colour, and persists across
+    restarts, also when the page is in dark mode. Until 2026-12-07 the
+    agent did this once per profile with screenshots and clicks, which was
+    fragile (the GTK chooser, held keys) and cost many tool calls.
+  - A packed `.crx` through `<user-data-dir>/External Extensions/<id>.json`
+    was not installed (2026-12-07, Chrome 158).
+- **Installing it (spike 2026-12-07, Google Chrome 158; issue #30).**
+  `start` installs the theme itself, in Prepare, while the Chrome is
+  stopped, at every start:
+  - It writes, in `Default/Preferences` only:
+    `extensions.settings.<id> = {"location": 4, "path": <dir>}` (location 4
+    is "unpacked"; `<dir>` is the theme directory, absolute, with symbolic
+    links resolved; `<id>` follows from it, see Detecting it), and
+    `extensions.theme.id = <id>`, removing `extensions.theme.pack` when the
+    ID was another theme's. Chrome loads the extension at its next start
+    and fills in the rest of the entry and `pack` itself.
+  - No integrity hash is computed: the entry's old ones under
+    `protection.macs` are removed, and on Linux Chrome takes the entry and
+    signs it, as it does for the Claude extension's. `Secure Preferences`
+    is not touched, and Developer mode is not needed.
+  - An entry Chrome has taken (the same location and path, not turned off)
+    is left exactly as it is, so a start changes nothing in a profile that
+    has the theme. An entry of another path, or one turned off (picking
+    another theme in Chrome turns it off), is written anew: the colour is
+    what tells the account's Chromes apart.
+  - This covers every way a profile comes to be: a copy (whose
+    `extensions.theme` may name a Web Store theme the copy no longer has),
+    `--fresh`, a purpose Chrome, one moved in with `adopt` (at its first
+    `start`), and a profile made before this, at its next `start`.
+  - `adopt` itself writes nothing to the profile; `status` says
+    `theme: missing` between `adopt` and the first `start`.
+- **A changed colour.** Chrome writes the colours it built from the
+  manifest to `Cached Theme.pak` in the theme directory and reuses that
+  file without reading the manifest again. So when `start` rewrites a
+  manifest with other content it removes the file, and also when the file
+  is older than the manifest (an older claude-chrome rewrote manifests and
+  left it). The directory is shared by all Chromes of the account: one
+  that is running keeps the colours it loaded until it is next started,
+  and whichever starts first builds the file anew.
 - **Detecting it.**
   - An unpacked extension's ID is derived from its absolute path: the first
     32 hex digits of the path's SHA-256, mapped `0-f` → `a-p`.
-  - `start` compares that ID with the profile's `extensions.theme.id`, read
-    from `Preferences` while Chrome is stopped.
-  - It reports `theme: missing` until the two match. A missing theme is a
-    warning, not a failure.
-- **Fallback:** if a profile can't take the extension, the seed-colour prefs
-  (`browser.theme.user_color2`) are written instead, giving muted colours.
+  - `start`, `status` and `doctor` report `theme: ok` when the theme's
+    `manifest.json` exists and the profile's `Preferences` has both
+    `extensions.settings.<id>` and `extensions.theme.id` equal to that ID,
+    else `theme: missing`. All three are needed: Chrome shows its default
+    colours when the directory is gone, while the profile still names the
+    theme, and for a theme that is only named.
+  - A missing theme is a warning, not a failure. `start` warns for a
+    running Chrome that it reuses without its theme (started by an older
+    claude-chrome, or with another theme picked in it): the theme comes
+    with a stop and start. It also warns when the theme's files cannot be
+    written; the Chrome then runs in Chrome's own colours.
+- **Fallback:** `start --seed-colour`, for a profile that can't take the
+  extension, writes the seed-colour prefs (`browser.theme.user_color2`)
+  instead, giving muted colours. The extension's registration is then
+  removed from the profile, because Chrome uses a registered theme
+  extension and drops the seed colour. The flag holds for that start: the
+  next `start` without it installs the extension again. No such profile is
+  known.
 
 ## Hosts
 

@@ -1041,7 +1041,7 @@ EX_USAGE; exit 2 means only NEEDS USER.
    Chrome runs" below.
 5. **Prepare**, while Chrome is stopped: purpose prefs, the host limit, the
    profile name (below), the Claude extension and its native host, and the
-   theme extension.
+   theme extension, which it writes and installs in the profile (below).
 6. **Launch** on the nested display, in a `systemd-run --user --scope` with
    `display.limits`, on a filtered session bus, with a logout guard unit,
    and never with a remote-debugging port. A CDP Chrome gets
@@ -1158,13 +1158,24 @@ to a grant file holds a lock on the directory's `.lock`.
 - **Theme.** `start` writes a theme extension in the account's colour
   (the reserved grey for an account without one) to
   `~/.local/share/claude-chrome/themes/<account>/` (a purpose Chrome with
-  its own `color`: `purpose-<name>/`), and reports `theme: missing` until
-  the profile uses it. To install it: in `chrome://extensions` turn on
-  Developer mode and click Load unpacked; in the GTK 4 folder chooser click
-  "Home" in the sidebar first (while it shows its Recent view, a typed path
-  is ignored), then press Ctrl+L, type the directory and click Open.
-  `start --seed-colour` also writes Chrome's own seed colour, for a profile
-  that cannot take the extension.
+  its own `color`: `purpose-<name>/`) and installs it itself: each time it
+  starts a Chrome it registers the extension in the stopped profile's
+  `Preferences`, as Chrome's own "Load unpacked" would, so a new, copied
+  or adopted Chrome comes up in its colour and reports `theme: ok` with
+  nothing done by hand, and a profile made by an older claude-chrome gets
+  it at its next start. A changed colour shows at the Chrome's next start
+  too (the colours Chrome cached in the theme's directory, `Cached
+  Theme.pak`, are removed when the theme is rewritten).
+  `theme: missing` is left for a Chrome that is running and was started
+  without the theme, or had another theme picked in it (`claude-chrome
+  stop NAME`, then start it again), and for one whose theme files are
+  gone or could not be written (`start` warns, and the Chrome runs in
+  Chrome's own colours).
+  `start --seed-colour` uses Chrome's own seed colour instead, which Chrome
+  turns into a muted palette, for a profile that cannot take the
+  extension: the extension is then taken out of the profile (Chrome would
+  use it and drop the seed colour), `status` says `theme: missing`, and
+  the next `start` without the flag installs the extension again.
 - **Logout guard.** A user unit per Chrome
   (`claude-chrome-close-<pid>-<hash of its user-data-dir>`) that, at logout
   or shutdown, closes the Chrome gracefully before it and the desktop are
@@ -1260,8 +1271,9 @@ the point), and the first time it has not, nothing more is sent. A
 modifier held down, Caps Lock on or a pointer button down on the display
 (a viewer's, say) is refused, checked before each step as well, and keys
 or buttons held when something fails are released; `claude-chrome release
-NAME` lets go of whatever is held. For example, loading the
-theme in a Chrome on the display:
+NAME` lets go of whatever is held. For example, loading an unpacked
+extension in a Chrome on the display (the colour theme needs none of this:
+`start` installs it):
 
 ```
 claude-chrome key work ctrl+l
@@ -1272,7 +1284,7 @@ claude-chrome click work 85 170
 claude-chrome windows work                     # the folder chooser
 claude-chrome click work --window 57 60        # its "Home", in the sidebar
 claude-chrome key work ctrl+l
-claude-chrome type work ~/.local/share/claude-chrome/themes/claude-example-com/
+claude-chrome type work ~/src/my-extension/
 claude-chrome key work Return
 ```
 
@@ -1441,8 +1453,9 @@ config.json has to describe each one exactly:
   Python started keeps the unfiltered session bus (and its Xephyr takes
   clients without a cookie) until it is stopped and started again with
   claude-chrome.
-- **The theme reads `theme: missing`** until the theme extension is loaded
-  once, as `start` explains.
+- **The theme reads `theme: missing`** for a Chrome that was already
+  running: `start` installs the theme extension when it starts a Chrome,
+  so it comes with the next stop and start.
 - **Turn the Python plugin's hooks off.** Its guard knows one Chrome per
   grant; claude-chrome's grants can hold several, so running both guards
   refuses calls one of them should allow.

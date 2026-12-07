@@ -99,7 +99,7 @@ Abbreviations: `launcher` is `internal/chrome/launcher`, `prep`
 |---|---|
 | keeps_session_cookies_and_saved_passwords | prep `TestHardenPrefs/purpose keeps session cookies and saved passwords` |
 | autofill_translate_and_suggestions_off | prep `TestHardenPrefs/purpose: autofill, translate and suggestions off` |
-| theme_colour | prep `TestHardenPrefs/seed colour only when asked` (`start --seed-colour`); the colour itself is now the theme extension: theme `TestManifest` |
+| theme_colour | prep `TestHardenPrefs/seed colour only when asked` (`start --seed-colour`); the colour itself is now the theme extension: theme `TestManifest`, installed by `start` (see "The theme is installed by `start`") |
 | no_colour_leaves_the_theme_alone | prep `TestHardenPrefs/seed colour only when asked` |
 | (new) a Chrome whose account has no configured colour has the reserved colour (xterm 243, `#767676`): its theme extension, and the seed colour with `--seed-colour` | launcher `TestThemeOfAnAccountWithoutAColour`; theme `TestManifest` (the reserved colour's text contrast); `internal/config` `TestColourFor`; `internal/colour` `TestReserved` |
 | (new) a `config.json` that gives an account the reserved colour stops claude-chrome, naming the account | `internal/chromecli` `TestReservedColourInConfig`; `internal/config` `TestLoadRefusesTheReservedColour` |
@@ -260,6 +260,28 @@ gone: a Chrome that cannot be reused is refused, never routed around.
 | real_process_tree | `TestRealProcessTree` |
 | hooks_json_fails_closed | Not in this repo (PR D) |
 
+## The theme is installed by `start` (issue #30)
+
+No Python equivalent: there the theme was Chrome's seed colour.
+
+| Behaviour | Test |
+|---|---|
+| a new account Chrome made with `--fresh` has the theme registered and named, and `start` says `theme: ok` with no hint | launcher `TestStartInstallsTheTheme/an account Chrome made empty`, `TestStartIdentifiesValidatesAndGrants` |
+| a copy of the user's profile, which named another theme, has ours, without the other's `pack` | launcher `TestStartInstallsTheTheme/an account Chrome copied…`; prep `TestEnsureTheme/a copy that names a theme it no longer has` |
+| a purpose Chrome has its account's theme, or its own with `color` | launcher `TestStartInstallsTheTheme/a purpose Chrome…` (both), `TestStatus` |
+| a Chrome moved in with `adopt` gets it at its first start, its preferences kept | launcher `TestStartInstallsTheTheme/a Chrome moved in with adopt…` |
+| a profile made before this gets it at its next start; a further start changes nothing in Preferences | launcher `TestStartInstallsTheTheme/a profile made before…`; prep `TestEnsureTheme/what Chrome made of the entry is left as it is, with its hash` |
+| the registration is location 4 and the resolved path; a new or changed one has its integrity hashes removed, other extensions' kept | prep `TestEnsureTheme` (`a profile Chrome never started`, `an entry … is replaced, and its hashes dropped`); theme `TestExtensionIDResolvesLinks` (`Resolve`) |
+| an entry of another directory, not unpacked, or turned off is replaced | prep `TestEnsureTheme/an entry …` (four cases), `…/empty disable reasons are not turned off` |
+| Preferences that do not parse are an error and are not rewritten | prep `TestEnsureTheme/Preferences that do not parse…` |
+| a changed colour removes Chrome's `Cached Theme.pak`; the same colour keeps it; one older than the manifest goes | theme `TestWriteDropsChromesCacheOfOldColours`; launcher `TestThemeColourChange` |
+| `theme: ok` needs the registration and the name; a theme only named is missing | theme `TestWriteAndStatus` |
+| `status` says `theme: missing` when the theme's manifest or directory is gone | launcher `TestThemeStatus/the theme's files are gone` |
+| a running Chrome without its theme is told to stop and start, not to Load unpacked | launcher `TestThemeStatus/a running Chrome that was started without it…` |
+| theme files that cannot be written are a warning; the Chrome starts | launcher `TestThemeStatus/theme files that cannot be written…` |
+| `--seed-colour` writes the seed colour and takes the extension out; the next start without it puts it back | launcher `TestSeedColourInsteadOfTheTheme`; prep `TestRemoveTheme`, `TestHardenPrefs/seed colour only when asked` |
+| a real Chrome draws its frame in the theme's colour after a first start, takes the registration as its own (fills it in, writes `pack` and the cache), and shows a changed colour at the next start | `live`: `TestLive/Chrome shows the account's colour`, `…/Chrome took the theme as its own`, `…/a changed colour shows at the next start` |
+
 ## Live (`make test-chrome-live`)
 
 `internal/x11` `TestLiveXvfb` and `internal/chromecli` `TestLive`: private
@@ -267,9 +289,12 @@ Xvfb from :70 up with a cookie, a private dbus-daemon with
 xdg-desktop-portal and its GTK backend, a fresh profile under ./_tmp, real
 Xephyr, clipboard bridge (dummy strings), xdg-dbus-proxy, Chrome, scopes and
 logout guard unit. Checked: filtered bus and scope, no debugging port, the
-grant, the bridge both ways, Load unpacked's chooser inside the nested
-display and not on the desktop, `theme: ok` after loading the theme (so the
-derived extension ID matches Chrome's), graceful close, the guard unit
+grant, the bridge both ways, the theme installed by `start` (the frame's
+colour read off a screenshot at the first start, with nothing done in
+chrome://extensions; what Chrome then wrote to Preferences, so the derived
+extension ID matches Chrome's; a colour changed while stopped), Load
+unpacked's chooser inside the nested display and not on the desktop,
+`theme: ok` after a graceful close, the guard unit
 removed with its Chrome and closing Chrome when stopped, and stop-display.
 Only Claude Code is faked.
 
