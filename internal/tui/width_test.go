@@ -71,7 +71,7 @@ func wideModel() *Model {
 	m.Update(MsgSessions{cjk, list})
 	m.Update(MsgSessions{accents + emoji, nil})
 	for _, s := range list {
-		m.Update(MsgDescribed{cjk, s.ID, s.Label, s.Cwd})
+		m.Update(MsgDescribed{Profile: cjk, ID: s.ID, Label: s.Label, Cwd: s.Cwd})
 	}
 	inv := inventory.Inventory{Settings: "/home/u/" + all + "/settings.json", SettingsTarget: "/home/u/" + all, SettingsExists: true,
 		RemoteControl: "on", Model: all,
