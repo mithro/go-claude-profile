@@ -551,3 +551,43 @@ func TestATitleOfATranscriptTheListDoesNotShowIsNotMatched(t *testing.T) {
 		t.Errorf("a transcript that is not listed was resumed: %q: %s", got, f.errb)
 	}
 }
+
+// The mark is not part of a title, but a title copied from a list comes
+// with it: it names the session too.
+func TestATitleTypedWithItsMarkIsFound(t *testing.T) {
+	f, work := titleWorld(t)
+	tilde := "aaaaaaaa-0000-4000-8000-0000000000aa"
+	f.generated(work, tilde, filepath.Join(f.root, "src", "tilde"), "~ Write the tests", time.Hour)
+	if got := f.listed(tilde); got != "~ ~ Write the tests" {
+		t.Fatalf("listed as %q", got)
+	}
+	for arg, want := range map[string]string{
+		"~ Write the docs":    sidDocs,
+		"~  write the d":      sidDocs,
+		"~ Fix the login bug": sidFix, // exact, as without the mark
+		// A title that starts with the mark, as it is shown without its
+		// own mark and with it. What is typed is first taken as it is.
+		"~ Write the tests":   tilde,
+		"~ write":             tilde,
+		"~ ~ Write the tests": tilde,
+		"~ ~ write":           tilde,
+	} {
+		if got := f.resumes(arg); got != want {
+			t.Errorf("resume %q started %q, want %s: %s", arg, got, want, f.errb)
+		}
+	}
+	// Several, with the mark: refused as without it.
+	if code := f.run("claude-profile", "resume", "~ fix"); code != exitUsage || !strings.Contains(f.errb.String(), `"~ fix" matches the generated titles of 2 sessions`) {
+		t.Errorf("ambiguous with the mark: exit %d: %s", code, f.errb)
+	}
+	// The mark is before titles only: it is not taken off a name.
+	if got := f.resumes("~ past-one"); got != "" {
+		t.Errorf("a name with the mark started %q", got)
+	}
+	f.process(800, 1, "1", "bash")
+	f.process(801, 800, "2", "claude-resume "+sidDocs)
+	f.runOut["tmux -S /sock list-panes"] += "%12:@11:5:800:main:docs\n"
+	if got := f.selects("~ Write the docs"); !slices.Equal(got, []string{"main:@11"}) {
+		t.Errorf("goto selected %v: %s", got, f.errb)
+	}
+}

@@ -345,8 +345,10 @@ claude-profile settings work                  # edit ~/.claude-work/settings.jso
   of spaces and one space. A title is compared as the lists show it, not
   as the transcript holds it: where `sessions` prints a space for a
   control character, a space is typed, and what the picker leaves out of
-  its cell is left out. The `~ ` is not part of the title. One match
-  is used. More than one is a usage error (exit 2) that lists each
+  its cell is left out. The `~ ` is not part of the title, but a title
+  may be given with it, as copied from a list: when what was typed
+  matches nothing and starts with `~ `, it is tried again without. One
+  match is used. More than one is a usage error (exit 2) that lists each
   session's ID, profile and title, for the ID to be given instead:
 
   ```

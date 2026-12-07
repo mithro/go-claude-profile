@@ -405,6 +405,19 @@ func listedByName(snap sessions.Snapshot) func(profile, id string) bool {
 	return func(profile, id string) bool { return named[[2]string{profile, id}] }
 }
 
+// matchTitle is the sessions of list that arg names by title
+// (resume.MatchTitle). A title copied from a list comes with the mark
+// before it: when arg matches nothing as it is and starts with the mark, it
+// is tried once more without it. As it is comes first, for a title that
+// itself starts so.
+func matchTitle(list []resume.Titled, arg string) []resume.Titled {
+	matches := resume.MatchTitle(list, arg)
+	if rest, marked := strings.CutPrefix(strings.Join(strings.Fields(arg), " "), generatedMark); marked && len(matches) == 0 {
+		matches = resume.MatchTitle(list, rest)
+	}
+	return matches
+}
+
 // ambiguousTitle is the refusal of a NAME that several sessions' generated
 // titles match: it lists them, so that one can be given by its ID. The
 // titles come from transcripts, and are printed as one line of plain text.
@@ -456,7 +469,7 @@ func cmdGoto(args []string, d Deps) int {
 			active[s.ID] = s
 		}
 		var matches []resume.Titled
-		for _, t := range resume.MatchTitle(slices.DeleteFunc(titled, func(t resume.Titled) bool { _, ok := active[t.SessionID]; return !ok }), args[0]) {
+		for _, t := range matchTitle(slices.DeleteFunc(titled, func(t resume.Titled) bool { _, ok := active[t.SessionID]; return !ok }), args[0]) {
 			// A session two profiles hold a transcript of is one session.
 			if s := active[t.SessionID]; !slices.ContainsFunc(found, func(f sessions.Session) bool { return f.ID == s.ID }) {
 				found = append(found, s)
@@ -541,7 +554,7 @@ func cmdResume(args []string, d Deps) int {
 		if err != nil {
 			return fail(d, err)
 		}
-		all := resume.MatchTitle(titled, arg)
+		all := matchTitle(titled, arg)
 		// Only the same session in another profile stands in for one in
 		// the reserved profile: another session with such a title is a
 		// second match.

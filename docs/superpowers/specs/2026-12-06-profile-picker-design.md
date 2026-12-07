@@ -443,6 +443,12 @@ is what a person types (issue #24). So:
     characters (a zero-width space is drawn as nothing) are left out of
     both sides, so what is read off the screen and what is copied from
     it both match.
+- **The mark may be typed.** A title copied from a list has `~ ` before
+  it. When NAME matches no title as it is and starts with the mark, it
+  is tried once more without it (`matchTitle` in `internal/cli`). As it
+  is comes first, so a title that itself starts with `~ ` is found by
+  what the list shows after its mark. A name is never tried without a
+  mark: names are listed without one.
 - **More than one is refused** as a usage error (exit 2) that lists each
   match's ID, profile and title, each made one line of plain text
   (`printable`). Two exact matches are more than one.
