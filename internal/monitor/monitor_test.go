@@ -8,9 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mithro/go-claude-profile/internal/chrome/state"
 	"github.com/mithro/go-claude-profile/internal/profile"
 	"github.com/mithro/go-claude-profile/internal/sessions"
 	"github.com/mithro/go-claude-profile/internal/term"
+	"github.com/mithro/go-claude-profile/internal/tmux"
 )
 
 const (
@@ -25,6 +27,7 @@ type world struct {
 	root, proc, cgroup string
 	work               profile.Profile
 	base               string // the cgroup path of the user's claude.slice
+	m                  *Monitor
 }
 
 func newWorld(t *testing.T) *world {
@@ -295,119 +298,193 @@ func TestALongRecord(t *testing.T) {
 	}
 }
 
-func TestTheTable(t *testing.T) {
+func tableSnap() Snapshot {
 	gib := int64(8 << 30)
 	pct := 96.4
-	snap := Snapshot{
+	return Snapshot{
+		Installed: "2.1.339",
 		Profiles: []Slice{
 			{Profile: "work", Account: "w@example.com", Present: true, Sessions: 2, Usage: Usage{MemoryBytes: 9 << 30, Tasks: 412, CPUPercent: &pct}},
 			{Profile: "idle", Account: "w@example.com"},
 			{Profile: "home", Account: "h@example.com", Sessions: 1},
 		},
 		Sessions: []Session{
-			{Session: sessions.Session{Profile: "work", ID: sidA, Label: "a \x1b[31mname", Status: "busy"}, Limited: true, UsageFrom: FromScope,
+			{Session: sessions.Session{Profile: "work", ID: sidA, Label: "a \x1b[31mname", Status: "busy", Version: "2.1.339",
+				Tmux: &tmux.Pane{Session: "proj", WindowIndex: "2", WindowName: "bash\x1b]0;x\x07"}}, Limited: true, UsageFrom: FromScope,
 				Usage: Usage{MemoryBytes: 15 << 29, MemoryPeakBytes: 3 << 30, Tasks: 14, CPUPercent: &pct}, Limits: Limits{MemoryMaxBytes: &gib},
-				Model: "claude-fable-5-2", Tokens: Tokens{Output: 1234567, Context: 88000}, Subagents: Subagents{Count: 3, Active: 2}},
-			{Session: sessions.Session{Profile: "work", ID: sidB, Status: "idle"}, Limited: true, UsageFrom: FromProcesses, Limits: Limits{MemoryMaxBytes: &gib}},
-			{Session: sessions.Session{Profile: "home", ID: sidC, Label: "outside", Status: "idle"}, UsageFrom: FromProcesses},
+				Model: "claude-fable-5-2", Tokens: Tokens{Output: 1234567, Context: 88000}, Subagents: Subagents{Count: 3, Active: 2},
+				RemoteControl: RemoteOn, Chrome: &SessionChrome{Name: "work", Selected: true, Granted: []string{"work"}}},
+			{Session: sessions.Session{Profile: "work", ID: sidB, Status: "waiting", Version: "2.1.337"}, Outdated: true, Limited: true,
+				UsageFrom: FromProcesses, Limits: Limits{MemoryMaxBytes: &gib}, RemoteControl: RemoteFailed,
+				Chrome: &SessionChrome{Name: "work", Granted: []string{"work"}}},
+			{Session: sessions.Session{Profile: "home", ID: sidC, Label: "outside", Status: "idle"}, UsageFrom: FromProcesses, RemoteControl: RemoteOff},
+		},
+		Chromes: []Chrome{
+			{Name: "work", Account: "w@example.com", Running: true, UsageFrom: FromScope, Usage: Usage{MemoryBytes: 300 << 20, Tasks: 200}, Sessions: 2, Selected: 1},
+			{Name: "spare", Account: "w@example.com"},
+			{Name: "granted", Account: "h@example.com", Sessions: 1},
 		},
 	}
-	var widths []int
-	for width := MinWidth; width <= fullWidth+2; width++ {
-		widths = append(widths, width)
+}
+
+// at is where text starts in line, in columns; -1 for nowhere.
+func at(line, text string) int {
+	i := strings.Index(line, text)
+	if i < 0 {
+		return -1
 	}
-	for _, width := range append(widths, 200) {
-		rows := Rows(snap, width)
-		for _, r := range rows {
-			if got := term.Width(r.Text); got != width {
-				t.Errorf("width %d: a %s row is %d wide: %q", width, r.Kind, got, r.Text)
+	return term.Width(line[:i])
+}
+
+func TestTheTable(t *testing.T) {
+	snap := tableSnap()
+	rows := Rows(snap)
+	var kinds []string
+	for _, r := range rows {
+		kinds = append(kinds, r.Kind)
+	}
+	// idle has no slice and nothing running, and spare is a Chrome that
+	// does not run and that no session may drive: both are left out.
+	if got, want := strings.Join(kinds, " "), "account profile session session chrome account profile session chrome"; got != want {
+		t.Fatalf("rows are %s, want %s", got, want)
+	}
+	all := View{Width: 400, Order: ColumnIDs()}
+	text := func(i int) string { return rows[i].Text(all) }
+	// The frozen part: a space, the mark, where and the name.
+	if s := text(2); !strings.HasPrefix(s, " ● proj 2:bash") || at(s, "a ") != lead {
+		t.Errorf("the frozen part: %q", s)
+	}
+	for _, want := range []string{"busy", "96%", "7.5G/8.0G", "3.0G", " 14 ", "fable-5-2", "1.2M", "88k", "2/3", "2.1.339 ", "●", "✓work"} {
+		if !strings.Contains(text(2), want) {
+			t.Errorf("%q is not in %q", want, text(2))
+		}
+	}
+	for _, want := range []string{sidB, "waiting", "2.1.337*", "✗", " work"} {
+		if !strings.Contains(text(3), want) {
+			t.Errorf("%q is not in %q", want, text(3))
+		}
+	}
+	if strings.Contains(text(2), "/-  ") && strings.Contains(text(2), "TASKS") {
+		t.Errorf("a task limit is shown: %q", text(2))
+	}
+	if !strings.Contains(text(4), "Chrome work") || !strings.Contains(text(4), "running") || !strings.Contains(text(4), "300M") {
+		t.Errorf("the Chrome row: %q", text(4))
+	}
+	if !strings.Contains(text(8), "Chrome granted") || !strings.Contains(text(8), "stopped") || !rows[8].Dim {
+		t.Errorf("a stopped Chrome a session may drive: %q", text(8))
+	}
+	if !rows[2].Busy || !rows[2].Alert || rows[3].Alert || rows[3].Busy || !strings.Contains(text(6), "no slice") {
+		t.Errorf("busy and alert: %+v, %+v", rows[2], rows[3])
+	}
+	// Colours are for the cells that say something: waiting is yellow, an
+	// outdated Claude Code yellow, remote control on green and failed red.
+	codes := map[string]string{}
+	for _, seg := range rows[3].Line(all) {
+		if seg.Code != "" {
+			codes[strings.TrimSpace(seg.Text)] = seg.Code
+		}
+	}
+	for text, want := range map[string]string{"◐": "33", "waiting": "33", "2.1.337*": "33", "✗": "31;1"} {
+		if codes[text] != want {
+			t.Errorf("%q is coloured %q, want %q (%v)", text, codes[text], want, codes)
+		}
+	}
+	if rows := Rows(Snapshot{}); len(rows) != 1 || !strings.Contains(rows[0].Text(all), "No session is running") {
+		t.Errorf("nothing running: %+v", rows)
+	}
+}
+
+// Every row is exactly as wide as the terminal, has no escape in it, and
+// has its frozen part where the heading has it; the columns shown are
+// whole, start where the heading's do, and scroll by one at a time.
+func TestTheTableFitsAndScrolls(t *testing.T) {
+	for _, c := range Columns {
+		if c.Width > widest {
+			t.Errorf("%s is wider than widest", c.ID)
+		}
+	}
+	rows := Rows(tableSnap())
+	order := ColumnIDs()
+	for width := MinWidth - 3; width <= 220; width++ {
+		maxLeft := View{Width: width, Order: order}.MaxLeft()
+		for left := 0; left <= maxLeft; left++ {
+			v := View{Width: width, Order: order, Left: left}
+			head := Head(v)
+			if got := term.Width(head); got != max(width, MinWidth) {
+				t.Fatalf("width %d: the heading is %d wide", width, got)
 			}
-			if strings.ContainsRune(r.Text, '\x1b') {
-				t.Errorf("an escape in %q", r.Text)
+			if at(head, "WHERE") != 3 || at(head, "NAME") != lead {
+				t.Errorf("width %d: the frozen part moved: %q", width, head)
+			}
+			_, cols := v.fits()
+			if len(cols) == 0 {
+				t.Errorf("width %d, left %d: no column shown", width, left)
+			}
+			if left > 0 && cols[0].ID != order[left] {
+				t.Errorf("width %d, left %d: the first column is %s", width, left, cols[0].ID)
+			}
+			for _, r := range rows {
+				line := r.Text(v)
+				if got := term.Width(line); got != max(width, MinWidth) {
+					t.Errorf("width %d: a %s row is %d wide: %q", width, r.Kind, got, line)
+				}
+				if strings.ContainsAny(line, "\x1b\x07") {
+					t.Errorf("an escape in %q", line)
+				}
+			}
+			for _, c := range cols {
+				if at(head, c.Head) < 0 {
+					t.Errorf("width %d, left %d: %s is not whole in %q", width, left, c.Head, head)
+				}
+			}
+			if l, r := v.Hidden(); l != left || l+len(cols)+r != len(order) {
+				t.Errorf("width %d, left %d: hidden %d and %d with %d shown", width, left, l, r, len(cols))
 			}
 		}
-		var kinds []string
-		for _, r := range rows {
-			kinds = append(kinds, r.Kind)
-		}
-		// idle has no slice and nothing running: it is left out.
-		if got, want := strings.Join(kinds, " "), "head account profile session session account profile session"; got != want {
-			t.Errorf("width %d: rows are %s, want %s", width, got, want)
-		}
-		// Columns go one at a time as the width does, the name is never
-		// narrower than its least, and what is always there is there.
-		head, session := rows[0].Text, rows[3].Text
-		from := fullWidth
-		for _, c := range []struct {
-			column string
-			cost   int
-		}{{"WHERE", wWhere + 1}, {"PEAK", wPeak + 1}, {"AGENTS", wAgents + 1}, {"CTX", wTokens + 1}, {"MODEL", wModel + 1 + wTokens + 1}, {"TASKS/MAX", wTasks + 1}} {
-			if got := strings.Contains(head, c.column); got != (width >= from) {
-				t.Errorf("width %d: %s shown is %v", width, c.column, got)
-			}
-			from -= c.cost
-		}
-		if got := strings.Contains(session, "● busy"); got != (width >= from) {
-			t.Errorf("width %d: the state word shown is %v", width, got)
-		}
-		if strings.Contains(head, "OUT") != strings.Contains(head, "MODEL") {
-			t.Errorf("width %d: OUT goes with MODEL: %q", width, head)
-		}
-		for _, want := range []string{"●", "a ", "96%", "7.5G/8.0G"} {
-			if !strings.Contains(session, want) {
-				t.Errorf("width %d: %q is not in %q", width, want, session)
-			}
-		}
-		if !strings.Contains(head, "CPU") || !strings.Contains(head, "MEM/MAX") || !strings.Contains(rows[2].Text, " work") {
-			t.Errorf("width %d: head %q, profile %q", width, head, rows[2].Text)
+		// Scrolled as far as it goes, the last column is shown.
+		if _, cols := (View{Width: width, Order: order, Left: maxLeft}).fits(); cols[len(cols)-1].ID != order[len(order)-1] {
+			t.Errorf("width %d: scrolled to %d, the last column is not shown", width, maxLeft)
 		}
 	}
 	// Wider than the whole table, the name has the rest.
 	wide := Session{Session: sessions.Session{Profile: "work", ID: sidA, Label: strings.Repeat("n", 60), Status: "idle"}}
-	wideSnap := Snapshot{Profiles: snap.Profiles[:1], Sessions: []Session{wide}}
-	if text := Rows(wideSnap, fullWidth+50)[3].Text; !strings.Contains(text, strings.Repeat("n", 60)) {
+	wideRows := Rows(Snapshot{Profiles: tableSnap().Profiles[:1], Sessions: []Session{wide}})
+	if text := wideRows[2].Text(View{Width: 300, Order: order}); !strings.Contains(text, strings.Repeat("n", 60)) {
 		t.Errorf("a wide terminal does not give the name the room: %q", text)
 	}
-	if text := Rows(wideSnap, fullWidth)[3].Text; strings.Contains(text, strings.Repeat("n", minName+1)) {
+	if text := wideRows[2].Text(View{Width: 120, Order: order}); strings.Contains(text, strings.Repeat("n", prefName+1)) {
 		t.Errorf("the name is wider than its cell: %q", text)
 	}
-	rows := Rows(snap, 200)
-	first := rows[3]
-	for _, want := range []string{"● busy", "96%", "7.5G/8.0G", "3.0G", "14/-", "fable-5-2", "1.2M", "88k", "2/3"} {
-		if !strings.Contains(first.Text, want) {
-			t.Errorf("%q is not in %q", want, first.Text)
-		}
+	// Columns come in the order given, and only those given.
+	v := View{Width: 300, Order: []string{"rc", "cpu"}}
+	if head := Head(v); at(head, "RC") > at(head, "CPU") || strings.Contains(head, "MEM") {
+		t.Errorf("order: %q", head)
 	}
-	if !first.Busy || !first.Alert || rows[4].Alert || rows[4].Busy {
-		t.Errorf("busy and alert: %+v, %+v", first, rows[4])
-	}
-	if !strings.Contains(rows[4].Text, sidB) || !strings.Contains(rows[7].Text, "no limit") || !strings.Contains(rows[6].Text, "no slice") {
-		t.Errorf("rows:\n%s\n%s\n%s", rows[4].Text, rows[6].Text, rows[7].Text)
-	}
-	// Values at the edge of their cells are shortened, not cut: a cut
-	// would hide the limit.
-	maxTasks := int64(629145)
+}
+
+// Values at the edge of their cells are shortened, not cut: a cut would
+// hide the limit.
+func TestCellsAreNotCut(t *testing.T) {
+	gib := int64(8 << 30)
 	edge := Session{Session: sessions.Session{Profile: "work", ID: sidA, Label: "edge", Status: "idle"}, Limited: true, UsageFrom: FromScope,
-		Usage: Usage{MemoryBytes: 1023 << 20, MemoryPeakBytes: 1000 << 20, Tasks: 12345, OOMKills: 1}, Limits: Limits{MemoryMaxBytes: &gib, TasksMax: &maxTasks},
+		Usage: Usage{MemoryBytes: 1023 << 20, MemoryPeakBytes: 1000 << 20, Tasks: 12345, OOMKills: 1}, Limits: Limits{MemoryMaxBytes: &gib},
 		Model: "claude-opus-5-5", Tokens: Tokens{Output: 999999, Context: 999999}, Subagents: Subagents{Count: 1234, Active: 12}}
 	huge := 1234567.0
 	edge.CPUPercent = &huge
-	text := Rows(Snapshot{Profiles: snap.Profiles[:1], Sessions: []Session{edge}}, fullWidth)[3]
-	for _, want := range []string{" 1.2M% ", " 1.0G/8.0G ", " 1.0G ", " 12k/629k ", " 1.0M  1.0M ", " 12/1.2k "} {
-		if !strings.Contains(text.Text, want) {
-			t.Errorf("%q is not in %q", want, text.Text)
+	row := Rows(Snapshot{Profiles: tableSnap().Profiles[:1], Sessions: []Session{edge}})[2]
+	text := row.Text(View{Width: 300, Order: ColumnIDs()})
+	for _, want := range []string{" 1.2M% ", " 1.0G/8.0G ", " 1.0G ", " 12k ", " 1.0M  1.0M ", " 12/1.2k "} {
+		if !strings.Contains(text, want) {
+			t.Errorf("%q is not in %q", want, text)
 		}
 	}
-	if strings.Contains(text.Text, "…") {
-		t.Errorf("a cell was cut: %q", text.Text)
+	if strings.Contains(text, "…") {
+		t.Errorf("a cell was cut: %q", text)
 	}
 	// Far from its memory limit, but a process of its scope was killed
 	// for memory.
-	if !text.Alert {
+	if !row.Alert {
 		t.Errorf("a session with a process killed for memory is not marked")
-	}
-	if rows := Rows(Snapshot{}, 100); len(rows) != 2 || !strings.Contains(rows[1].Text, "No session is running") {
-		t.Errorf("nothing running: %+v", rows)
 	}
 }
 
@@ -466,5 +543,66 @@ func TestSlicesAreReadBeforeTranscripts(t *testing.T) {
 	m.beforeTranscripts = func() { w.cg(dir, map[string]string{"cpu.stat": "usage_usec 9000000"}) }
 	if p := w.take(m, t0, live(sidA, 500)).Profiles[0]; p.CPUUsec != 1000000 {
 		t.Errorf("the slice was read after the transcripts: cpu_usec %d", p.CPUUsec)
+	}
+}
+
+// What a reading says of each session beyond its numbers: whether it runs
+// the Claude Code installed, its remote control (failed while its
+// account's .claude.json says its login for it failed, and until when),
+// and the Chrome it may drive, from claude-chrome's grant.
+func TestVersionRemoteControlAndChrome(t *testing.T) {
+	w := newWorld(t)
+	w.process(500, 1, 0, 1, 0, "/a")
+	w.process(600, 1, 0, 1, 0, "/b")
+	w.process(700, 1, 0, 1, 0, "/c")
+	runtime := filepath.Join(w.root, "run")
+	grants := state.Paths{Runtime: runtime}
+	w.write(filepath.Join(runtime, "nested-chrome-sessions", sidA+".json"),
+		`{"dest":"/h/.config/chrome-nested-work","device":"d1","selected":true,"name":"work","others":[{"name":"docs","dest":"/h/.config/chrome-purpose-docs","device":"d2"}]}`)
+	w.write(filepath.Join(runtime, "nested-chrome-sessions", sidB+".json"),
+		`{"dest":"/h/.config/chrome-nested-work","device":"d1","selected":false}`)
+	a, b, c := live(sidA, 500), live(sidB, 600), live(sidC, 700)
+	a.Version, b.Version, c.Version = "2.1.339", "2.1.337", ""
+	a.Remote, b.Remote = "cse_a", "cse_b"
+	take := func(at time.Time) map[string]Session {
+		snap := w.m.Take(Input{Profiles: []profile.Profile{w.work}, Live: []sessions.Session{a, b, c}, ProcRoot: w.proc, CgroupRoot: w.cgroup,
+			UID: 1000, Now: at, Home: filepath.Join(w.root, "home"), Installed: "2.1.339", Grants: &grants,
+			Chromes: []KnownChrome{{Name: "work", Account: "w@example.com", Dir: "/h/.config/chrome-nested-work"}}})
+		if snap.Installed != "2.1.339" || len(snap.Chromes) != 1 || snap.Chromes[0].Sessions != 2 || snap.Chromes[0].Selected != 1 || snap.Chromes[0].Running {
+			t.Errorf("snapshot: installed %q, chromes %+v", snap.Installed, snap.Chromes)
+		}
+		by := map[string]Session{}
+		for _, s := range snap.Sessions {
+			by[s.ID] = s
+		}
+		return by
+	}
+	w.m = New()
+	by := take(t0)
+	if by[sidA].Outdated || !by[sidB].Outdated || by[sidC].Outdated {
+		t.Errorf("outdated: %v %v %v", by[sidA].Outdated, by[sidB].Outdated, by[sidC].Outdated)
+	}
+	if by[sidA].RemoteControl != RemoteOn || by[sidC].RemoteControl != RemoteOff {
+		t.Errorf("remote control: %q %q", by[sidA].RemoteControl, by[sidC].RemoteControl)
+	}
+	if ch := by[sidA].Chrome; ch == nil || ch.Name != "work" || !ch.Selected || strings.Join(ch.Granted, ",") != "work,docs" {
+		t.Errorf("chrome of a: %+v", ch)
+	}
+	// Granted and not selected: named after its directory.
+	if ch := by[sidB].Chrome; ch == nil || ch.Name != "work" || ch.Selected {
+		t.Errorf("chrome of b: %+v", ch)
+	}
+	if by[sidC].Chrome != nil {
+		t.Errorf("chrome of c: %+v", by[sidC].Chrome)
+	}
+	// The account's login for remote control fails, until an hour on.
+	until := t0.Add(time.Hour).UnixMilli()
+	w.write(filepath.Join(w.work.Dir, ".claude.json"), fmt.Sprintf(`{"oauthAccount":{},"bridgeOauthDeadFailCount":2,"bridgeOauthDeadExpiresAt":%d}`, until))
+	by = take(t0.Add(time.Minute))
+	if by[sidA].RemoteControl != RemoteFailed || by[sidC].RemoteControl != RemoteOff {
+		t.Errorf("remote control while failed: %q %q", by[sidA].RemoteControl, by[sidC].RemoteControl)
+	}
+	if by = take(t0.Add(2 * time.Hour)); by[sidA].RemoteControl != RemoteOn {
+		t.Errorf("remote control after the failure ran out: %q", by[sidA].RemoteControl)
 	}
 }
