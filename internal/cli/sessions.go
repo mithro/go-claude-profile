@@ -431,6 +431,29 @@ func cmdGoto(args []string, d Deps) int {
 			}
 		}
 	}
+	if len(found) == 0 && !resume.IsUUID(args[0]) {
+		// No session has that name: the title Claude Code generated for
+		// one that is running or suspended, whole or its start.
+		titled, err := resume.Generated(w.profiles)
+		if err != nil {
+			return fail(d, err)
+		}
+		active := map[string]sessions.Session{}
+		for _, s := range slices.Concat(snap.Suspended, snap.Live) {
+			active[s.ID] = s
+		}
+		var matches []resume.Titled
+		for _, t := range resume.MatchTitle(slices.DeleteFunc(titled, func(t resume.Titled) bool { _, ok := active[t.SessionID]; return !ok }), args[0]) {
+			// A session two profiles hold a transcript of is one session.
+			if s := active[t.SessionID]; !slices.ContainsFunc(found, func(f sessions.Session) bool { return f.ID == s.ID }) {
+				found = append(found, s)
+				matches = append(matches, resume.Titled{Hit: resume.Hit{Profile: s.Profile, SessionID: s.ID}, Title: t.Title})
+			}
+		}
+		if len(matches) > 1 {
+			return fail(d, ambiguousTitle(args[0], matches))
+		}
+	}
 	switch len(found) {
 	case 0:
 		return fail(d, fmt.Errorf("no running or suspended session %q (see %s sessions)", args[0], toolName))

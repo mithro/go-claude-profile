@@ -243,3 +243,56 @@ func TestResumeByTitleAndTheReservedProfile(t *testing.T) {
 		t.Errorf("something was started (%+v) or the default profile changed: %q", f.execs, after)
 	}
 }
+
+func TestGotoByGeneratedTitle(t *testing.T) {
+	f, work := titleWorld(t)
+	selected := func() []string {
+		var out []string
+		for _, r := range f.runs {
+			if r[0] == "tmux" && slices.Contains(r, "select-window") {
+				out = append(out, strings.Join(r[3:], " "))
+			}
+		}
+		return out
+	}
+	// sidFix runs in the pane the registry names; sidDocs is suspended in
+	// a pane of its own.
+	f.process(700, 1, "7", "claude")
+	f.write(filepath.Join(work, "sessions", "700.json"), `{"pid":700,"sessionId":"`+sidFix+`","procStart":"7","status":"idle","tmux":"main:@3.%4"}`, 0o644)
+	f.process(800, 1, "1", "bash")
+	f.process(801, 800, "2", "claude-resume "+sidDocs)
+	f.runOut["tmux -S /sock list-panes"] += "%12:@11:5:800:main:docs\n"
+
+	// "fix" is the start of two titles, but only one of those sessions is
+	// running or suspended.
+	for arg, want := range map[string]string{"Fix the login bug": "main:@3", "fix": "main:@3", "WRITE THE DOCS": "main:@11", "wri": "main:@11"} {
+		f.runs = nil
+		if code := f.run("claude-profile", "goto", arg); code != exitOK {
+			t.Fatalf("goto %q: exit %d: %s", arg, code, f.errb)
+		}
+		if got := selected(); !slices.Equal(got, []string{"select-window -t " + want}) {
+			t.Errorf("goto %q ran %v", arg, got)
+		}
+	}
+	// A past session's title is no session to go to.
+	f.runs = nil
+	if code := f.run("claude-profile", "goto", "Fix the login bug again"); code != exitFail || !strings.Contains(f.errb.String(), "no running or suspended session") {
+		t.Errorf("a past session's title: %d %s", code, f.errb)
+	}
+	// Several running or suspended sessions: a usage error that lists them.
+	f.process(900, 1, "9", "claude")
+	f.write(filepath.Join(work, "sessions", "900.json"), `{"pid":900,"sessionId":"`+sidAgain+`","procStart":"9","status":"idle"}`, 0o644)
+	f.runs = nil
+	code := f.run("claude-profile", "goto", "fix")
+	want := `claude-profile: "fix" matches the generated titles of 2 sessions: give the session ID` + "\n" +
+		"  " + sidFix + "  work  Fix the login bug\n" +
+		"  " + sidAgain + "  work  Fix the login bug again\n"
+	if code != exitUsage || f.errb.String() != want || len(selected()) != 0 {
+		t.Errorf("ambiguous: exit %d, ran %v:\n got %q\nwant %q", code, selected(), f.errb.String(), want)
+	}
+	// The whole title still names one.
+	f.runs = nil
+	if code := f.run("claude-profile", "goto", "fix the login bug"); code != exitOK || !slices.Equal(selected(), []string{"select-window -t main:@3"}) {
+		t.Errorf("exact: %d %v %s", code, selected(), f.errb)
+	}
+}
