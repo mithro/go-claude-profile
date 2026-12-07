@@ -112,6 +112,23 @@ func TestHelpAndVersionInTheProfileThatWasNamed(t *testing.T) {
 	}
 }
 
+// A known limit: the arguments are scanned for the four flags without
+// knowing which of Claude's options take a value, so -v or -h given as
+// another option's value counts as a request, and with nothing naming a
+// profile the launch runs in the profile used last without the picker. A
+// list of Claude's value options would go stale. This pins today's
+// behaviour; it is not what is wanted of such a launch.
+func TestAHelpFlagAsAnOptionsValueCountsAsARequest(t *testing.T) {
+	for _, args := range [][]string{{"--append-system-prompt", "-v", "fix the bug"}, {"--model", "-h"}} {
+		f := rememberFixture(t)
+		f.write(menu.StatePath(f.d.Env, f.home), `{"last":"profile:work"}`, 0o600)
+		_, opens := f.countedTerminalRun("claude", args...)
+		if len(f.execs) != 1 || envOf(f.execs[0].env)["CLAUDE_PROFILE"] != "work" || opens != 0 {
+			t.Errorf("%q: execs %+v, the terminal opened %d times; stderr %s", args, f.execs, opens, f.errb)
+		}
+	}
+}
+
 // What is not a help or version request still needs a profile named: an
 // argument after --, which is a prompt, and -V, which Claude Code does not
 // have. So does a request where no profile can be started in.
