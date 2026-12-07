@@ -204,7 +204,12 @@ alone tells a script that nothing was started. What was last chosen is
 not changed. A non-zero status from the picker means that nothing was
 started (once Claude is started in this window it has replaced the
 process, and the status is its own); every other way the picker starts
-nothing prints its reason. The
+nothing prints its reason. That includes the terminal failing while it
+is still there: a hang-up is a read of no bytes (or `EIO` from a read
+that meets the hang-up half done, followed at once by a read of no
+bytes), and any other error from reading or waiting for the terminal,
+`EIO` that stays included, is printed as `the profile picker: …` and
+exits 1. The
 NAME asked in a line after the picker, for a config that needs one, is
 not the picker: leaving it empty prints `cancelled` and exits 1, as
 `migrate`'s questions do.

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/mithro/go-claude-profile/internal/menu"
@@ -314,6 +315,34 @@ func TestQuittingThePickerStartsNothing(t *testing.T) {
 				t.Errorf("last choice = %q", got)
 			}
 		})
+	}
+}
+
+// A read of the terminal that fails while the picker is up is not the user
+// quitting: it is reported. Here the terminal was opened for writing only,
+// so the read of the first key fails.
+func TestAFailedReadInThePickerIsReported(t *testing.T) {
+	f := bareFixture(t)
+	p := openTerminal(t)
+	writeOnly, err := os.OpenFile(p.tty.Name(), os.O_WRONLY|syscall.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { writeOnly.Close() })
+	p.tty = writeOnly
+	got := f.pickerRunThen(p, func() {
+		if _, err := p.master.WriteString("j"); err != nil {
+			t.Errorf("typing: %v", err)
+		}
+	}, "claude-profile")
+	if want := "claude-profile: the profile picker: read the terminal: bad file descriptor\n"; got != exitFail || f.errb.String() != want || f.out.Len() != 0 {
+		t.Errorf("exit %d, stdout %q, stderr %q; want exit %d and stderr %q", got, f.out.String(), f.errb.String(), exitFail, want)
+	}
+	if !p.shown(pickerGone, nil) {
+		t.Error("the screen was not given back")
+	}
+	if len(f.execs) != 0 || f.lastChoice() != "" {
+		t.Errorf("launched: execs %v; last choice %q", f.execs, f.lastChoice())
 	}
 }
 
