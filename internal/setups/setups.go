@@ -1,0 +1,776 @@
+// Package setups works out what a profile made from a setup should hold
+// (Resolve), how a profile's directory differs from that (Diff), and makes
+// the files and links right (ApplyFiles). It runs no program: adding
+// marketplaces, plugins and MCP servers is Claude Code's own job, and the
+// caller's to ask for.
+package setups
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+
+	"github.com/mithro/go-claude-profile/internal/config"
+)
+
+// LinkDirs are the directories of a profile whose entries are links to the
+// base's entries.
+var LinkDirs = []string{"skills", "agents", "commands", "output-styles"}
+
+// syncedSkills is the one entry of skills/ that Claude Code keeps itself,
+// per account.
+const syncedSkills = "skills/synced"
+
+// The keys of settings.json that are compared and merged entry by entry.
+const (
+	keyPlugins      = "enabledPlugins"
+	keyMarketplaces = "extraKnownMarketplaces"
+)
+
+// Dir is a profile's directory and the .claude.json Claude Code reads for
+// it (for the default profile that file is in the home directory).
+type Dir struct {
+	Path       string
+	GlobalJSON string
+}
+
+// Lookup finds a profile's directory by its name.
+type Lookup func(profile string) (Dir, bool)
+
+// Plugin is a plugin the setup switches on.
+type Plugin struct {
+	ID          string // name@marketplace
+	Marketplace string
+	// Source is what `claude plugin marketplace add` takes for the
+	// plugin's marketplace; "" when no source is known, and the plugin
+	// can then not be installed from here (a plugin synced from the
+	// account, for one).
+	Source string
+}
+
+// Expected is what a profile made from a setup holds.
+type Expected struct {
+	Setup string
+	// Settings is settings.json, decoded with json.Number for numbers.
+	Settings map[string]any
+	// ClaudeMD is CLAUDE.md's content; HasClaudeMD is false when the
+	// profile has none.
+	ClaudeMD    []byte
+	HasClaudeMD bool
+	// Links maps a path inside the profile to the absolute path it links
+	// to.
+	Links map[string]string
+	// MCP is the MCP servers for every project, by name, each as decoded
+	// JSON.
+	MCP map[string]any
+	// Plugins are the plugins switched on, by ID.
+	Plugins []Plugin
+	// Notes say what was left out, and why.
+	Notes []string
+}
+
+// Resolve works out what the setup named name gives a profile now: bases
+// are read as they are at this moment. home is the home directory; lookup
+// finds the profiles a setup may be made from.
+func Resolve(cfg *config.File, home string, lookup Lookup, name string) (*Expected, error) {
+	s, ok := cfg.SetupNamed(name)
+	if !ok {
+		return nil, fmt.Errorf("no setup named %q (setups: %s)", name, strings.Join(cfg.SetupNames(), ", "))
+	}
+	e := &Expected{Setup: name, Settings: map[string]any{}, Links: map[string]string{}, MCP: map[string]any{}}
+	def := Dir{Path: filepath.Join(home, ".claude"), GlobalJSON: filepath.Join(home, ".claude.json")}
+	// Where the marketplaces' sources are looked up: the base, or for a
+	// clean setup the default profile.
+	known := def.Path
+	switch {
+	case s.From == config.SetupClean:
+		settings, err := readObject(filepath.Join(def.Path, "settings.json"))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		if line, ok := settings["statusLine"]; ok {
+			e.Settings["statusLine"] = line
+		}
+	default:
+		base := def
+		switch {
+		case s.FromDir():
+			base = Dir{Path: s.From, GlobalJSON: filepath.Join(s.From, ".claude.json")}
+		case s.From != "default":
+			if base, ok = lookup(s.From); !ok {
+				return nil, fmt.Errorf("setup %s is made from profile %q, which does not exist", name, s.From)
+			}
+		}
+		fi, err := os.Stat(base.Path)
+		switch {
+		case errors.Is(err, fs.ErrNotExist) && s.From == "default":
+			// A machine with no ~/.claude: the first profile can still
+			// be made, from nothing.
+			e.Notes = append(e.Notes, base.Path+" does not exist: the setup is empty")
+			return e, e.finish(s, known)
+		case err != nil:
+			return nil, fmt.Errorf("setup %s: %w", name, err)
+		case !fi.IsDir():
+			return nil, fmt.Errorf("setup %s: %s is not a directory", name, base.Path)
+		}
+		known = base.Path
+		if err := e.fromBase(base); err != nil {
+			return nil, fmt.Errorf("setup %s: %w", name, err)
+		}
+	}
+	return e, e.finish(s, known)
+}
+
+// fromBase takes what a base gives: its settings, its CLAUDE.md, the
+// entries of its link directories and its MCP servers.
+func (e *Expected) fromBase(base Dir) error {
+	settings, err := readObject(filepath.Join(base.Path, "settings.json"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if settings != nil {
+		e.Settings = settings
+	}
+	switch data, err := os.ReadFile(filepath.Join(base.Path, "CLAUDE.md")); {
+	case err == nil:
+		e.ClaudeMD, e.HasClaudeMD = data, true
+	case !errors.Is(err, fs.ErrNotExist):
+		return err
+	}
+	for _, dir := range LinkDirs {
+		entries, err := os.ReadDir(filepath.Join(base.Path, dir))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			link := dir + "/" + entry.Name()
+			if link == syncedSkills {
+				continue
+			}
+			target := filepath.Join(base.Path, dir, entry.Name())
+			// A link in the base is followed, so that the profile's link
+			// does not depend on the base's staying as it is.
+			if real, err := filepath.EvalSymlinks(target); err == nil {
+				target = real
+			}
+			e.Links[link] = target
+		}
+	}
+	global, err := readObject(base.GlobalJSON)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if servers, ok := global["mcpServers"].(map[string]any); ok {
+		e.MCP = servers
+	}
+	return nil
+}
+
+// finish lays the setup's own changes over what the base gave, and works
+// out the plugins and their marketplaces. known is the directory whose
+// plugins/known_marketplaces.json gives the sources of marketplaces the
+// settings do not list.
+func (e *Expected) finish(s config.Setup, known string) error {
+	for _, key := range slices.Sorted(maps.Keys(s.Settings)) {
+		var val any
+		dec := json.NewDecoder(bytes.NewReader(s.Settings[key]))
+		dec.UseNumber()
+		if err := dec.Decode(&val); err != nil {
+			return fmt.Errorf("setup %s: settings.%s: %w", e.Setup, key, err)
+		}
+		switch {
+		case val == nil:
+			delete(e.Settings, key)
+		case key == keyPlugins || key == keyMarketplaces:
+			over, _ := val.(map[string]any)
+			merged, _ := e.Settings[key].(map[string]any)
+			merged = maps.Clone(merged)
+			if merged == nil {
+				merged = map[string]any{}
+			}
+			for k, v := range over {
+				if v == nil {
+					delete(merged, k)
+				} else {
+					merged[k] = v
+				}
+			}
+			e.Settings[key] = merged
+		default:
+			e.Settings[key] = val
+		}
+	}
+	if len(s.Plugins) > 0 {
+		enabled, _ := e.Settings[keyPlugins].(map[string]any)
+		enabled = maps.Clone(enabled)
+		if enabled == nil {
+			enabled = map[string]any{}
+		}
+		for _, id := range s.Plugins {
+			enabled[id] = true
+		}
+		e.Settings[keyPlugins] = enabled
+	}
+	if s.ClaudeMD != "" {
+		data, err := os.ReadFile(s.ClaudeMD)
+		if err != nil {
+			return fmt.Errorf("setup %s: claude_md: %w", e.Setup, err)
+		}
+		e.ClaudeMD, e.HasClaudeMD = data, true
+	}
+	for link, target := range s.Links {
+		e.Links[link] = target
+	}
+	for _, link := range slices.Sorted(maps.Keys(e.Links)) {
+		if _, err := os.Stat(e.Links[link]); err != nil {
+			return fmt.Errorf("setup %s: the link %s would lead nowhere: %w", e.Setup, link, err)
+		}
+	}
+	return e.plugins(known)
+}
+
+// plugins lists the plugins the settings switch on, each with the source
+// of its marketplace. A marketplace the settings do not list themselves is
+// added to them from the base's own list of known marketplaces: that is
+// what `claude plugin marketplace add` writes, and a profile made from the
+// setup must not differ from it for that.
+func (e *Expected) plugins(known string) error {
+	enabled, _ := e.Settings[keyPlugins].(map[string]any)
+	if len(enabled) == 0 {
+		return nil
+	}
+	listed, _ := e.Settings[keyMarketplaces].(map[string]any)
+	base, err := readObject(filepath.Join(known, "plugins", "known_marketplaces.json"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	added := maps.Clone(listed)
+	for _, id := range slices.Sorted(maps.Keys(enabled)) {
+		if on, _ := enabled[id].(bool); !on {
+			continue
+		}
+		_, market, ok := strings.Cut(id, "@")
+		if !ok || market == "" {
+			e.Notes = append(e.Notes, fmt.Sprintf("plugin %s names no marketplace: it is not installed", id))
+			continue
+		}
+		p := Plugin{ID: id, Marketplace: market}
+		var source any
+		if entry, ok := listed[market].(map[string]any); ok {
+			source = entry["source"]
+		} else if entry, ok := base[market].(map[string]any); ok && entry["source"] != nil {
+			source = entry["source"]
+			if added == nil {
+				added = map[string]any{}
+			}
+			added[market] = map[string]any{"source": source}
+		}
+		if p.Source = sourceArg(source); p.Source == "" {
+			e.Notes = append(e.Notes, fmt.Sprintf("plugin %s: no source is known for the marketplace %s, so it cannot be installed from here", id, market))
+		}
+		e.Plugins = append(e.Plugins, p)
+	}
+	if len(added) > 0 {
+		e.Settings[keyMarketplaces] = added
+	}
+	return nil
+}
+
+// sourceArg is a marketplace's source as `claude plugin marketplace add`
+// takes it: OWNER/REPO, a URL, or a path. "" for a source of a kind that
+// cannot be given that way.
+func sourceArg(source any) string {
+	s, _ := source.(map[string]any)
+	str := func(key string) string { v, _ := s[key].(string); return v }
+	switch str("source") {
+	case "github":
+		return str("repo")
+	case "git", "url":
+		return str("url")
+	case "directory", "file":
+		return str("path")
+	}
+	return ""
+}
+
+// readObject reads a JSON object, with numbers kept as they are written.
+func readObject(path string) (map[string]any, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	var v map[string]any
+	if err := dec.Decode(&v); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return v, nil
+}
+
+// SettingsJSON is the expected settings.json as it is written: indented,
+// keys sorted.
+func (e *Expected) SettingsJSON() []byte { return pretty(e.Settings) }
+
+// pretty is v as indented JSON with a final newline; "" for a nil v.
+func pretty(v any) []byte {
+	if v == nil {
+		return nil
+	}
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(v)
+	return b.Bytes()
+}
+
+// Kinds of difference.
+const (
+	KindSettings = "settings" // a key of settings.json (Key), or one entry of it (Key and Entry)
+	KindClaudeMD = "CLAUDE.md"
+	KindLink     = "link"
+	KindPlugin   = "plugin" // switched on, and not installed
+	KindMCP      = "mcp"
+	// KindExtraMCP is an MCP server the profile has and the setup does
+	// not: reported, and not a mismatch.
+	KindExtraMCP = "extra-mcp"
+)
+
+// Difference is one way a profile differs from its setup.
+type Difference struct {
+	Kind string
+	// Key is the settings key, the link's path, the plugin's ID or the
+	// MCP server's name; Entry is the entry of a settings key compared
+	// entry by entry.
+	Key, Entry string
+	// What says what is wrong, in a few words.
+	What string
+	// Have and Want are the two texts to show a diff of; both empty when
+	// there is nothing to show.
+	Have, Want []byte
+}
+
+// Mismatch reports whether the difference means the profile does not match
+// its setup.
+func (d Difference) Mismatch() bool { return d.Kind != KindExtraMCP }
+
+// Name is what the difference is about, for a line of output.
+func (d Difference) Name() string {
+	switch d.Kind {
+	case KindSettings:
+		if d.Entry != "" {
+			return "settings.json " + d.Key + "." + d.Entry
+		}
+		return "settings.json " + d.Key
+	case KindClaudeMD:
+		return "CLAUDE.md"
+	case KindLink:
+		return d.Key
+	case KindPlugin:
+		return "plugin " + d.Key
+	}
+	return "MCP server " + d.Key
+}
+
+// Diff compares the profile in dir with what its setup expects.
+func Diff(e *Expected, dir Dir) ([]Difference, error) {
+	var out []Difference
+	have, err := readObject(filepath.Join(dir.Path, "settings.json"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	keys := map[string]bool{}
+	for k := range have {
+		keys[k] = true
+	}
+	for k := range e.Settings {
+		keys[k] = true
+	}
+	for _, key := range slices.Sorted(maps.Keys(keys)) {
+		h, hok := have[key]
+		w, wok := e.Settings[key]
+		hm, hIsMap := h.(map[string]any)
+		wm, wIsMap := w.(map[string]any)
+		if (key == keyPlugins || key == keyMarketplaces) && (hIsMap || !hok) && (wIsMap || !wok) {
+			entries := map[string]bool{}
+			for k := range hm {
+				entries[k] = true
+			}
+			for k := range wm {
+				entries[k] = true
+			}
+			for _, entry := range slices.Sorted(maps.Keys(entries)) {
+				hv, hok := hm[entry]
+				wv, wok := wm[entry]
+				if d, differs := valueDiff(hv, hok, wv, wok); differs {
+					d.Kind, d.Key, d.Entry = KindSettings, key, entry
+					out = append(out, d)
+				}
+			}
+			continue
+		}
+		if d, differs := valueDiff(h, hok, w, wok); differs {
+			d.Kind, d.Key = KindSettings, key
+			out = append(out, d)
+		}
+	}
+
+	path := filepath.Join(dir.Path, "CLAUDE.md")
+	fi, lerr := os.Lstat(path)
+	data, rerr := os.ReadFile(path)
+	switch {
+	case lerr != nil && !errors.Is(lerr, fs.ErrNotExist):
+		return nil, lerr
+	case lerr != nil && e.HasClaudeMD:
+		out = append(out, Difference{Kind: KindClaudeMD, What: "missing", Want: e.ClaudeMD})
+	case lerr != nil:
+	case !e.HasClaudeMD:
+		out = append(out, Difference{Kind: KindClaudeMD, What: "the setup gives none", Have: data})
+	case fi.Mode()&fs.ModeSymlink != 0:
+		target, _ := os.Readlink(path)
+		out = append(out, Difference{Kind: KindClaudeMD, What: "a link to " + target + ", not a copy", Have: data, Want: e.ClaudeMD})
+	case rerr != nil:
+		return nil, rerr
+	case !bytes.Equal(data, e.ClaudeMD):
+		out = append(out, Difference{Kind: KindClaudeMD, What: "differs", Have: data, Want: e.ClaudeMD})
+	}
+
+	for _, link := range slices.Sorted(maps.Keys(e.Links)) {
+		want := e.Links[link]
+		path := filepath.Join(dir.Path, link)
+		fi, err := os.Lstat(path)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			out = append(out, Difference{Kind: KindLink, Key: link, What: "missing (a link to " + want + ")"})
+		case err != nil:
+			return nil, err
+		case fi.Mode()&fs.ModeSymlink == 0:
+			out = append(out, Difference{Kind: KindLink, Key: link, What: "not a link (it should lead to " + want + ")"})
+		default:
+			if got, _ := os.Readlink(path); got != want {
+				out = append(out, Difference{Kind: KindLink, Key: link, What: "leads to " + got + ", not " + want})
+			} else if _, err := os.Stat(path); err != nil {
+				out = append(out, Difference{Kind: KindLink, Key: link, What: "leads nowhere: " + want + " is gone"})
+			}
+		}
+	}
+	stale, err := staleLinks(e, dir.Path)
+	if err != nil {
+		return nil, err
+	}
+	for _, link := range stale {
+		target, _ := os.Readlink(filepath.Join(dir.Path, link))
+		out = append(out, Difference{Kind: KindLink, Key: link, What: "a link the setup does not give (to " + target + ")"})
+	}
+
+	installed, err := Installed(dir.Path)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range e.Plugins {
+		if p.Source != "" && !installed[p.ID] {
+			out = append(out, Difference{Kind: KindPlugin, Key: p.ID, What: "switched on, and not installed"})
+		}
+	}
+
+	servers, err := MCPServers(dir.GlobalJSON)
+	if err != nil {
+		return nil, err
+	}
+	names := map[string]bool{}
+	for k := range servers {
+		names[k] = true
+	}
+	for k := range e.MCP {
+		names[k] = true
+	}
+	for _, name := range slices.Sorted(maps.Keys(names)) {
+		h, hok := servers[name]
+		w, wok := e.MCP[name]
+		switch {
+		case !wok:
+			out = append(out, Difference{Kind: KindExtraMCP, Key: name, What: "not in the setup"})
+		case !hok:
+			out = append(out, Difference{Kind: KindMCP, Key: name, What: "missing"})
+		case !reflect.DeepEqual(h, w):
+			// The definitions are not shown: one may hold a token.
+			out = append(out, Difference{Kind: KindMCP, Key: name, What: "differs from the setup's"})
+		}
+	}
+	return out, nil
+}
+
+// valueDiff compares one value of settings.json with the expected one.
+func valueDiff(h any, hok bool, w any, wok bool) (Difference, bool) {
+	switch {
+	case hok && wok && reflect.DeepEqual(h, w):
+		return Difference{}, false
+	case !hok && !wok:
+		return Difference{}, false
+	case !hok:
+		return Difference{What: "missing", Want: pretty(w)}, true
+	case !wok:
+		return Difference{What: "not in the setup", Have: pretty(h)}, true
+	}
+	return Difference{What: "differs", Have: pretty(h), Want: pretty(w)}, true
+}
+
+// staleLinks are the symlinks in the profile's link directories that the
+// setup does not give. Regular files and directories there are the
+// profile's own, and are not listed.
+func staleLinks(e *Expected, dir string) ([]string, error) {
+	var out []string
+	for _, sub := range LinkDirs {
+		entries, err := os.ReadDir(filepath.Join(dir, sub))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, entry := range entries {
+			link := sub + "/" + entry.Name()
+			if _, want := e.Links[link]; want || link == syncedSkills || entry.Type()&fs.ModeSymlink == 0 {
+				continue
+			}
+			out = append(out, link)
+		}
+	}
+	return out, nil
+}
+
+// Installed is the IDs of the plugins installed in the profile in dir.
+func Installed(dir string) (map[string]bool, error) {
+	var store struct {
+		Plugins map[string][]json.RawMessage `json:"plugins"`
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "plugins", "installed_plugins.json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return map[string]bool{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(data, &store); err != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.Join(dir, "plugins", "installed_plugins.json"), err)
+	}
+	out := map[string]bool{}
+	for id, entries := range store.Plugins {
+		out[id] = len(entries) > 0
+	}
+	return out, nil
+}
+
+// Marketplaces is the names of the marketplaces the profile in dir has
+// added.
+func Marketplaces(dir string) (map[string]bool, error) {
+	known, err := readObject(filepath.Join(dir, "plugins", "known_marketplaces.json"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for name := range known {
+		out[name] = true
+	}
+	return out, nil
+}
+
+// MCPServers is the MCP servers for every project in a .claude.json, by
+// name.
+func MCPServers(globalJSON string) (map[string]any, error) {
+	global, err := readObject(globalJSON)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	servers, _ := global["mcpServers"].(map[string]any)
+	return servers, nil
+}
+
+// Change is one thing ApplyFiles did, or would do.
+type Change struct {
+	Path string // inside the profile
+	What string
+	// Have and Want are the texts before and after, for a diff.
+	Have, Want []byte
+}
+
+// ErrInTheWay is returned, with the changes that were made, when a
+// regular file or a directory stands where a link belongs: it is never
+// replaced.
+var ErrInTheWay = errors.New("a file or directory is where a link belongs")
+
+// ApplyFiles makes the profile's settings.json, CLAUDE.md and links what
+// the setup expects, and returns what it changed. With dryRun it changes
+// nothing and returns what it would change. A file that is replaced or
+// removed is kept beside itself as <name>.before-apply.
+func ApplyFiles(e *Expected, dir string, dryRun bool) ([]Change, error) {
+	var out []Change
+	var inTheWay []string
+
+	path := filepath.Join(dir, "settings.json")
+	have, err := readObject(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return out, err
+	}
+	fi, lerr := os.Lstat(path)
+	isLink := lerr == nil && fi.Mode()&fs.ModeSymlink != 0
+	if lerr != nil || isLink || !reflect.DeepEqual(orEmpty(have), e.Settings) {
+		what := "written"
+		switch {
+		case isLink:
+			what = "a copy in place of the link"
+		case lerr == nil:
+			what = "replaced (the old one is settings.json.before-apply)"
+		}
+		c := Change{Path: "settings.json", What: what, Want: e.SettingsJSON()}
+		if lerr == nil {
+			c.Have = pretty(have)
+		}
+		out = append(out, c)
+		if !dryRun {
+			if err := replace(path, e.SettingsJSON(), lerr == nil && !isLink); err != nil {
+				return out, err
+			}
+		}
+	}
+
+	path = filepath.Join(dir, "CLAUDE.md")
+	fi, lerr = os.Lstat(path)
+	isLink = lerr == nil && fi.Mode()&fs.ModeSymlink != 0
+	old, _ := os.ReadFile(path)
+	switch {
+	case lerr != nil && !errors.Is(lerr, fs.ErrNotExist):
+		return out, lerr
+	case e.HasClaudeMD && (lerr != nil || isLink || !bytes.Equal(old, e.ClaudeMD)):
+		what := "written"
+		switch {
+		case isLink:
+			what = "a copy in place of the link"
+		case lerr == nil:
+			what = "replaced (the old one is CLAUDE.md.before-apply)"
+		}
+		out = append(out, Change{Path: "CLAUDE.md", What: what, Have: old, Want: e.ClaudeMD})
+		if !dryRun {
+			if err := replace(path, e.ClaudeMD, lerr == nil && !isLink); err != nil {
+				return out, err
+			}
+		}
+	case !e.HasClaudeMD && lerr == nil:
+		what := "removed: the setup gives none (kept as CLAUDE.md.before-apply)"
+		if isLink {
+			what = "the link removed: the setup gives none"
+		}
+		out = append(out, Change{Path: "CLAUDE.md", What: what, Have: old})
+		if !dryRun {
+			if isLink {
+				err = os.Remove(path)
+			} else {
+				err = os.Rename(path, path+".before-apply")
+			}
+			if err != nil {
+				return out, err
+			}
+		}
+	}
+
+	for _, link := range slices.Sorted(maps.Keys(e.Links)) {
+		want := e.Links[link]
+		path := filepath.Join(dir, link)
+		fi, err := os.Lstat(path)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			out = append(out, Change{Path: link, What: "linked to " + want})
+		case err != nil:
+			return out, err
+		case fi.Mode()&fs.ModeSymlink == 0:
+			inTheWay = append(inTheWay, link)
+			continue
+		default:
+			got, _ := os.Readlink(path)
+			if got == want {
+				continue
+			}
+			out = append(out, Change{Path: link, What: "linked to " + want + " (it led to " + got + ")"})
+			if !dryRun {
+				if err := os.Remove(path); err != nil {
+					return out, err
+				}
+			}
+		}
+		if !dryRun {
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				return out, err
+			}
+			if err := os.Symlink(want, path); err != nil {
+				return out, err
+			}
+		}
+	}
+	stale, err := staleLinks(e, dir)
+	if err != nil {
+		return out, err
+	}
+	for _, link := range stale {
+		out = append(out, Change{Path: link, What: "the link removed: the setup does not give it"})
+		if !dryRun {
+			if err := os.Remove(filepath.Join(dir, link)); err != nil {
+				return out, err
+			}
+		}
+	}
+	if len(inTheWay) > 0 {
+		return out, fmt.Errorf("%w: %s", ErrInTheWay, strings.Join(inTheWay, ", "))
+	}
+	return out, nil
+}
+
+func orEmpty(m map[string]any) map[string]any {
+	if m == nil {
+		return map[string]any{}
+	}
+	return m
+}
+
+// replace writes data to path through a temporary file beside it. With
+// keep, what was at path stays as <path>.before-apply.
+func replace(path string, data []byte, keep bool) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if keep {
+		if err := os.Rename(path, path+".before-apply"); err != nil {
+			return err
+		}
+	} else if fi, err := os.Lstat(path); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+		// The link goes; what it led to is not touched.
+		if err := os.Remove(path); err != nil {
+			return err
+		}
+	}
+	return os.Rename(tmp.Name(), path)
+}

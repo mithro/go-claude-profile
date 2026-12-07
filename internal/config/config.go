@@ -46,6 +46,39 @@ type Profile struct {
 	SessionLimits Limits `json:"session_limits"`
 	// Chromes are the Chromes the profile may use; the first is its default.
 	Chromes []string `json:"chromes"`
+	// Setup is the setup the profile was made from and is checked against:
+	// "default", "clean" or one of setups. "" for none.
+	Setup string `json:"setup"`
+}
+
+// The two setups every config has.
+const (
+	SetupDefault = "default" // what the default profile (~/.claude) has
+	SetupClean   = "clean"   // nothing but the status line
+)
+
+// Setup says what a new profile starts with: a base, and changes to it.
+type Setup struct {
+	// From is the base: "clean", a profile's name ("default" is ~/.claude),
+	// or a directory (absolute, or starting with ~/).
+	From string `json:"from"`
+	// Settings are top-level settings.json keys laid over the base's. A
+	// value replaces the base's whole, except enabledPlugins and
+	// extraKnownMarketplaces, which are merged entry by entry; null
+	// removes the key.
+	Settings map[string]json.RawMessage `json:"settings"`
+	// Plugins are name@marketplace entries switched on after Settings.
+	Plugins []string `json:"plugins"`
+	// ClaudeMD is a file whose content becomes the profile's CLAUDE.md,
+	// instead of the base's.
+	ClaudeMD string `json:"claude_md"`
+	// Links maps a path inside the profile to the path it links to.
+	Links map[string]string `json:"links"`
+}
+
+// FromDir reports whether From names a directory rather than a profile.
+func (s Setup) FromDir() bool {
+	return strings.HasPrefix(s.From, "/") || s.From == "~" || strings.HasPrefix(s.From, "~/")
 }
 
 // Config is a named set of launch arguments.
@@ -71,6 +104,7 @@ type File struct {
 	SessionLimits  Limits             `json:"session_limits"`
 	Profiles       map[string]Profile `json:"profiles"`
 	Configs        map[string]Config  `json:"configs"`
+	Setups         map[string]Setup   `json:"setups"`
 	Chromes        map[string]Chrome  `json:"chromes"`
 	Display        Display            `json:"display"`
 
@@ -178,6 +212,19 @@ func (f *File) validate() error {
 		if err := checkLimits("profiles."+name+".session_limits", p.SessionLimits); err != nil {
 			return err
 		}
+		if p.Setup != "" {
+			if name == "default" {
+				return fmt.Errorf("profiles.default.setup: the default profile is what setups are made from; it cannot have one")
+			}
+			if _, ok := f.SetupNamed(p.Setup); !ok {
+				return fmt.Errorf("profiles.%s.setup: no setup named %q (setups: %s)", name, p.Setup, strings.Join(f.SetupNames(), ", "))
+			}
+		}
+	}
+	for name, s := range f.Setups {
+		if err := validateSetup(name, s); err != nil {
+			return err
+		}
 	}
 	for name := range f.ExtraProfiles {
 		if name == "default" {
@@ -217,6 +264,75 @@ func (f *File) validate() error {
 	return nil
 }
 
+func validateSetup(name string, s Setup) error {
+	where := "setups." + name
+	if !profileNameRE.MatchString(name) {
+		return fmt.Errorf("setups: invalid setup name %q: use lower-case letters, digits and dashes, starting with a letter or digit", name)
+	}
+	if name == SetupDefault || name == SetupClean {
+		return fmt.Errorf("setups: %q is built in and cannot be redefined", name)
+	}
+	switch {
+	case s.From == "":
+		return fmt.Errorf("%s: from is required (clean, a profile's name, or a directory)", where)
+	case s.FromDir(), s.From == SetupClean, s.From == "default":
+	default:
+		if err := ValidProfileName(s.From); err != nil {
+			return fmt.Errorf("%s.from: %q is not clean, a profile's name, or a directory (absolute, or starting with ~/)", where, s.From)
+		}
+	}
+	for key, raw := range s.Settings {
+		if key == "" {
+			return fmt.Errorf("%s.settings: an empty key", where)
+		}
+		if key == "enabledPlugins" || key == "extraKnownMarketplaces" {
+			var entries map[string]json.RawMessage
+			if json.Unmarshal(raw, &entries) != nil {
+				return fmt.Errorf("%s.settings.%s: must be an object", where, key)
+			}
+		}
+	}
+	for _, id := range s.Plugins {
+		if n, m, ok := strings.Cut(id, "@"); !ok || n == "" || m == "" || strings.ContainsAny(id, " \t\n") {
+			return fmt.Errorf("%s.plugins: %q is not NAME@MARKETPLACE", where, id)
+		}
+	}
+	if s.ClaudeMD != "" && !filepath.IsAbs(s.ClaudeMD) && !strings.HasPrefix(s.ClaudeMD, "~/") {
+		return fmt.Errorf("%s.claude_md: %q must be absolute, or start with ~/", where, s.ClaudeMD)
+	}
+	for link, target := range s.Links {
+		if link == "" || filepath.IsAbs(link) || !filepath.IsLocal(link) || filepath.Clean(link) != link {
+			return fmt.Errorf("%s.links: %q is not a path inside the profile", where, link)
+		}
+		switch strings.Split(link, "/")[0] {
+		case "settings.json", "CLAUDE.md", ".claude.json", ".credentials.json", "plugins", "projects", "sessions":
+			return fmt.Errorf("%s.links: %q cannot be a link: Claude Code or the setup keeps it", where, link)
+		}
+		if !filepath.IsAbs(target) && !strings.HasPrefix(target, "~/") {
+			return fmt.Errorf("%s.links.%s: %q must be absolute, or start with ~/", where, link, target)
+		}
+	}
+	return nil
+}
+
+// SetupNamed is the setup with that name: one of the two built in, or one
+// of the file's.
+func (f *File) SetupNamed(name string) (Setup, bool) {
+	switch name {
+	case SetupDefault:
+		return Setup{From: "default"}, true
+	case SetupClean:
+		return Setup{From: SetupClean}, true
+	}
+	s, ok := f.Setups[name]
+	return s, ok
+}
+
+// SetupNames lists the setups: default, clean, then the file's by name.
+func (f *File) SetupNames() []string {
+	return append([]string{SetupDefault, SetupClean}, slices.Sorted(maps.Keys(f.Setups))...)
+}
+
 func checkLimits(where string, l Limits) error {
 	for k, v := range l {
 		if !slices.Contains(allowedLimits, k) {
@@ -249,6 +365,17 @@ func (f *File) finish(home string) {
 	f.SessionLimits = merged
 	for k, v := range f.ExtraProfiles {
 		f.ExtraProfiles[k] = Expand(home, v)
+	}
+	for name, s := range f.Setups {
+		if s.FromDir() {
+			s.From = Expand(home, s.From)
+		}
+		s.ClaudeMD = Expand(home, s.ClaudeMD)
+		s.Links = maps.Clone(s.Links)
+		for k, v := range s.Links {
+			s.Links[k] = Expand(home, v)
+		}
+		f.Setups[name] = s
 	}
 	for name, c := range f.Configs {
 		c.PathPrepend = slices.Clone(c.PathPrepend)
