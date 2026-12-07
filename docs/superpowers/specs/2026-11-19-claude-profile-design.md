@@ -84,6 +84,13 @@ Out of scope, each a later spec:
 - The tool config can add directories outside this pattern
   (`extra_profiles`: name to path) and hide discovered ones
   (`ignore_profiles`, for example `old`).
+- An address and its dashed spelling (`me@example.org`, `me-example-org`)
+  are one profile and one config, found under either and known by the
+  spelling on disk; both on disk is a `doctor` FAIL and refused by every
+  command naming either (exit 2). The owner, 8 December 2026: "Make
+  me@mith.ro and me-mith-ro be the same profile and config" and, of
+  which spelling is real, "Whichever exists". The whole of it is in the
+  names design, "Two spellings of an address".
 - Profile names match `^[a-z0-9][a-z0-9-]*([.@][a-z0-9-]+)*$`, with one
   `@` at most and a dot only in a name that has an `@`. `default`, `tmp`
   and every name that starts with `profile` are reserved
@@ -662,7 +669,9 @@ any other way do not. It is idempotent and writes only per-user files:
 - the `tmpfiles.d` rule and the temp directory;
 - the launcher symlinks in `link_dir` (`launcherLinks`, `setup.SyncLinks`):
   `claude-XXX`, pointing at this binary, for each discovered profile that
-  is not reserved and each config in `config.json`. `link_dir` is made
+  is not reserved and each config in `config.json`, under both spellings
+  of a name that is an address (`claude-me@example.org` and
+  `claude-me-example-org`). `link_dir` is made
   when there is a link to make and it is missing. Not linked: the
   reserved profile (`default`, or another name for its directory) and a
   name in `ignore_profiles`, which such a launcher would only refuse; the

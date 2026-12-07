@@ -214,7 +214,12 @@ Issue #68. The owner, 8 December 2026: "There should also be a
 different item which is the "default" config / profile for an account.
 This is just the config and profile with the same name as the account."
 Asked how it is shown: "First, marked, always shown". The profile named
-exactly as the account (`me@example.org` under me@example.org) is the
+exactly as the account (`me@example.org` under me@example.org), or its
+dashed spelling (`me-example-org`: the owner's "Make me@mith.ro and
+me-mith-ro be the same profile and config", "Whichever exists"), is the
+account's own profile; one on disk under both spellings is no one's
+own, and shows the warning to remove or merge one. The row that creates
+it creates the address, as the row shows it *(the builder's choice)*. It is the
 first row of its account, marked `⌂` *(the builder's choice of glyph:
 one column wide, of neutral width, and used nowhere else in the picker
 or the monitor)* between its number and its name, so the name keeps its

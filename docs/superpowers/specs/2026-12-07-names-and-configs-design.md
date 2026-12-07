@@ -445,3 +445,45 @@ land first; the first of them is then mostly superseded by step 1.
   (`--append-system-prompt -h`) is worth telling apart (it is treated as
   a help request here: such a launch is simply not remembered).
 - Messages, and the tests, which go through the launcher as today.
+
+## Two spellings of an address
+
+The owner, 8 December 2026: "Make me@mith.ro and me-mith-ro be the same
+profile and config." Asked which spelling is the real one, they answered
+"Whichever exists", choosing: "Either spelling may be on disk; both names
+find it. If both directories exist, that is an error `doctor` reports and
+the launch refuses until one is removed." The rule, as the question put
+it: for any account address, the dashed spelling (`@` and `.` turned into
+`-`) names the same profile and the same config, so `claude-me-example-org`
+and `claude-me@example.org` both launch it, and `new`/`apply`/`--config`
+accept either. (The examples here use example addresses.)
+
+- **One rule, in one place**: `internal/config` (`Dashed`, `SameName`,
+  `Lookup`), beside `ValidProfileName`. Two names are the same when equal,
+  or when one is the other's dashed form; nothing else. The dashed form
+  must itself be a valid name (a dash costs more than a dot in a slice's
+  name), and reserved prefixes hold for both spellings.
+- **Profiles**: `profile.Find` takes either spelling; the commands go
+  through one lookup (`world.lookup` in `internal/cli`) that also refuses
+  an ambiguous dashed name and a profile on disk twice. Everything shown
+  or recorded uses the name on disk; what `last.json` remembers under the
+  other spelling is read as the name on disk.
+- **Both on disk** (`profile.Profile.Twin`): `doctor` FAIL for each, exit 2
+  for every command naming either, both listed with a warning. *(My
+  call: `list` and the picker show both, each saying "also on disk as …:
+  remove or merge one"; no JSON key is added; neither is an account's own
+  profile while both are there.)*
+- **Configs**: `ConfigNamed` takes either spelling, and `ConfigKey` gives
+  the spelling `config.json` has, which is what is recorded.
+  `config.json` holding one name under both spellings among the keys of
+  `profiles`, `configs` or `extra_profiles` is a load error naming both.
+- **`new`** makes the spelling typed and refuses a name whose other
+  spelling is on disk ("already exists as …"). *(My call: the picker's
+  row that creates an account's own profile creates the address, as the
+  row shows it.)*
+- **`setup install`** links both spellings of a profile or config named as
+  an address. *(My call: a dashed name is linked under its address only
+  when exactly one address known here, from a profile's account, the
+  accounts, or the keys of `profiles` and `configs`, has it as its dashed
+  form.)*
+

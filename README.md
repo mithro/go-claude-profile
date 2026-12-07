@@ -68,7 +68,10 @@ install` makes one symlink to claude-profile per profile and per config in
 `config.json`, named `claude-XXX`: run under that name, the program is
 Claude in the profile XXX (see [Commands](#commands)). A config's link is
 how its profile gets made the first time. `link_dir` must be on `PATH` for
-the names to be typed as commands.
+the names to be typed as commands. A profile or config named as an address
+gets a link under both [spellings](#two-spellings-of-an-address):
+`claude-me@example.org` and `claude-me-example-org`, and either is kept
+while the profile or config is there.
 
 - No link is made for the `default` profile (it is Claude Desktop's:
   nothing is started there), for a name in `ignore_profiles`, or for the
@@ -331,8 +334,10 @@ a full-screen picker:
   when all are idle), `‖` suspended, `▲` running on another Claude Code
   version than the installed one.
 - **An account's own profile** is the profile named exactly as the
-  account (`me@example.org` for the account me@example.org): it is the
-  first row of its account, marked `⌂`. An account with none has the row
+  account (`me@example.org` for the account me@example.org), or its
+  [dashed spelling](#two-spellings-of-an-address) (`me-example-org`): it
+  is the first row of its account, marked `⌂`. The row that creates it
+  creates `~/.claude-me@example.org`, the address as the row shows it. An account with none has the row
   all the same, dim, saying `+ create`: Enter there creates it, as
   `claude-profile new --account me@example.org me@example.org` does
   (from the config named after it when there is one, else `default`: see
@@ -942,6 +947,39 @@ Limits:
     `claude-me\x40example.com.slice`, the `@` escaped as `systemd-escape`
     does, and that one does need quotes in a shell
     (`systemctl --user status 'claude-me\x40example.com.slice'`).
+  - An address has a second spelling: see below.
+
+### Two spellings of an address
+
+An address and its dashed spelling (`@` and every `.` turned into `-`) are
+one name: `me@example.org` and `me-example-org` are the same profile and
+the same config. The profile is on disk under whichever spelling it was
+made with (`~/.claude-me@example.org` or `~/.claude-me-example-org`), and
+either spelling finds it: `run --profile`, `claude-XXX`, an inherited
+`CLAUDE_PROFILE`, `show`, `apply`, `settings`, `chrome`, `migrate --from`
+and `--to`, `sessions --profile`, and the keys of `profiles`,
+`extra_profiles` and the names in `ignore_profiles` in `config.json`.
+Shown or recorded (`list`, the JSON, the `CLAUDE_PROFILE` Claude is given,
+the slice, what was used last), the name is the one on disk. Configs are
+the same: `new --config`, `apply --config`, `profiles.<name>.config`, a
+config's `from`, and the config named after a profile or its account take
+either spelling, and what is recorded is the name `config.json` has.
+
+- Only the whole dashed form counts: `me-example.org` is neither.
+- Two addresses whose dashed forms are the same (`a@b.c` and `a.b@c`) are
+  two names; `a-b-c` then names neither, and saying so is an error that
+  names both.
+- **Both directories on disk is an error.** With `~/.claude-me@example.org`
+  and `~/.claude-me-example-org` both there, nothing can tell which is
+  meant: `doctor` reports a FAIL for each, naming both and saying to
+  remove or merge one; every command that names either spelling refuses
+  (exit 2) with the same words; `list` and the picker show both with that
+  warning, and neither is an account's own profile until one is gone.
+- `new` makes the directory in the spelling typed, and refuses a name
+  whose other spelling is on disk ("already exists as …").
+- In `config.json`, one name under both spellings among the keys of
+  `profiles`, `configs` or `extra_profiles` is a load error that names
+  both keys.
 - A profile's account is read from `oauthAccount.emailAddress` in its
   `.claude.json` every time. Nothing stores it, so a profile that gets
   logged into another account simply moves to that account's group.
