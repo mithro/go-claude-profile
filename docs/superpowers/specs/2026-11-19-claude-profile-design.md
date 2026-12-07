@@ -315,6 +315,9 @@ when a profile is named, and the resume lookup is not made
 report and not a usage error. What is remembered is what `run --profile`
 remembers (section 3 of the names design changes that).
 
+- A name that starts `claude-profile-` (a release's
+  `claude-profile-linux-amd64`) is a usage error that says to rename the
+  file to `claude-profile`.
 - XXX must pass `config.ValidProfileName`. `claude-tmp`, `claude-` and
   the like are usage errors (exit 2) that say the name names no profile;
   `claude-chrome` is one that says it is another program. None of them is
@@ -328,11 +331,14 @@ remembers (section 3 of the names design changes that).
 - No profile and a config XXX (`config.ConfigNamed`: the built-in
   `default` and `clean` count): `makeNamedProfile`. What `new` would
   refuse (`checkNewProfile`: `default`, a directory in the way) is a
-  usage error first. Then, where the picker could be shown
+  usage error first, and so is a help or version request, which makes
+  no profile anywhere. Then, where the picker could be shown
   (`pickerTerminal`: stdin a terminal, a controlling terminal, `TERM` set
   and not `dumb`; the same rule as "remembered from a terminal", chosen
   because the login that follows needs the person who would answer the
-  picker), one line on stderr says the profile is being made, and
+  picker) and stdout and stderr are terminals too (`Deps.StdoutTTY`,
+  `StderrTTY`: the login is done on them, and `$(claude-XXX -p …)` must
+  not capture it), one line on stderr says the profile is being made, and
   `createProfile` is called exactly as `new XXX` calls it. An error from
   it is `new`'s error and exit status, and nothing is launched; that
   includes a profile that was made and logged in with part of its config
@@ -340,6 +346,14 @@ remembers (section 3 of the names design changes that).
   new XXX`, and nothing is made.
 - Neither: a usage error naming both, with the profiles and the configs
   there are.
+- The profile exists, is not logged in, has no `profiles.XXX.config` and
+  there is a config XXX (what `createProfile` leaves when the login fails
+  after Claude wrote its files): a warning with `howToFinish`'s text,
+  which is what `new` printed, and then the launch. A directory
+  `~/.claude-XXX` that is not a profile (an interrupted login leaves one
+  with only the config's files) is `checkNewProfile`'s refusal, for `new`
+  and the launcher alike: it says to remove the directory and run `new`
+  again, since nothing takes it over.
 
 ### Selecting the profile
 
@@ -370,8 +384,9 @@ one can still be started in, else in the first profile that can. The
 names design says "then `default`"; `default` is reserved for Claude
 Desktop and nothing is started there, so it is the first usable profile
 instead, and with none the picker's rule applies. `last.json` is read and
-not written. A flag given as another option's value is taken for a
-request too.
+not written. A flag given as another option's value
+(`--append-system-prompt -v`) is taken for a request too: the scan keeps
+no list of Claude's value options, which would go stale.
 
 ### Resume lookup
 
@@ -579,7 +594,9 @@ any other way do not. It is idempotent and writes only per-user files:
   binary, where `<x>` is neither a discovered profile's name nor a
   config's, the built-in `default` and `clean` included. One where `<x>`
   is one of those and that `install` does not make (`claude-clean`,
-  `claude-default`) is left as it is and reported as kept. `claude`, a
+  `claude-default`) is left as it is and reported as kept. An own link
+  named `claude-chrome` or `claude-tmp` is removed whatever profiles
+  there are, with a note on its line: such a launcher can only fail. `claude`, a
   regular file, a link to another program and a link under any other
   name are left alone.
 

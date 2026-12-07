@@ -85,6 +85,10 @@ the names to be typed as commands.
 - A symlink in `link_dir` named `claude-<x>` (other than `claude-profile`)
   that leads to this claude-profile is taken for one `setup install` made.
   It is removed when `<x>` is no longer a profile's name nor a config's.
+  A `claude-chrome` or `claude-tmp` that leads to claude-profile is
+  removed whatever profiles there are (a profile called `chrome` too):
+  under those names the program only fails, and the line that lists it
+  says so.
   One that someone made for a name `install` gives no link (`claude-clean`
   for the built-in config, `claude-default`) is left and listed as `kept`.
   Nothing else is touched: not `claude`, not a file, and not a link to
@@ -197,9 +201,23 @@ XXX is anything a profile can be called, an address included
   Claude in it with the arguments given. If the profile is not made (the
   login fails or is abandoned, or a step of the config fails) nothing is
   started and the exit status is `new`'s. "At a terminal" is the picker's
-  rule: stdin is a terminal, there is a controlling terminal, and `TERM`
-  is set and not `dumb`. Anywhere else nothing is made: it is a usage
-  error (exit 2) that names the command, `claude-profile new XXX`.
+  rule (stdin is a terminal, there is a controlling terminal, and `TERM`
+  is set and not `dumb`), and stdout and stderr are terminals too: the
+  login is done on them, so `x=$(claude-XXX -p …)` and
+  `claude-XXX -p … | jq` make nothing. Anywhere else nothing is made: it
+  is a usage error (exit 2) that says which of these is missing and names
+  the command, `claude-profile new XXX`. A help or version request
+  (`--help`, `-h`, `--version`, `-v` before any `--`) makes no profile
+  either, at a terminal too: the same usage error.
+- **A profile XXX that looks unfinished** (nobody is logged in to it, no
+  config is recorded for it, and there is a config XXX: what a login that
+  failed part-way leaves) is started all the same, after a warning that
+  says how to finish it: log it in, then `claude-profile apply --config
+  XXX XXX`. If the login was interrupted earlier still (Ctrl-C), what is
+  left is `~/.claude-XXX` with only the config's files: not a profile, so
+  `claude-XXX` and `claude-profile new XXX` both refuse (exit 2, "already
+  exists and is not a profile"). Nothing takes that directory over:
+  remove it and run `claude-profile new XXX` (or `claude-XXX`) again.
 - **Neither a profile nor a config XXX**: a usage error (exit 2) that
   says so and lists the profiles and the configs. Nothing is made.
 - `claude-default` is the profile `default`, which is Claude Desktop's:
@@ -210,7 +228,8 @@ XXX is anything a profile can be called, an address included
   `claude-chrome`, `claude-tmp`, or any other `claude-…` name that could
   not be a profile's, is a usage error (exit 2). Such a name is never
   taken for `claude`. A release's `claude-profile-linux-amd64` has to be
-  renamed `claude-profile` to be the tool.
+  renamed `claude-profile` to be the tool: under any name that starts
+  `claude-profile-` it is a usage error (exit 2) that says so.
 
 `setup install` makes the `claude-XXX` symlinks (see
 [Once per user on each host](#once-per-user-on-each-host)); one made by
@@ -234,10 +253,13 @@ hand works the same.
 A launch that only prints Claude's help or version (`--help`, `-h`,
 `--version` or `-v` among the arguments, before any `--`) and gets as far
 as 4 asks nothing: the answer is the same in every profile. It runs in
-the profile used last (see below), else in the first profile there is,
+the profile used last (see below), else in the first profile by name,
 and needs no terminal. The picker is not opened, and what was used last
 is not changed. (`default` is never the one: it is Claude Desktop's. With
-no other profile, 4 applies.)
+no other profile, 4 applies.) The arguments are scanned without knowing
+which of Claude's options take a value, so `-h` or `-v` given as another
+option's value (`--append-system-prompt -v`) counts as such a request
+too.
 
 If `run --profile` picked a profile but the resumed session belongs to
 another one, the launch stops with an error naming both.
@@ -1339,7 +1361,11 @@ Edit the file by hand:
   that leads to claude-profile) unless `<x>` is the name of a profile or
   of a config, and makes `claude-XXX` for each profile and each config. A
   preset's link that points at another copy of the binary than the one
-  `setup install` is run from is not removed: remove it by hand.
+  `setup install` is run from is not removed: remove it by hand. The
+  same holds for the new links: each points at the binary that made it,
+  so links made by a `setup install` run from a build directory are `not
+  managed` to the packaged `claude-profile`. Run `setup uninstall` from
+  that build first, then `setup install` from the packaged one.
 - **`claude-XXX` now selects the profile XXX.** Until this version a
   launcher under any name chose its profile as `claude` does. Now a
   symlink to claude-profile whose name starts with `claude-` starts Claude

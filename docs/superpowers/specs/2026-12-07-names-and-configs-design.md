@@ -130,9 +130,16 @@ directory in the way) is refused before anything is said or made. "At a
 terminal" is the picker's rule (`pickerTerminal`: stdin a terminal, a
 controlling terminal, `TERM` set and not `dumb`). When the profile is not
 made, or is made with part of its config failed, nothing is launched and
-the exit status is `new`'s. A help or version request under `claude-XXX`
-with no profile XXX is not special: it makes the profile, or is the
-usage error.
+the exit status is `new`'s. Making it also needs stdout and stderr to
+be terminals (`Deps.StdoutTTY`, `StderrTTY`): the login is done on them,
+and a captured stdout would get its address. A help or version request
+under `claude-XXX` with no profile XXX makes none, at a terminal too: it
+is the usage error. A name that starts `claude-profile-` (a release's
+file name) is a usage error that says to rename the file; whether such a
+name should be the tool itself is with the owner. A profile XXX that is
+not logged in and has no config recorded, with a config XXX there (what
+a failed login leaves), is launched after a warning that says how to
+finish it.
 
 **`claude`.** The profile is, in order: the one profile that holds the
 session `--resume`/`-r` names; `CLAUDE_PROFILE`; otherwise the picker,
@@ -152,7 +159,12 @@ Claude Desktop and nothing is started there, so the order is the last
 profile used when it can still be started in, then the first profile
 that can; with no such profile the picker's rule applies. `run` with no
 `--profile` does the same as `claude`. Until step 3 there is one "last",
-the global one; it is read and not written.
+the global one; it is read and not written. The scan does not know which
+of Claude's options take a value, so `-h` or `-v` as another option's
+value (`--append-system-prompt -v`) counts as a request and, with
+nothing naming a profile, runs in the last-used profile without the
+picker: a known limit, pinned by a test, since a list of Claude's value
+options would go stale.
 
 **`claude-profile`.** `run --profile NAME` stays. `run --config` goes
 with launch presets. `resume`, the picker and the session commands are
@@ -217,7 +229,10 @@ managed, left alone, and makes the exit status 1. `status` exits 1 for a
 link to make or remove; `uninstall` removes what `install` makes and
 would remove. A link of its own that is named after a profile or a
 config and is not one it makes (`claude-clean`, `claude-default`) is
-kept, by the rule of step 1, which follows.
+kept, by the rule of step 1, which follows. The one exception: an own
+link named `claude-chrome` or `claude-tmp` is removed even when a
+profile has the rest of the name, because under those names the program
+only fails; the line that reports it says so.
 
 *(as built)* Step 1 made no links and applied the removal rule: a
 symlink in `link_dir` named `claude-<x>` (not `claude-profile`) that
