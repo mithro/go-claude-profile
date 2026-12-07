@@ -454,18 +454,34 @@ func TestALauncherSaysItsProfileLooksUnfinished(t *testing.T) {
 		if len(f.execs) != 1 || envOf(f.execs[0].env)["CLAUDE_PROFILE"] != "new" {
 			t.Fatalf("%s: execs %+v; stderr %s", where, f.execs, f.errb)
 		}
-		want := "claude-profile: warning: profile new looks unfinished (it is not logged in, and no config is recorded for it): " + finish + "\n"
+		want := "claude-profile: warning: profile new looks unfinished (it is not logged in, and no config is recorded for it): " + finish +
+			" (which records profiles.new.config in config.json; recording it there by hand also stops this warning)\n"
 		if !strings.HasPrefix(f.errb.String(), want) {
 			t.Errorf("%s: stderr does not start with %q:\n%s", where, want, f.errb)
 		}
 	}
+	// The advice is followed in its order: the login, then apply, which
+	// refuses a profile that is not logged in; after it nothing is said.
+	if code := f.run("claude-profile", "apply", "--config", "new", "new"); code != exitUsage || !strings.Contains(f.errb.String(), "not logged in") {
+		t.Errorf("apply before the login: exit %d, stderr %s", code, f.errb)
+	}
+	f.write(filepath.Join(dir, ".claude.json"), `{"oauthAccount": {"emailAddress": "new@example.com"}}`, 0o600)
+	if code := f.run("claude-profile", "apply", "--config", "new", "new"); code != exitOK {
+		t.Errorf("apply after the login: exit %d, stderr %s", code, f.errb)
+	}
+	if _, e, stderr := f.lastExec("claude-new"); e.path == "" || strings.Contains(stderr, "unfinished") {
+		t.Errorf("claude-new after the advice: exec %+v, stderr %s", e, stderr)
+	}
 	// Nothing is said of a profile that is logged in, of one with its
-	// config recorded, or of one that no config is named after.
+	// config recorded, of one that no config is named after, or of one
+	// whose .claude.json cannot be read (whether it is logged in is not
+	// known: doctor says why).
 	f.profile("new", "new@example.com")
 	f.profile("plain", "")
 	f.profile("full", "")
-	f.config(`{"configs": {"new": {"from": "clean"}, "full": {"from": "default"}}, "profiles": {"full": {"config": "full"}}}`)
-	for _, launcher := range []string{"claude-new", "claude-plain", "claude-full"} {
+	f.write(filepath.Join(f.home, ".claude-broken", ".claude.json"), "{", 0o600)
+	f.config(`{"configs": {"new": {"from": "clean"}, "full": {"from": "default"}, "broken": {"from": "clean"}}, "profiles": {"full": {"config": "full"}}}`)
+	for _, launcher := range []string{"claude-new", "claude-plain", "claude-full", "claude-broken"} {
 		if _, e, stderr := f.lastExec(launcher); e.path == "" || strings.Contains(stderr, "unfinished") {
 			t.Errorf("%s: exec %+v, stderr %s", launcher, e, stderr)
 		}

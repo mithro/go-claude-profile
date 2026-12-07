@@ -78,12 +78,17 @@ func runLauncher(name string, args []string, d Deps) int {
 		if err := makeNamedProfile(d, w, name, xxx, args); err != nil {
 			return fail(d, err)
 		}
-	} else if _, isConfig := w.cfg.ConfigNamed(xxx); isConfig && !p.Reserved() && p.Account == "" && w.cfg.Profiles[xxx].Config == "" {
+	} else if _, isConfig := w.cfg.ConfigNamed(xxx); isConfig && !p.Reserved() && p.Account == "" && p.Note == "" && w.cfg.Profiles[xxx].Config == "" {
 		// What making it leaves when the login fails after Claude wrote
 		// its own files: a profile nobody is logged in to, with the
 		// config's files and no config recorded. It is started all the
-		// same, and whoever started it is told what new told them.
-		warn(d, "profile %s looks unfinished (it is not logged in, and no config is recorded for it): %s", xxx, howToFinish(p.Dir, xxx, xxx))
+		// same, and whoever started it is told what new told them. A
+		// .claude.json that cannot be read (Note) says nothing of a
+		// login either way: doctor says why. Only oauthAccount is read,
+		// so a profile that authenticates another way (an API key) looks
+		// the same: recording its config stops the warning.
+		warn(d, "profile %s looks unfinished (it is not logged in, and no config is recorded for it): %s (which records profiles.%s.config in config.json; recording it there by hand also stops this warning)",
+			xxx, howToFinish(p.Dir, xxx, xxx), xxx)
 	}
 	return launchIn(d, w, launchOpts{profile: xxx, named: true, args: args})
 }
