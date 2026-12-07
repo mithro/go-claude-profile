@@ -11,21 +11,45 @@ import (
 	"github.com/mithro/go-claude-profile/internal/menu"
 )
 
-// procStat is a /proc/PID/stat line of a process in the session sid that
-// started at start (clock ticks): the fields terminalPlace reads.
-func procStat(pid, sid int, start string) string {
+// procStat is a /proc/PID/stat line of a process whose parent is ppid, in
+// the session sid, that started at start (clock ticks): the fields
+// terminalPlace reads.
+func procStat(pid, ppid, sid int, start string) string {
 	f := make([]string, 50)
 	for i := range f {
 		f[i] = "0"
 	}
-	f[0], f[1], f[2], f[3], f[19] = "S", "1", strconv.Itoa(sid), strconv.Itoa(sid), start
+	f[0], f[1], f[2], f[3], f[19] = "S", strconv.Itoa(ppid), strconv.Itoa(sid), strconv.Itoa(sid), start
 	return fmt.Sprintf("%d (my shell) %s\n", pid, strings.Join(f, " "))
 }
 
-// fakeProcess puts the process pid, started at start, in the fixture's /proc.
+// fakeProcess puts the process pid, started at start, a session leader
+// whose parent is init, in the fixture's /proc.
 func (f *fixture) fakeProcess(pid int, start string) {
 	f.t.Helper()
-	f.write(filepath.Join(f.d.ProcRoot, strconv.Itoa(pid), "stat"), procStat(pid, pid, start), 0o644)
+	f.fakeChild(pid, 1, start)
+}
+
+// fakeChild is fakeProcess for a child of ppid.
+func (f *fixture) fakeChild(pid, ppid int, start string) {
+	f.t.Helper()
+	f.write(filepath.Join(f.d.ProcRoot, strconv.Itoa(pid), "stat"), procStat(pid, ppid, pid, start), 0o644)
+}
+
+// runsIn makes this program's stdin the device dev, in the session whose
+// leader is sid.
+func (f *fixture) runsIn(dev string, sid int) {
+	f.t.Helper()
+	self := filepath.Join(f.d.ProcRoot, "self")
+	f.write(filepath.Join(self, "stat"), procStat(4242, sid, sid, "9999"), 0o644)
+	link := filepath.Join(self, "fd", "0")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		f.t.Fatal(err)
+	}
+	os.Remove(link)
+	if err := os.Symlink(dev, link); err != nil {
+		f.t.Fatal(err)
+	}
 }
 
 // processGone takes the process pid out of the fixture's /proc.
@@ -37,10 +61,18 @@ func (f *fixture) processGone(pid int) {
 }
 
 // inPane makes the program run in the pane of a tmux server whose process
-// is server, started at start; the server's socket is /sock.
+// is server, started at start; the server's socket is /sock. The pane's
+// shell, which leads its session, is the server's child, as in tmux: pid
+// server+1+N for the pane %N, on /dev/pts/(20+N).
 func (f *fixture) inPane(server int, start, pane string) {
 	f.t.Helper()
+	n, err := strconv.Atoi(strings.TrimPrefix(pane, "%"))
+	if err != nil {
+		f.t.Fatal(err)
+	}
 	f.fakeProcess(server, start)
+	f.fakeChild(server+1+n, server, "800")
+	f.runsIn("/dev/pts/"+strconv.Itoa(20+n), server+1+n)
 	f.d.Env["TMUX"] = "/sock," + strconv.Itoa(server) + ",0"
 	f.d.Env["TMUX_PANE"] = pane
 }
@@ -53,16 +85,7 @@ func (f *fixture) atTTY(dev string, sid int, start string) {
 	delete(f.d.Env, "TMUX")
 	delete(f.d.Env, "TMUX_PANE")
 	f.fakeProcess(sid, start)
-	self := filepath.Join(f.d.ProcRoot, "self")
-	f.write(filepath.Join(self, "stat"), procStat(4242, sid, "9999"), 0o644)
-	link := filepath.Join(self, "fd", "0")
-	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
-		f.t.Fatal(err)
-	}
-	os.Remove(link)
-	if err := os.Symlink(dev, link); err != nil {
-		f.t.Fatal(err)
-	}
+	f.runsIn(dev, sid)
 }
 
 // enterEnter is Enter, Enter in the picker of claude: the profile it
@@ -324,6 +347,35 @@ func TestOnlyATerminalDeviceIsAKey(t *testing.T) {
 			}
 			if key == "" && len(st.Terminals) != 0 || key != "" && (len(st.Terminals) != 1 || st.Terminals[key] == nil) {
 				t.Errorf("records = %v, want only %q", st.Terminals, key)
+			}
+		})
+	}
+}
+
+// A terminal started from a tmux pane (an xterm, an IDE) inherits TMUX and
+// TMUX_PANE, but its shell is not the tmux server's child: it is a
+// terminal of its own, by its device, and neither reads nor writes the
+// pane's record.
+func TestAnInheritedTmuxIsNotThePane(t *testing.T) {
+	for name, ppid := range map[string]int{"started from the pane's shell": 501, "a child of init": 1} {
+		t.Run(name, func(t *testing.T) {
+			f := rememberFixture(t)
+			f.inPane(500, "777", "%0")
+			f.terminalRun("claude-profile", "run", "--profile", "home")
+			f.inPane(500, "777", "%1")
+			f.terminalRun("claude-profile", "run", "--profile", "work")
+			f.inPane(500, "777", "%0") // the variables of pane %0
+			f.fakeChild(900, ppid, "5000")
+			f.runsIn("/dev/pts/40", 900)
+			if got := f.enterEnter(); got != "work" {
+				t.Errorf("the xterm's picker repeats %q, want the machine's last, work", got)
+			}
+			st := f.state()
+			if st.Terminals["tmux:/sock:%0"].Last != "profile:home" {
+				t.Errorf("pane %%0's record = %+v", st.Terminals["tmux:/sock:%0"])
+			}
+			if r := st.Terminals["tty:/dev/pts/40"]; r == nil || r.Guard != "900:5000" || r.Last != "profile:work" {
+				t.Errorf("the xterm's record = %+v; records %v", r, st.Terminals)
 			}
 		})
 	}
