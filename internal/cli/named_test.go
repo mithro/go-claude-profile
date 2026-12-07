@@ -118,7 +118,8 @@ func TestALauncherNamedAfterNoProfile(t *testing.T) {
 		"nothing after the dash": {"claude-", []string{"run as claude-, which names no profile"}},
 		"capitals":               {"claude-Work", []string{"run as claude-Work, which names no profile", "invalid profile name"}},
 		"a dot":                  {"claude-work.bak", []string{"run as claude-work.bak, which names no profile"}},
-		"a release's file name":  {"claude-profile-linux-amd64", []string{"no profile profile-linux-amd64 and no config profile-linux-amd64"}},
+		"a release's file name":  {"claude-profile-linux-amd64", []string{"this is claude-profile under the name claude-profile-linux-amd64: rename the file to claude-profile, or run it through a link of that name\n"}},
+		"the tool and a suffix":  {"/home/u/bin/claude-profile-old", []string{"this is claude-profile under the name claude-profile-old: rename the file to claude-profile"}},
 		"neither a profile nor a config": {"claude-nosuch", []string{
 			"run as claude-nosuch: no profile nosuch and no config nosuch (profiles: home, me@example.com, work; configs: default, clean, old, proj). Make the profile with claude-profile new nosuch"}},
 		// As run --profile says of one: it is not a profile.

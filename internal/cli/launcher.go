@@ -57,6 +57,12 @@ func runLauncher(name string, args []string, d Deps) int {
 	if !named {
 		return launchClaude(d, launchOpts{args: args})
 	}
+	// The tool's own file under a longer name (a release's
+	// claude-profile-linux-amd64, a copy kept as claude-profile-old) is
+	// neither the tool nor the launcher of a profile called profile-….
+	if strings.HasPrefix(name, toolName+"-") {
+		return fail(d, usage.Errorf("this is %s under the name %s: rename the file to %s, or run it through a link of that name", toolName, term.Printable(name), toolName))
+	}
 	// claude-chrome is the other program of this package: this one under
 	// its name (a link or a copy made by hand) is not it, and a profile
 	// called chrome is not what whoever typed it meant.
