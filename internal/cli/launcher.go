@@ -63,8 +63,13 @@ func runLauncher(name string, args []string, d Deps) int {
 	// (a link or a copy made by hand) is not it, and a profile called
 	// chrome or chrome-… is not what whoever typed it meant.
 	if setup.IsChromeName(name) {
-		return fail(d, usage.Errorf("this is %s run as %s: claude-chrome is another program, and a name of its is not a launcher's. For a profile called %s use %s run --profile %s",
-			toolName, term.Printable(name), term.Printable(xxx), toolName, term.Printable(xxx)))
+		msg := fmt.Sprintf("this is %s run as %s: claude-chrome is another program, and a name of its is not a launcher's", toolName, term.Printable(name))
+		// run --profile is suggested only for a name a profile can have
+		// (not chrome-, nor chrome.x).
+		if config.ValidProfileName(xxx) == nil {
+			msg += fmt.Sprintf(". For a profile called %s use %s run --profile %s", xxx, toolName, xxx)
+		}
+		return fail(d, usage.Errorf("%s", msg))
 	}
 	if err := config.ValidProfileName(xxx); err != nil {
 		return fail(d, usage.Errorf("run as %s, which names no profile: %v (a launcher is named claude-PROFILE; under a name that does not start with %s the profile is worked out)", term.Printable(name), err, launcherPrefix))

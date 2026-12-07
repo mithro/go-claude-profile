@@ -117,6 +117,10 @@ func TestALauncherNamedAfterNoProfile(t *testing.T) {
 	}{
 		"the other program":           {"claude-chrome", []string{"this is claude-profile run as claude-chrome: claude-chrome is another program, and a name of its is not a launcher's. For a profile called chrome use claude-profile run --profile chrome\n"}},
 		"the other program's release": {"/home/u/claude-chrome-linux-amd64", []string{"this is claude-profile run as claude-chrome-linux-amd64: claude-chrome is another program", "For a profile called chrome-linux-amd64 use claude-profile run --profile chrome-linux-amd64"}},
+		// The rest is no profile's name: run --profile is not suggested.
+		// (chrome- is one.)
+		"the other program, capitals": {"claude-chrome-Old", []string{"this is claude-profile run as claude-chrome-Old: claude-chrome is another program, and a name of its is not a launcher's\n"}},
+		"the other program, a dash":   {"claude-chrome-", []string{"For a profile called chrome- use claude-profile run --profile chrome-\n"}},
 		"the temp directory":          {"/home/u/bin/claude-tmp", []string{"run as claude-tmp, which names no profile", `profile name "tmp" is reserved`}},
 		"nothing after the dash":      {"claude-", []string{"run as claude-, which names no profile"}},
 		"capitals":                    {"claude-Work", []string{"run as claude-Work, which names no profile", "invalid profile name"}},
