@@ -18,7 +18,8 @@ import (
 //     guarded by the tmux server (its pid, from TMUX, and start time), since
 //     a pane's id is never given to another pane while the server runs and
 //     a new server on the same socket numbers its panes again from %0;
-//   - else the terminal device of stdin (/proc/self/fd/0): tty:/dev/pts/N,
+//   - else the terminal device of stdin (/proc/self/fd/0, a pseudo-terminal
+//     or a virtual console: terminalDevice): tty:/dev/pts/N or tty:/dev/ttyN,
 //     guarded by the leader of this process's session (its pid and start
 //     time), which is the shell the terminal was opened with: a terminal
 //     opened later on the same device has another.
@@ -34,7 +35,7 @@ func terminalPlace(d Deps) menu.Place {
 		}
 	}
 	dev, err := os.Readlink(filepath.Join(d.ProcRoot, "self", "fd", "0"))
-	if err != nil || !strings.HasPrefix(dev, "/dev/") {
+	if err != nil || !terminalDevice(dev) {
 		return menu.Place{}
 	}
 	f, err := chromeproc.StatFields(nil, filepath.Join(d.ProcRoot, "self"))
@@ -50,6 +51,21 @@ func terminalPlace(d Deps) menu.Place {
 		return menu.Place{}
 	}
 	return menu.Place{Key: "tty:" + dev, Guard: g}
+}
+
+// terminalDevice reports whether dev names a terminal a person types at:
+// a pseudo-terminal, /dev/pts/N, or a virtual console, /dev/ttyN. Not
+// /dev/null, /dev/tty (which is whichever terminal opens it) or a serial
+// line.
+func terminalDevice(dev string) bool {
+	digits := func(s string) bool {
+		return s != "" && strings.Trim(s, "0123456789") == ""
+	}
+	if n, ok := strings.CutPrefix(dev, "/dev/pts/"); ok {
+		return digits(n)
+	}
+	n, ok := strings.CutPrefix(dev, "/dev/tty")
+	return ok && digits(n)
 }
 
 // processGuard is PID:STARTTIME of the process pid, "" when it is gone,

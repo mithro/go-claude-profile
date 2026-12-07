@@ -299,3 +299,32 @@ func TestASocketWithACommaIsTheKeyWhole(t *testing.T) {
 		t.Errorf("records = %v", st.Terminals)
 	}
 }
+
+// Only a terminal device is a terminal's key: a pseudo-terminal
+// (/dev/pts/N) or a virtual console (/dev/ttyN). Anything else stdin is
+// open on records the machine's record only.
+func TestOnlyATerminalDeviceIsAKey(t *testing.T) {
+	for dev, key := range map[string]string{
+		"/dev/pts/5":       "tty:/dev/pts/5",
+		"/dev/tty3":        "tty:/dev/tty3",
+		"/dev/null":        "",
+		"/dev/tty":         "",
+		"/dev/pts/ptmx":    "",
+		"/dev/ttyS0":       "",
+		"/dev/pts/../null": "",
+		"pipe:[1234]":      "",
+	} {
+		t.Run(dev, func(t *testing.T) {
+			f := rememberFixture(t)
+			f.atTTY(dev, 300, "1000")
+			f.terminalRun("claude-profile", "run", "--profile", "work")
+			st := f.state()
+			if st.Last != "profile:work" {
+				t.Fatalf("last.json = %+v; stderr %s", st, f.errb)
+			}
+			if key == "" && len(st.Terminals) != 0 || key != "" && (len(st.Terminals) != 1 || st.Terminals[key] == nil) {
+				t.Errorf("records = %v, want only %q", st.Terminals, key)
+			}
+		})
+	}
+}
