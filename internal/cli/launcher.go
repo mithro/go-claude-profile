@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -318,6 +319,17 @@ func chooseInteractively(d Deps, w *world, o launchOpts, stripped map[string]str
 		}
 		msg := fmt.Sprintf("a profile must be named: the profile picker cannot open (%s). Use %s run --profile NAME, or %s (profiles: %s)",
 			why, toolName, how, names)
+		// A resume does not read CLAUDE_PROFILE: only naming the profile
+		// works, with the session after it.
+		if v, resuming := resume.Value(o.args); resuming {
+			if strings.ContainsFunc(v, func(r rune) bool {
+				return !strings.ContainsRune("-._", r) && !unicode.IsLetter(r) && !unicode.IsDigit(r)
+			}) {
+				v = strconv.Quote(v)
+			}
+			msg = fmt.Sprintf("a profile must be named: the profile picker cannot open (%s). Use %s run --profile NAME -- --resume %s (profiles: %s)",
+				why, toolName, v, names)
+		}
 		if note != "" {
 			msg = note + " " + msg
 		}

@@ -339,6 +339,12 @@ removed, and that variable does nothing.
   - For bare `claude-profile`, which ignores an inherited
     `CLAUDE_PROFILE`, the second way is written `CLAUDE_PROFILE=NAME
     claude-profile run`.
+  - For arguments that name a session to resume, which an inherited
+    `CLAUDE_PROFILE` is not read for either (step 4 of the choice), the
+    variable is not offered at all: `Use claude-profile run --profile
+    NAME -- --resume <session> (profiles: <names>)`. `<session>` is as
+    given, or a quoted Go string when it has anything in it but letters,
+    digits, `-`, `.` and `_`.
   - `<names>` never includes the reserved `default`; with no other
     profile it is `none yet: make one with claude-profile new NAME`.
   - What the launch found on the way is put in front: that no profile has

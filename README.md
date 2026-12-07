@@ -236,6 +236,10 @@ claude-profile: a profile must be named: the profile picker cannot open (stdin i
   `TERM is dumb` and `there is no terminal`.
 - For bare `claude-profile`, which an inherited `CLAUDE_PROFILE` does not
   choose for, the second way is `CLAUDE_PROFILE=NAME claude-profile run`.
+- For a launch that resumes a session (`claude --resume ID`), which does
+  not read `CLAUDE_PROFILE` either, there is one way, with the session in
+  its place: `Use claude-profile run --profile NAME -- --resume ID
+  (profiles: personal, work)`.
 - What the launch found on the way comes first: that no profile has the
   session to resume, that several have it, or that the inherited
   `CLAUDE_PROFILE=default` is not used.

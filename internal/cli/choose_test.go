@@ -21,6 +21,14 @@ func mustName(why, profiles string, bare bool) string {
 		how + " (profiles: " + profiles + ")\n"
 }
 
+// mustNameResuming is the same error of a launch that resumes session id:
+// an inherited CLAUDE_PROFILE is not read there, so only the form that
+// works is given, with the session in its place.
+func mustNameResuming(why, profiles, id string) string {
+	return "a profile must be named: the profile picker cannot open (" + why + "). Use claude-profile run --profile NAME -- --resume " +
+		id + " (profiles: " + profiles + ")\n"
+}
+
 // Nothing names a profile, and the picker cannot be shown: nothing is
 // asked and nothing is started. It is a usage error that says how to name
 // one, whatever the reason the picker cannot open.
@@ -132,19 +140,43 @@ func TestAResumeThatFindsNoOneProfileSaysSoWithoutThePicker(t *testing.T) {
 	for _, dir := range []string{home, work} {
 		f.write(filepath.Join(dir, "projects", "-src", sid+".jsonl"), "{}\n", 0o600)
 	}
-	for id, note := range map[string]string{
-		sid2: `No profile has a session "` + sid2 + `".`,
-		sid:  `Session "` + sid + `" exists in several profiles: home, work.`,
-	} {
-		for _, argv := range [][]string{{"claude", "--resume", id}, {"claude-profile", "run", "--", "--resume", id}} {
-			code := f.run(argv[0], argv[1:]...)
-			if want := "claude-profile: " + note + " " + mustName("stdin is not a terminal", "home, work", false); code != exitUsage || f.errb.String() != want {
-				t.Errorf("%q: exit %d, stderr:\n got %q\nwant %q", argv, code, f.errb.String(), want)
-			}
-			if len(f.execs) != 0 {
-				t.Errorf("%q: started %+v", argv, f.execs)
+	// An inherited CLAUDE_PROFILE is not read on a resume, so the error
+	// does not say to set it, whether or not it is set.
+	for _, inherited := range []string{"", "work"} {
+		f.d.Env["CLAUDE_PROFILE"] = inherited
+		for id, note := range map[string]string{
+			sid2: `No profile has a session "` + sid2 + `".`,
+			sid:  `Session "` + sid + `" exists in several profiles: home, work.`,
+		} {
+			for _, argv := range [][]string{{"claude", "--resume", id}, {"claude", "-r", id, "-p", "hi"}, {"claude-profile", "run", "--", "--resume=" + id}} {
+				code := f.run(argv[0], argv[1:]...)
+				if want := "claude-profile: " + note + " " + mustNameResuming("stdin is not a terminal", "home, work", id); code != exitUsage || f.errb.String() != want {
+					t.Errorf("CLAUDE_PROFILE=%q %q: exit %d, stderr:\n got %q\nwant %q", inherited, argv, code, f.errb.String(), want)
+				}
+				if len(f.execs) != 0 {
+					t.Errorf("%q: started %+v", argv, f.execs)
+				}
 			}
 		}
+	}
+	// The form the error gives does launch.
+	f.run("claude-profile", "run", "--profile", "work", "--", "--resume", sid)
+	if len(f.execs) != 1 || envOf(f.execs[0].env)["CLAUDE_CONFIG_DIR"] != work {
+		t.Errorf("run --profile work -- --resume: execs %+v; stderr %s", f.execs, f.errb)
+	}
+}
+
+// A session named by something other than an ID is quoted in the command
+// the error gives, and nothing in it reaches the terminal as an escape.
+func TestTheResumeCommandInTheErrorQuotesAnOddSessionName(t *testing.T) {
+	f := newFixture(t)
+	f.profile("home", "me@example.com")
+	code := f.run("claude", "--resume", "my \x1b[31mtalk")
+	if want := `Use claude-profile run --profile NAME -- --resume "my \x1b[31mtalk" (profiles: home)`; code != exitUsage || !strings.Contains(f.errb.String(), want) {
+		t.Errorf("exit %d, stderr %q, want in it %q", code, f.errb.String(), want)
+	}
+	if strings.Contains(f.errb.String(), "\x1b") {
+		t.Errorf("an escape in the error: %q", f.errb.String())
 	}
 }
 
