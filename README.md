@@ -664,13 +664,14 @@ writes the second (and, with it, `_comment`).
 optional; unknown keys are an error.
 
 Both you and claude-profile write the file. Every command that writes it
-(`chrome PROFILE CHROME`, the picker's `c`, `new` and `apply`) makes this
+(`chrome PROFILE CHROME`, the picker's `c`, `new`, the picker's "+ new"
+and `apply`) makes this
 its first key, wherever a `_comment` was before and whatever it said (a
 file with an older text gets this one at the next write):
 
 ```
 {
-  "_comment": "claude-profile writes this file: each of its commands that changes a setting rewrites the layout and puts this comment first. Use the command for a setting that has one and edit the other keys by hand; the README says which are which.",
+  "_comment": "claude-profile writes this file: each of its commands that changes a setting rewrites the layout and puts this comment first. Use the command for a setting that has one and edit the other keys by hand; claude-profile's README says which are which.",
   ...
 }
 ```
@@ -685,8 +686,9 @@ text is ignored; it is in no command's output.
 
 **Which keys have a command, and which you edit.** Two keys are set by
 a command: `profiles.<name>.chromes` (`chrome PROFILE CHROME`, the
-picker's `c`) and `profiles.<name>.setup` (`new`, `apply`). Every other
-key in the table below is set by editing the file, and that is the
+picker's `c`) and `profiles.<name>.setup` (`new`, the picker's "+ new",
+`apply`). Every other key in the table below, `_comment` apart, is set
+by editing the file, and that is the
 normal way to set it. A key that gains a command (`chromes`: issue #10;
 an account's `color`: issue #40) joins the two above. A hand edit is
 kept: the commands keep every key they find, and `claude-profile doctor`

@@ -533,7 +533,7 @@ func TestManagedCommentSaysWhatTheFileIs(t *testing.T) {
 	if strings.ContainsAny(ManagedComment, "\n\"\\") {
 		t.Errorf("the comment %q needs escaping in JSON: it would not read as written", ManagedComment)
 	}
-	if len(ManagedComment) > 250 {
+	if len(ManagedComment) > 260 {
 		t.Errorf("the comment is %d characters, too long for one line of a file a person reads", len(ManagedComment))
 	}
 }

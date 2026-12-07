@@ -613,7 +613,7 @@ func TestSetProfileSetupWritesThroughASymlink(t *testing.T) {
 // writer writes.
 const commentLine = `  "_comment": "` + ManagedComment + `",` + "\n"
 
-// Every write puts the warning first, with the fixed text, whatever the
+// Every write puts the note first, with the fixed text, whatever the
 // file had; every other key keeps its place and its value.
 func TestEveryWritePutsTheCommentFirst(t *testing.T) {
 	const rest = `  "tmp_dir": "/x/tmp",

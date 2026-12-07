@@ -34,7 +34,7 @@ import (
 // does not say the file must not be edited, because most keys have no
 // command. A file with an older text gets this one at the next write.
 const ManagedComment = "claude-profile writes this file: each of its commands that changes a setting rewrites the layout and puts this comment first. " +
-	"Use the command for a setting that has one and edit the other keys by hand; the README says which are which."
+	"Use the command for a setting that has one and edit the other keys by hand; claude-profile's README says which are which."
 
 // commentKey is the key the note is written under.
 const commentKey = "_comment"

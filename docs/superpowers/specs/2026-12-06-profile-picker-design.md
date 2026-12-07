@@ -505,7 +505,8 @@ is what a person types (issue #24). So:
 ### Writing config.json
 
 `chrome PROFILE CHROME` and the picker's `c` are the first things that
-write `config.json`; `new` and `apply` (setups) write it the same way.
+write `config.json`; `new`, the picker's "+ new" and `apply` (setups)
+write it the same way.
 Most of its keys still have no command and are written by hand. The change keeps
 every key and the order of the keys at every level, replaces only
 `profiles.<p>.chromes` (the chosen Chrome first, the others the profile
