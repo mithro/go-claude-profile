@@ -2,8 +2,10 @@ package slice
 
 import (
 	"maps"
+	"os/exec"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/mithro/go-claude-profile/internal/config"
@@ -66,5 +68,95 @@ func TestUnitDir(t *testing.T) {
 	}
 	if got := UnitDir(map[string]string{"XDG_CONFIG_HOME": "/x"}, "/h"); got != "/x/systemd/user" {
 		t.Errorf("UnitDir(XDG) = %q", got)
+	}
+}
+
+// escaped is what the real `systemd-escape -- NAME` printed (systemd 259)
+// for names a profile may have.
+var escaped = map[string]string{
+	"work":                        "work",
+	"my-work":                     `my\x2dwork`,
+	"me@example.com":              `me\x40example.com`,
+	"first.last@example.com":      `first.last\x40example.com`,
+	"my-name@my-host.example.com": `my\x2dname\x40my\x2dhost.example.com`,
+	"old-20251011-170244":         `old\x2d20251011\x2d170244`,
+	"a--b":                        `a\x2d\x2db`,
+	"work-":                       `work\x2d`,
+	"9lives":                      "9lives",
+}
+
+func TestEscapeIsSystemdEscape(t *testing.T) {
+	for in, want := range escaped {
+		if got := Escape(in); got != want {
+			t.Errorf("Escape(%q) = %q, want %q", in, got, want)
+		}
+		if err := config.ValidProfileName(in); err != nil {
+			t.Errorf("%q is not a profile's name: %v", in, err)
+		}
+	}
+}
+
+// TestEscapeAgainstSystemdEscape asks the systemd-escape installed here,
+// where there is one.
+func TestEscapeAgainstSystemdEscape(t *testing.T) {
+	prog, err := exec.LookPath("systemd-escape")
+	if err != nil {
+		t.Skip("no systemd-escape")
+	}
+	for in := range escaped {
+		out, err := exec.Command(prog, "--", in).Output()
+		if err != nil {
+			t.Fatalf("systemd-escape -- %s: %v", in, err)
+		}
+		if want := strings.TrimSuffix(string(out), "\n"); Escape(in) != want {
+			t.Errorf("Escape(%q) = %q, systemd-escape says %q", in, Escape(in), want)
+		}
+	}
+}
+
+// TestUnitNameOfAnAddress: the @ of a profile named after its account is
+// escaped (a raw @ would make the unit a template's instance) and its dots
+// are not, and the name is the one the kernel shows in a cgroup path.
+func TestUnitNameOfAnAddress(t *testing.T) {
+	for in, want := range map[string]string{
+		"work":           "claude-work.slice",
+		"my-work":        `claude-my\x2dwork.slice`,
+		"me@example.com": `claude-me\x40example.com.slice`,
+	} {
+		if got := UnitName(in); got != want {
+			t.Errorf("UnitName(%q) = %q, want %q", in, got, want)
+		}
+	}
+	in := "0::/user.slice/user-1000.slice/user@1000.service/claude.slice/claude-me\\x40example.com.slice/run-p1-i2.scope\n"
+	if !InSlice(in, "me@example.com") {
+		t.Error("InSlice(scope in me@example.com) = false")
+	}
+	for _, other := range []string{"me", "example", "me@example", "me@example.com.au", "x@example.com", "default"} {
+		if InSlice(in, other) {
+			t.Errorf("InSlice matched %s", other)
+		}
+	}
+	if InSlice("0::/user.slice/user-1000.slice/user@1000.service/claude.slice/claude-me.slice/run-p1-i2.scope\n", "me@example.com") {
+		t.Error("a scope of profile me is taken for one of me@example.com")
+	}
+}
+
+// TestUnitNameFits: the longest names a profile may have give a unit name
+// systemd takes (255 bytes at most), and one byte more is not a name.
+func TestUnitNameFits(t *testing.T) {
+	for _, name := range []string{
+		strings.Repeat("a", 242),
+		strings.Repeat("a", 238) + "-",
+		"a@" + strings.Repeat("a", 237),
+	} {
+		if err := config.ValidProfileName(name); err != nil {
+			t.Errorf("%d bytes: %v", len(name), err)
+		}
+		if n := len(UnitName(name)); n != 255 {
+			t.Errorf("len(UnitName) = %d for a name of %d bytes, want 255", n, len(name))
+		}
+		if err := config.ValidProfileName(name + "a"); err == nil {
+			t.Errorf("a name whose unit name is %d bytes is valid", len(UnitName(name+"a")))
+		}
 	}
 }
