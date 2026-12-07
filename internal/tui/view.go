@@ -587,12 +587,18 @@ func (m *Model) rightPane(w, rows int) []string {
 			}
 			out = append(out, strings.Repeat(" ", w))
 		}
-		for _, l := range wrap("Press Enter and type a name. Claude's own login then runs in the new profile, and a session starts in it. "+
-			"Nothing is copied from other profiles.", w-2) {
+		text := "Press Enter and type a name. Claude's own login then runs in the new profile, and a session starts in it. " +
+			"Nothing is copied from other profiles."
+		if len(m.Setups) > 0 {
+			text = "Press Enter, type a name, and choose what the profile starts with: your usual setup, a clean one, " +
+				"or one from config.json. Claude's own login then runs in the new profile, and a session starts in it. " +
+				"No login, history or session is copied from other profiles."
+		}
+		for _, l := range wrap(text, w-2) {
 			out = append(out, dim(term.Fit(" "+l, w)))
 		}
 		out = append(out, strings.Repeat(" ", w))
-		for _, l := range wrap("From the command line: claude-profile new --account EMAIL NAME", w-2) {
+		for _, l := range wrap("From the command line: claude-profile new --account EMAIL [--setup NAME] NAME", w-2) {
 			out = append(out, dim(term.Fit(" "+l, w)))
 		}
 		return pad(out, w, rows)
