@@ -48,7 +48,8 @@ func (w *world) write(path, body string) {
 // process makes a process: its parent, CPU ticks, threads and resident
 // pages, and the cgroup it is in.
 func (w *world) process(pid, ppid int, ticks, threads, rss int, cgroup string) {
-	stat := fmt.Sprintf("%d (cl aude) x) S %d 0 0 0 0 0 0 0 0 0 %d 0 0 0 0 0 %d 0 77 0 %d 0\n", pid, ppid, ticks, threads, rss)
+	// The ticks are given as user and system time, half each.
+	stat := fmt.Sprintf("%d (cl aude) x) S %d 0 0 0 0 0 0 0 0 0 %d %d 0 0 0 0 %d 0 77 0 %d 0\n", pid, ppid, ticks-ticks/2, ticks/2, threads, rss)
 	w.write(filepath.Join(w.proc, fmt.Sprint(pid), "stat"), stat)
 	w.write(filepath.Join(w.proc, fmt.Sprint(pid), "cgroup"), "0::"+cgroup+"\n")
 }
@@ -121,12 +122,18 @@ func TestSessionInItsOwnScope(t *testing.T) {
 	if !p.Present || p.Unit != "claude-work.slice" || p.Sessions != 1 || p.MemoryBytes != 3<<20 || p.Limits.MemoryMaxBytes != nil || p.Limits.TasksMax != nil {
 		t.Errorf("slice: %+v", p)
 	}
-	// Two seconds on, one more CPU second: half a CPU.
+	// Two seconds on, one more CPU second: half a CPU. The slice has
+	// used three more: one and a half.
 	files["cpu.stat"] = "usage_usec 2000000"
 	w.cg(scope, files)
-	s = w.take(m, t0.Add(2*time.Second), live(sidA, 500)).Sessions[0]
+	w.cg(w.base+"/claude-work.slice", map[string]string{"cpu.stat": "usage_usec 8000000"})
+	next := w.take(m, t0.Add(2*time.Second), live(sidA, 500))
+	s = next.Sessions[0]
 	if s.CPUPercent == nil || *s.CPUPercent != 50 {
 		t.Errorf("cpu_percent = %v, want 50", s.CPUPercent)
+	}
+	if p := next.Profiles[0]; p.CPUPercent == nil || *p.CPUPercent != 150 {
+		t.Errorf("the slice's cpu_percent = %v, want 150", p.CPUPercent)
 	}
 	// CPU time that went down gives no rate.
 	files["cpu.stat"] = "usage_usec 10"
@@ -164,6 +171,10 @@ func TestSessionsWithoutAScopeOfTheirOwn(t *testing.T) {
 	if a.Limited || a.Scope != "app-claude.scope" || a.UsageFrom != FromProcesses || a.CPUUsec != 1500000 || a.Tasks != 7 || a.Procs != 3 ||
 		a.MemoryBytes != 16*page || a.Limits.MemoryMaxBytes != nil {
 		t.Errorf("outside any limit: %+v", a)
+	}
+	// No transcript and no name: nothing to call it by.
+	if a.LabelKind != "none" || a.Label != "" {
+		t.Errorf("label %q of kind %q", a.Label, a.LabelKind)
 	}
 	b := by[sidB]
 	if !b.Limited || b.SharedWith != 1 || b.UsageFrom != FromProcesses || b.CPUUsec != 10000000 || b.Procs != 2 || b.Tasks != 8 ||
@@ -330,7 +341,7 @@ func TestTheTable(t *testing.T) {
 		for _, c := range []struct {
 			column string
 			cost   int
-		}{{"WHERE", wWhere + 1}, {"PEAK", wPeak + 1}, {"AGENTS", wAgents + 1}, {"CTX", wTokens}, {"MODEL", wModel + 1 + wTokens + 1}, {"TASKS/MAX", wTasks + 1}} {
+		}{{"WHERE", wWhere + 1}, {"PEAK", wPeak + 1}, {"AGENTS", wAgents + 1}, {"CTX", wTokens + 1}, {"MODEL", wModel + 1 + wTokens + 1}, {"TASKS/MAX", wTasks + 1}} {
 			if got := strings.Contains(head, c.column); got != (width >= from) {
 				t.Errorf("width %d: %s shown is %v", width, c.column, got)
 			}
@@ -373,18 +384,42 @@ func TestTheTable(t *testing.T) {
 	if !strings.Contains(rows[4].Text, sidB) || !strings.Contains(rows[7].Text, "no limit") || !strings.Contains(rows[6].Text, "no slice") {
 		t.Errorf("rows:\n%s\n%s\n%s", rows[4].Text, rows[6].Text, rows[7].Text)
 	}
+	// Values at the edge of their cells are shortened, not cut: a cut
+	// would hide the limit.
+	maxTasks := int64(629145)
+	edge := Session{Session: sessions.Session{Profile: "work", ID: sidA, Label: "edge", Status: "idle"}, Limited: true, UsageFrom: FromScope,
+		Usage: Usage{MemoryBytes: 1023 << 20, MemoryPeakBytes: 1000 << 20, Tasks: 12345, OOMKills: 1}, Limits: Limits{MemoryMaxBytes: &gib, TasksMax: &maxTasks},
+		Model: "claude-opus-5-5", Tokens: Tokens{Output: 999999, Context: 999999}, Subagents: Subagents{Count: 1234, Active: 12}}
+	huge := 1234567.0
+	edge.CPUPercent = &huge
+	text := Rows(Snapshot{Profiles: snap.Profiles[:1], Sessions: []Session{edge}}, fullWidth)[3]
+	for _, want := range []string{" 1.2M% ", " 1.0G/8.0G ", " 1.0G ", " 12k/629k ", " 1.0M  1.0M ", " 12/1.2k "} {
+		if !strings.Contains(text.Text, want) {
+			t.Errorf("%q is not in %q", want, text.Text)
+		}
+	}
+	if strings.Contains(text.Text, "…") {
+		t.Errorf("a cell was cut: %q", text.Text)
+	}
+	// Far from its memory limit, but a process of its scope was killed
+	// for memory.
+	if !text.Alert {
+		t.Errorf("a session with a process killed for memory is not marked")
+	}
 	if rows := Rows(Snapshot{}, 100); len(rows) != 2 || !strings.Contains(rows[1].Text, "No session is running") {
 		t.Errorf("nothing running: %+v", rows)
 	}
 }
 
 func TestShortForms(t *testing.T) {
-	for n, want := range map[int64]string{0: "0B", 1023: "1023B", 1024: "1.0K", 65536: "64K", 1288490188: "1.2G", 17 << 30: "17G"} {
+	// Never a fifth character: the unit goes up first.
+	for n, want := range map[int64]string{0: "0B", 999: "999B", 1023: "1.0K", 1024: "1.0K", 65536: "64K", 1288490188: "1.2G", 17 << 30: "17G",
+		1000 << 20: "1.0G", 1023 << 20: "1.0G", 999 << 20: "999M", 1023 << 10: "1.0M", 5 << 40: "5.0T"} {
 		if got := Bytes(n); got != want {
 			t.Errorf("Bytes(%d) = %q, want %q", n, got, want)
 		}
 	}
-	for n, want := range map[int64]string{0: "0", 999: "999", 1000: "1.0k", 88000: "88k", 1234567: "1.2M"} {
+	for n, want := range map[int64]string{0: "0", 999: "999", 1000: "1.0k", 88000: "88k", 1234567: "1.2M", 999499: "999k", 999500: "1.0M", 999999: "1.0M"} {
 		if got := Count(n); got != want {
 			t.Errorf("Count(%d) = %q, want %q", n, got, want)
 		}
@@ -393,5 +428,43 @@ func TestShortForms(t *testing.T) {
 		if got := ShortModel(model); got != want {
 			t.Errorf("ShortModel(%q) = %q, want %q", model, got, want)
 		}
+	}
+}
+
+// A session that runs in two terminals is two sessions with one
+// transcript: it is read once, by one reader, and both have its numbers.
+func TestOneSessionRunningTwice(t *testing.T) {
+	w := newWorld(t)
+	w.process(500, 1, 0, 1, 0, "/a")
+	w.process(600, 1, 0, 1, 0, "/b")
+	var body strings.Builder
+	for i := range 5000 {
+		body.WriteString(assistant(fmt.Sprintf("m%d", i), "claude-opus-5-5", 1, 2, 3, 4))
+	}
+	w.write(w.transcript(sidA), body.String())
+	m := New()
+	snap := w.take(m, t0, live(sidA, 500), live(sidA, 600))
+	if len(snap.Sessions) != 2 || snap.Sessions[0].Tokens.Output != 10000 || snap.Sessions[1].Tokens.Output != 10000 {
+		t.Errorf("sessions: %+v", snap.Sessions)
+	}
+	if len(m.tallies) != 1 {
+		t.Errorf("%d tallies for one transcript", len(m.tallies))
+	}
+}
+
+// The slices are read before the transcripts: a rate is the CPU time
+// against the time of the reading, and reading transcripts takes seconds.
+func TestSlicesAreReadBeforeTranscripts(t *testing.T) {
+	w := newWorld(t)
+	w.process(500, 1, 0, 1, 0, "/a")
+	w.write(w.transcript(sidA), assistant("m1", "claude-opus-5-5", 1, 2, 3, 4))
+	dir := w.base + "/claude-work.slice"
+	w.cg(dir, map[string]string{"cpu.stat": "usage_usec 1000000"})
+	m := New()
+	// While the transcripts are read the slice goes on using CPU: that
+	// belongs to the next reading.
+	m.beforeTranscripts = func() { w.cg(dir, map[string]string{"cpu.stat": "usage_usec 9000000"}) }
+	if p := w.take(m, t0, live(sidA, 500)).Profiles[0]; p.CPUUsec != 1000000 {
+		t.Errorf("the slice was read after the transcripts: cpu_usec %d", p.CPUUsec)
 	}
 }

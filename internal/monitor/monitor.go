@@ -111,6 +111,9 @@ type Monitor struct {
 	tallies     map[string]*tally // by path
 	labels      map[string]described
 	pageSize    int64
+	// beforeTranscripts is called, in tests, when everything but the
+	// transcripts has been read.
+	beforeTranscripts func()
 }
 
 func New() *Monitor {
@@ -139,6 +142,16 @@ const readers = 8
 // readAll brings the tally of every path up to date, several at a time:
 // the first reading of a long session's transcript is the slow part.
 func (m *Monitor) readAll(paths []string) {
+	// A path once: a session running in two terminals is two sessions
+	// with one transcript, and a tally is read by one reader at a time.
+	sort.Strings(paths)
+	uniq := paths[:0]
+	for i, path := range paths {
+		if i == 0 || path != paths[i-1] {
+			uniq = append(uniq, path)
+		}
+	}
+	paths = uniq
 	work := make(chan func(), len(paths))
 	for _, path := range paths {
 		t := m.tallies[path]
@@ -241,10 +254,31 @@ func (m *Monitor) Take(in Input) Snapshot {
 		}
 		snap.Sessions = append(snap.Sessions, s)
 	}
+	// Everything a rate is worked out from is read by now, close to
+	// in.Now: reading the transcripts, next, can take seconds.
+	base := filepath.Join(in.CgroupRoot, "user.slice", "user-"+strconv.Itoa(in.UID)+".slice",
+		"user@"+strconv.Itoa(in.UID)+".service", "claude.slice")
+	for _, p := range in.Profiles {
+		sl := Slice{Profile: p.Name, Account: p.Account, Unit: slice.UnitName(p.Name), Sessions: counts[p.Name]}
+		dir := filepath.Join(base, sl.Unit)
+		if u, l, ok := readCgroup(dir); ok {
+			sl.Present, sl.Usage, sl.Limits = true, u, l
+			m.rate("cgroup:"+dir, &sl.Usage, in.Now, seen)
+		}
+		snap.Profiles = append(snap.Profiles, sl)
+	}
+	if m.beforeTranscripts != nil {
+		m.beforeTranscripts()
+	}
 	m.readAll(paths)
 	for i := range snap.Sessions {
 		s := &snap.Sessions[i]
 		live := in.Live[i]
+		if s.Transcript == "" {
+			// Nothing to read a label from: a name the registry gave is
+			// one that was set, and no name is none.
+			sessions.Describe(&s.Session)
+		}
 		if s.Transcript != "" {
 			t := m.tallies[s.Transcript]
 			s.Model, s.Tokens = t.model, t.tokens
@@ -276,17 +310,6 @@ func (m *Monitor) Take(in Input) Snapshot {
 				s.Cwd = d.cwd
 			}
 		}
-	}
-	base := filepath.Join(in.CgroupRoot, "user.slice", "user-"+strconv.Itoa(in.UID)+".slice",
-		"user@"+strconv.Itoa(in.UID)+".service", "claude.slice")
-	for _, p := range in.Profiles {
-		sl := Slice{Profile: p.Name, Account: p.Account, Unit: slice.UnitName(p.Name), Sessions: counts[p.Name]}
-		dir := filepath.Join(base, sl.Unit)
-		if u, l, ok := readCgroup(dir); ok {
-			sl.Present, sl.Usage, sl.Limits = true, u, l
-			m.rate("cgroup:"+dir, &sl.Usage, in.Now, seen)
-		}
-		snap.Profiles = append(snap.Profiles, sl)
 	}
 	// What is no longer there is forgotten.
 	for key := range m.cpu {
