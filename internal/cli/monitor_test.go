@@ -2,7 +2,10 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
+	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -53,16 +56,25 @@ func TestMonitorJSON(t *testing.T) {
 	if out.TakenAt == "" || out.SampleMS != 1000 || len(out.Profiles) != 2 || len(out.Sessions) != 1 {
 		t.Fatalf("output: %s", f.out)
 	}
+	var top map[string]any
+	if err := json.Unmarshal(f.out.Bytes(), &top); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := top["installed_version"]; !ok || top["chromes"] == nil {
+		t.Errorf("installed_version %v, chromes %v", top["installed_version"], top["chromes"])
+	}
 	s := out.Sessions[0]
 	// Every key is there whatever the session: a reader need not ask.
 	for _, key := range []string{"profile", "session_id", "state", "label", "cwd", "account", "scope", "limited", "scope_shared_with", "usage_from",
-		"cpu_usec", "cpu_percent", "memory_bytes", "memory_peak_bytes", "swap_bytes", "tasks", "procs", "oom_kills", "limits", "model", "tokens", "subagents"} {
+		"cpu_usec", "cpu_percent", "memory_bytes", "memory_peak_bytes", "swap_bytes", "tasks", "procs", "oom_kills", "limits", "model", "tokens", "subagents",
+		"outdated", "remote_control", "chrome"} {
 		if _, ok := s[key]; !ok {
 			t.Errorf("a session has no %q:\n%s", key, f.out)
 		}
 	}
 	for key, want := range map[string]any{"profile": "work", "account": "b@example.com", "label": "running-one", "scope": "run-p500-i1.scope",
-		"limited": true, "usage_from": "scope", "memory_bytes": float64(1 << 30), "tasks": float64(12), "model": "claude-opus-5-5", "cpu_percent": float64(0)} {
+		"limited": true, "usage_from": "scope", "memory_bytes": float64(1 << 30), "tasks": float64(12), "model": "claude-opus-5-5", "cpu_percent": float64(0),
+		"remote_control": "off", "chrome": nil} {
 		if s[key] != want {
 			t.Errorf("%s = %v, want %v", key, s[key], want)
 		}
@@ -103,8 +115,8 @@ func TestMonitorOnce(t *testing.T) {
 	if len(lines) != 4 {
 		t.Fatalf("the table:\n%s", f.out)
 	}
-	for i, want := range [][]string{{"CPU", "MEM/MAX", "TASKS/MAX", "MODEL", "WHERE"}, {"b@example.com"}, {" work  (slice, 1 running)", "3.0G/-"},
-		{"● busy", "running-one", "0%", "1.0G/8.0G", "2.0G", "12/4096", "opus-5-5", "1.5k", "90k"}} {
+	for i, want := range [][]string{{"WHERE", "NAME", "STATE", "CPU", "MEM/MAX", "TASKS", "MODEL"}, {"b@example.com"}, {" work  (slice, 1 running)", "3.0G/-"},
+		{"●", "busy", "running-one", "0%", "1.0G/8.0G", "2.0G", " 12 ", "opus-5-5", "1.5k", "90k"}} {
 		for _, w := range want {
 			if !strings.Contains(lines[i], w) {
 				t.Errorf("line %d has no %q: %q", i, w, lines[i])
@@ -114,6 +126,22 @@ func TestMonitorOnce(t *testing.T) {
 	// default has nothing running and no slice: it is not listed.
 	if strings.Contains(f.out.String(), "a@example.com") {
 		t.Errorf("an account with nothing running is listed:\n%s", f.out)
+	}
+	if strings.Contains(lines[0], "TASKS/MAX") || strings.Contains(lines[3], "4096") {
+		t.Errorf("the task limit is shown:\n%s", f.out)
+	}
+	// The columns the screen was left with: here MODEL first, STATE and
+	// CPU hidden.
+	path := monitorStatePath(f.d.Env, f.home)
+	if err := saveMonitorColumns(path, monitorColumns{Columns: []string{"model", "state"}, Hidden: []string{"state", "cpu"}}); err != nil {
+		t.Fatal(err)
+	}
+	if code := f.run("claude-profile", "monitor", "--once"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	head := strings.Split(f.out.String(), "\n")[0]
+	if strings.Contains(head, "STATE") || strings.Contains(head, "CPU") || !strings.Contains(head, "MODEL") || strings.Index(head, "MODEL") > strings.Index(head, "MEM/MAX") {
+		t.Errorf("the remembered columns: %q", head)
 	}
 }
 
@@ -146,8 +174,8 @@ func TestMonitorScreen(t *testing.T) {
 	go func() { done <- RunMultiCall("claude-profile", []string{"monitor"}, d) }()
 	stop := make(chan struct{})
 	defer close(stop)
-	// The reading with the transcript read: its model is shown.
-	if !p.shown("opus-5-5", stop) {
+	// The reading with the transcript read: its title is the label.
+	if !p.shown("running-one", stop) {
 		t.Fatalf("no full reading was shown:\n%q", p.screen())
 	}
 	if _, err := p.master.WriteString("q"); err != nil {
@@ -171,7 +199,12 @@ func TestMonitorScreen(t *testing.T) {
 	if on < 0 || off < on || off > strings.LastIndex(screen, pickerGone) {
 		t.Errorf("focus reports are asked for at %d and given up at %d", on, off)
 	}
-	for _, want := range []string{"claude-profile monitor", "MEM/MAX", "running-one", "1.0G/8.0G"} {
+	// The terminal's title is kept, set to the figures, and put back.
+	push, set, pop := strings.Index(screen, "\x1b[22;0t"), strings.Index(screen, "\x1b]2;claude monitor: 1 running, 1 busy"), strings.LastIndex(screen, "\x1b[23;0t")
+	if push < 0 || set < push || pop < set {
+		t.Errorf("the title is kept at %d, set at %d and put back at %d", push, set, pop)
+	}
+	for _, want := range []string{"claude-profile monitor", "STATE", "running-one", "busy"} {
 		if !strings.Contains(screen, want) {
 			t.Errorf("the screen never showed %q", want)
 		}
@@ -275,5 +308,81 @@ func TestMonitorWaitsLongerWhenNotViewed(t *testing.T) {
 	case <-done:
 	case <-time.After(20 * time.Second):
 		t.Fatal("q did not end the monitor")
+	}
+}
+
+// In tmux, the window is named "claude monitor" while the monitor shows,
+// only when tmux names it itself (automatic-rename on), and given back to
+// tmux on leaving unless someone named it meanwhile. Outside tmux nothing
+// is run.
+func TestMonitorNamesTheTmuxWindow(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		env                map[string]string
+		auto, nameAtLeave  string
+		wantRename, wantOn bool
+	}{
+		{"tmux names it", map[string]string{"TMUX": "/s/default,1,0", "TMUX_PANE": "%3"}, "1", monitorWindowName, true, true},
+		{"named since", map[string]string{"TMUX": "/s/default,1,0", "TMUX_PANE": "%3"}, "1", "mine", true, false},
+		{"named by the person", map[string]string{"TMUX": "/s/default,1,0", "TMUX_PANE": "%3"}, "0", "", false, false},
+		{"not in tmux", map[string]string{}, "1", "", false, false},
+	} {
+		var ran []string
+		d := Deps{Env: tc.env, Run: func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
+			ran = append(ran, strings.Join(argv, " "))
+			switch {
+			case slices.Contains(argv, "#{automatic-rename}"):
+				fmt.Fprintln(stdout, tc.auto)
+			case slices.Contains(argv, "#{window_name}"):
+				fmt.Fprintln(stdout, tc.nameAtLeave)
+			}
+			return nil
+		}}
+		restore := nameTmuxWindow(d)
+		renamed := slices.Contains(ran, "tmux -S /s/default rename-window -t %3 claude monitor")
+		restore()
+		on := slices.Contains(ran, "tmux -S /s/default set-option -w -t %3 automatic-rename on")
+		if renamed != tc.wantRename || on != tc.wantOn {
+			t.Errorf("%s: renamed %v, given back %v: %q", tc.name, renamed, on, ran)
+		}
+		if tc.env["TMUX"] == "" && len(ran) != 0 {
+			t.Errorf("%s: ran %q", tc.name, ran)
+		}
+	}
+}
+
+// Columns put in order or hidden on the screen are kept, and the next
+// screen starts with them.
+func TestMonitorKeepsItsColumns(t *testing.T) {
+	f := monitorWorld(t)
+	p := openTerminal(t)
+	d := f.pickerDeps(p)
+	done := make(chan int, 1)
+	go func() { done <- RunMultiCall("claude-profile", []string{"monitor"}, d) }()
+	stop := make(chan struct{})
+	defer close(stop)
+	if !p.shown("running-one", stop) {
+		t.Fatalf("no reading was shown:\n%q", p.screen())
+	}
+	// The settings; STATE hidden; closed; quit.
+	for _, keys := range []string{"s", " ", "\r", "q"} {
+		if _, err := p.master.WriteString(keys); err != nil {
+			t.Fatal(err)
+		}
+		if keys == "s" && !p.shown("[x] STATE", stop) {
+			t.Fatalf("the settings did not open")
+		}
+	}
+	select {
+	case code := <-done:
+		if code != exitOK {
+			t.Fatalf("exit %d: %s", code, f.errb)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("q did not end the monitor")
+	}
+	got := loadMonitorColumns(monitorStatePath(f.d.Env, f.home))
+	if len(got.Columns) == 0 || got.Columns[0] != "state" || strings.Join(got.Hidden, " ") != "state" {
+		t.Errorf("kept: %+v", got)
 	}
 }
