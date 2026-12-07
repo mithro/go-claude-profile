@@ -203,6 +203,9 @@ func (f *File) validate() error {
 		if c.NameArg != nil && c.NameArg.Env == "" {
 			return fmt.Errorf("configs.%s: name_arg.env is required", name)
 		}
+		if c.NameArg != nil && (c.NameArg.Env == "CLAUDE_CONFIG_DIR" || c.NameArg.Env == "CLAUDE_PROFILE") {
+			return fmt.Errorf("configs.%s: name_arg.env cannot be %s: it follows from the config's profile", name, c.NameArg.Env)
+		}
 		for _, m := range []map[string]string{c.Env, c.EnvDefault} {
 			for k := range m {
 				if k == "" || strings.Contains(k, "=") {

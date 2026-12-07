@@ -47,11 +47,13 @@ func (p Profile) Reserved() bool { return p.Default || p.Desktop }
 // itself: a Claude started with any of these as its config directory
 // writes Claude Desktop's files.
 func InDesktop(home, path string) bool {
-	real := realPath(path)
-	if real == realPath(home) {
-		return true
-	}
-	return within(realPath(filepath.Join(home, ".claude")), real)
+	return realPath(path) == realPath(home) || InsideDesktop(home, path)
+}
+
+// InsideDesktop reports whether path, with symlinks resolved, is ~/.claude
+// or inside it: where nothing may be written.
+func InsideDesktop(home, path string) bool {
+	return within(realPath(filepath.Join(home, ".claude")), realPath(path))
 }
 
 // within reports whether path is dir or inside it.

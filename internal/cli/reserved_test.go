@@ -878,8 +878,8 @@ func TestMigrateDoesNotWriteIntoTheReservedProfileThroughLinks(t *testing.T) {
 				t.Fatal(err)
 			}
 			before := f.desktop()
-			for _, mode := range []string{"--copy", "--move"} {
-				code := f.run("claude-profile", "migrate", mode, "--from", "other", "--to", "work", sid2)
+			for _, mode := range []string{"--copy", "--move", "--dry-run --move"} {
+				code := f.run("claude-profile", append(append([]string{"migrate"}, strings.Fields(mode)...), "--from", "other", "--to", "work", sid2)...)
 				if code == exitOK || !strings.Contains(f.errb.String(), "where nothing may be written") {
 					t.Errorf("%s: exit %d, stderr %s", mode, code, f.errb)
 				}
@@ -902,5 +902,21 @@ func TestDoctorDoesNotFailTheReservedProfileOnItsAccount(t *testing.T) {
 	f.run("claude-profile", "doctor")
 	if strings.Contains(f.out.String(), "FAIL  profile default") || !strings.Contains(f.out.String(), "note  profile default (me@example.com) is reserved for Claude Desktop") {
 		t.Errorf("doctor:\n%s", f.out)
+	}
+}
+
+// A destination profile whose directory is not there yet, straight under
+// the home directory, is not mistaken for Claude Desktop's.
+func TestMigrateToAProfileDirectoryNotYetMade(t *testing.T) {
+	f, _ := reservedFixture(t)
+	other := f.profile("other", "o@example.com")
+	f.write(filepath.Join(other, "projects", "-p", sid2+".jsonl"),
+		`{"type":"custom-title","customTitle":"theirs","sessionId":"`+sid2+`"}`+"\n", 0o600)
+	f.config(`{"extra_profiles": {"fresh": "~/a/b"}}`)
+	if code := f.run("claude-profile", "migrate", "--copy", "--from", "other", "--to", "fresh", sid2); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	if m, _ := filepath.Glob(filepath.Join(f.home, "a", "b", "projects", "-p", "*.jsonl")); len(m) != 1 {
+		t.Errorf("the copy is not in the new directory: %q", m)
 	}
 }

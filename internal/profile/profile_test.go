@@ -135,7 +135,8 @@ func TestCreate(t *testing.T) {
 	}
 }
 
-// Only the default profile (~/.claude) is reserved for Claude Desktop.
+// The default profile (~/.claude) is reserved for Claude Desktop; a profile
+// elsewhere is not. (TestInDesktop has the other names for its directory.)
 func TestReserved(t *testing.T) {
 	home := t.TempDir()
 	mkfile(t, filepath.Join(home, ".claude.json"), account("me@example.com"))
@@ -160,5 +161,46 @@ func TestReserved(t *testing.T) {
 	}
 	if ReservedNote != "reserved for Claude Desktop" {
 		t.Errorf("ReservedNote = %q", ReservedNote)
+	}
+}
+
+func TestInDesktop(t *testing.T) {
+	home := t.TempDir()
+	mkfile(t, filepath.Join(home, ".claude", "sub", "x"), "")
+	mkfile(t, filepath.Join(home, ".claude-work", "x"), "")
+	mkfile(t, filepath.Join(home, ".claudex", "x"), "")
+	link := func(target, name string) string {
+		t.Helper()
+		if err := os.Symlink(target, filepath.Join(home, name)); err != nil {
+			t.Fatal(err)
+		}
+		return filepath.Join(home, name)
+	}
+	cases := []struct {
+		path           string
+		in, insideOnly bool // InDesktop, InsideDesktop
+	}{
+		{filepath.Join(home, ".claude"), true, true},
+		{filepath.Join(home, ".claude") + "/", true, true},
+		{filepath.Join(home, ".claude", "sub"), true, true},
+		{filepath.Join(home, ".claude", "not", "there", "yet"), true, true},
+		{filepath.Join(home, ".claude-work", "..", ".claude"), true, true},
+		{link(filepath.Join(home, ".claude"), "alias"), true, true},
+		{link(filepath.Join(home, ".claude", "sub"), "into"), true, true},
+		{home, true, false},
+		{link(home, "homelink"), true, false},
+		{filepath.Join(home, ".claude-work"), false, false},
+		{filepath.Join(home, ".claudex"), false, false},
+		{filepath.Join(home, "not-there"), false, false},
+		{filepath.Dir(home), false, false},
+		{"/", false, false},
+	}
+	for _, c := range cases {
+		if got := InDesktop(home, c.path); got != c.in {
+			t.Errorf("InDesktop(%s) = %v, want %v", c.path, got, c.in)
+		}
+		if got := InsideDesktop(home, c.path); got != c.insideOnly {
+			t.Errorf("InsideDesktop(%s) = %v, want %v", c.path, got, c.insideOnly)
+		}
 	}
 }

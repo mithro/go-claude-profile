@@ -167,6 +167,10 @@ func New(r Request) (*Plan, error) {
 			return nil, err
 		}
 	}
+	// Before anything is copied, and for a dry run too: Apply checks again.
+	if err := p.staysOut(filepath.Join(r.DstDir, "history.jsonl")); err != nil {
+		return nil, err
+	}
 	if p.history, err = historyLines(filepath.Join(r.SrcDir, "history.jsonl"), id, target); err != nil {
 		return nil, err
 	}
