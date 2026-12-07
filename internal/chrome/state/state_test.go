@@ -39,9 +39,6 @@ func TestRuntimeOverride(t *testing.T) {
 	if q.GrantsDir() != "/run/user/1/nested-chrome-sessions" || q.DisplayDir() != "/run/user/1/nested-chrome" {
 		t.Errorf("paths %+v", q)
 	}
-	if q.CacheDir("/h/.config/chrome-nested-a") != "/h/.cache/chrome-nested-a" || q.CacheDir("/elsewhere/x") != "" {
-		t.Errorf("CacheDir")
-	}
 	if q.ThemesDir() != "/h/.local/share/claude-chrome/themes" {
 		t.Errorf("ThemesDir %s", q.ThemesDir())
 	}
@@ -313,11 +310,11 @@ func TestRelativeRuntimeOverrideIsAnError(t *testing.T) {
 // its hook are run in.
 func TestRelativeXDGPathsAreIgnored(t *testing.T) {
 	want := mustPaths(t, map[string]string{"HOME": "/h"})
-	if want.ConfigHome != "/h/.config" || want.CacheHome != "/h/.cache" || want.DataHome != "/h/.local/share" || want.Runtime != "/h/.cache" {
+	if want.ConfigHome != "/h/.config" || want.DataHome != "/h/.local/share" || want.Runtime != "/h/.cache" {
 		t.Fatalf("the defaults: %+v", want)
 	}
 	for _, rel := range []string{"rel", "./rel", "../rel"} {
-		got := mustPaths(t, map[string]string{"HOME": "/h", "XDG_CONFIG_HOME": rel, "XDG_CACHE_HOME": rel,
+		got := mustPaths(t, map[string]string{"HOME": "/h", "XDG_CONFIG_HOME": rel,
 			"XDG_DATA_HOME": rel, "XDG_RUNTIME_DIR": rel})
 		if got != want {
 			t.Errorf("every XDG variable %q: %+v, want %+v", rel, got, want)
@@ -326,9 +323,9 @@ func TestRelativeXDGPathsAreIgnored(t *testing.T) {
 			t.Errorf("%s=/o with XDG_RUNTIME_DIR=%q: Runtime = %q", RuntimeEnv, rel, got.Runtime)
 		}
 	}
-	abs := mustPaths(t, map[string]string{"HOME": "/h", "XDG_CONFIG_HOME": "/c", "XDG_CACHE_HOME": "/k",
+	abs := mustPaths(t, map[string]string{"HOME": "/h", "XDG_CONFIG_HOME": "/c",
 		"XDG_DATA_HOME": "/d", "XDG_RUNTIME_DIR": "/r"})
-	if abs != (Paths{Home: "/h", ConfigHome: "/c", CacheHome: "/k", DataHome: "/d", Runtime: "/r"}) {
+	if abs != (Paths{Home: "/h", ConfigHome: "/c", DataHome: "/d", Runtime: "/r"}) {
 		t.Errorf("absolute ones: %+v", abs)
 	}
 }

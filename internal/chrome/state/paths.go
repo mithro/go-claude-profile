@@ -29,7 +29,6 @@ const RuntimeEnv = "CLAUDE_CHROME_RUNTIME_DIR"
 type Paths struct {
 	Home       string // $HOME
 	ConfigHome string // $XDG_CONFIG_HOME or ~/.config
-	CacheHome  string // $XDG_CACHE_HOME or ~/.cache
 	DataHome   string // $XDG_DATA_HOME or ~/.local/share
 	Runtime    string // RuntimeEnv, else $XDG_RUNTIME_DIR, else ~/.cache
 }
@@ -46,7 +45,6 @@ func NewPaths(env map[string]string) (Paths, error) {
 	p := Paths{
 		Home:       home,
 		ConfigHome: xdg.Dir(env, "XDG_CONFIG_HOME", filepath.Join(home, ".config")),
-		CacheHome:  xdg.Dir(env, "XDG_CACHE_HOME", filepath.Join(home, ".cache")),
 		DataHome:   xdg.Dir(env, "XDG_DATA_HOME", filepath.Join(home, ".local", "share")),
 	}
 	p.Runtime = xdg.Dir(env, "XDG_RUNTIME_DIR", filepath.Join(home, ".cache"))
@@ -74,17 +72,6 @@ func (p Paths) ThemesDir() string { return filepath.Join(p.DataHome, "claude-chr
 
 // UserChromeDir is the user's own Chrome.
 func (p Paths) UserChromeDir() string { return filepath.Join(p.ConfigHome, "google-chrome") }
-
-// CacheDir is where Chrome keeps the disk cache of a user-data-dir under
-// the config home: the same relative path under the cache home
-// (--disk-cache-dir does not stop that); "" for a directory elsewhere.
-func (p Paths) CacheDir(udd string) string {
-	rel, err := filepath.Rel(p.ConfigHome, udd)
-	if err != nil || rel == ".." || filepath.IsAbs(rel) || len(rel) >= 3 && rel[:3] == "../" {
-		return ""
-	}
-	return filepath.Join(p.CacheHome, rel)
-}
 
 // MkPrivateDir makes dir (and its parents) with mode 0700 for the last
 // part.
