@@ -271,8 +271,39 @@ on the newest past session. If the sessions have not loaded when the
 second Enter arrives, it is held and acted on when they do; moving the
 cursor drops it. It never falls back to starting a new session because
 the list was slow. While the cursor is still in the left pane, the mark
-in the right pane is already on the row the second Enter will act on. A choice is remembered only once its launch is built,
-as before.
+in the right pane is already on the row the second Enter will act on.
+
+What is remembered is the last use, wherever it was made (issue #26):
+
+- A choice in the picker: the row, `new` or `resume`, and where the Tab
+  switch stood.
+- A launch from the command line that names its profile, **made from a
+  terminal**: `run --profile`, `run --config`, a launcher named like a
+  config, `resume`, and a `--resume` that finds its session's profile
+  (everything `selectNonInteractive` chooses, except an inherited
+  `CLAUDE_PROFILE`). It writes the same `last` key the picker's row has
+  (`profile:<name>` or `config:<name>`) and `did`: `resume` when the
+  arguments name a session (`resume.Value`), else `new`. It does not
+  write `window`: `--window` is for that launch, the Tab switch is the
+  picker's.
+- "From a terminal" is one rule, `atTerminal` in
+  `internal/cli/launcher.go`, and it is the picker's own
+  (`pickerTerminal`): stdin is a terminal, the controlling terminal opens
+  and is a terminal, and `TERM` is set and not `dumb`. So a launch is
+  remembered exactly where the picker could have been shown to make the
+  same choice. A script, cron, or a program running `claude -p` is not
+  remembered; `claude -p` typed at a terminal is, and with stdin piped it
+  is not.
+- A launch that takes the inherited `CLAUDE_PROFILE` names no profile and
+  is not remembered. Nothing is ever remembered for the reserved profile:
+  nothing starts there.
+
+It is written only once nothing is left that can refuse the launch: after
+the launch is built, the directory changed, the temp directory made and
+the slice units brought up to date, just before the exec (for a new tmux
+window, just before tmux is started; the `run` that tmux starts in the
+new window has a terminal and writes the same again). A file that cannot
+be written is a warning, never a failed launch.
 
 ### Nothing moves
 

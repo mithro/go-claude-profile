@@ -193,7 +193,9 @@ a full-screen picker:
 - **Enter, Enter repeats the last use.** The cursor starts on the profile
   used last; Enter goes into it, onto what was done there last (New
   session, or the newest session that can be resumed); Enter again does
-  it.
+  it. "Used last" is the last choice made in the picker, or the last
+  launch that named its profile on the command line from a terminal,
+  whichever is newer: see [What "used last" is](#what-used-last-is).
 - **Nothing waits and nothing jumps.** The screen is drawn at once; what
   takes time (sessions, tmux windows, titles, `claude --version`) fills
   in where a dim `·` held its place.
@@ -261,6 +263,44 @@ claude-profile: a profile must be named: the profile picker cannot open (stdin i
   with `CLAUDE_PROFILE_MENU=plain`. It is gone: the variable does nothing
   now, and a script that answered the menu (`echo 2 | claude-profile`)
   names the profile instead (`claude-profile run --profile work`).
+
+#### What "used last" is
+
+`$XDG_STATE_HOME/claude-profile/last.json` (`~/.local/state/…` by
+default) holds the profile or config used last, and for each one whether
+a new session was started or one was resumed. It is written by:
+
+- a choice made in the picker;
+- a launch that names its profile, made from a terminal:
+  `claude-profile run --profile P`, `run --config C`, a launcher named
+  like a config (`claude-w`), `claude-profile resume ID`, and a
+  `--resume ID` that finds the profile the session is in. A config is
+  remembered as the config, not as its profile. A launch whose arguments
+  name a session to resume (`--resume ID`, `-r ID`) counts as a resume,
+  any other as a new session.
+
+**From a terminal** means what the picker needs to open: standard input
+is a terminal, the program has a controlling terminal, and `TERM` is set
+and is not `dumb`. A script, a cron job, or a program that runs
+`claude -p` has no such terminal, so automation does not change what
+Enter, Enter does for you. Two consequences of the one rule: `claude-w -p
+"…"` typed at a terminal is remembered, and `echo … | claude-w -p` is
+not (its stdin is a pipe). A session started with `--window new` runs in
+the new tmux window, which is a terminal: it is remembered, whatever
+asked for the window.
+
+Not remembered:
+
+- a launch that only takes the inherited `CLAUDE_PROFILE` (number 4 in
+  [How the profile is chosen](#how-the-profile-is-chosen)): it names no profile;
+- a launch that is refused or fails before anything is started (no such
+  profile, the profile reserved for Claude Desktop, a variable in
+  `require_env` unset, the temp directory, a directory that cannot be
+  entered, `--window new` outside tmux);
+- where sessions start: `--window` on the command line does not move the
+  picker's Tab switch.
+
+If the file cannot be written, the launch goes on with a warning.
 
 Everything the picker shows and does is a command too:
 

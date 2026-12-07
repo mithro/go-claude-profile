@@ -362,9 +362,12 @@ removed, and that variable does nothing.
   group: each profile, each config under its profile, and "new profile
   under this account". `list` prints the same groups.
 - The row used last time is where the picker starts (stored in
-  `$XDG_STATE_HOME/claude-profile/last.json`). A choice is stored only once
-  its launch is built, so one that cannot launch (a `require_env` variable
-  unset, a NAME not given) is not where it starts next.
+  `$XDG_STATE_HOME/claude-profile/last.json`). It is stored for a choice
+  in the picker and for a launch from a terminal that names its profile
+  (the picker's design, "Enter, Enter", has the rule), and only once
+  nothing can refuse the launch any more, so one that cannot launch (a
+  `require_env` variable unset, a NAME not given, a temp directory that
+  cannot be made) is not where it starts next.
 - Choosing a config with `name_arg` in the picker, when the arguments give
   no NAME and its variable is not set (after taking out a parent session's
   record, see "Launch"), asks for the NAME on the terminal once the picker
