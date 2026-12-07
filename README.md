@@ -138,7 +138,7 @@ make build      # ./claude-profile and ./claude-chrome
 | `claude-profile list [--json]` | Accounts, profiles and their config directories, then the [configs](#configs) a profile can be made from (the two built in, then `config.json`'s), each with its base. Warns on stderr when limits set in `config.json` cannot take effect (the slice units are not set up, or `claude` is not claude-profile); the output and exit status are unchanged. |
 | `claude-profile which [--json] <session-uuid \| session-name \| pid>` | The profile, config directory and account that own a session or a running Claude. |
 | `claude-profile migrate [--move \| --copy] [--to P] [--from P] [--dry-run] [--json] [session-uuid \| session-name]` | Move a session to another profile (never into `default`), or fork it there; with no session, pick everything from menus (see [Migrating a session](#migrating-a-session)). |
-| `claude-profile new [--account EMAIL] [--config NAME] NAME` | Create `~/.claude-NAME`, give it a config (the one named NAME when `config.json` has one, else `default`, unless `--config` names another: see [Configs](#configs)) and run Claude's own login in it, for `--account`, else for the account `config.json` already gives the profile (`profiles.NAME.account`), else for the config's `account`. An `--account` that is not an email address, or a config that does not exist, is a usage error. |
+| `claude-profile new [--account EMAIL] [--config NAME] NAME` | Create `~/.claude-NAME`, give it a config (the one named NAME when there is one, in `config.json` or the built-in `clean`, else `default`, unless `--config` names another: see [Configs](#configs)) and run Claude's own login in it, for `--account`, else for the account `config.json` already gives the profile (`profiles.NAME.account`), else for the config's `account`. An `--account` that is not an email address, or a config that does not exist, is a usage error. |
 | `claude-profile apply [--config NAME] [--dry-run] PROFILE` | Bring a profile to its config, or to `--config NAME`, which is then recorded for it. `--dry-run` prints what would change, with the diffs, and changes nothing (exit 1 when there is something to do). See [Configs](#configs). |
 | `claude-profile setup install \| status \| uninstall` | Per-user files: slice units and the temp-dir cleanup rule (and the removal of an earlier version's launcher symlinks that name neither a profile nor a config). |
 | `claude-profile doctor [--configs=fail\|warn\|skip]` | Check that launching will work, that each profile matches its config (see [Configs](#configs); `--configs=warn` reports a difference without failing, `skip` leaves the check out), that `config.json` loads, that `setup install`'s files are there and current ("not set up" or "out of date"), that `claude` runs claude-profile (see [above](#make-claude-run-claude-profile)), and that each Chrome matches its profiles' accounts (with a warning for a Chrome whose account is neither in `accounts` nor logged in to any profile). |
@@ -239,7 +239,7 @@ a full-screen picker:
 | `s` | Open the profile's `settings.json` in `$VISUAL` or `$EDITOR`; the picker comes back when the editor closes. |
 | `c` | Choose the profile's default Chrome. One logged in as another account than the profile is shown in yellow, and choosing it says so. |
 | `p` | The profile's plugins (on, off, installed), skills, MCP servers and marketplaces. |
-| `+` | A new profile under the account the cursor is in: type its name, choose its [config](#configs) (the cursor starts on the config named after the profile when there is one, else on `default`, the first; Esc goes back to the name), and Claude's login runs. A name that cannot be used is refused there, with the reason. When part of the config fails, the failures are printed and no session is started. |
+| `+` | A new profile under the account the cursor is in: type its name, choose its [config](#configs) (the cursor starts on the config named after the profile when there is one, the built-in `clean` included, else on `default`, the first: where `new NAME` without `--config` lands; Esc goes back to the name), and Claude's login runs. A name that cannot be used is refused there, with the reason. When part of the config fails, the failures are printed and no session is started. |
 | `?` | Every key, and what each symbol means. |
 | `/` | Filter the sessions. |
 | Tab | Start sessions in this window, or in a new tmux window (remembered). |
@@ -704,7 +704,9 @@ A config's name is one a profile can have (`work`, `me@example.com`: see
 [Profiles and accounts](#profiles-and-accounts)), and **the config named
 after a profile is that profile's config**: `new work` without `--config`
 gives the profile the config `work` when there is one, and `default` when
-there is none. `--config NAME` names another. With the example above,
+there is none. The built-in configs count: `new clean` gives the profile
+`clean` the config `clean` (`default` cannot be a profile's name). The
+picker's chooser starts on the same config. `--config NAME` names another. With the example above,
 `claude-profile new work` makes `~/.claude-work` from `~/.claude` with the
 model set, logs it in as `me@example.com`, and records both:
 `"profiles": {"work": {"config": "work", "account": "me@example.com"}}`.

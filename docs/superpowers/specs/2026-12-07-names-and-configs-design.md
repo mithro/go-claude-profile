@@ -168,8 +168,9 @@ decision 2)*:
   account (`profiles.<name>.account`, which then is used), and records
   it as `profiles.<name>.account`.
 - **The config with the profile's name is the default.** `new XXX`
-  without `--config` uses the config XXX when there is one, else
-  `default`. This is what `claude-XXX` relies on, and it settles #22: a
+  without `--config` uses the config XXX when there is one (in
+  `config.json`, or the built-in `clean`), else `default`; the picker's
+  chooser starts on the same one. This is what `claude-XXX` relies on, and it settles #22: a
   profile and a config sharing a name is the normal case, and nothing is
   refused.
 

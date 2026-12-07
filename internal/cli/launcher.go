@@ -391,7 +391,7 @@ func cmdNew(args []string, d Deps) int {
 	fs := flag.NewFlagSet("new", flag.ContinueOnError)
 	fs.SetOutput(d.Stderr)
 	account := fs.String("account", "", "the account (email) to log in as")
-	configName := fs.String("config", "", "what the profile starts with: default, clean, or a config in config.json (without it: the config named NAME, else default)")
+	configName := fs.String("config", "", "what the profile starts with: default, clean, or a config in config.json (without it: the config named NAME, clean included, else default)")
 	if code, ok := parseFlags(fs, args); !ok {
 		return code
 	}
@@ -472,8 +472,11 @@ func createProfile(d Deps, w *world, name, account, configName string) error {
 		return err
 	}
 	if configName == "" {
+		// The built-in configs count, as in the picker's chooser: clean
+		// is the config of a profile called clean. (default cannot be a
+		// profile's name: checkNewProfile.)
 		configName = config.ConfigDefault
-		if _, ok := w.cfg.Configs[name]; ok {
+		if _, ok := w.cfg.ConfigNamed(name); ok {
 			configName = name
 		}
 	}

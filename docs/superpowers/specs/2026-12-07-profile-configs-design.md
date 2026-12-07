@@ -80,11 +80,14 @@ an account.
 **Names.** A config's name is one a profile can have
 (`config.ValidProfileName`: `work`, `me@example.com`), because **the
 config named after a profile is that profile's config**: `new NAME`
-without `--config` uses the config NAME when `config.json` has one, and
-`default` when it has none. `--config` names another. A profile and a
+without `--config` uses the config NAME when there is one, in
+`config.json` or built in (so `new clean` uses `clean`; `default` cannot
+be a profile's name), and `default` when there is none. `--config` names
+another. A profile and a
 config sharing a name is the normal case, and nothing refuses it (this
 settles issue #22, which was about a profile and a launch preset). The
-picker's chooser starts on the config named after the new profile.
+picker's chooser starts on the config named after the new profile, by
+the same rule: the command line and the picker agree.
 
 **The account.** `new` logs in with `--account` if given, else with the
 account `config.json` already gives the profile
