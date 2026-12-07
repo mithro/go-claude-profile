@@ -39,27 +39,45 @@ func ptyIoctl(fd uintptr, req uintptr, arg unsafe.Pointer) error {
 }
 
 // openTerminal makes a pseudo-terminal of 100 columns by 30 rows. The test
-// is skipped where there is none to be had.
+// is skipped where there is none to be had: only a test that cannot do
+// without one may call it (see tryTerminal).
 func openTerminal(t *testing.T) *terminal {
+	t.Helper()
+	p, err := tryTerminal(t)
+	if err != nil {
+		t.Skipf("%v", err)
+	}
+	return p
+}
+
+// tryTerminal is openTerminal for a test that has something to check
+// without a pseudo-terminal too: where there is none it says why, and the
+// test goes on.
+func tryTerminal(t *testing.T) (*terminal, error) {
 	t.Helper()
 	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
 	if err != nil {
-		t.Skipf("no pseudo-terminal here: %v", err)
+		return nil, fmt.Errorf("no pseudo-terminal here: %v", err)
 	}
 	var unlock, n int32
 	if err := ptyIoctl(master.Fd(), syscall.TIOCSPTLCK, unsafe.Pointer(&unlock)); err != nil {
-		t.Skipf("cannot unlock the pseudo-terminal: %v", err)
+		master.Close()
+		return nil, fmt.Errorf("cannot unlock the pseudo-terminal: %v", err)
 	}
 	if err := ptyIoctl(master.Fd(), syscall.TIOCGPTN, unsafe.Pointer(&n)); err != nil {
-		t.Skipf("cannot name the pseudo-terminal: %v", err)
+		master.Close()
+		return nil, fmt.Errorf("cannot name the pseudo-terminal: %v", err)
 	}
 	tty, err := os.OpenFile(fmt.Sprintf("/dev/pts/%d", n), os.O_RDWR|syscall.O_NOCTTY, 0)
 	if err != nil {
-		t.Skipf("cannot open the pseudo-terminal: %v", err)
+		master.Close()
+		return nil, fmt.Errorf("cannot open the pseudo-terminal: %v", err)
 	}
 	size := struct{ Row, Col, Xpixel, Ypixel uint16 }{Row: 30, Col: 100}
 	if err := ptyIoctl(master.Fd(), syscall.TIOCSWINSZ, unsafe.Pointer(&size)); err != nil {
-		t.Skipf("cannot size the pseudo-terminal: %v", err)
+		tty.Close()
+		master.Close()
+		return nil, fmt.Errorf("cannot size the pseudo-terminal: %v", err)
 	}
 	p := &terminal{t: t, master: master, tty: tty}
 	go func() {
@@ -75,7 +93,7 @@ func openTerminal(t *testing.T) *terminal {
 		}
 	}()
 	t.Cleanup(func() { tty.Close(); master.Close() })
-	return p
+	return p, nil
 }
 
 // shown waits until the terminal has been sent want, and reports whether

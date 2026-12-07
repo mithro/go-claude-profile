@@ -83,7 +83,10 @@ TMPDIR=$PWD/_tmp GOTMPDIR=$PWD/_tmp go test -race -run 'TestChromeCDP' ./interna
 - **A live test that cannot run skips, and a skip prints `ok`.** They skip
   when a program they need is missing (Xvfb, Xephyr, `systemd-run`,
   `vncpasswd`, …), without a systemd user manager or `XDG_RUNTIME_DIR`. Read
-  the `-v` output for `SKIP` before calling a live run a pass. The
+  the `-v` output for `SKIP` before calling a live run a pass. The picker
+  tests in `internal/cli` and `internal/tui`, which are not live tests and
+  do run in `make test`, skip the same way where `/dev/ptmx` or `/dev/pts`
+  cannot be used (a package build may run in such a place). The
   `internal/chromecli` live tests fail, rather than skip, when their
   temporary directory is outside the worktree.
 - Every push to `main` publishes Debian packages to the apt repository and a

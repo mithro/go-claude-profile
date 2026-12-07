@@ -41,7 +41,9 @@ func TestAProfileThatMustBeChosenWithoutThePickerIsAUsageError(t *testing.T) {
 		"claude -p":  {"claude", "-p", "hi"},
 	}
 	// Each reason is the only thing in the way: everything else the picker
-	// needs is there.
+	// needs is there. Where the machine has no pseudo-terminal to give,
+	// the cases are run all the same (none of them gets as far as using
+	// one), with no terminal to open.
 	reasons := map[string]struct {
 		why   string
 		setup func(f *fixture, p *terminal)
@@ -74,10 +76,15 @@ func TestAProfileThatMustBeChosenWithoutThePickerIsAUsageError(t *testing.T) {
 				f.profile("default", "me@example.com")
 				f.profile("home", "me@example.com")
 				f.profile("work", "w@example.com")
-				p := openTerminal(t)
 				f.d.Env["TERM"] = "xterm-256color"
 				f.d.StdinTTY = func() bool { return true }
-				f.d.OpenTTY = p.open
+				p, err := tryTerminal(t)
+				if err != nil {
+					t.Logf("without a pseudo-terminal: %v", err)
+					f.d.OpenTTY = func() (io.ReadCloser, error) { return nil, err }
+				} else {
+					f.d.OpenTTY = p.open
+				}
 				// What used to answer the numbered menu.
 				f.d.Stdin = strings.NewReader("2\n")
 				r.setup(f, p)
@@ -92,8 +99,10 @@ func TestAProfileThatMustBeChosenWithoutThePickerIsAUsageError(t *testing.T) {
 				if len(f.execs) != 0 || len(f.runs) != 0 {
 					t.Errorf("something was started: execs %+v, runs %q", f.execs, f.runs)
 				}
-				if got := p.screen(); got != "" {
-					t.Errorf("the terminal was written to: %q", got)
+				if p != nil {
+					if got := p.screen(); got != "" {
+						t.Errorf("the terminal was written to: %q", got)
+					}
 				}
 				if _, err := os.Stat(filepath.Join(f.home, ".local", "state", "claude-profile", "last.json")); err == nil {
 					t.Error("a choice was remembered")
