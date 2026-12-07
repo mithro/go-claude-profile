@@ -608,7 +608,13 @@ to replace `nested_chrome.py --cdp/--port` and `cdp_eval.py`.
   is older than the manifest (an older claude-chrome rewrote manifests and
   left it). The directory is shared by all Chromes of the account: one
   that is running keeps the colours it loaded until it is next started,
-  and whichever starts first builds the file anew.
+  and whichever starts first builds the file anew. A cache that cannot be
+  removed is a warning of its own (the Chrome may show the old colours);
+  the manifest is written and the theme registered all the same.
+  - Known limit: a sibling Chrome that is running may write a
+    `Cached Theme.pak` of the old colours in the seconds after the
+    manifest was rewritten. It is then newer than the manifest and stays
+    until the colour next changes or the file is removed by hand.
 - **Detecting it.**
   - An unpacked extension's ID is derived from its absolute path: the first
     32 hex digits of the path's SHA-256, mapped `0-f` → `a-p`.
@@ -634,9 +640,11 @@ to replace `nested_chrome.py --cdp/--port` and `cdp_eval.py`.
   extension, writes the seed-colour prefs (`browser.theme.user_color2`)
   instead, giving muted colours. The extension's registration is then
   removed from the profile, because Chrome uses a registered theme
-  extension and drops the seed colour. The flag holds for that start: the
-  next `start` without it installs the extension again. No such profile is
-  known.
+  extension and drops the seed colour (every one of claude-chrome's
+  themes, see Installing it). With the flag the theme's files are neither
+  written nor checked, so the registration goes whether or not they could
+  be. The flag holds for that start: the next `start` without it installs
+  the extension again. No such profile is known.
 
 ## Hosts
 

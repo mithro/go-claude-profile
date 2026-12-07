@@ -329,3 +329,30 @@ func TestManifestKeys(t *testing.T) {
 		t.Errorf("theme keys %v", th)
 	}
 }
+
+// Chrome's cache that cannot be removed is told apart from a manifest that
+// could not be written, which it is not.
+func TestStalePack(t *testing.T) {
+	themes := filepath.Join(t.TempDir(), "themes")
+	dir := filepath.Join(themes, "x")
+	pack := filepath.Join(dir, CachedPack)
+	os.MkdirAll(filepath.Join(pack, "in the way"), 0o755)
+	m, _ := NewManifest("x", colour.Palette[0])
+	changed, err := Write(dir, m)
+	var stale *StalePack
+	if !changed || !errors.As(err, &stale) || stale.Path != pack || !Made(dir) {
+		t.Fatalf("%v %v", changed, err)
+	}
+	m2, _ := NewManifest("x", colour.Palette[1])
+	path, id, err := Install(themes, dir, m2, os.Getuid())
+	stale = nil
+	if p, i, _ := Resolve(dir); !errors.As(err, &stale) || stale.Path != pack || path != p || id != i || id == "" {
+		t.Errorf("%s %s %v", path, id, err)
+	}
+	// A manifest that cannot be written is another error.
+	os.RemoveAll(pack)
+	os.Mkdir(filepath.Join(dir, "manifest.json.new"), 0o755)
+	if _, _, err := Install(themes, dir, m, os.Getuid()); err == nil || errors.As(err, &stale) {
+		t.Errorf("%v", err)
+	}
+}

@@ -512,3 +512,57 @@ func TestThemeDirectoryIsOnlyTheUsers(t *testing.T) {
 		}
 	})
 }
+
+// recolour gives the world's account another colour, so that its theme's
+// manifest has to be written anew.
+func (w *world) recolour() {
+	w.l.Cfg.Accounts = append(w.l.Cfg.Accounts, config.Account{Email: "a@example.com",
+		Color: &colour.Colour{Light: "#112233", Dark: "#445566", Xterm: 17}})
+}
+
+// --seed-colour takes the theme out of the profile whether or not the
+// theme's files can be written: it does not need them.
+func TestSeedColourWhenTheThemeCannotBeWritten(t *testing.T) {
+	w := newWorld(t)
+	w.working("work")
+	w.installed("work", w.accountTheme())
+	w.l.Stop("work")
+	w.recolour()
+	os.Mkdir(filepath.Join(w.accountTheme(), "manifest.json.new"), 0o755) // in the way of the new manifest
+	w.l.SeedColour = true
+	if err := w.start("work", CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	p := w.themePrefs("work")
+	if len(p.Extensions.Settings) != 0 || p.Extensions.Theme["id"] != "user_color_theme_id" {
+		t.Errorf("the theme extension is still registered: %v %v", p.Extensions.Settings, p.Extensions.Theme)
+	}
+	if strings.Contains(w.err.String(), "theme") {
+		t.Errorf("%s", w.err.String())
+	}
+	// The manifest was in fact unwritable: without the flag start says so.
+	w.l.Stop("work")
+	w.l.SeedColour = false
+	if err := w.start("work", CreateOptions{}); err != nil || !strings.Contains(w.err.String(), "could not write the theme extension") {
+		t.Errorf("%v %s", err, w.err.String())
+	}
+}
+
+// Chrome's cached colours that cannot be removed are not a theme that
+// could not be written: the manifest is there, and it is registered.
+func TestCachedColoursThatCannotBeRemoved(t *testing.T) {
+	w := newWorld(t)
+	w.loggedIn["work"] = true
+	w.recolour()
+	pak := filepath.Join(w.accountTheme(), theme.CachedPack)
+	os.MkdirAll(filepath.Join(pak, "in the way"), 0o755) // not a file, and not empty
+	if err := w.start("work", CreateOptions{Fresh: true}); err != nil {
+		t.Fatal(err)
+	}
+	w.installed("work", w.accountTheme())
+	e := w.err.String()
+	if !strings.Contains(w.out.String(), "theme: ok") || strings.Contains(e, "could not write the theme extension") ||
+		!strings.Contains(e, "could not remove Chrome's cached colours "+pak) || strings.Contains(e, "claude-chrome stop") {
+		t.Errorf("out %s\nerr %s", w.out.String(), e)
+	}
+}

@@ -147,21 +147,33 @@ func (l *Launcher) themeDir(c Chrome) (string, string, colour.Colour) {
 
 // writeTheme writes c's theme extension and returns the path Chrome knows
 // its directory by, and its ID. The error is a *theme.Unsafe when the
-// directories or the manifest are not the user's alone.
+// directories or the manifest are not the user's alone. Chrome's cached
+// colours of another manifest that cannot be removed are a warning of their
+// own: the theme is written.
 func (l *Launcher) writeTheme(c Chrome) (path, id string, err error) {
 	dir, label, col := l.themeDir(c)
 	m, err := theme.NewManifest(label, col)
 	if err != nil {
 		return "", "", err
 	}
-	return theme.Install(l.Paths.ThemesDir(), dir, m, l.UID)
+	path, id, err = theme.Install(l.Paths.ThemesDir(), dir, m, l.UID)
+	var stale *theme.StalePack
+	if errors.As(err, &stale) {
+		l.warn("could not remove Chrome's cached colours %s, so %s may show its theme's old colours until that is "+
+			"removed: %v", stale.Path, c.Name, stale.Err)
+		err = nil
+	}
+	return path, id, err
 }
 
 // installTheme writes c's theme extension and registers it in c's profile,
-// so that Chrome loads it at its next start with nothing done by hand. With
-// SeedColour the extension is taken out of the profile instead: Chrome
-// would use it, and drop the seed colour. Theme files that cannot be
-// written are a warning: the Chrome works, in Chrome's own colours.
+// so that Chrome loads it at its next start with nothing done by hand.
+// Theme files that cannot be written are a warning: the Chrome works, in
+// Chrome's own colours.
+//
+// With SeedColour the extension is taken out of the profile instead: Chrome
+// would use it, and drop the seed colour. Nothing is written then, so this
+// does not depend on whether the theme's files can be.
 //
 // So are theme files that someone else could write (theme.Check): Chrome
 // loads an unpacked extension from its directory at every start, whatever
@@ -169,22 +181,23 @@ func (l *Launcher) writeTheme(c Chrome) (path, id string, err error) {
 // before is removed.
 func (l *Launcher) installTheme(c Chrome) error {
 	themes := l.Paths.ThemesDir()
+	dir, _, _ := l.themeDir(c)
+	if l.SeedColour {
+		id, _ := theme.ExtensionID(dir) // "" for a directory that is not there
+		return prep.RemoveTheme(c.Dest, themes, id)
+	}
 	path, id, err := l.writeTheme(c)
 	var unsafe *theme.Unsafe
 	if errors.As(err, &unsafe) {
 		l.warn("the colour theme is not installed, so %s keeps Chrome's own colours: %v. Chrome loads the theme "+
 			"from there as an extension at every start, so only you may be able to write to it (if the files are "+
 			"yours and as you left them: `chmod go-w %s`)", c.Name, unsafe, unsafe.Path)
-		dir, _, _ := l.themeDir(c)
-		id, _ := theme.ExtensionID(dir) // "" for a directory that is not there
+		id, _ := theme.ExtensionID(dir)
 		return prep.RemoveTheme(c.Dest, themes, id)
 	}
 	if err != nil {
 		l.warn("could not write the theme extension, so %s keeps Chrome's own colours: %v", c.Name, err)
 		return nil
-	}
-	if l.SeedColour {
-		return prep.RemoveTheme(c.Dest, themes, id)
 	}
 	return prep.EnsureTheme(c.Dest, themes, path, id)
 }

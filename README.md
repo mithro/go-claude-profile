@@ -1188,7 +1188,8 @@ to a grant file holds a lock on the directory's `.lock`.
   `start --seed-colour` uses Chrome's own seed colour instead, which Chrome
   turns into a muted palette, for a profile that cannot take the
   extension: the extension is then taken out of the profile (Chrome would
-  use it and drop the seed colour), `status` says `theme: missing`, and
+  use it and drop the seed colour; the theme's files are not written, so
+  this works when they cannot be), `status` says `theme: missing`, and
   the next `start` without the flag installs the extension again.
 - **Logout guard.** A user unit per Chrome
   (`claude-chrome-close-<pid>-<hash of its user-data-dir>`) that, at logout

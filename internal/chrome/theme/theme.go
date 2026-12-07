@@ -148,6 +148,8 @@ const CachedPack = "Cached Theme.pak"
 // directory is shared by every Chrome of the account, and one may be running
 // from it: that one keeps the colours it loaded (and the removed file, which
 // it holds open) until it is next started, when Chrome builds the pack anew.
+// A pack that cannot be removed is a *StalePack error; the manifest is
+// then written all the same.
 func Write(dir string, m Manifest) (changed bool, err error) {
 	data, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
@@ -177,9 +179,20 @@ func Write(dir string, m Manifest) (changed bool, err error) {
 	return true, dropPack(pack)
 }
 
+// StalePack is Write's and Install's error when the manifest is written
+// and as it should be, and only Chrome's CachedPack of other colours could
+// not be removed: Chrome shows those until the file at Path is gone.
+type StalePack struct {
+	Path string
+	Err  error
+}
+
+func (e *StalePack) Error() string { return e.Err.Error() }
+func (e *StalePack) Unwrap() error { return e.Err }
+
 func dropPack(pack string) error {
 	if err := os.Remove(pack); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
+		return &StalePack{Path: pack, Err: err}
 	}
 	return nil
 }
@@ -266,7 +279,8 @@ func Check(themes, dir string, uid int) error {
 // what Resolve says of it, for registering it in a profile. It makes the
 // directories, and writes nothing into ones that are not uid's alone
 // (CheckDirs); the manifest it leaves is m and is uid's alone (Check), else
-// the error is an *Unsafe and the theme must not be registered.
+// the error is an *Unsafe and the theme must not be registered. With a
+// *StalePack error the path and ID are returned too.
 func Install(themes, dir string, m Manifest, uid int) (path, id string, err error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", "", err
@@ -274,13 +288,18 @@ func Install(themes, dir string, m Manifest, uid int) (path, id string, err erro
 	if err := CheckDirs(themes, dir, uid); err != nil {
 		return "", "", err
 	}
-	if _, err := Write(dir, m); err != nil {
+	var stale *StalePack
+	if _, err := Write(dir, m); err != nil && !errors.As(err, &stale) {
 		return "", "", err
 	}
 	if err := Check(themes, dir, uid); err != nil {
 		return "", "", err
 	}
-	return Resolve(dir)
+	if path, id, err = Resolve(dir); err == nil && stale != nil {
+		// The theme is fit to be registered; only its old colours stay.
+		err = stale
+	}
+	return path, id, err
 }
 
 // namePrefix starts the name of every theme claude-chrome makes.
