@@ -219,7 +219,7 @@ func cmdColour(args []string, d Deps) int {
 
 // colourAccount is the account a colour command is about.
 type colourAccount struct {
-	email    string         // as config.json or the profile spells it
+	email    string         // as a profile spells it, else config.json, else as given
 	listed   bool           // it has an entry in accounts
 	profiles []string       // the profiles logged into it
 	current  *colour.Colour // the colour it has in config.json, if any
@@ -252,7 +252,11 @@ func (w *world) colourAccount(arg string) (colourAccount, error) {
 	}
 	for _, a := range w.cfg.Accounts {
 		if strings.EqualFold(a.Email, email) {
-			out.email, out.listed, out.current = a.Email, true, a.Color
+			out.listed, out.current = true, a.Color
+			// As list has it: a profile's spelling before the entry's.
+			if len(out.profiles) == 0 {
+				out.email = a.Email
+			}
 		}
 	}
 	return out, nil

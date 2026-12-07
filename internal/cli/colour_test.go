@@ -561,3 +561,44 @@ func TestColourChoices(t *testing.T) {
 		t.Errorf("%d choices, current %d, note %q", len(choices), current, note)
 	}
 }
+
+// --show --json spells the email as list --json does: as a profile has
+// it, and as the accounts entry has it only when no profile is logged
+// into the account.
+func TestColourShowSpellsTheEmailAsListDoes(t *testing.T) {
+	f := newFixture(t)
+	f.profile("home", "Me@Example.com")
+	f.config(`{"accounts": ["me@example.com", "Only@Example.com"]}`)
+	if code := f.run("claude-profile", "list", "--json"); code != exitOK {
+		t.Fatalf("list --json: exit %d: %s", code, f.errb)
+	}
+	var list listOutput
+	if err := json.Unmarshal(f.out.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.AccountDetails) != 2 || list.AccountDetails[0].Email != "Me@Example.com" || list.AccountDetails[1].Email != "Only@Example.com" {
+		t.Fatalf("list --json has %+v", list.AccountDetails)
+	}
+	for _, want := range list.AccountDetails {
+		for _, arg := range []string{want.Email, strings.ToLower(want.Email), strings.ToUpper(want.Email)} {
+			if code := f.run("claude-profile", "colour", arg, "--show", "--json"); code != exitOK {
+				t.Fatalf("colour %s --show --json: exit %d: %s", arg, code, f.errb)
+			}
+			var got accountOut
+			if err := json.Unmarshal(f.out.Bytes(), &got); err != nil || got != want {
+				t.Errorf("colour %s --show --json: %+v, %v; list --json has %+v", arg, got, err, want)
+			}
+		}
+	}
+	// Setting it keeps the entry's own spelling in the file, and says
+	// the profile's.
+	if code := f.run("claude-profile", "colour", "ME@example.com", "93"); code != exitOK || !strings.HasPrefix(f.out.String(), "Me@Example.com: colour set\n") {
+		t.Fatalf("exit %d: %q %s", code, f.out, f.errb)
+	}
+	if text := f.configText(); !strings.Contains(text, `"email": "me@example.com"`) || strings.Contains(text, "Me@Example.com") {
+		t.Errorf("config.json:\n%s", text)
+	}
+	if f.run("claude-profile", "list", "--json"); !strings.Contains(f.out.String(), `"email": "Me@Example.com"`) {
+		t.Errorf("list --json after: %s", f.out)
+	}
+}
