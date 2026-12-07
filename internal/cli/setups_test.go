@@ -694,3 +694,32 @@ func TestPickerSetups(t *testing.T) {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}
 }
+
+// show names the profile's setup; the JSON key is always there.
+func TestShowNamesTheSetup(t *testing.T) {
+	f, _, _ := setupsFixture(t)
+	f.profile("old", "o@example.com")
+	if code := f.run("claude-profile", "new", "--setup", "clean", "bare"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	for name, want := range map[string]string{"bare": "clean", "old": ""} {
+		if code := f.run("claude-profile", "show", "--json", name); code != exitOK {
+			t.Fatalf("show %s: exit %d: %s", name, code, f.errb)
+		}
+		var out map[string]any
+		if err := json.Unmarshal(f.out.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := out["setup"]; !ok || got != want {
+			t.Errorf("show --json %s: setup = %v (present %v), want %q", name, got, ok, want)
+		}
+	}
+	f.run("claude-profile", "show", "bare")
+	if !strings.Contains(f.out.String(), "setup            clean\n") {
+		t.Errorf("show bare:\n%s", f.out)
+	}
+	f.run("claude-profile", "show", "old")
+	if !strings.Contains(f.out.String(), "setup            (none)\n") {
+		t.Errorf("show old:\n%s", f.out)
+	}
+}

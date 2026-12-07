@@ -162,7 +162,7 @@ func pickerRows(w *world) []tui.Row {
 func pickerProfiles(w *world) map[string]tui.Profile {
 	out := map[string]tui.Profile{}
 	for _, p := range w.profiles {
-		out[p.Name] = tui.Profile{Name: p.Name, Dir: p.Dir, Account: p.Account, Xterm: w.xterm(p.Account), Chromes: w.cfg.ProfileChromes(p.Name)}
+		out[p.Name] = tui.Profile{Name: p.Name, Dir: p.Dir, Account: p.Account, Xterm: w.xterm(p.Account), Chromes: w.cfg.ProfileChromes(p.Name), Setup: w.cfg.Profiles[p.Name].Setup}
 	}
 	return out
 }

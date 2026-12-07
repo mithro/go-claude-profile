@@ -70,6 +70,7 @@ type Profile struct {
 	Name, Dir, Account string
 	Xterm              int
 	Chromes            []string // default first
+	Setup              string   // the setup recorded for it; "" for none
 }
 
 // Chrome is one Chrome of config.json.

@@ -1,6 +1,6 @@
 # Setups: what a new profile starts with
 
-Status: design, not built. Piece 2 of the work described in
+Status: built (December 2026). Piece 2 of the work described in
 `2026-12-06-profile-picker-design.md`.
 
 ## Why
@@ -199,6 +199,8 @@ Order, so that a failure leaves the least behind:
    is not needed: 0644, as Claude Code writes its own) and the links.
 3. Run the login, as today. If it fails, remove exactly what step 2
    wrote and then the directory if empty; otherwise say what is left.
+   A login that ends without the profile being logged in stops here
+   too, with the directory left for another try.
 4. Add MCP servers, then marketplaces and plugins. Progress goes to
    stderr, one line per item.
 5. Record `profiles.<name>.setup` in `config.json`. This is done even
@@ -236,7 +238,13 @@ this exists gets a setup, and the repair for a failed `doctor`.
 - Refuses the `default` profile, and a profile that is not logged in.
   With no recorded setup and no `--setup`, a usage error.
 - A profile with running sessions is not refused (Claude Code reads
-  `settings.json` as it changes), but a line says how many are running.
+  `settings.json` as it changes).
+- A `settings.json` that is a link, or that is not a JSON object, is a
+  difference for `doctor` and is replaced by `apply` like one that
+  differs.
+- After Claude Code's commands have run, the files are compared once
+  more and put right if a command wrote anything the setup does not
+  expect.
 
 ### `doctor`
 
@@ -325,10 +333,11 @@ repository.
 
 - `internal/config`: `Setup`, `Profile.Setup`, validation (names, the
   reserved `default` and `clean`, `from` present).
-- `internal/setups` (new): pure functions. `Resolve(cfg, home, name)`
-  gives the expected state (settings as a JSON object, links, MCP
-  servers, plugins with their marketplaces' sources); `Diff(expected,
-  dir)` gives the differences. No program is run here.
+- `internal/setups` (new): `Resolve(cfg, home, lookup, name)` gives the
+  expected state (settings as a JSON object, links, MCP servers, plugins
+  with their marketplaces' sources); `Diff(expected, dir)` gives the
+  differences; `ApplyFiles` writes the files and links; `Unified` is the
+  line diff. No program is run here.
 - `internal/cli/setups.go`: `apply`, the steps `new` shares with it
   (running `claude plugin …` and `claude mcp …` through `Deps.Run`),
   and `doctor`'s check.

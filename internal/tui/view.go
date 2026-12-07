@@ -899,6 +899,11 @@ func (m *Model) inventoryLines(w int, inv *inventory.Inventory) []string {
 		settings += " (not created yet)"
 	}
 	item(" ", plain, settings, "")
+	if setup := m.Profiles[m.Selected()].Setup; setup != "" {
+		item(" ", plain, "Setup: "+setup, "doctor compares the profile with it")
+	} else {
+		item(" ", plain, "Setup: none", "give it one with apply --setup NAME")
+	}
 	item(" ", plain, "Remote control at startup: "+inv.RemoteControl, "")
 	if inv.Model != "" {
 		item(" ", plain, "Model: "+inv.Model, "")
