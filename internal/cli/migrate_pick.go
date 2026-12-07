@@ -19,6 +19,7 @@ type migrateChoice struct {
 	from, to   string
 	move, copy bool
 	dryRun     bool
+	asJSON     bool // not a choice: kept for the command line an error suggests
 	hit        resume.Hit
 }
 
@@ -31,14 +32,16 @@ type migrateChoice struct {
 // (pickerTerminal). Anywhere else nothing is asked: what is left open has to
 // be given, and that is the caller's mistake.
 func pickMigration(d Deps, w *world, c migrateChoice) (migrateChoice, error) {
+	// Before the terminal is looked at: without one, the command line the
+	// error suggests would repeat this mistake.
+	if c.from != "" && c.from == c.to {
+		return c, usage.Errorf("--from and --to are both %s: a session is migrated to another profile", c.from)
+	}
 	tty, why := pickerTerminal(d)
 	if tty == nil {
 		return c, migrateMustName(w, c, why)
 	}
 	defer tty.Close()
-	if c.from != "" && c.from == c.to {
-		return c, usage.Errorf("--from and --to are both %s: a session is migrated to another profile", c.from)
-	}
 
 	lists := map[string][]resume.Session{}
 	for _, p := range w.profiles {
@@ -169,6 +172,9 @@ func migrateMustName(w *world, c migrateChoice, why string) error {
 	}
 	if c.dryRun {
 		use += " --dry-run"
+	}
+	if c.asJSON {
+		use += " --json"
 	}
 	missing := "a session must be named"
 	if len(with) > 0 {

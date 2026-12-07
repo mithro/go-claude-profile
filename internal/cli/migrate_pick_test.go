@@ -69,7 +69,8 @@ func TestMigrateThatWouldAskWithoutThePickerIsAUsageError(t *testing.T) {
 		"all but the session":   {[]string{"--copy", "--from", "work", "--to", "home"}, "", "--copy --to home --from work"},
 		"a move, to be agreed":  {[]string{"--move", "--to", "home"}, "", "--move --to home"},
 		"a dry run":             {[]string{"--move", "--dry-run", "--to", "home"}, "", "--move --to home --dry-run"},
-		"a dry run of anything": {[]string{"--dry-run", "--json"}, "--move or --copy and --to PROFILE", "--move|--copy --to PROFILE --dry-run"},
+		"a dry run of anything": {[]string{"--dry-run", "--json"}, "--move or --copy and --to PROFILE", "--move|--copy --to PROFILE --dry-run --json"},
+		"json":                  {[]string{"--json", "--copy", "--to", "home"}, "", "--copy --to home --json"},
 	}
 	// Each reason is the only thing in the way, as in
 	// TestAProfileThatMustBeChosenWithoutThePickerIsAUsageError; where the
@@ -513,6 +514,16 @@ func TestMigratePickRefusals(t *testing.T) {
 		code, p := f.pickerRun("q", "claude-profile", "migrate", "--copy", "--from", "work", "--to", "work")
 		if code != exitUsage || !strings.Contains(f.errb.String(), "--from and --to are both work") || p.pickerShown() {
 			t.Errorf("exit %d:\n%s", code, f.errb)
+		}
+		// Without a terminal too: not a command line to use that is refused
+		// in its turn.
+		f, _, _ = migrateFixture(t)
+		opened := 0
+		f.d.StdinTTY = func() bool { return false }
+		f.d.OpenTTY = func() (io.ReadCloser, error) { opened++; return nil, errors.New("no terminal") }
+		const want = "claude-profile: --from and --to are both work: a session is migrated to another profile\n"
+		if code := f.run("claude-profile", "migrate", "--copy", "--from", "work", "--to", "work"); code != exitUsage || f.errb.String() != want || opened != 0 {
+			t.Errorf("without a terminal: exit %d, the terminal opened %d times:\n%s", code, opened, f.errb)
 		}
 	})
 	t.Run("both modes", func(t *testing.T) {

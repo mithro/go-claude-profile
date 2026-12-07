@@ -89,7 +89,7 @@ func cmdMigrate(args []string, d Deps) int {
 	}
 	var hit resume.Hit
 	if pick {
-		choice, err := pickMigration(d, w, migrateChoice{from: *from, to: *to, move: *move, copy: *cp, dryRun: *dryRun})
+		choice, err := pickMigration(d, w, migrateChoice{from: *from, to: *to, move: *move, copy: *cp, dryRun: *dryRun, asJSON: *asJSON})
 		if errors.Is(err, errPickerQuit) {
 			return exitFail // said by the status alone, as leaving the profile picker is
 		}
