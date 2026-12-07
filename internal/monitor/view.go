@@ -184,6 +184,18 @@ func (v View) fits() (name int, cols []Column) {
 	return name, cols
 }
 
+// FullWidth is the width that shows every column of Order with the name
+// at its preferred width.
+func (v View) FullWidth() int {
+	w := lead + prefName
+	for _, id := range v.Order {
+		if c, ok := ColumnByID(id); ok {
+			w += 1 + c.Width
+		}
+	}
+	return max(w, MinWidth)
+}
+
 // MaxLeft is as far right as the table scrolls: the least Left from which
 // every column to the last one is shown.
 func (v View) MaxLeft() int {
@@ -228,7 +240,10 @@ const AlertAt = 0.9
 
 // Row is one row of the table and what it is, for whoever colours it.
 type Row struct {
-	Kind    string // "account", "profile", "chrome", "session" or "note"
+	Kind string // "account", "profile", "chrome", "session" or "note"
+	// Key names what the row is about, the same from one reading to the
+	// next: a session's ID, a profile's or a Chrome's name.
+	Key     string
 	Account string
 	// Mark and Name are the frozen part (a profile's and a Chrome's name
 	// also run over the mark); Cells, the columns' cells by ID.
@@ -348,7 +363,7 @@ func sessionRow(s Session, account string) Row {
 			chrome = cell{text: "✓" + s.Chrome.Name, code: "36"}
 		}
 	}
-	return Row{Kind: "session", Account: account, Busy: s.Status == "busy", Alert: alert, Mark: mark, Where: term.Clean(where(s)), Name: term.Clean(label),
+	return Row{Kind: "session", Key: "session:" + s.ID, Account: account, Busy: s.Status == "busy", Alert: alert, Mark: mark, Where: term.Clean(where(s)), Name: term.Clean(label),
 		Cells: map[string]cell{
 			"state": state, "cpu": {text: percent(s.CPUPercent)}, "mem": mem, "peak": {text: peak},
 			"tasks": {text: tasks(int64(s.Tasks))}, "model": {text: model}, "out": {text: out}, "ctx": {text: ctx},
@@ -370,10 +385,18 @@ func Rows(snap Snapshot) []Row {
 			accounts = append(accounts, p.Account)
 		}
 	}
-	for _, c := range snap.Chromes {
-		if !seen[c.Account] {
-			seen[c.Account] = true
-			accounts = append(accounts, c.Account)
+	// A Chrome's account is written in config.json by hand: the same
+	// account in another case is the profiles' one.
+	chromes := slices.Clone(snap.Chromes)
+	for i := range chromes {
+		for _, a := range accounts {
+			if strings.EqualFold(a, chromes[i].Account) {
+				chromes[i].Account = a
+			}
+		}
+		if !seen[chromes[i].Account] {
+			seen[chromes[i].Account] = true
+			accounts = append(accounts, chromes[i].Account)
 		}
 	}
 	shown := 0
@@ -387,7 +410,7 @@ func Rows(snap Snapshot) []Row {
 			if !p.Present {
 				what = "no slice"
 			}
-			r := Row{Kind: "profile", Account: account, Name: fmt.Sprintf("%s  (%s, %d running)", p.Profile, what, p.Sessions), Cells: map[string]cell{}}
+			r := Row{Kind: "profile", Key: "profile:" + p.Profile, Account: account, Name: fmt.Sprintf("%s  (%s, %d running)", p.Profile, what, p.Sessions), Cells: map[string]cell{}}
 			if p.Present {
 				r.Cells = map[string]cell{"cpu": {text: percent(p.CPUPercent)}, "mem": {text: of(Bytes(p.MemoryBytes), p.Limits.MemoryMaxBytes, Bytes)},
 					"peak": {text: Bytes(p.MemoryPeakBytes)}, "tasks": {text: tasks(int64(p.Tasks))}}
@@ -400,11 +423,11 @@ func Rows(snap Snapshot) []Row {
 				}
 			}
 		}
-		for _, c := range snap.Chromes {
+		for _, c := range chromes {
 			if c.Account != account || (!c.Running && c.Sessions == 0) {
 				continue
 			}
-			r := Row{Kind: "chrome", Account: account, Mark: cell{text: "◇ "}, Dim: !c.Running,
+			r := Row{Kind: "chrome", Key: "chrome:" + c.Name, Account: account, Mark: cell{text: "◇ "}, Dim: !c.Running,
 				Name:  fmt.Sprintf("Chrome %s  (%d may drive, %d selected)", c.Name, c.Sessions, c.Selected),
 				Cells: map[string]cell{"state": {text: "stopped"}}}
 			if c.Running {
@@ -425,7 +448,7 @@ func Rows(snap Snapshot) []Row {
 		if title == "" {
 			title = "not logged in"
 		}
-		rows = append(rows, Row{Kind: "account", Account: account, Name: title})
+		rows = append(rows, Row{Kind: "account", Key: "account:" + account, Account: account, Name: title})
 		rows = append(rows, body...)
 	}
 	// A session whose profile is not among the profiles (none has its

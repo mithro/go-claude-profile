@@ -128,7 +128,19 @@ func (m *Monitor) Update(msg any) Action {
 		// A reading without transcripts does not take the place of one
 		// with: the numbers it lacks would blink out.
 		if t.Full || !m.full {
+			// The cursor stays on what it was on (a session that has
+			// ended takes it to the row now in its place).
+			key := ""
+			if rows := m.rows(); m.cur < len(rows) {
+				key = rows[m.cur].Key
+			}
 			m.snap, m.full = &t.Snap, t.Full
+			for i, r := range m.rows() {
+				if key != "" && r.Key == key {
+					m.cur = i
+					break
+				}
+			}
 		}
 	case term.Key:
 		switch {

@@ -389,3 +389,25 @@ func TestMonitorTitle(t *testing.T) {
 		t.Errorf("title %q, want %q", got, want)
 	}
 }
+
+// A new reading leaves the cursor on the same session, wherever that now
+// is; on the row now in its place when its session has ended.
+func TestMonitorCursorFollowsItsSession(t *testing.T) {
+	m := NewMonitor()
+	m.Update(MsgResize{140, 40})
+	m.Update(MsgMonitor{Snap: monitorSnap(5), Full: true})
+	for range 5 {
+		m.Update(term.Key{Type: term.KeyDown}) // session-03
+	}
+	snap := monitorSnap(5)
+	snap.Sessions = append(snap.Sessions[:1], snap.Sessions[2:]...) // session-01 has ended
+	m.Update(MsgMonitor{Snap: snap, Full: true})
+	if r := m.rows()[m.cur]; r.Key != "session:id-03" {
+		t.Errorf("the cursor is on %q", r.Key)
+	}
+	snap.Sessions = snap.Sessions[:2] // so has session-03
+	m.Update(MsgMonitor{Snap: snap, Full: true})
+	if r := m.rows()[m.cur]; r.Kind != "session" {
+		t.Errorf("after its session ended, the cursor is on %+v", r)
+	}
+}

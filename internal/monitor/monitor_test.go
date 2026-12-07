@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mithro/go-claude-profile/internal/chrome/state"
+	"github.com/mithro/go-claude-profile/internal/chromeproc"
 	"github.com/mithro/go-claude-profile/internal/profile"
 	"github.com/mithro/go-claude-profile/internal/sessions"
 	"github.com/mithro/go-claude-profile/internal/term"
@@ -389,6 +390,18 @@ func TestTheTable(t *testing.T) {
 			t.Errorf("%q is coloured %q, want %q (%v)", text, codes[text], want, codes)
 		}
 	}
+	// A Chrome's account written in another case is the profiles' one.
+	upper := tableSnap()
+	upper.Chromes[0].Account = "W@Example.com"
+	accounts := 0
+	for _, r := range Rows(upper) {
+		if r.Kind == "account" {
+			accounts++
+		}
+	}
+	if accounts != 2 {
+		t.Errorf("%d account headings for two accounts", accounts)
+	}
 	if rows := Rows(Snapshot{}); len(rows) != 1 || !strings.Contains(rows[0].Text(all), "No session is running") {
 		t.Errorf("nothing running: %+v", rows)
 	}
@@ -604,5 +617,126 @@ func TestVersionRemoteControlAndChrome(t *testing.T) {
 	}
 	if by = take(t0.Add(2 * time.Hour)); by[sidA].RemoteControl != RemoteOn {
 		t.Errorf("remote control after the failure ran out: %q", by[sidA].RemoteControl)
+	}
+}
+
+// A Chrome's numbers are its scope's only when every process in the scope
+// is the Chrome's; a scope it shares with something else (a terminal's) is
+// not charged to it. A config.json Chrome whose user-data-dir is a link
+// is found by the real directory; two names for one directory are one
+// Chrome, counted under the first.
+func TestChromes(t *testing.T) {
+	w := newWorld(t)
+	home := filepath.Join(w.root, "home")
+	chrome := func(pid int, dir, cgroup string) {
+		w.process(pid, 1, 100, 10, 1000, cgroup)
+		w.write(filepath.Join(w.proc, fmt.Sprint(pid), "cmdline"), "/opt/google/chrome/chrome\x00--user-data-dir="+dir+"\x00")
+	}
+	own, shared := filepath.Join(home, ".config", "chrome-nested-work"), filepath.Join(home, ".config", "chrome-purpose-docs")
+	for _, d := range []string{own, shared} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chrome(800, own, "/app.slice/run-p800.scope")
+	w.process(801, 800, 50, 5, 500, "/app.slice/run-p800.scope") // a renderer
+	w.cg("/app.slice/run-p800.scope", map[string]string{"cgroup.procs": "800\n801", "cpu.stat": "usage_usec 9000000", "memory.current": "777"})
+	chrome(900, shared, "/user.slice/session-2.scope")
+	w.process(901, 1, 0, 1, 0, "/user.slice/session-2.scope") // a login shell beside it
+	w.cg("/user.slice/session-2.scope", map[string]string{"cgroup.procs": "900\n901", "cpu.stat": "usage_usec 1", "memory.current": "99999999"})
+	link := filepath.Join(home, "linked")
+	if err := os.Symlink(own, link); err != nil {
+		t.Fatal(err)
+	}
+	snap := New().Take(Input{Profiles: []profile.Profile{w.work}, ProcRoot: w.proc, CgroupRoot: w.cgroup, UID: os.Getuid(), Now: t0,
+		Chromes: []KnownChrome{{Name: "work", Account: "w@example.com", Dir: link}, {Name: "docs", Account: "w@example.com", Dir: shared},
+			{Name: "again", Account: "w@example.com", Dir: own}},
+		ChromeRoots: &chromeproc.Roots{ProcRoot: w.proc, UID: os.Getuid(), Home: home, ConfigHome: filepath.Join(home, ".config")}})
+	by := map[string]Chrome{}
+	for _, c := range snap.Chromes {
+		by[c.Name] = c
+	}
+	if c := by["work"]; !c.Running || c.PID != 800 || c.UsageFrom != FromScope || c.MemoryBytes != 777 || c.Scope != "run-p800.scope" {
+		t.Errorf("work, in its own scope and found through a link: %+v", c)
+	}
+	if c := by["docs"]; !c.Running || c.UsageFrom != FromProcesses || c.Scope != "" || c.MemoryBytes != 1000*int64(os.Getpagesize()) || c.Tasks != 10 {
+		t.Errorf("docs, in a scope with a shell: %+v", c)
+	}
+	if c := by["again"]; c.Running {
+		t.Errorf("a second name for work's directory: %+v", c)
+	}
+}
+
+// The account's .claude.json is read again when it changes, and only
+// then; a failure count of 0 is no failure.
+func TestRemoteControlFollowsTheFile(t *testing.T) {
+	w := newWorld(t)
+	w.process(500, 1, 0, 1, 0, "/a")
+	s := live(sidA, 500)
+	s.Remote = "cse_a"
+	m := New()
+	take := func(at time.Time) string {
+		snap := m.Take(Input{Profiles: []profile.Profile{w.work}, Live: []sessions.Session{s}, ProcRoot: w.proc, CgroupRoot: w.cgroup,
+			UID: 1000, Now: at, Home: filepath.Join(w.root, "home")})
+		return snap.Sessions[0].RemoteControl
+	}
+	path := filepath.Join(w.work.Dir, ".claude.json")
+	until := t0.Add(time.Hour).UnixMilli()
+	w.write(path, fmt.Sprintf(`{"bridgeOauthDeadFailCount":0,"bridgeOauthDeadExpiresAt":%d}`, until))
+	if got := take(t0); got != RemoteOn {
+		t.Errorf("a count of 0: %q", got)
+	}
+	// The same size, a later time: read again.
+	w.write(path, fmt.Sprintf(`{"bridgeOauthDeadFailCount":1,"bridgeOauthDeadExpiresAt":%d}`, until))
+	if err := os.Chtimes(path, t0.Add(time.Second), t0.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if got := take(t0); got != RemoteFailed {
+		t.Errorf("after a change of time: %q", got)
+	}
+	// Another size, the same time: read again.
+	w.write(path, `{"hasUsedRemoteControl":true}`)
+	if err := os.Chtimes(path, t0.Add(time.Second), t0.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if got := take(t0); got != RemoteOn {
+		t.Errorf("after a change of size: %q", got)
+	}
+	// Unchanged: what was read is kept (a file that cannot be read now
+	// is not read).
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(path, 0o644) })
+	m.remote[path] = remoteFailure{mod: t0.Add(time.Second), size: int64(len(`{"hasUsedRemoteControl":true}`)), until: t0.Add(time.Hour)}
+	if got := take(t0); got != RemoteFailed {
+		t.Errorf("an unchanged file was read again: %q", got)
+	}
+}
+
+// A grant whose selected device is another Chrome's: that one is the
+// session's, selected; a grant selected for a device not granted is not
+// selected.
+func TestSessionChromeSelected(t *testing.T) {
+	dir := t.TempDir()
+	grants := state.Paths{Runtime: dir}
+	write := func(id, body string) {
+		if err := os.MkdirAll(filepath.Join(dir, "nested-chrome-sessions"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "nested-chrome-sessions", id+".json"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(sidA, `{"dest":"/h/chrome-nested-work","device":"d1","selected":true,"selected_device":"d2","name":"work","others":[{"name":"docs","dest":"/h/chrome-purpose-docs","device":"d2"},{"name":"third","dest":"/h/x","device":"d2"}]}`)
+	write(sidB, `{"dest":"/h/chrome-nested-work","device":"d1","selected":true,"selected_device":"d9","name":"work"}`)
+	if c := sessionChrome(&grants, sidA); c == nil || c.Name != "docs" || !c.Selected {
+		t.Errorf("selected another: %+v", c)
+	}
+	if c := sessionChrome(&grants, sidB); c == nil || c.Name != "work" || c.Selected {
+		t.Errorf("selected one not granted: %+v", c)
+	}
+	if c := sessionChrome(&grants, sidC); c != nil {
+		t.Errorf("no grant: %+v", c)
 	}
 }

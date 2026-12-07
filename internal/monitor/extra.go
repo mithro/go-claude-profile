@@ -136,17 +136,21 @@ func (m *Monitor) chromes(in Input, procs map[int]proc, children map[int][]int, 
 	if in.ChromeRoots != nil {
 		running = chromeproc.Browsers(*in.ChromeRoots)
 	}
+	counted := map[int]bool{}
 	for _, k := range in.Chromes {
 		c := Chrome{Name: k.Name, Account: k.Account, Dir: k.Dir}
 		p, ok := running[k.Dir]
 		if !ok {
 			p, ok = running[chromeproc.Realpath(k.Dir)]
 		}
-		if ok {
+		// Two names for one user-data-dir are one Chrome: its numbers are
+		// given to the first.
+		if ok && !counted[p.PID] {
+			counted[p.PID] = true
 			c.Running, c.PID, c.UsageFrom = true, p.PID, FromProcesses
 			cg := cgroupOf(in.ProcRoot, p.PID)
 			own := false
-			if strings.HasSuffix(cg, ".scope") && inScope[cg] == 0 {
+			if strings.HasSuffix(cg, ".scope") && inScope[cg] == 0 && onlyTree(filepath.Join(in.CgroupRoot, cg), procs, children, p.PID) {
 				c.Scope = filepath.Base(cg)
 				if u, _, okc := readCgroup(filepath.Join(in.CgroupRoot, cg)); okc {
 					c.Usage, c.UsageFrom, own = u, FromScope, true
@@ -161,4 +165,27 @@ func (m *Monitor) chromes(in Input, procs map[int]proc, children map[int][]int, 
 		out = append(out, c)
 	}
 	return out
+}
+
+// onlyTree reports whether every process in the cgroup dir is pid or below
+// it: a scope that is the Chrome's own, and not one it was started in
+// with other things (a terminal's, a login's).
+func onlyTree(dir string, procs map[int]proc, children map[int][]int, pid int) bool {
+	data, err := os.ReadFile(filepath.Join(dir, "cgroup.procs"))
+	if err != nil {
+		return false
+	}
+	mine := map[int]bool{}
+	for queue := []int{pid}; len(queue) > 0; queue = queue[1:] {
+		if !mine[queue[0]] {
+			mine[queue[0]] = true
+			queue = append(queue, children[queue[0]]...)
+		}
+	}
+	for _, f := range strings.Fields(string(data)) {
+		if n, err := strconv.Atoi(f); err != nil || !mine[n] {
+			return false
+		}
+	}
+	return true
 }
