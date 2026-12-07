@@ -65,11 +65,16 @@ func cmdMonitor(args []string, d Deps) int {
 	if !*asJSON && !*once {
 		return monitorScreen(d, w, read)
 	}
-	snap := read(false)
+	// The first of two readings is only for the rates, and is made
+	// without the transcripts: reading those takes seconds, which would
+	// make the time the rates are measured over something else than
+	// --sample.
+	var snap monitor.Snapshot
 	if *sample > 0 {
+		read(true)
 		monitorSleep(*sample)
-		snap = read(false)
 	}
+	snap = read(false)
 	if *asJSON {
 		data, err := json.MarshalIndent(monitorOutput{Snapshot: snap, SampleMS: sample.Milliseconds()}, "", "  ")
 		if err != nil {
@@ -78,10 +83,11 @@ func cmdMonitor(args []string, d Deps) int {
 		fmt.Fprintln(d.Stdout, string(data))
 		return exitOK
 	}
-	// Not on a terminal (a pipe, a file), the table is 120 wide.
+	// The table is as wide as the terminal; not on one (a pipe, a file),
+	// it is 120 wide.
 	width := 120
 	if f, ok := d.Stdout.(interface{ Fd() uintptr }); ok {
-		if cols, _, err := term.Size(int(f.Fd())); err == nil && cols > width {
+		if cols, _, err := term.Size(int(f.Fd())); err == nil && cols > 0 {
 			width = cols
 		}
 	}
@@ -102,14 +108,14 @@ func monitorScreen(d Deps, w *world, read func(noTranscripts bool) monitor.Snaps
 	}
 	defer tty.Close()
 	m := tui.NewMonitor()
-	m.Colour, m.Fast, m.Slow = colourOn(d, tty), monitorFast, monitorSlow
+	fast, slow := monitorFast, monitorSlow
+	m.Colour, m.Fast, m.Slow = colourOn(d, tty), fast, slow
 	for _, p := range w.profiles {
 		m.Xterm[p.Account] = w.xterm(p.Account)
 	}
 	msgs := make(chan any)
 	wake := make(chan struct{}, 1)
 	done := make(chan struct{})
-	finished := make(chan struct{})
 	send := func(msg any) bool {
 		select {
 		case msgs <- msg:
@@ -119,7 +125,6 @@ func monitorScreen(d Deps, w *world, read func(noTranscripts bool) monitor.Snaps
 		}
 	}
 	go func() {
-		defer close(finished)
 		// Something to look at straight away: the first reading of many
 		// long transcripts takes seconds.
 		if !send(tui.MsgMonitor{Snap: read(true)}) {
@@ -132,9 +137,9 @@ func monitorScreen(d Deps, w *world, read func(noTranscripts bool) monitor.Snaps
 			// The wait is looked at again every second: losing the focus
 			// makes it longer, and getting it back ends it (wake).
 			for start := time.Now(); ; {
-				every := monitorSlow
+				every := slow
 				if m.Viewed.Load() {
-					every = monitorFast
+					every = fast
 				}
 				left := every - time.Since(start)
 				if left <= 0 {
@@ -163,8 +168,9 @@ func monitorScreen(d Deps, w *world, read func(noTranscripts bool) monitor.Snaps
 		}
 	}
 	_, err := tui.RunScreen(tty, m, msgs, stay, tui.MonitorEnter, tui.MonitorLeave)
+	// The reader is not waited for: a reading in hand may take seconds,
+	// and it only reads.
 	close(done)
-	<-finished
 	if err != nil {
 		return fail(d, err)
 	}

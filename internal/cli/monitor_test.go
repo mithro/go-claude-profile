@@ -224,3 +224,56 @@ func TestMonitorReadsAgainOnFocus(t *testing.T) {
 		t.Fatal("q did not end the monitor")
 	}
 }
+
+// While the terminal has the focus the screen is read again by itself;
+// while it has not, it is not, until it is asked to (r).
+func TestMonitorWaitsLongerWhenNotViewed(t *testing.T) {
+	f := monitorWorld(t)
+	oldFast, oldSlow := monitorFast, monitorSlow
+	monitorFast, monitorSlow = 20*time.Millisecond, time.Hour
+	t.Cleanup(func() { monitorFast, monitorSlow = oldFast, oldSlow })
+	p := openTerminal(t)
+	d := f.pickerDeps(p)
+	done := make(chan int, 1)
+	go func() { done <- RunMultiCall("claude-profile", []string{"monitor"}, d) }()
+	stop := make(chan struct{})
+	defer close(stop)
+	status := func(word string) {
+		f.write(filepath.Join(f.home, ".claude-work", "sessions", "500.json"),
+			`{"pid":500,"sessionId":"`+sidRun+`","procStart":"4242","status":"`+word+`"}`, 0o644)
+	}
+	if !p.shown("running-one", stop) {
+		t.Fatalf("the first reading never came:\n%q", p.screen())
+	}
+	status("waiting")
+	if !p.shown("waiting", stop) {
+		t.Fatalf("the screen was not read again while viewed")
+	}
+	if _, err := p.master.WriteString("\x1b[O"); err != nil {
+		t.Fatal(err)
+	}
+	if !p.shown("not viewed", stop) {
+		t.Fatalf("losing the focus was not shown")
+	}
+	// A reading that was in hand when the focus went may still land.
+	time.Sleep(200 * time.Millisecond)
+	status("napping")
+	time.Sleep(500 * time.Millisecond) // 25 of the short waits
+	if strings.Contains(p.screen(), "napping") {
+		t.Errorf("the screen was read again while not viewed")
+	}
+	if _, err := p.master.WriteString("r"); err != nil {
+		t.Fatal(err)
+	}
+	if !p.shown("napping", stop) {
+		t.Errorf("r made no reading")
+	}
+	if _, err := p.master.WriteString("q"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("q did not end the monitor")
+	}
+}

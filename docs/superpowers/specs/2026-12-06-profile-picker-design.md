@@ -635,7 +635,7 @@ not; `--once` and `--json` print one reading. It only reads.
   quarter of a second; the full one replaces it, and a quick one never
   replaces a full one.
 - **The table** (`monitor.Rows`) has every cell at a fixed width and
-  fits itself to the width it is given (`layoutFor`): all of it from 96
+  fits itself to the width it is given (`layoutFor`): all of it from 98
   columns, the name taking what is over; below that `WHERE`, `PEAK`,
   `AGENTS`, `CTX`, `MODEL` with `OUT`, `TASKS/MAX` and the state word go
   one at a time, to 33 columns at the least. `internal/tui.Monitor`
@@ -645,6 +645,20 @@ not; `--once` and `--json` print one reading. It only reads.
 - **The timer** is in `internal/cli/monitor.go`: it looks at the wait
   again every second, so losing the focus lengthens it and getting it
   back (or `r`) ends it.
+
+### Found by review
+
+- The slices were read after the transcripts, and their rates were
+  worked out against the time before: wrong by the seconds a first
+  reading takes. Everything a rate comes from is now read first, and
+  `--once`/`--json` make their first reading without transcripts, so the
+  rates are over `--sample`.
+- A session running in two terminals gave one transcript to two readers
+  at once (a crash). Paths are read once each.
+- `--once` wrapped on a terminal narrower than 120 columns.
+- Sizes of 1000 to 1023 of a unit, large task limits and large counts
+  were cut by their cells. The unit now goes up before a fifth character.
+- Quitting waited for a reading in hand. It does not.
 
 ### Not built
 

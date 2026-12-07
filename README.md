@@ -422,11 +422,12 @@ me@mith.ro
   last 30 seconds) over sub-agents started.
 - **`WHERE`** is the tmux window.
 - **The table fits the terminal**, and fits it again when the terminal is
-  resized. From 96 columns up it is all there, and the name has whatever
+  resized. From 98 columns up it is all there, and the name has whatever
   is over. Narrower, columns are left out one at a time: `WHERE`, `PEAK`,
   `AGENTS`, `CTX`, `MODEL` with `OUT`, `TASKS/MAX`, and last the word for
   the state (the mark still says busy). The name, the CPU and the memory
-  against its limit are always there. The least is 33 columns and 4 rows;
+  against its limit are always there. A number too long for its cell is
+  shortened, not cut (`12k/629k` tasks). The least is 33 columns and 4 rows;
   smaller than that it says so. With more sessions than rows it scrolls.
   `--once` uses the terminal's width, and 120 columns when its output is
   not a terminal.
@@ -972,12 +973,17 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
   starts in the session's directory.
 - `claude-profile monitor --json` prints one reading:
   `{"taken_at", "sample_ms", "profiles", "sessions"}`, all always
-  present. `sample_ms` is how long CPU rates were measured over (two
-  readings that far apart; `--sample 0` makes one, and every
-  `cpu_percent` is then `null`).
-  Each of `sessions` has what a running session has in `sessions --json`
-  (`profile`, `session_id`, `state`, `label`, `label_kind`, `cwd` always;
-  `pid`, `status`, `version`, `tmux`, … when known) and always: `account`;
+  present. `sample_ms` is how long CPU rates were measured over: a
+  first reading of CPU times only, then the reading printed, that far
+  apart (`--sample 0` makes one reading, and every `cpu_percent` is then
+  `null`). The screen does not use `--sample`: its rates are over the
+  time between two of its readings.
+  Each of `sessions` has these keys of `sessions --json`, meaning the
+  same: `profile`, `session_id`, `state` (always `running`), `label`,
+  `label_kind` and `cwd` always; `pid`, `status`, `version`,
+  `started_at`, `status_at`, `entrypoint`, `remote_session`, `tmux`,
+  `tmux_ref`, `transcript`, `last_written` and `size` when known. It has
+  no `fresh`, `outdated` or `last_active`. And always: `account`;
   `scope` (its systemd scope, `""` for none); `limited` (the scope is one
   claude-profile made, inside `claude.slice`); `scope_shared_with` (how
   many other sessions run in that scope); `usage_from` (`scope` when the
