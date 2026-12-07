@@ -30,6 +30,11 @@ type Profile struct {
 	// directory itself (whose .claude.json is Claude Desktop's). An
 	// extra_profiles entry or a ~/.claude-<name> link can be any of these.
 	Desktop bool
+	// Twin is the directory of the same profile under its other spelling
+	// (config.SameName: an address and its dashed form), when both are on
+	// disk; "" otherwise. Both are listed and neither is used: nothing
+	// can tell which is meant until one is removed.
+	Twin string
 }
 
 // ReservedNote says why the default profile is never launched in.
@@ -84,12 +89,10 @@ func (p Profile) Mismatch() bool {
 // extra_profiles, minus its ignore_profiles. Default comes first, then the
 // rest by name.
 func Discover(home string, cfg *config.File) ([]Profile, error) {
-	ignored := map[string]bool{}
-	for _, n := range cfg.IgnoreProfiles {
-		ignored[n] = true
-	}
+	// ignore_profiles takes either spelling of a name (config.SameName).
+	ignored := cfg.Ignores
 	found := map[string]Profile{}
-	if def := filepath.Join(home, ".claude"); isDir(def) && !ignored["default"] {
+	if def := filepath.Join(home, ".claude"); isDir(def) && !ignored("default") {
 		found["default"] = Profile{Name: "default", Dir: def, Default: true}
 	}
 	matches, err := filepath.Glob(filepath.Join(home, ".claude-*"))
@@ -98,7 +101,7 @@ func Discover(home string, cfg *config.File) ([]Profile, error) {
 	}
 	for _, dir := range matches {
 		name := strings.TrimPrefix(filepath.Base(dir), ".claude-")
-		if name == "default" || config.ValidProfileName(name) != nil || ignored[name] || !isDir(dir) {
+		if name == "default" || config.ValidProfileName(name) != nil || ignored(name) || !isDir(dir) {
 			continue
 		}
 		if !exists(filepath.Join(dir, ".claude.json")) && !exists(filepath.Join(dir, ".credentials.json")) {
@@ -107,7 +110,7 @@ func Discover(home string, cfg *config.File) ([]Profile, error) {
 		found[name] = Profile{Name: name, Dir: dir}
 	}
 	for name, dir := range cfg.ExtraProfiles {
-		if !ignored[name] {
+		if !ignored(name) {
 			found[name] = Profile{Name: name, Dir: dir}
 		}
 	}
@@ -115,7 +118,14 @@ func Discover(home string, cfg *config.File) ([]Profile, error) {
 	for _, p := range found {
 		p.Desktop = !p.Default && InDesktop(home, p.Dir)
 		p.Account, p.Note = ReadAccount(p.GlobalJSON(home))
-		p.Expected = cfg.Profiles[p.Name].Account
+		p.Expected = cfg.ProfileConf(p.Name).Account
+		// The same name under its other spelling, in another directory:
+		// "If both directories exist, that is an error" (the owner).
+		for _, q := range found {
+			if q.Name != p.Name && config.SameName(q.Name, p.Name) && realPath(q.Dir) != realPath(p.Dir) {
+				p.Twin = q.Dir
+			}
+		}
 		out = append(out, p)
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -148,7 +158,7 @@ func Formers(home string, cfg *config.File, ps []Profile) ([]Former, error) {
 	for _, dir := range matches {
 		name := strings.TrimPrefix(filepath.Base(dir), ".claude-")
 		var r *config.ReservedError
-		if !errors.As(config.ValidProfileName(name), &r) || !r.Prefix || slices.Contains(cfg.IgnoreProfiles, name) || !isDir(dir) {
+		if !errors.As(config.ValidProfileName(name), &r) || !r.Prefix || cfg.Ignores(name) || !isDir(dir) {
 			continue
 		}
 		if !exists(filepath.Join(dir, ".claude.json")) && !exists(filepath.Join(dir, ".credentials.json")) {
@@ -186,14 +196,31 @@ func ReadAccount(path string) (account, note string) {
 	return g.OauthAccount.EmailAddress, ""
 }
 
-// Find returns the profile with the given name.
+// Find returns the profile with the given name, in either spelling of an
+// address (config.SameName): the one with that name, else the one whose
+// name is its other spelling. A dashed name that is the other spelling of
+// two profiles' names finds neither (Matches lists them).
 func Find(ps []Profile, name string) (Profile, bool) {
 	for _, p := range ps {
 		if p.Name == name {
 			return p, true
 		}
 	}
+	if m := Matches(ps, name); len(m) == 1 {
+		return m[0], true
+	}
 	return Profile{}, false
+}
+
+// Matches is the profiles whose name is name's other spelling.
+func Matches(ps []Profile, name string) []Profile {
+	var out []Profile
+	for _, p := range ps {
+		if p.Name != name && config.SameName(p.Name, name) {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // ByDir returns the profile whose directory is dir, after resolving symlinks.
@@ -216,6 +243,9 @@ func Create(home, name string) (string, error) {
 		return "", usage.Errorf("profile name %q is reserved", name)
 	}
 	dir := filepath.Join(home, ".claude-"+name)
+	if other := otherSpellingDir(home, name); other != "" {
+		return "", usage.Errorf("%s already exists, the same profile under its other spelling: profile %s is there", other, strings.TrimPrefix(filepath.Base(other), ".claude-"))
+	}
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		if errors.Is(err, fs.ErrExist) {
 			return "", usage.Errorf("%s already exists", dir)
@@ -224,6 +254,30 @@ func Create(home, name string) (string, error) {
 	}
 	return dir, nil
 }
+
+// otherSpellingDir is ~/.claude-<the other spelling of name> when it is
+// there (as a directory or anything else); "" when not. Only an address
+// has a dashed spelling that can be worked out from the name; a dashed
+// name is the other spelling of any address whose directory is there.
+func otherSpellingDir(home, name string) string {
+	if d := config.Dashed(name); d != "" {
+		if _, err := os.Lstat(filepath.Join(home, ".claude-"+d)); err == nil {
+			return filepath.Join(home, ".claude-"+d)
+		}
+		return ""
+	}
+	matches, _ := filepath.Glob(filepath.Join(home, ".claude-*@*"))
+	for _, m := range matches {
+		if config.Dashed(strings.TrimPrefix(filepath.Base(m), ".claude-")) == name {
+			return m
+		}
+	}
+	return ""
+}
+
+// OtherSpellingDir is otherSpellingDir, for the commands that make a
+// profile: they refuse a name whose other spelling is on disk.
+func OtherSpellingDir(home, name string) string { return otherSpellingDir(home, name) }
 
 // realPath is p with symlinks resolved as far as it exists: the part that
 // does not exist yet is kept as it is written.

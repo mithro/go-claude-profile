@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/mithro/go-claude-profile/internal/config"
@@ -309,4 +310,82 @@ func dirEntries(t *testing.T, dir string) []string {
 		names = append(names, e.Name())
 	}
 	return names
+}
+
+// An address and its dashed spelling are one profile: Find takes either,
+// and the name is the one on disk. Both on disk are twins: each says the
+// other's directory.
+func TestTwoSpellings(t *testing.T) {
+	home := t.TempDir()
+	mkfile(t, filepath.Join(home, ".claude-me-example-org", ".claude.json"), account("me@example.org"))
+	mkfile(t, filepath.Join(home, ".claude-work@example.com", ".claude.json"), account("work@example.com"))
+	cfg := &config.File{Profiles: map[string]config.Profile{"me@example.org": {Account: "me@example.org"}}}
+	ps, err := Discover(home, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"me@example.org": "me-example-org", "me-example-org": "me-example-org",
+		"work-example-com": "work@example.com", "work@example.com": "work@example.com"} {
+		p, ok := Find(ps, name)
+		if !ok || p.Name != want {
+			t.Errorf("Find(%q) = %q, %v; want %s", name, p.Name, ok, want)
+		}
+	}
+	if p, _ := Find(ps, "me-example-org"); p.Expected != "me@example.org" || p.Twin != "" {
+		t.Errorf("profiles.me@example.org is not the dashed one's: %+v", p)
+	}
+	if _, ok := Find(ps, "me-example.org"); ok {
+		t.Error("a half-dashed name found a profile")
+	}
+	// ignore_profiles in either spelling.
+	ps, _ = Discover(home, &config.File{IgnoreProfiles: []string{"me@example.org"}})
+	if _, ok := Find(ps, "me-example-org"); ok {
+		t.Error("ignore_profiles in the other spelling did not ignore it")
+	}
+
+	// Both on disk: both are listed, each a twin of the other.
+	mkfile(t, filepath.Join(home, ".claude-me@example.org", ".claude.json"), account("me@example.org"))
+	ps, err = Discover(home, &config.File{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, okA := Find(ps, "me@example.org")
+	b, okB := Find(ps, "me-example-org")
+	if !okA || !okB || a.Name != "me@example.org" || b.Name != "me-example-org" ||
+		a.Twin != filepath.Join(home, ".claude-me-example-org") || b.Twin != filepath.Join(home, ".claude-me@example.org") {
+		t.Errorf("twins: %+v %+v", a, b)
+	}
+	if w, _ := Find(ps, "work@example.com"); w.Twin != "" {
+		t.Errorf("work is a twin: %+v", w)
+	}
+
+	// A dashed name that is two addresses' finds neither.
+	mkfile(t, filepath.Join(home, ".claude-a@b.c", ".claude.json"), account("a@b.c"))
+	mkfile(t, filepath.Join(home, ".claude-a.b@c", ".claude.json"), account("a.b@c"))
+	ps, _ = Discover(home, &config.File{})
+	if p, ok := Find(ps, "a-b-c"); ok {
+		t.Errorf("Find(a-b-c) = %+v", p)
+	}
+	if got := Matches(ps, "a-b-c"); len(got) != 2 {
+		t.Errorf("Matches(a-b-c) = %+v", got)
+	}
+	for _, n := range []string{"a@b.c", "a.b@c"} {
+		if p, ok := Find(ps, n); !ok || p.Twin != "" {
+			t.Errorf("Find(%q) = %+v, %v", n, p, ok)
+		}
+	}
+}
+
+// A new profile is refused when its other spelling is on disk.
+func TestCreateRefusesTheOtherSpelling(t *testing.T) {
+	home := t.TempDir()
+	if err := os.Mkdir(filepath.Join(home, ".claude-me-example-org"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Create(home, "me@example.org"); err == nil || !strings.Contains(err.Error(), ".claude-me-example-org") {
+		t.Errorf("Create: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".claude-me@example.org")); err == nil {
+		t.Error("made all the same")
+	}
 }
