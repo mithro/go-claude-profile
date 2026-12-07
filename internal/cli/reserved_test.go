@@ -217,8 +217,8 @@ func TestThePickerStartsNothingInTheReservedProfile(t *testing.T) {
 		return f
 	}
 	// The rows: default (in Claude Desktop's section, the line below it
-	// not one the cursor stops on), me@'s own not made yet, new for me@,
-	// w@'s own not made yet, work, new for w@, new. top goes to the first
+	// not one the cursor stops on), me@'s own to create, new for me@,
+	// w@'s own to create, work, new for w@, new. top goes to the first
 	// of them from wherever it starts.
 	const top = "hkkkkkkkkk"
 	started := map[string]string{}

@@ -135,7 +135,7 @@ environment.
    default            ○   ‖1      │
    as claude@example.com          │ ▸ n  New session             in this window
  claude@example.com               │   s  Settings                ~/.claude-work/settings.json
-  ⌂claude@example.com not made yet│   c  Chrome                  claude-example ● running  (+1 more it may use)
+  ⌂claude@example.com + create    │   c  Chrome                  claude-example ● running  (+1 more it may use)
 ▸1 work               ●4  ‖1  ▲1  │   p  Plugins, skills, MCPs   30 on · 2 off · 3 skills · 1 MCP
    + new profile                  │      Remote control          on at startup · ⇄ 1 of 4 running attached
  me@example.org                   │
@@ -221,7 +221,7 @@ or the monitor)* between its number and its name, so the name keeps its
 cell.
 
 An account with no such profile has the row all the same (`RowMake`):
-dim, the name after a dim `⌂`, and `not made yet` in the twelve columns
+dim, the name after a dim `⌂`, and `+ create` in the twelve columns
 the counts take on a profile's row, so nothing moves when data arrives.
 Enter (or →) on it makes the profile and launches in it, as
 `claude-me@example.org` does at a terminal: no name and no config is
@@ -243,13 +243,20 @@ none (that profile is listed where its login puts it, and making it
 again would be refused). The made profile's row is marked only when it
 is logged in to its account (compared without case).
 
+The words: the owner, 8 December 2026, "Don't use the words "not made
+yet" pick something which fits better." *(the coordinating session's
+choice)* The cell says `+ create`, an action in the style of "+ new
+profile"; the right pane's title says "ADDRESS: no profile yet", and its
+text and the footer say "create" (`Enter create it, log it in and start
+a session`).
+
 ### Keys
 
 | Key | Does |
 |---|---|
 | ↑ ↓ (j k), PgUp PgDn, Home End | move in the pane that has the cursor |
 | Enter, → (l) on a profile | into the right pane, onto what was done there last |
-| Enter, → (l) on `⌂ … not made yet` | make the account's own profile, log it in, launch in it |
+| Enter, → (l) on `⌂ … + create` | create the account's own profile, log it in, launch in it |
 | ← (h), Esc | back to the left pane; Esc there quits |
 | 1-9 | that profile, into its right pane |
 | n / N | a new session, where the Tab switch says / in a new tmux window |
@@ -932,7 +939,7 @@ its own columns file and, in tmux, its window's name.
   (~/.claude)", with its account in its row's name ("default
   (me@example.com, no slice, 1 running)"), and not under its account;
   an account's own profile is first in its account, marked `⌂`. The
-  monitor lists only what runs, so an account's own profile not made yet
+  monitor lists only what runs, so an account's own profile with no profile yet
   has no row there, and the heading of an empty section is left out.
   `monitor.Slice.Reserved` says which profile is Claude Desktop's; it is
   not in the JSON (`json:"-"`): `monitor --json` keeps its keys, and

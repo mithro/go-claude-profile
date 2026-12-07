@@ -125,7 +125,7 @@ func TestPickerRowsDesktopNotLoggedIn(t *testing.T) {
 	}
 }
 
-// Enter on an account's own profile not made yet makes it as new
+// Enter on an account's own profile with no profile yet ("+ create") creates it as new
 // --account ADDRESS ADDRESS does, from the account's config, and starts a
 // session in it; the base is only read.
 func TestPickerMakesTheAccountsOwnProfile(t *testing.T) {
@@ -135,7 +135,7 @@ func TestPickerMakesTheAccountsOwnProfile(t *testing.T) {
 	f.config(`{"configs": {"work@example.com": {"from": "clean", "settings": {"model": "haiku"}}}}`)
 	before := f.desktop()
 	// The cursor starts on work; the row above it is work@example.com's
-	// own, not made yet.
+	// own, with no profile yet ("+ create").
 	code, p := f.pickerRun("k\r", "claude-profile")
 	if !p.pickerShown() {
 		t.Fatalf("no picker; stderr %s", f.errb)

@@ -307,7 +307,7 @@ a full-screen picker:
    default            ○   ‖1      │
    as claude@example.com          │ ▸ n  New session             in this window
  claude@example.com               │   s  Settings                ~/.claude-work/settings.json
-  ⌂claude@example.com not made yet│   c  Chrome                  claude-example ● running  (+1 more it may use)
+  ⌂claude@example.com + create    │   c  Chrome                  claude-example ● running  (+1 more it may use)
 ▸1 work               ●4  ‖1  ▲1  │   p  Plugins, skills, MCPs   30 on · 2 off · 3 skills · 1 MCP
    + new profile                  │      Remote control          on at startup · ⇄ 1 of 4 running attached
  me@example.org                   │
@@ -333,7 +333,7 @@ a full-screen picker:
 - **An account's own profile** is the profile named exactly as the
   account (`me@example.org` for the account me@example.org): it is the
   first row of its account, marked `⌂`. An account with none has the row
-  all the same, dim, saying `not made yet`: Enter there makes it, as
+  all the same, dim, saying `+ create`: Enter there creates it, as
   `claude-profile new --account me@example.org me@example.org` does
   (from the config named after it when there is one, else `default`: see
   [Configs](#configs)), logs it in to the account and starts a session in
@@ -370,8 +370,8 @@ a full-screen picker:
 |---|---|
 | ↑ ↓ (`j` `k`), PgUp PgDn, Home End | Move. |
 | Enter, → on a profile | Into the profile. ← or Esc goes back; Esc on the left quits. |
-| Enter, → on `⌂ … not made yet` | Make the account's own profile, log it in and start a session in it (see above). A name that cannot be used (a directory in the way) is refused there, with the reason. |
-| `1`-`9` | That profile (`default`, which is Claude Desktop's, has no number, and a profile not made yet has none). |
+| Enter, → on `⌂ … + create` | Create the account's own profile, log it in and start a session in it (see above). A name that cannot be used (a directory in the way) is refused there, with the reason. |
+| `1`-`9` | That profile (`default`, which is Claude Desktop's, has no number, and an own profile to create has none). |
 | `n` / `N` | A new session: where the Tab switch says / in a new tmux window. |
 | `r` | Onto the newest session that can be resumed. |
 | Enter on a session | Running or suspended: go to its tmux window. Past: resume it, from the directory it was started in. |
@@ -1048,7 +1048,7 @@ when there is one, written exactly as the account is. Else it gets
 `default`. The built-in configs count: `new clean` gives the profile
 `clean` the config `clean` (`default` cannot be a profile's name). The
 picker's chooser starts on the same config, and the picker's row of an
-account's own profile not made yet uses it. `--config NAME` names another.
+account's own profile with no profile yet (`+ create`) uses it. `--config NAME` names another.
 `claude-XXX` makes a missing profile XXX only from the config XXX (see
 `claude-XXX` under [Usage](#usage)): never from its account's. With the example above,
 `claude-profile new work` makes `~/.claude-work` from `~/.claude` with the

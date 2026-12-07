@@ -423,7 +423,7 @@ func (f *File) ConfigNamed(name string) (Template, bool) {
 // one it is to log in as), else default. Every place that picks a config
 // for a new profile on its own asks this: new without --config, the
 // picker's chooser, which starts on it, and the picker's row for an
-// account's own profile not made yet.
+// account's own profile with no profile yet ("+ create").
 func (f *File) StartingConfig(name, account string) string {
 	for _, n := range []string{name, account} {
 		if _, ok := f.ConfigNamed(n); ok && n != "" {

@@ -258,8 +258,8 @@ decision 2)*:
   after the profile's account, then `default`. The account is the one
   the profile is made for, as it is known before any config is read:
   `--account`, else `profiles.XXX.account`; in the picker, the account
-  whose "+ new profile" it is, or whose own profile not made yet is
-  being made. The name is compared exactly (a config's name is a
+  whose "+ new profile" it is, or whose own profile (`+ create`) is
+  being created. The name is compared exactly (a config's name is a
   profile's, so an address in upper case has none). One function says
   it (`config.StartingConfig`), and `createProfile` and the picker's
   chooser ask it.

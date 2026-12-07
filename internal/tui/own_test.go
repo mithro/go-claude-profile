@@ -12,7 +12,7 @@ import (
 
 // Issue #68: the profile reserved for Claude Desktop in a section of its
 // own, first; and each account's own profile (named as the account) first
-// in its account, marked, and shown not made yet where there is none.
+// in its account, marked, and shown with "+ create" where there is none.
 
 const desktopHeading = "Claude Desktop (~/.claude)"
 
@@ -120,28 +120,28 @@ func TestDesktopIsFirstUnderItsOwnHeading(t *testing.T) {
 	checkSize(t, m, "own rows")
 }
 
-// The row of an account's own profile not made yet says so in the cells
+// The row of an account's own profile with no profile yet says "+ create" in the cells
 // where a profile has its counts, at the same columns, loaded or not.
-func TestTheRowNotMadeYetHasTheCountsWidth(t *testing.T) {
+func TestTheRowToCreateHasTheCountsWidth(t *testing.T) {
 	for _, w := range []int{100, 120} {
 		m := ownModel("")
 		m.Update(MsgResize{w, 30})
 		before := leftOf(m)
 		ownLoad(m)
 		after := leftOf(m)
-		make := lineIn(after, "not made yet")
+		make := lineIn(after, "+ create")
 		side := lineIn(after, " side")
 		if make == "" || side == "" {
-			t.Fatalf("%d: no row not made yet, or no side:\n%s", w, strings.Join(after, "\n"))
+			t.Fatalf("%d: no row to create, or no side:\n%s", w, strings.Join(after, "\n"))
 		}
-		if got, want := runeIndex(make, "not made yet"), runeIndex(side, symNone); got != want {
-			t.Errorf("%d: not made yet at %d, the counts at %d:\n%q\n%q", w, got, want, make, side)
+		if got, want := runeIndex(make, "+ create"), runeIndex(side, symNone); got != want {
+			t.Errorf("%d: + create at %d, the counts at %d:\n%q\n%q", w, got, want, make, side)
 		}
 		if term.Width(make) != m.leftW() {
 			t.Errorf("%d: the row is %d columns, want %d", w, term.Width(make), m.leftW())
 		}
-		if lineIn(before, "not made yet") != make {
-			t.Errorf("%d: the row not made yet changed when the data arrived:\n%q\n%q", w, lineIn(before, "not made yet"), make)
+		if lineIn(before, "+ create") != make {
+			t.Errorf("%d: the row to create changed when the data arrived:\n%q\n%q", w, lineIn(before, "+ create"), make)
 		}
 		// The rows keep their places when the data arrives.
 		for i := range before {
@@ -167,7 +167,7 @@ func TestTheCursorStartsOnAProfileThatCanBeStartedIn(t *testing.T) {
 			t.Errorf("last %q: starts on %q", last, got)
 		}
 	}
-	// With nothing but Claude Desktop's and rows not made yet, it starts
+	// With nothing but Claude Desktop's and rows to create, it starts
 	// on Claude Desktop's, as it did before with it alone: never on a row
 	// that would make a profile.
 	rows := []Row{ownRows()[0], ownRows()[1], ownRows()[2], ownRows()[3], ownRows()[4], ownRows()[6]}
@@ -210,21 +210,21 @@ func TestMovingAndNumbersAroundTheNewRows(t *testing.T) {
 	}
 }
 
-// Enter on the row not made yet makes the profile, named as the account,
+// Enter on the row with no profile yet creates the profile, named as the account,
 // for the account, from the config StartConfig gives, and launches in it.
-func TestEnterOnTheRowNotMadeYetMakesIt(t *testing.T) {
+func TestEnterOnTheRowToCreateCreatesIt(t *testing.T) {
 	m := ownModel("")
 	press(m, term.KeyUp)
 	if m.row().Kind != RowMake {
-		t.Fatalf("not on the row not made yet: %+v", m.row())
+		t.Fatalf("not on the row to create: %+v", m.row())
 	}
 	s := screen(m)
-	for _, want := range []string{"me@example.com: not made yet", "config me@example.com", "claude-profile new --account me@example.com me@example.com", "Enter make it"} {
+	for _, want := range []string{"me@example.com: no profile yet", "config me@example.com", "claude-profile new --account me@example.com me@example.com", "Enter create it"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("the screen lacks %q:\n%s", want, s)
 		}
 	}
-	checkSize(t, m, "on the row not made yet")
+	checkSize(t, m, "on the row to create")
 	act := press(m, term.KeyEnter)
 	want := Action{Kind: ActNewProfile, Account: "me@example.com", Name: "me@example.com", Config: "me@example.com", Window: Here, WindowChoice: Here}
 	if act != want {
@@ -258,7 +258,7 @@ func TestEnterOnTheRowNotMadeYetMakesIt(t *testing.T) {
 		m = ownModel("")
 		press(m, term.KeyUp)
 		if act := press(m, k); act.Kind != ActNone || m.mode != modeMain {
-			t.Errorf("%c on the row not made yet: %+v, mode %d", k, act, m.mode)
+			t.Errorf("%c on the row to create: %+v, mode %d", k, act, m.mode)
 		}
 	}
 	// + goes to the account's "+ new profile".

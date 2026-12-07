@@ -33,7 +33,7 @@ const (
 	// account Claude Desktop's profile is logged in to); not selectable.
 	RowInfo
 	// RowMake is an account's own profile (Profile, named as the
-	// account) that is not made yet: Enter makes it, logs it in to the
+	// account) that has no profile yet ("+ create"): Enter creates it, logs it in to the
 	// account and starts a session in it.
 	RowMake
 )
@@ -251,7 +251,7 @@ type Model struct {
 	CheckName func(name string) string
 	// StartConfig is the config a new profile called name, for account
 	// ("" for none), starts with when none is chosen: where the chooser
-	// starts, and what the row of an account's own profile not made yet
+	// starts, and what the row of an account's own profile with no profile yet
 	// says it will use. nil: the config with the profile's name, else the
 	// first.
 	StartConfig func(name, account string) string
@@ -730,7 +730,7 @@ func (m *Model) keyMain(k term.Key) Action {
 	return Action{}
 }
 
-// makeOwn is Enter on an account's own profile not made yet: make it,
+// makeOwn is Enter on an account's own profile with no profile yet: create it,
 // named as the account, for the account, with the config it starts with
 // when none is chosen, and launch in it. No name is asked, and no config:
 // as claude-NAME does at a terminal.

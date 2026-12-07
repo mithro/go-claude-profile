@@ -202,8 +202,8 @@ there overwrote its login and settings. So `default` is reserved:
    `profiles.<name>.account`), else `default` (`config.StartingConfig`;
    the account's config since issue #68, the owner, 8 December 2026:
    "Yes, account's config is the fallback"). The picker's chooser starts
-   on the same one, and its row for an account's own profile not made
-   yet uses it. `claude-XXX` makes a missing profile only from the
+   on the same one, and its row for an account's own profile with no
+   profile yet (`+ create`) uses it. `claude-XXX` makes a missing profile only from the
    config XXX (`2026-12-07-names-and-configs-design.md`, section 1).
 1. Refuses if the name is invalid, reserved or already exists.
 2. Creates `~/.claude-<name>` with mode 0700.

@@ -353,7 +353,7 @@ func (m *Model) footer() string {
 			" Reserved for Claude Desktop.  ↑↓ move  ? help  q quit",
 		}
 	case m.row().Kind == RowMake:
-		help = []string{" ↑↓ move  Enter make it, log it in and start a session  ? keys and symbols  q quit", " ↑↓ move  Enter make it  ? help  q quit"}
+		help = []string{" ↑↓ move  Enter create it, log it in and start a session  ? keys and symbols  q quit", " ↑↓ move  Enter create it  ? help  q quit"}
 	case m.row().Kind == RowNew:
 		help = []string{" ↑↓ move  Enter name the new profile and log it in  ? keys and symbols  q quit", " ↑↓ move  Enter name it  ? help  q quit"}
 	case m.focus == focusLeft:
@@ -405,7 +405,7 @@ func (m *Model) helpLines(w int) []string {
 	row("c", key, "choose its default Chrome")
 	row("p", key, "plugins, skills, MCP servers")
 	row("+", key, "new profile under this account")
-	row("Enter", key, "on "+symOwn+" not made yet: make it and start")
+	row("Enter", key, "on "+symOwn+" + create: create it and start")
 	row("/", key, "filter the sessions")
 	row("Tab", key, "here / in a new tmux window")
 	row("Ctrl-R", key, "load everything again")
@@ -499,12 +499,12 @@ func (m *Model) leftPane(rows int) []string {
 			l.add(mark, bold)
 			l.add("  "+term.Fit("+ new profile", leftW-3), dim)
 		case RowMake:
-			// The cells of a profile's counts say it is not made yet: the
+			// The cells of a profile's counts say it can be created: the
 			// same columns, whatever arrives.
 			l.add(mark, bold)
 			l.add(" "+symOwn, dim)
 			l.add(term.Fit(r.Profile, leftW-16)+" ", dim)
-			l.add(term.Fit("not made yet", 12), dim)
+			l.add(term.Fit("+ create", 12), dim)
 		}
 		out = append(out, render(l, leftW, selected && m.focus == focusLeft && m.mode != modeName))
 	}
@@ -739,11 +739,11 @@ func (m *Model) rightPane(w, rows int) []string {
 	return pad(append(out, m.sessionLines(w, rows-len(out))...), w, rows)
 }
 
-// makePane is the right pane on an account's own profile not made yet.
+// makePane is the right pane on an account's own profile with no profile yet.
 func (m *Model) makePane(r Row, w, rows int) []string {
 	var t line
 	t.add(" "+r.Profile, m.xterm(r.Xterm, true))
-	t.add(": not made yet", bold)
+	t.add(": no profile yet", bold)
 	out := []string{render(t, w, false), strings.Repeat(" ", w)}
 	para := func(text string, style styler) {
 		for _, l := range wrap(text, w-2) {
@@ -756,7 +756,7 @@ func (m *Model) makePane(r Row, w, rows int) []string {
 	if c := m.startConfig(r.Profile, r.Account); c != "" {
 		from = ", from the config " + c
 	}
-	para("Press Enter to make it"+from+". Claude's own login then runs in it, for "+r.Account+
+	para("Press Enter to create it"+from+". Claude's own login then runs in it, for "+r.Account+
 		", and a session starts in it. No login, history or session is copied from other profiles.", dim)
 	para("From the command line: claude-profile new --account "+r.Account+" "+r.Profile, dim)
 	return pad(out, w, rows)
