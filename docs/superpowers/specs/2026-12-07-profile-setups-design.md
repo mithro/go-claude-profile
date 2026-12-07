@@ -60,6 +60,7 @@ A setup is a base plus changes:
 | `from` | Required. `clean`, a profile's name (`default` is `~/.claude`), or a directory (absolute, or starting `~/`). A name that is neither `clean` nor a profile is an error when the setup is used, and a failed check in `doctor`. |
 | `settings` | Top-level `settings.json` keys laid over the base's. A value replaces the base's value whole (no deep merge), except `enabledPlugins`, which is merged entry by entry. `null` removes the key. |
 | `plugins` | `name@marketplace` entries set to `true` in `enabledPlugins`, after `settings`. |
+| `claude_md` | A file whose content becomes the profile's `CLAUDE.md`, instead of the base's (absolute, or starting `~/`). |
 | `links` | Map of a path inside the profile to the path it links to. Added to the links the base gives; an entry replaces the base's for the same path. |
 
 Two setups are built in and cannot be redefined: `default`
@@ -79,19 +80,21 @@ From a profile or directory `B`:
 
 1. **`settings.json`**: `B/settings.json` read through any symlink, as
    JSON. Missing means `{}`.
-2. **`CLAUDE.md`**: a link. If `B/CLAUDE.md` is a symlink, a link to the
-   same target (resolved to an absolute path); if it is a regular file,
-   a link to that file. Global instructions are shared, not copied:
-   Claude Code never writes them, and a copy would go stale.
-3. **Other top-level symlinks of `B`** that point outside `B`: remade
-   with the same absolute target.
+2. **`CLAUDE.md`**: a copy of `B/CLAUDE.md`, read through any symlink,
+   as a regular file. Handled like `settings.json` (decided by the
+   owner, 7 December 2026): each profile has its own, `doctor` compares
+   it with the base's byte for byte, and `apply` replaces it. Missing in
+   the base means the profile has none.
+3. **Other top-level symlinks of `B`** that point outside `B` (not
+   `settings.json` or `CLAUDE.md`): remade with the same absolute
+   target.
 4. **`skills/`, `agents/`, `commands/`, `output-styles/`**: each direct
    entry is linked to the base's entry (target resolved), except
    `skills/synced`, which Claude Code manages per account.
 5. **MCP servers**: the top-level `mcpServers` object of
    `B/.claude.json`.
 
-From `clean`: a `settings.json` holding only the `statusLine` of the
+From `clean`: no `CLAUDE.md`, and a `settings.json` holding only the `statusLine` of the
 `default` profile's `settings.json` (or `{}` when it has none), and
 nothing else.
 
@@ -147,11 +150,11 @@ claude-profile doctor [--setups=fail|warn|skip]
 Order, so that a failure leaves the least behind:
 
 1. Check the name (as today) and resolve the setup completely: base
-   readable, settings computed, links' targets exist. Any error here
+   readable, settings computed, `CLAUDE.md` read, links' targets exist. Any error here
    stops before anything is made (usage error, exit 2, for an unknown
    setup).
-2. Create the directory; write `settings.json` (0600 is not needed:
-   0644, as Claude Code writes it) and the links.
+2. Create the directory; write `settings.json` and `CLAUDE.md` (0600
+   is not needed: 0644, as Claude Code writes its own) and the links.
 3. Run the login, as today. If it fails, remove exactly what step 2
    wrote and then the directory if empty; otherwise say what is left.
 4. Add MCP servers, then marketplaces and plugins. Progress goes to
@@ -170,9 +173,11 @@ this exists gets a setup, and the repair for a failed `doctor`.
 
 - Prints each change it makes. `--dry-run` prints them and changes
   nothing (exit 0 when there is nothing to do, 1 otherwise).
-- `settings.json` is replaced by the expected content (temp file and
-  rename); the old file is kept as `settings.json.before-apply` (one
-  generation, overwritten next time).
+- `settings.json` and `CLAUDE.md` are each replaced by the expected
+  content (temp file and rename); the old file is kept beside it as
+  `<name>.before-apply` (one generation, overwritten next time). A
+  `CLAUDE.md` that is a symlink in the profile is replaced by a regular
+  file; the link's target is not touched.
 - A link that exists and points elsewhere is replaced. A regular file
   or directory in a link's place is never replaced: it is reported and
   the exit status is 1.
@@ -195,6 +200,8 @@ For each profile with a recorded setup, one check `profile NAME setup
   ignored, one line per differing top-level key (per entry inside
   `enabledPlugins`). Values are shortened to 60 columns and passed
   through `term.Printable`.
+- `CLAUDE.md`: missing, extra, a symlink, or different content (one
+  line; the content is not printed).
 - links: missing, pointing elsewhere, or dangling.
 - plugins: enabled in the expected settings and installable, but not
   installed.
@@ -278,7 +285,8 @@ spike shows them.
 
 On 7 December 2026 `~/.claude` here is still a symlink to the dot-claude
 checkout (the layout `install.py` migrates away from). Read as a base,
-it gives the checkout's own `CLAUDE.md`, not `home/CLAUDE.md`, and no
-links. That is the same thing the `default` profile itself gets today,
-so the rule above is right, but new profiles here get the intended
-instructions only after `install.py --apply` has migrated `~/.claude`.
+it gives a copy of the checkout's own `CLAUDE.md`, not of
+`home/CLAUDE.md`, and no links. That is the same thing the `default`
+profile itself gets today, so the rule above is right, but new profiles
+here get the intended instructions only after `install.py --apply` has
+migrated `~/.claude` (and then `apply`, since `doctor` will fail them).
