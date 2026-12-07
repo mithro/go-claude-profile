@@ -44,9 +44,19 @@ func cmdSetup(args []string, d Deps) int {
 // made in link_dir for launch presets that are named after nothing now
 // (keptLinks): this version makes none. With dryRun it fails if anything
 // would change; either way it fails if a path is not ours.
+//
+// link_dir is looked at before anything is written. When it cannot be read
+// (it is a file, or not this user's to read) that is a warning and the
+// links are left out: the units, the rule, the reload and the timer do not
+// depend on them.
 func setupApply(d Deps, w *world, dryRun bool) int {
 	if err := d.CheckTmp(w.cfg.TmpDir, d.UID); err != nil {
 		return fail(d, usage.Errorf("%v", err))
+	}
+	keep, linksRead := keptLinks(w), true
+	if _, err := setup.SyncLinks(w.cfg.LinkDir, d.Self, nil, keep, true); err != nil {
+		warnLinksNotRead(d, w, err)
+		linksRead = false
 	}
 	if !dryRun {
 		if err := tmpdir.Ensure(w.cfg.TmpDir); err != nil {
@@ -61,9 +71,12 @@ func setupApply(d Deps, w *world, dryRun bool) int {
 	if err != nil {
 		return fail(d, err)
 	}
-	links, err := setup.SyncLinks(w.cfg.LinkDir, d.Self, nil, keptLinks(w), dryRun)
-	if err != nil {
-		return fail(d, err)
+	// A link that cannot be removed is reported last: it stops nothing
+	// either.
+	var links setup.LinkResult
+	var linkErr error
+	if linksRead {
+		links, linkErr = setup.SyncLinks(w.cfg.LinkDir, d.Self, nil, keep, dryRun)
 	}
 	written, linked, removed := "wrote", "linked", "removed"
 	if dryRun {
@@ -100,10 +113,19 @@ func setupApply(d Deps, w *world, dryRun bool) int {
 	if dryRun && (units.Changed() || rule.Changed() || len(links.Created)+len(links.Removed) > 0) {
 		bad = true
 	}
+	if linkErr != nil {
+		return fail(d, fmt.Errorf("launcher links in %s: %w", w.cfg.LinkDir, linkErr))
+	}
 	if bad {
 		return exitFail
 	}
 	return exitOK
+}
+
+// warnLinksNotRead says that link_dir could not be read, so no launcher
+// link in it was removed or reported.
+func warnLinksNotRead(d Deps, w *world, err error) {
+	warn(d, "launcher links in %s were not looked at: %v", w.cfg.LinkDir, err)
 }
 
 // keptLinks names the launcher links setup install and uninstall leave in
@@ -126,8 +148,14 @@ func keptLinks(w *world) []string {
 // setupUninstall removes the slice units, the tmpfiles.d rule and the
 // launcher links setup install would remove: a link named after a profile
 // or a config (keptLinks) was not made by an install that removes links,
-// and stays.
+// and stays. link_dir is looked at first, and one that cannot be read is a
+// warning, as in setupApply.
 func setupUninstall(d Deps, w *world) int {
+	keep, linksRead := keptLinks(w), true
+	if _, err := setup.RemoveLinks(w.cfg.LinkDir, d.Self, keep, true); err != nil {
+		warnLinksNotRead(d, w, err)
+		linksRead = false
+	}
 	units, err := managed.Remove(slice.UnitDir(d.Env, w.home), "claude*.slice")
 	if err != nil {
 		return fail(d, err)
@@ -136,9 +164,10 @@ func setupUninstall(d Deps, w *world) int {
 	if err != nil {
 		return fail(d, err)
 	}
-	links, err := setup.RemoveLinks(w.cfg.LinkDir, d.Self, keptLinks(w), false)
-	if err != nil {
-		return fail(d, err)
+	var links setup.LinkResult
+	var linkErr error
+	if linksRead {
+		links, linkErr = setup.RemoveLinks(w.cfg.LinkDir, d.Self, keep, false)
 	}
 	for _, group := range [][]string{units, rules, links.Removed} {
 		for _, p := range group {
@@ -153,6 +182,9 @@ func setupUninstall(d Deps, w *world) int {
 		if err := d.Run([]string{"systemctl", "--user", "daemon-reload"}, launch.EnvList(d.Env), nil, d.Stderr, d.Stderr); err != nil {
 			return fail(d, err)
 		}
+	}
+	if linkErr != nil {
+		return fail(d, fmt.Errorf("launcher links in %s: %w", w.cfg.LinkDir, linkErr))
 	}
 	return exitOK
 }

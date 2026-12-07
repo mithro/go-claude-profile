@@ -137,6 +137,77 @@ func TestSetupUninstallRemovesItsOwnLinks(t *testing.T) {
 	}
 }
 
+// A link_dir that cannot be read stops nothing: it is said on stderr, and
+// the units, the tmpfiles rule, the reload and the timer are done all the
+// same. It is looked at before anything is written or removed.
+func TestSetupWithALinkDirThatCannotBeRead(t *testing.T) {
+	for name, make := range map[string]func(t *testing.T, bin string){
+		"a file": func(t *testing.T, bin string) {
+			if err := os.WriteFile(bin, []byte("x"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"no permission": func(t *testing.T, bin string) {
+			if os.Getuid() == 0 {
+				t.Skip("root reads every directory")
+			}
+			if err := os.Mkdir(bin, 0o000); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.Chmod(bin, 0o755) })
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.profile("default", "me@example.com")
+			bin := filepath.Join(f.home, "bin")
+			make(t, bin)
+			f.config(`{"link_dir": "~/bin"}`)
+			warning := "warning: launcher links in " + bin + " were not looked at: "
+			units := filepath.Join(f.home, ".config", "systemd", "user")
+			rule := filepath.Join(f.home, ".config", "user-tmpfiles.d", "claude-profile.conf")
+
+			if code := f.run("claude-profile", "setup", "status"); code != exitFail || !strings.Contains(f.errb.String(), warning) {
+				t.Errorf("status before install: exit %d, stderr %q", code, f.errb)
+			}
+			if code := f.run("claude-profile", "setup", "install"); code != exitOK {
+				t.Errorf("install: exit %d: %s%s", code, f.out, f.errb)
+			}
+			if !strings.Contains(f.errb.String(), warning) {
+				t.Errorf("install stderr lacks %q: %q", warning, f.errb)
+			}
+			for _, p := range []string{filepath.Join(units, "claude.slice"), rule} {
+				if _, err := os.Stat(p); err != nil {
+					t.Error(err)
+				}
+			}
+			for _, want := range [][]string{reload, enableTimer} {
+				if !slices.ContainsFunc(f.runs, func(a []string) bool { return slices.Equal(a, want) }) {
+					t.Errorf("no %q in %q", want, f.runs)
+				}
+			}
+			if code := f.run("claude-profile", "setup", "status"); code != exitOK || !strings.Contains(f.errb.String(), warning) {
+				t.Errorf("status after install: exit %d, stderr %q", code, f.errb)
+			}
+			f.runs = nil
+			if code := f.run("claude-profile", "setup", "uninstall"); code != exitOK {
+				t.Errorf("uninstall: exit %d: %s%s", code, f.out, f.errb)
+			}
+			if !strings.Contains(f.errb.String(), warning) {
+				t.Errorf("uninstall stderr lacks %q: %q", warning, f.errb)
+			}
+			for _, p := range []string{filepath.Join(units, "claude.slice"), rule} {
+				if _, err := os.Stat(p); !os.IsNotExist(err) {
+					t.Errorf("%s is still there: %v", p, err)
+				}
+			}
+			if !slices.ContainsFunc(f.runs, func(a []string) bool { return slices.Equal(a, reload) }) {
+				t.Errorf("uninstall: no daemon-reload in %q", f.runs)
+			}
+		})
+	}
+}
+
 func TestSetupInstallFailsWhenTimerEnableFails(t *testing.T) {
 	f := newFixture(t)
 	f.profile("default", "me@example.com")
