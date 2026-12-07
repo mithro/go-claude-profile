@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"maps"
 	"os"
@@ -266,10 +267,30 @@ func TestFailedChoiceNotRemembered(t *testing.T) {
 	for name, tc := range map[string]struct {
 		args         []string
 		keys, answer string
+		broke        func(f *fixture)
 	}{
-		"bare, require_env unset": {nil, keysClaudeBL, ""},
-		"run, require_env unset":  {[]string{"run"}, keysClaudeBL, ""},
-		"bare, empty NAME":        {nil, keysClaudeAC, "\n"},
+		"bare, require_env unset": {nil, keysClaudeBL, "", nil},
+		"run, require_env unset":  {[]string{"run"}, keysClaudeBL, "", nil},
+		"bare, empty NAME":        {nil, keysClaudeAC, "\n", nil},
+		// What can still refuse a launch once it is built.
+		"bare, the temp directory cannot be made": {nil, keysWork, "", func(f *fixture) {
+			if err := os.RemoveAll(filepath.Join(f.home, ".claude-tmp")); err != nil {
+				f.t.Fatal(err)
+			}
+			f.write(filepath.Join(f.home, ".claude-tmp"), "in the way\n", 0o644)
+		}},
+		"bare, the slice units cannot be reloaded": {nil, keysWork, "", func(f *fixture) {
+			if err := os.RemoveAll(filepath.Join(f.home, ".config", "systemd")); err != nil {
+				f.t.Fatal(err)
+			}
+			run := f.d.Run
+			f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
+				if slices.Equal(argv, []string{"systemctl", "--user", "daemon-reload"}) {
+					return errors.New("no user manager")
+				}
+				return run(argv, env, stdin, stdout, stderr)
+			}
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := bareFixture(t)
@@ -279,6 +300,9 @@ func TestFailedChoiceNotRemembered(t *testing.T) {
 				t.Fatalf("setup: last choice = %q; stderr %s", got, f.errb)
 			}
 			f.execs = nil
+			if tc.broke != nil {
+				tc.broke(f)
+			}
 			got, p := f.pickerRun(tc.keys, tc.answer, "claude-profile", tc.args...)
 			if got == exitOK || len(f.execs) != 0 || !p.pickerShown() {
 				t.Errorf("exit %d, execs %v, the picker shown: %v", got, f.execs, p.pickerShown())

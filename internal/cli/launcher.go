@@ -130,15 +130,17 @@ func launchClaude(d Deps, o launchOpts) int {
 	if err != nil {
 		return fail(d, err)
 	}
-	// A choice made in the picker is remembered only once it makes a
-	// launch: a config that cannot start must not be where it next starts.
+	// A choice made in the picker is remembered only once
+	// nothing is left that can refuse the launch: a config that cannot
+	// start must not be where the picker next starts. The path is worked
+	// out before the directory is changed.
 	window, dir := cmp.Or(sel.window, o.window), cmp.Or(sel.dir, o.dir)
+	statePath := menu.StatePath(d.Env, w.home)
 	remember := func() {
 		if sel.remember == "" {
 			return
 		}
-		path := menu.StatePath(d.Env, w.home)
-		st := menu.LoadState(path)
+		st := menu.LoadState(statePath)
 		st.Last = sel.remember
 		if sel.did != "" {
 			st.Did[sel.remember] = sel.did
@@ -146,7 +148,7 @@ func launchClaude(d Deps, o launchOpts) int {
 		if sel.windowChoice != "" {
 			st.Window = sel.windowChoice
 		}
-		if err := menu.SaveState(path, st); err != nil {
+		if err := menu.SaveState(statePath, st); err != nil {
 			warn(d, "could not remember the choice: %v", err)
 		}
 	}
@@ -155,8 +157,6 @@ func launchClaude(d Deps, o launchOpts) int {
 		// builds its own, from tmux's environment.
 		return launchInWindow(d, p.Name, cfgName, dir, sel.args, remember)
 	}
-	// Here the launch replaces this process: there is no after.
-	remember()
 	if dir != "" {
 		if err := d.Chdir(dir); err != nil {
 			return fail(d, fmt.Errorf("cannot start in %s: %w", dir, err))
@@ -173,6 +173,8 @@ func launchClaude(d Deps, o launchOpts) int {
 	for _, msg := range plan.Warnings {
 		warn(d, "%s", msg)
 	}
+	// Here the launch replaces this process: there is no after.
+	remember()
 	err = d.Exec(plan.Argv[0], plan.Argv, plan.Env)
 	return fail(d, fmt.Errorf("exec %s: %w", plan.Argv[0], err))
 }
