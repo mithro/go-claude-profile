@@ -83,6 +83,10 @@ type Slice struct {
 	Sessions int  `json:"sessions"`
 	Usage
 	Limits Limits `json:"limits"`
+	// Reserved: the profile is Claude Desktop's (profile.Reserved), shown
+	// in a section of its own. Not in the JSON, whose keys other tools
+	// read: its profile is the one "list --json" says is reserved.
+	Reserved bool `json:"-"`
 }
 
 // Snapshot is one reading.
@@ -315,7 +319,7 @@ func (m *Monitor) Take(in Input) Snapshot {
 	base := filepath.Join(in.CgroupRoot, "user.slice", "user-"+strconv.Itoa(in.UID)+".slice",
 		"user@"+strconv.Itoa(in.UID)+".service", "claude.slice")
 	for _, p := range in.Profiles {
-		sl := Slice{Profile: p.Name, Account: p.Account, Unit: slice.UnitName(p.Name), Sessions: counts[p.Name], Suspended: suspended[p.Name]}
+		sl := Slice{Profile: p.Name, Account: p.Account, Unit: slice.UnitName(p.Name), Sessions: counts[p.Name], Suspended: suspended[p.Name], Reserved: p.Reserved()}
 		dir := filepath.Join(base, sl.Unit)
 		if u, l, ok := readCgroup(dir); ok {
 			sl.Present, sl.Usage, sl.Limits = true, u, l

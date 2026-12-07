@@ -1,6 +1,7 @@
 package monitor
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -385,12 +386,61 @@ func sessionRow(s Session, account string) Row {
 	return r
 }
 
-// Rows lays a snapshot out: accounts, each one's profiles with their
-// slices, each profile's sessions, then the account's Chromes. Profiles
-// with nothing running and no slice are left out, and so are Chromes that
-// are not running and that no session may drive.
+// DesktopHeading is the heading of Claude Desktop's section.
+const DesktopHeading = "Claude Desktop (~/.claude)"
+
+// OwnMark is put before an account's own profile, named as the account.
+const OwnMark = "⌂ "
+
+// Rows lays a snapshot out: Claude Desktop's profile first, under a
+// heading of its own, with the account it is logged in to on its row;
+// then accounts, each one's profiles with their slices (its own profile,
+// named as the account, first), each profile's sessions, then the
+// account's Chromes. Profiles with nothing running and no slice are left
+// out, and so are Chromes that are not running and that no session may
+// drive.
 func Rows(snap Snapshot) []Row {
 	var rows []Row
+	shown := 0
+	// profileRows is a profile's row and its sessions' rows, or nothing
+	// for a profile with nothing running or suspended and no slice.
+	profileRows := func(p Slice, account, mark, also string) []Row {
+		if !p.Present && p.Sessions == 0 && p.Suspended == 0 {
+			return nil
+		}
+		what := "slice"
+		if !p.Present {
+			what = "no slice"
+		}
+		name := fmt.Sprintf("%s  (%s%s, %d running)", p.Profile, also, what, p.Sessions)
+		if p.Suspended > 0 {
+			name = fmt.Sprintf("%s  (%s%s, %d running, %d suspended)", p.Profile, also, what, p.Sessions, p.Suspended)
+		}
+		r := Row{Kind: "profile", Key: "profile:" + p.Profile, Account: account, Mark: cell{text: mark},
+			Name: name, Cells: map[string]cell{}}
+		if p.Present {
+			r.Cells = map[string]cell{"cpu": {text: percent(p.CPUPercent)}, "mem": {text: of(Bytes(p.MemoryBytes), p.Limits.MemoryMaxBytes, Bytes)},
+				"peak": {text: Bytes(p.MemoryPeakBytes)}, "tasks": {text: tasks(int64(p.Tasks))}}
+		}
+		out := []Row{r}
+		for _, s := range snap.Sessions {
+			if s.Profile == p.Profile {
+				shown++
+				out = append(out, sessionRow(s, account))
+			}
+		}
+		return out
+	}
+	var desktop []Row
+	for _, p := range snap.Profiles {
+		if p.Reserved {
+			desktop = append(desktop, profileRows(p, p.Account, "", cmp.Or(p.Account, "not logged in")+", ")...)
+		}
+	}
+	if len(desktop) > 0 {
+		rows = append(rows, Row{Kind: "account", Key: "desktop", Name: DesktopHeading})
+		rows = append(rows, desktop...)
+	}
 	var accounts []string
 	seen := map[string]bool{}
 	for _, p := range snap.Profiles {
@@ -413,32 +463,19 @@ func Rows(snap Snapshot) []Row {
 			accounts = append(accounts, chromes[i].Account)
 		}
 	}
-	shown := 0
 	for _, account := range accounts {
 		var body []Row
-		for _, p := range snap.Profiles {
-			if p.Account != account || (!p.Present && p.Sessions == 0 && p.Suspended == 0) {
-				continue
-			}
-			what := "slice"
-			if !p.Present {
-				what = "no slice"
-			}
-			name := fmt.Sprintf("%s  (%s, %d running)", p.Profile, what, p.Sessions)
-			if p.Suspended > 0 {
-				name = fmt.Sprintf("%s  (%s, %d running, %d suspended)", p.Profile, what, p.Sessions, p.Suspended)
-			}
-			r := Row{Kind: "profile", Key: "profile:" + p.Profile, Account: account, Name: name, Cells: map[string]cell{}}
-			if p.Present {
-				r.Cells = map[string]cell{"cpu": {text: percent(p.CPUPercent)}, "mem": {text: of(Bytes(p.MemoryBytes), p.Limits.MemoryMaxBytes, Bytes)},
-					"peak": {text: Bytes(p.MemoryPeakBytes)}, "tasks": {text: tasks(int64(p.Tasks))}}
-			}
-			body = append(body, r)
-			for _, s := range snap.Sessions {
-				if s.Profile == p.Profile {
-					shown++
-					body = append(body, sessionRow(s, account))
+		// The account's own profile first: the one named as the account.
+		for _, own := range []bool{true, false} {
+			for _, p := range snap.Profiles {
+				if p.Account != account || p.Reserved || (account != "" && p.Profile == account) != own {
+					continue
 				}
+				mark := ""
+				if own {
+					mark = OwnMark
+				}
+				body = append(body, profileRows(p, account, mark, "")...)
 			}
 		}
 		for _, c := range chromes {
