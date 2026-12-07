@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/mithro/go-claude-profile/internal/config"
 	"github.com/mithro/go-claude-profile/internal/launch"
 	"github.com/mithro/go-claude-profile/internal/managed"
 	"github.com/mithro/go-claude-profile/internal/profile"
@@ -188,7 +189,7 @@ func launcherLinks(w *world) (names, keep, unlinked []string) {
 	}
 	wanted := profileNames(usableProfiles(w.profiles))
 	for _, n := range slices.Sorted(maps.Keys(w.cfg.Configs)) {
-		if p, ok := profile.Find(w.profiles, n); ok && p.Reserved() || slices.Contains(w.cfg.IgnoreProfiles, n) {
+		if p, ok := profile.Find(w.profiles, n); ok && p.Reserved() || w.cfg.Ignores(n) {
 			continue
 		}
 		wanted = append(wanted, n)
@@ -197,15 +198,55 @@ func launcherLinks(w *world) (names, keep, unlinked []string) {
 		if !add(&names, n) && !slices.Contains(unlinked, n) {
 			unlinked = append(unlinked, n)
 		}
+		// The other spelling of an address launches it too (the owner:
+		// "Make me@mith.ro and me-mith-ro be the same profile and config").
+		for _, other := range otherSpellings(w, n) {
+			add(&names, other)
+		}
 	}
 	for _, p := range w.profiles {
 		add(&keep, p.Name)
+		for _, other := range otherSpellings(w, p.Name) {
+			add(&keep, other)
+		}
 	}
 	for _, n := range w.cfg.ConfigNames() {
 		add(&keep, n)
+		for _, other := range otherSpellings(w, n) {
+			add(&keep, other)
+		}
 	}
 	keep = slices.DeleteFunc(keep, func(link string) bool { return slices.Contains(names, link) })
 	return names, keep, unlinked
+}
+
+// otherSpellings is the other spelling of the profile or config name
+// (config.SameName): an address's dashed form, or, for a dashed name, the
+// addresses known here whose dashed form it is (a profile's account, the
+// account expected of it, accounts, and the keys of profiles and
+// configs). A dashed name could be two addresses' (a@b.c and a.b@c):
+// then it is the other spelling of neither, and none is given.
+func otherSpellings(w *world, name string) []string {
+	if d := config.Dashed(name); d != "" {
+		return []string{d}
+	}
+	var known []string
+	for _, p := range w.profiles {
+		known = append(known, p.Name, p.Account, p.Expected)
+	}
+	known = append(known, w.cfg.AccountEmails()...)
+	known = append(known, slices.Collect(maps.Keys(w.cfg.Profiles))...)
+	known = append(known, slices.Collect(maps.Keys(w.cfg.Configs))...)
+	var out []string
+	for _, k := range known {
+		if k != name && config.Dashed(k) == name && !slices.Contains(out, k) {
+			out = append(out, k)
+		}
+	}
+	if len(out) != 1 {
+		return nil
+	}
+	return out
 }
 
 // setupUninstall removes the slice units, the tmpfiles.d rule and the

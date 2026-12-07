@@ -42,7 +42,8 @@ func TestSetupInstallStatusUninstall(t *testing.T) {
 		}
 	}
 	start := []string{"claude", "claude-clean", "claude-mine", "claude-other", "claude-w", "claude-work"}
-	installed := []string{"claude", "claude-clean", "claude-home", "claude-me@example.com", "claude-mine", "claude-other", "claude-proj", "claude-work"}
+	// The profile me@example.com is linked under its dashed spelling too.
+	installed := []string{"claude", "claude-clean", "claude-home", "claude-me-example-com", "claude-me@example.com", "claude-mine", "claude-other", "claude-proj", "claude-work"}
 	others := []string{"claude", "claude-clean", "claude-mine", "claude-other"}
 	lines := func(what string, want map[string][]string) {
 		t.Helper()
@@ -64,7 +65,7 @@ func TestSetupInstallStatusUninstall(t *testing.T) {
 		t.Errorf("status before install: exit %d, want %d", code, exitFail)
 	}
 	lines("status before install", map[string][]string{
-		"would link": {"claude-home", "claude-me@example.com", "claude-proj"}, "ok": {"claude-work"},
+		"would link": {"claude-home", "claude-me-example-com", "claude-me@example.com", "claude-proj"}, "ok": {"claude-work"},
 		"kept": {"claude-clean"}, "would remove": {"claude-w"}})
 	if got := dirNames(t, bin); !slices.Equal(got, start) {
 		t.Errorf("status changed %s: %q", bin, got)
@@ -82,12 +83,12 @@ func TestSetupInstallStatusUninstall(t *testing.T) {
 		t.Errorf("tmpfiles rule: %v", err)
 	}
 	lines("install", map[string][]string{
-		"linked": {"claude-home", "claude-me@example.com", "claude-proj"}, "ok": {"claude-work"},
+		"linked": {"claude-home", "claude-me-example-com", "claude-me@example.com", "claude-proj"}, "ok": {"claude-work"},
 		"kept": {"claude-clean"}, "removed": {"claude-w"}})
 	if got := dirNames(t, bin); !slices.Equal(got, installed) {
 		t.Errorf("after install %s holds %q, want %q", bin, got, installed)
 	}
-	for _, n := range []string{"claude-home", "claude-me@example.com", "claude-proj", "claude-work"} {
+	for _, n := range []string{"claude-home", "claude-me-example-com", "claude-me@example.com", "claude-proj", "claude-work"} {
 		if target, err := os.Readlink(filepath.Join(bin, n)); err != nil || target != f.d.Self {
 			t.Errorf("%s -> %q, %v; want %s", n, target, err, f.d.Self)
 		}
@@ -105,7 +106,7 @@ func TestSetupInstallStatusUninstall(t *testing.T) {
 		t.Errorf("second install: exit %d", code)
 	}
 	lines("second install", map[string][]string{
-		"ok": {"claude-home", "claude-me@example.com", "claude-proj", "claude-work"}, "kept": {"claude-clean"}})
+		"ok": {"claude-home", "claude-me-example-com", "claude-me@example.com", "claude-proj", "claude-work"}, "kept": {"claude-clean"}})
 	if slices.ContainsFunc(f.runs, func(a []string) bool { return slices.Equal(a, reload) }) {
 		t.Errorf("second install repeated daemon-reload: %q", f.runs)
 	}
@@ -147,7 +148,7 @@ func TestSetupInstallStatusUninstall(t *testing.T) {
 		t.Errorf("after uninstall %s holds %q, want %q", bin, got, others)
 	}
 	lines("uninstall", map[string][]string{
-		"removed": {"claude-home", "claude-me@example.com", "claude-proj", "claude-stale", "claude-work"}, "kept": {"claude-clean"}})
+		"removed": {"claude-home", "claude-me-example-com", "claude-me@example.com", "claude-proj", "claude-stale", "claude-work"}, "kept": {"claude-clean"}})
 }
 
 // setup uninstall removes the launcher links setup install makes and the
@@ -491,5 +492,31 @@ func TestDoctorFailsWhenTmpfilesTimerInactive(t *testing.T) {
 		if !strings.Contains(f.out.String(), want) {
 			t.Errorf("doctor output lacks %q:\n%s", want, f.out)
 		}
+	}
+}
+
+// setup install links both spellings of an address, for a profile and for
+// a config, and leaves either link while the profile or config is there.
+func TestSetupInstallLinksBothSpellings(t *testing.T) {
+	f := newFixture(t)
+	f.profile("default", "d@example.com")
+	f.profile("me-example-org", "me@example.org")
+	f.profile("work", "w@example.com")
+	f.config(`{"link_dir": "~/bin", "configs": {"cfg@example.net": {"from": "clean"}}}`)
+	if code := f.run("claude-profile", "setup", "install"); code != exitOK {
+		t.Fatalf("install: exit %d: %s%s", code, f.out, f.errb)
+	}
+	links := dirNames(t, filepath.Join(f.home, "bin"))
+	for _, want := range []string{"claude-me-example-org", "claude-me@example.org", "claude-cfg@example.net", "claude-cfg-example-net", "claude-work"} {
+		if !slices.Contains(links, want) {
+			t.Errorf("no %s: %q", want, links)
+		}
+	}
+	// Again: nothing is removed.
+	if code := f.run("claude-profile", "setup", "install"); code != exitOK || strings.Contains(f.out.String(), "removed") {
+		t.Errorf("install again: exit %d:\n%s%s", code, f.out, f.errb)
+	}
+	if got := dirNames(t, filepath.Join(f.home, "bin")); !slices.Equal(got, links) {
+		t.Errorf("links now %q, were %q", got, links)
 	}
 }
