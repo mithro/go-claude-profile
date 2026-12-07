@@ -108,13 +108,16 @@ func TestReadEmptyAndBroken(t *testing.T) {
 	}
 }
 
-// A value in enabledPlugins that is neither true nor false says nothing
-// about on or off: the plugin is not passed off as switched off.
+// A value in enabledPlugins that is neither true nor false nor a list of
+// versions says nothing about on or off: the plugin is not passed off as
+// switched off. A list of versions is a value Claude Code accepts, and
+// leaves the plugin off: it is off, with the list kept to be shown, and is
+// not something that could not be read.
 func TestReadAPluginSetToSomethingThatIsNotABoolean(t *testing.T) {
 	home := t.TempDir()
 	dir := filepath.Join(home, ".claude-x")
 	write(t, filepath.Join(dir, "settings.json"), `{"enabledPlugins": {"a@m": true, "b@m": false,
-		"list@m": ["1.0",  "2.0"], "word@m": "yes", "null@m": null,
+		"list@m": ["1.0",  "2.0"], "numbers@m": [1, 2], "word@m": "yes", "null@m": null,
 		"long@m": {"some": "object that is much longer than anything that fits in a cell of the list"}},
 		"model": "opus"}`)
 	write(t, filepath.Join(dir, "plugins", "installed_plugins.json"), `{"plugins": {"list@m": [{"version": "3"}]}}`)
@@ -129,25 +132,29 @@ func TestReadAPluginSetToSomethingThatIsNotABoolean(t *testing.T) {
 	if p := got["b@m"]; p.State != Disabled || p.Setting != "" {
 		t.Errorf("false: %+v", p)
 	}
-	for id, want := range map[string]string{"list@m": `["1.0","2.0"]`, "word@m": `"yes"`, "null@m": "null",
+	if p := got["list@m"]; p.Setting != "" || p.Versions != `["1.0","2.0"]` || p.State != Disabled {
+		t.Errorf("a list of versions: %+v", p)
+	}
+	for id, want := range map[string]string{"numbers@m": `[1,2]`, "word@m": `"yes"`, "null@m": "null",
 		"long@m": `{"some":"object that is much longer tha…`} {
-		if p := got[id]; p.Setting != want || p.State != Disabled || len([]rune(p.Setting)) > 40 {
+		if p := got[id]; p.Setting != want || p.Versions != "" || p.State != Disabled || len([]rune(p.Setting)) > 40 {
 			t.Errorf("%s: %+v, want the setting %s", id, p, want)
 		}
 	}
 	if p := got["list@m"]; !p.Installed || p.Version != "3" {
 		t.Errorf("the store's entry is lost: %+v", p)
 	}
-	// Counted neither on nor off.
-	if on, off := inv.Counts(); on != 1 || off != 1 {
-		t.Errorf("Counts = %d, %d; want 1, 1", on, off)
+	// The four are counted neither on nor off; the list is off.
+	if on, off := inv.Counts(); on != 1 || off != 2 {
+		t.Errorf("Counts = %d, %d; want 1, 2", on, off)
 	}
-	// The rest of the file is read, and each one is named in a note.
-	if inv.Model != "opus" || len(inv.Notes) != 4 {
+	// The rest of the file is read, and each of the four is named in a
+	// note; the list is not.
+	if inv.Model != "opus" || len(inv.Notes) != 4 || strings.Contains(strings.Join(inv.Notes, "\n"), "list@m") {
 		t.Fatalf("model %q, notes %q", inv.Model, inv.Notes)
 	}
-	if want := `settings.json: enabledPlugins sets list@m to ["1.0","2.0"], which is neither true nor false`; inv.Notes[0] != want {
-		t.Errorf("note:\n got %s\nwant %s", inv.Notes[0], want)
+	if want := `settings.json: enabledPlugins sets numbers@m to [1,2], which is neither true nor false nor a list of versions`; inv.Notes[2] != want {
+		t.Errorf("note:\n got %s\nwant %s", inv.Notes[2], want)
 	}
 }
 

@@ -543,10 +543,15 @@ decided that needs no staging.
 - `internal/sessions`: running, suspended and past sessions.
 - `internal/inventory`: a profile's plugins, skills, MCP servers,
   marketplaces and remote-control setting.
-  A plugin that `settings.json` sets to something that is neither `true`
-  nor `false` is drawn as `?` with that value, and counted neither on nor
-  off (in `show --json` its state stays `disabled`, with a note: the
-  states are an interface). A `settings.json` that is a link to a file
+  A plugin that `settings.json` sets to a list of strings is off, drawn
+  and counted so, with the list beside it and no note: Claude Code's
+  settings schema takes a boolean or a list of strings there, and says of
+  it (2.1.337) "Only true turns on a marketplace plugin: a list of
+  versions is accepted but leaves it off". One set to anything else that
+  is neither `true` nor `false` is drawn as `?` with that value, and
+  counted neither on nor off (in `show --json` its state stays
+  `disabled`, with a note: the states are an interface). A
+  `settings.json` that is a link to a file
   that is not there is drawn with where it leads, as `missing`.
 - `internal/tui`: the picker. `Model` is pure (`Update`, `View`); `Run`
   connects it to a terminal and leaves nothing reading the terminal when

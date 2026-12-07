@@ -279,6 +279,8 @@ func cmdShow(args []string, d Deps) int {
 		switch {
 		case pl.Setting != "":
 			state, note = "?", "settings.json says "+pl.Setting+", not true or false"
+		case pl.Versions != "":
+			note = "settings.json says " + pl.Versions + ": a list of versions leaves it off"
 		case pl.State == inventory.Installed:
 			note = "installed, not switched on in settings.json"
 		case !pl.Installed && pl.State == inventory.Enabled:

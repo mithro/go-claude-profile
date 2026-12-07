@@ -25,10 +25,17 @@ type Plugin struct {
 	Installed bool   `json:"installed"`
 	Version   string `json:"version,omitempty"`
 	// Setting is what settings.json sets the plugin to when that is
-	// neither true nor false, as JSON cut to fit a line: it then says
-	// nothing about on or off. State is Disabled for it, as it always was
-	// in the JSON output, whose states are an interface; a note names it.
+	// neither true nor false nor a list of versions, as JSON cut to fit a
+	// line: it then says nothing about on or off. State is Disabled for
+	// it, as it always was in the JSON output, whose states are an
+	// interface; a note names it.
 	Setting string `json:"-"`
+	// Versions is what settings.json sets the plugin to when that is a
+	// list of strings, as JSON cut to fit a line. Claude Code accepts one
+	// (its settings schema: "Only true turns on a marketplace plugin: a
+	// list of versions is accepted but leaves it off"), so State is
+	// Disabled and nothing is noted.
+	Versions string `json:"-"`
 }
 
 // Plugin states.
@@ -155,9 +162,16 @@ func Read(p profile.Profile, home string) Inventory {
 		pl := Plugin{ID: id, State: Installed}
 		if raw, ok := settings.EnabledPlugins[id]; ok {
 			var on bool
-			if string(raw) == "null" || json.Unmarshal(raw, &on) != nil {
+			var versions []string
+			switch {
+			case string(raw) != "null" && json.Unmarshal(raw, &on) == nil:
+			case string(raw) != "null" && json.Unmarshal(raw, &versions) == nil:
+				// A value Claude Code accepts, and which leaves the
+				// plugin off: nothing that could not be read.
+				pl.Versions = oneLine(raw, 40)
+			default:
 				pl.Setting = oneLine(raw, 40)
-				inv.Notes = append(inv.Notes, "settings.json: enabledPlugins sets "+id+" to "+pl.Setting+", which is neither true nor false")
+				inv.Notes = append(inv.Notes, "settings.json: enabledPlugins sets "+id+" to "+pl.Setting+", which is neither true nor false nor a list of versions")
 			}
 			pl.State = map[bool]string{true: Enabled, false: Disabled}[on]
 		}

@@ -938,6 +938,8 @@ func (m *Model) inventoryLines(w int, inv *inventory.Inventory) []string {
 			item("?", m.fg(yellow), term.Fit(p.ID, idW), "settings.json says "+p.Setting+", not true or false")
 		case p.State == inventory.Enabled:
 			item(symOn, m.fg(green), term.Fit(p.ID, idW), detail)
+		case p.State == inventory.Disabled && p.Versions != "":
+			item(symOff, m.fg(red), term.Fit(p.ID, idW), "settings.json says "+p.Versions+": a list of versions leaves it off")
 		case p.State == inventory.Disabled:
 			item(symOff, m.fg(red), term.Fit(p.ID, idW), "")
 		default:

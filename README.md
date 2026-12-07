@@ -934,9 +934,12 @@ Limits accept `CPUQuota`, `CPUWeight`, `MemoryHigh`, `MemoryMax`,
   `unset`), `plugins` (a list of `{"id", "state", "installed"}` and
   `version` when installed; `state` is `enabled`, `disabled`, or
   `installed` for one in the profile's store that its settings do not
-  mention; one the settings set to something that is neither `true` nor
-  `false` is `disabled` here, with a note that names it, and is shown as
-  `?` with that value in the text and in the picker), `skills` (the
+  mention; one the settings set to a list of versions, which Claude Code
+  accepts and which leaves the plugin off, is `disabled`, and the text
+  and the picker show the list; one they set to anything else that is
+  neither `true` nor `false` is `disabled` here too, with a note that
+  names it, and is shown as `?` with that value in the text and in the
+  picker), `skills` (the
   skills in the profile's own `skills`
   directory), `mcp_servers` (`{"name", "type"}`, the ones set for every
   project) and `marketplaces`, all always present; and `color`,
