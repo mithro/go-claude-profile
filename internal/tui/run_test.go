@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"syscall"
@@ -273,6 +274,83 @@ func TestRunErasesNothingAfterAFullLine(t *testing.T) {
 	for _, erase := range []string{"\x1b[K", "\x1b[0K", "\x1b[J", "\x1b[0J"} {
 		if strings.Contains(out, erase) {
 			t.Errorf("%q is written after a line that fills its row", erase)
+		}
+	}
+}
+
+// TestRunInAnotherProcess is not a test: it is the picker run by
+// TestRunPutsTheTerminalBackBeforeASignalsOwnEnd, in a process that a
+// signal may end.
+func TestRunInAnotherProcess(t *testing.T) {
+	path := os.Getenv("TUI_TEST_RUN_ON")
+	if path == "" {
+		return
+	}
+	tty, err := os.OpenFile(path, os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(9)
+	}
+	_, _ = Run(tty, testModel("default"), make(chan any), nil)
+	os.Exit(7) // Run returned, as it does for q
+}
+
+// SIGINT and SIGQUIT from another process (in raw mode Ctrl-C and Ctrl-\
+// are keys, not signals) do what they do to any program, a death by SIGINT
+// and Go's dump of every goroutine with exit status 2, but only after the
+// terminal is put back: the dump can be read, and the shell that follows
+// is not left raw on the alternate screen.
+func TestRunPutsTheTerminalBackBeforeASignalsOwnEnd(t *testing.T) {
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGQUIT} {
+		p := openPty(t)
+		before := p.termios()
+		var stderr bytes.Buffer
+		cmd := exec.Command(os.Args[0], "-test.run=^TestRunInAnotherProcess$")
+		cmd.Env = append(os.Environ(), "TUI_TEST_RUN_ON="+p.tty.Name())
+		cmd.Stderr = &stderr
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		waited := make(chan error, 1)
+		go func() { waited <- cmd.Wait() }()
+		end := func() {
+			select {
+			case <-waited:
+			case <-time.After(10 * time.Second):
+				_ = cmd.Process.Kill()
+				<-waited
+				t.Fatalf("%v: the picker's process did not end: %s", sig, &stderr)
+			}
+		}
+		p.shown(enterScreen)
+		if raw := p.termios(); raw.Lflag&syscall.ICANON != 0 {
+			_ = cmd.Process.Kill()
+			end()
+			t.Fatalf("%v: the terminal is not raw while the picker runs: the test checks nothing", sig)
+		}
+		if err := cmd.Process.Signal(sig); err != nil {
+			t.Fatal(err)
+		}
+		end()
+		ws := cmd.ProcessState.Sys().(syscall.WaitStatus)
+		switch sig {
+		case syscall.SIGINT:
+			if !ws.Signaled() || ws.Signal() != syscall.SIGINT {
+				t.Errorf("SIGINT: the process ended with %v, not by the signal: %s", cmd.ProcessState, &stderr)
+			}
+		case syscall.SIGQUIT:
+			if ws.ExitStatus() != 2 || !strings.Contains(stderr.String(), "SIGQUIT") || !strings.Contains(stderr.String(), "goroutine ") {
+				t.Errorf("SIGQUIT: the process ended with %v and no dump of its goroutines: %s", cmd.ProcessState, &stderr)
+			}
+		}
+		if after := p.termios(); after != before {
+			t.Errorf("%v: the terminal was not put back", sig)
+		}
+		p.mu.Lock()
+		left := strings.Contains(p.out.String(), leaveScreen)
+		p.mu.Unlock()
+		if !left {
+			t.Errorf("%v: the alternate screen was not left", sig)
 		}
 	}
 }

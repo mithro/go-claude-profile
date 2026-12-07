@@ -34,6 +34,8 @@ const (
 // The terminal is put back as it was before Run returns (also when Update
 // or View panics, and on SIGTERM and SIGHUP, which end the picker as q
 // does), and nothing is left reading it: the caller may hand it to another program straight away.
+// On SIGINT and SIGQUIT the terminal is put back and the signal then does
+// what it does to a program that does not handle it: Run does not return.
 func Run(tty *os.File, m *Model, msgs <-chan any, stay func(Action)) (Action, error) {
 	fd := int(tty.Fd())
 	old, err := term.MakeRaw(fd)
@@ -63,7 +65,7 @@ func Run(tty *os.File, m *Model, msgs <-chan any, stay func(Action)) (Action, er
 	// A signal that would end the process ends the picker instead, so that
 	// the terminal is not left raw on the alternate screen.
 	ending := make(chan os.Signal, 1)
-	signal.Notify(ending, syscall.SIGTERM, syscall.SIGHUP)
+	signal.Notify(ending, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT, syscall.SIGQUIT)
 	defer signal.Stop(ending)
 
 	winch := make(chan os.Signal, 1)
@@ -131,8 +133,19 @@ func Run(tty *os.File, m *Model, msgs <-chan any, stay func(Action)) (Action, er
 					break drain
 				}
 			}
-		case <-ending:
+		case sig := <-ending:
 			restore()
+			if sig == syscall.SIGINT || sig == syscall.SIGQUIT {
+				// Not Ctrl-C or Ctrl-\, which are keys here: another
+				// process sent it. It is given back to the process to end
+				// it the usual way (SIGQUIT with Go's dump of every
+				// goroutine, which can now be read), and is waited for,
+				// so that the caller does not report a quit first.
+				signal.Reset(sig)
+				if syscall.Kill(syscall.Getpid(), sig.(syscall.Signal)) == nil {
+					time.Sleep(5 * time.Second)
+				}
+			}
 			return Action{Kind: ActQuit}, nil
 		case <-winch:
 			if w, h, err := term.Size(fd); err == nil {

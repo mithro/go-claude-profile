@@ -222,6 +222,12 @@ not the picker: leaving it empty prints `cancelled` and exits 1, as
 The bottom line lists the keys that do something where the cursor is,
 in the longest form that fits; `?` has all of them.
 
+The terminal is in raw mode while the picker is shown, so Ctrl-C and
+Ctrl-\ are keys. A signal from another process finds the terminal put
+back first: SIGTERM and SIGHUP then end the picker as `q` does, and
+SIGINT and SIGQUIT do what they do to a program that does not handle
+them (a death by SIGINT; Go's dump of every goroutine and exit status 2).
+
 ### Keys as they arrive
 
 A key's escape sequence, or the bytes of one character, can arrive in two
