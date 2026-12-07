@@ -246,7 +246,7 @@ func TestSetupInstallMakesNoLinkFor(t *testing.T) {
 	f.profile("default", "me@example.com")
 	f.profile("old", "o@example.com")
 	f.profile("chrome", "c@example.com")
-	f.profile("profile", "p@example.com")
+	f.profile("profile", "p@example.com") // a directory, and no profile: the name is reserved
 	// alias is another name for Claude Desktop's directory.
 	if err := os.Symlink(filepath.Join(f.home, ".claude"), filepath.Join(f.root, "alias")); err != nil {
 		t.Fatal(err)

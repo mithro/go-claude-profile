@@ -152,6 +152,15 @@ var (
 // (~/.claude-<name>, at most 255 bytes) is then short enough too.
 const maxEscapedProfileName = 255 - len("claude-") - len(".slice")
 
+// reservedNames are the names no profile and no config may have, each with
+// the reason: claude-<name> and ~/.claude-<name> are something else's. A
+// directory ~/.claude-<name> of one is therefore not a profile, whatever it
+// holds. The next reserved word is one line here.
+var reservedNames = map[string]string{
+	"tmp":     "~/.claude-tmp is the temp directory",
+	"profile": "claude-profile is the program",
+}
+
 // ValidProfileName reports whether name may name a profile. Discovery
 // takes a directory ~/.claude-<name> as a profile under the same rule, so
 // what cannot be made is not found, and what is found is not refused
@@ -169,8 +178,8 @@ const maxEscapedProfileName = 255 - len("claude-") - len(".slice")
 //     sentence or copied to a filesystem that drops it.
 //   - The slice's unit name must fit (maxEscapedProfileName); a dash and
 //     an @ are four bytes each there (slice.Escape).
-//   - "default" names ~/.claude; "tmp" is reserved because ~/.claude-tmp is
-//     the temp directory.
+//   - "default" names ~/.claude, and the names in reservedNames are
+//     nobody's.
 func ValidProfileName(name string) error {
 	if !profileNameRE.MatchString(name) {
 		return fmt.Errorf("invalid profile name %q: use lower-case letters, digits and dashes, starting with a letter or digit, or an email address (me@example.com)", name)
@@ -182,8 +191,8 @@ func ValidProfileName(name string) error {
 	if at == 0 && strings.Contains(name, ".") {
 		return fmt.Errorf("invalid profile name %q: a dot is only allowed in an email address (me@example.com)", name)
 	}
-	if name == "tmp" {
-		return fmt.Errorf("profile name %q is reserved", name)
+	if why, ok := reservedNames[name]; ok {
+		return fmt.Errorf("profile name %q is reserved: %s", name, why)
 	}
 	if escaped := len(name) + 3*(strings.Count(name, "-")+at); escaped > maxEscapedProfileName {
 		return fmt.Errorf("invalid profile name %q: too long (its systemd slice's name would be %d bytes too long)", name, escaped-maxEscapedProfileName)
@@ -291,6 +300,9 @@ func validateTemplate(name string, s Template) error {
 	}
 	// A config has a name a profile can have: the config named after a
 	// profile is the one new gives it.
+	if why, ok := reservedNames[name]; ok {
+		return fmt.Errorf("configs: config name %q is reserved: %s", name, why)
+	}
 	if ValidProfileName(name) != nil {
 		return fmt.Errorf("configs: invalid config name %q: use lower-case letters, digits and dashes, starting with a letter or digit, or an email address (me@example.com)", name)
 	}

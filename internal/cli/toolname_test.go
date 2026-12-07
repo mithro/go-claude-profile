@@ -169,3 +169,80 @@ func TestSetupLeavesALinkUnderAToolsName(t *testing.T) {
 		t.Errorf("claude-profile-foo version: exit %d, %q", code, f.out)
 	}
 }
+
+// profile is a reserved word, as tmp is: claude-profile is the program, so
+// nothing is called profile. A directory ~/.claude-profile that is there
+// is not a profile (not listed, not started in, not offered) and is left
+// exactly as it is; new does not make one; config.json cannot name one.
+func TestProfileIsAReservedWord(t *testing.T) {
+	const why = `"profile" is reserved: claude-profile is the program`
+	for _, word := range []string{"profile", "tmp"} {
+		t.Run(word, func(t *testing.T) {
+			f := newFixture(t)
+			f.profile("default", "me@example.com")
+			f.profile("work", "w@example.com")
+			f.profile(word, "p@example.com")
+			f.write(filepath.Join(f.home, ".claude-"+word, "projects", "-src", sid+".jsonl"), "{}\n", 0o644)
+			logins := 0
+			f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
+				if len(argv) > 1 && argv[1] == "auth" {
+					logins++
+				}
+				return nil
+			}
+			before := treeOf(t, filepath.Join(f.home, ".claude-"+word))
+			reserved := `"` + word + `" is reserved: `
+			for name, tc := range map[string]struct {
+				argv []string
+				code int
+				want string
+			}{
+				"new":                {[]string{"new", word}, exitUsage, "profile name " + reserved},
+				"new --config":       {[]string{"new", "--config", word, "fresh"}, exitUsage, `"` + word + `"`},
+				"run --profile":      {[]string{"run", "--profile", word}, exitUsage, `no profile named "` + word + `"`},
+				"apply":              {[]string{"apply", word}, exitUsage, word},
+				"apply --config":     {[]string{"apply", "--config", word, "work"}, exitUsage, word},
+				"migrate --to":       {[]string{"migrate", "--copy", "--to", word, sid}, exitUsage, word},
+				"show":               {[]string{"show", word}, exitUsage, word},
+				"resume its session": {[]string{"resume", sid}, exitFail, "no session"},
+			} {
+				code := f.run("claude-profile", tc.argv...)
+				if code != tc.code || !strings.Contains(f.errb.String(), tc.want) || len(f.execs) != 0 {
+					t.Errorf("%s: exit %d, execs %d, stderr %q; want exit %d and %q", name, code, len(f.execs), f.errb, tc.code, tc.want)
+				}
+			}
+			if code := f.run("claude-profile", "list"); code != exitOK || strings.Contains(f.out.String(), ".claude-"+word) {
+				t.Errorf("list: exit %d:\n%s", code, f.out)
+			}
+			// The picker offers work alone: 1 is work, and there is no 2.
+			f.pickerRun("1n", "claude-profile")
+			if len(f.execs) != 1 || envOf(f.execs[0].env)["CLAUDE_PROFILE"] != "work" {
+				t.Errorf("the picker: execs %+v; stderr %s", f.execs, f.errb)
+			}
+			if logins != 0 {
+				t.Errorf("a login was run %d times", logins)
+			}
+			if after := treeOf(t, filepath.Join(f.home, ".claude-"+word)); !slices.Equal(before, after) {
+				t.Errorf("~/.claude-%s changed:\n was %q\n now %q", word, before, after)
+			}
+			// config.json cannot name it: a profile, a config, an extra
+			// profile.
+			for key, body := range map[string]string{
+				"profiles":       `{"profiles": {"` + word + `": {}}}`,
+				"configs":        `{"configs": {"` + word + `": {"from": "clean"}}}`,
+				"extra_profiles": `{"extra_profiles": {"` + word + `": "/x"}}`,
+			} {
+				f.config(body)
+				if code := f.run("claude-profile", "list"); code != exitUsage || !strings.Contains(f.errb.String(), key+": ") || !strings.Contains(f.errb.String(), reserved) {
+					t.Errorf("config.json with %s.%s: exit %d, stderr %q", key, word, code, f.errb)
+				}
+			}
+			if word == "profile" {
+				f.config(`{"configs": {"profile": {"from": "clean"}}}`)
+				if f.run("claude-profile", "list"); !strings.Contains(f.errb.String(), "configs: config name "+why) {
+					t.Errorf("stderr = %q", f.errb)
+				}
+			}
+		})
+	}
+}

@@ -76,7 +76,10 @@ func TestLoadRejects(t *testing.T) {
 		"limit name":           {`{"session_limits": {"MemoryLimit": "1G"}}`, `"MemoryLimit" is not one of`},
 		"limit value":          {`{"session_limits": {"MemoryMax": "1 G"}}`, "invalid value"},
 		"profile name":         {`{"profiles": {"Work": {}}}`, `invalid profile name "Work"`},
-		"reserved name":        {`{"profiles": {"tmp": {}}}`, `"tmp" is reserved`},
+		"reserved name":        {`{"profiles": {"tmp": {}}}`, `profiles: profile name "tmp" is reserved: ~/.claude-tmp is the temp directory`},
+		"the program's name":   {`{"profiles": {"profile": {}}}`, `profiles: profile name "profile" is reserved: claude-profile is the program`},
+		"extra tmp":            {`{"extra_profiles": {"tmp": "/x"}}`, `extra_profiles: profile name "tmp" is reserved`},
+		"extra profile":        {`{"extra_profiles": {"profile": "/x"}}`, `extra_profiles: profile name "profile" is reserved: claude-profile is the program`},
 		"extra default":        {`{"extra_profiles": {"default": "/x"}}`, "cannot be redefined"},
 		"slice limit":          {`{"profiles": {"w": {"slice_limits": {"Nice": "5"}}}}`, `"Nice" is not one of`},
 		"bad json":             {`{`, "unexpected EOF"},
@@ -297,7 +300,10 @@ func TestLoadRejectsConfigs(t *testing.T) {
 		"config name with a slash":     {`{"configs": {"a/b": {"from": "clean"}}}`, `configs: invalid config name "a/b"`},
 		"config name empty":            {`{"configs": {"": {"from": "clean"}}}`, `configs: invalid config name ""`},
 		"config name two @":            {`{"configs": {"a@b@c": {"from": "clean"}}}`, `configs: invalid config name "a@b@c"`},
-		"config name tmp":              {`{"configs": {"tmp": {"from": "clean"}}}`, `configs: invalid config name "tmp"`},
+		"config name tmp":              {`{"configs": {"tmp": {"from": "clean"}}}`, `configs: config name "tmp" is reserved: ~/.claude-tmp is the temp directory`},
+		"config name profile":          {`{"configs": {"profile": {"from": "clean"}}}`, `configs: config name "profile" is reserved: claude-profile is the program`},
+		"from the program's name":      {entry(`{"from": "profile"}`), `configs.w.from: "profile" is not clean`},
+		"a profile's config profile":   {`{"profiles": {"w": {"config": "profile"}}}`, `profiles.w.config: no config named "profile"`},
 		"account without @":            {entry(`{"from": "clean", "account": "me"}`), `configs.w.account: "me" is not an email address`},
 		"account without a domain":     {entry(`{"from": "clean", "account": "me@"}`), `configs.w.account: "me@" is not an email address`},
 		"account with a space":         {entry(`{"from": "clean", "account": "me @example.com"}`), `configs.w.account: "me @example.com" is not an email address`},
@@ -617,7 +623,13 @@ func TestValidProfileName(t *testing.T) {
 		"example.com": "a dot is only allowed in an email address",
 		"a.b":         "a dot is only allowed in an email address",
 		// Reserved.
-		"tmp": "is reserved",
+		"tmp":     "is reserved: ~/.claude-tmp is the temp directory",
+		"profile": "is reserved: claude-profile is the program",
+		// Only the whole name: these are profiles like any other.
+		"profile-x":  "",
+		"profiles":   "",
+		"my-profile": "",
+		"tmp-x":      "",
 		// The slice's unit name, claude-<escaped name>.slice, is at most
 		// 255 bytes; a dash and an @ are four bytes each when escaped.
 		long:                              "",
