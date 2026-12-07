@@ -31,6 +31,12 @@ func plural(n int, word string) string {
 	return fmt.Sprintf("%d %ss", n, word)
 }
 
+// NoFinalNewline is the line that stands, in a diff, for a text's last
+// line not ending in a newline. It is there only when one text ends in a
+// newline and the other does not: they are different files, and the diff
+// must show it.
+const NoFinalNewline = `\ no newline at the end`
+
 func splitLines(b []byte) []string {
 	if len(b) == 0 {
 		return nil
@@ -38,10 +44,19 @@ func splitLines(b []byte) []string {
 	return strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
 }
 
+func unended(b []byte) bool { return len(b) > 0 && b[len(b)-1] != '\n' }
+
 // Unified compares have with want and gives the lines that differ with
 // context lines of unchanged text around them.
 func Unified(have, want []byte, context int) LineDiff {
 	a, b := splitLines(have), splitLines(want)
+	if len(have) > 0 && len(want) > 0 && unended(have) != unended(want) {
+		if unended(have) {
+			a = append(a, NoFinalNewline)
+		} else {
+			b = append(b, NoFinalNewline)
+		}
+	}
 	// What both start and end with needs no table.
 	pre := 0
 	for pre < len(a) && pre < len(b) && a[pre] == b[pre] {

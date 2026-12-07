@@ -58,7 +58,7 @@ A setup is a base plus changes:
 | key | meaning |
 |---|---|
 | `from` | Required. `clean`, a profile's name (`default` is `~/.claude`), or a directory (absolute, or starting `~/`). A name that is neither `clean` nor a profile is an error when the setup is used, and a failed check in `doctor`. |
-| `settings` | Top-level `settings.json` keys laid over the base's. A value replaces the base's value whole (no deep merge), except `enabledPlugins`, which is merged entry by entry. `null` removes the key. |
+| `settings` | Top-level `settings.json` keys laid over the base's. A value replaces the base's value whole (no deep merge), except `enabledPlugins` and `extraKnownMarketplaces`, which are merged entry by entry (a `null` entry removes that entry). `null` removes the key. |
 | `plugins` | `name@marketplace` entries set to `true` in `enabledPlugins`, after `settings`. |
 | `claude_md` | A file whose content becomes the profile's `CLAUDE.md`, instead of the base's (absolute, or starting `~/`). |
 | `links` | Map of a path inside the profile to the path it links to. Added to the links the base gives; an entry replaces the base's for the same path. |
@@ -87,7 +87,8 @@ From a profile or directory `B`:
    the base means the profile has none.
 3. **`skills/`, `agents/`, `commands/`, `output-styles/`**: each direct
    entry is linked to the base's entry (target resolved), except
-   `skills/synced`, which Claude Code manages per account.
+   `skills/synced`, which Claude Code manages per account. An entry of
+   the base that is a link leading nowhere is left out, with a note.
 4. **MCP servers**: the top-level `mcpServers` object of
    `B/.claude.json`.
 

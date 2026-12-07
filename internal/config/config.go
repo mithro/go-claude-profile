@@ -301,7 +301,7 @@ func validateSetup(name string, s Setup) error {
 		return fmt.Errorf("%s.claude_md: %q must be absolute, or start with ~/", where, s.ClaudeMD)
 	}
 	for link, target := range s.Links {
-		if link == "" || filepath.IsAbs(link) || !filepath.IsLocal(link) || filepath.Clean(link) != link {
+		if link == "" || link == "." || strings.HasPrefix(link, "~") || filepath.IsAbs(link) || !filepath.IsLocal(link) || filepath.Clean(link) != link {
 			return fmt.Errorf("%s.links: %q is not a path inside the profile", where, link)
 		}
 		switch strings.Split(link, "/")[0] {

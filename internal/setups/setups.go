@@ -160,11 +160,15 @@ func (e *Expected) fromBase(base Dir) error {
 			}
 			target := filepath.Join(base.Path, dir, entry.Name())
 			// A link in the base is followed, so that the profile's link
-			// does not depend on the base's staying as it is.
-			if real, err := filepath.EvalSymlinks(target); err == nil {
-				target = real
+			// does not depend on the base's staying as it is. One that
+			// leads nowhere is the base's own stale link: it is left
+			// out, and does not stop every profile being made.
+			real, err := filepath.EvalSymlinks(target)
+			if err != nil {
+				e.Notes = append(e.Notes, fmt.Sprintf("%s leads nowhere in the base: it is left out", target))
+				continue
 			}
-			e.Links[link] = target
+			e.Links[link] = real
 		}
 	}
 	global, err := readObject(base.GlobalJSON)
@@ -314,10 +318,14 @@ func readObject(path string) (map[string]any, error) {
 	dec.UseNumber()
 	var v map[string]any
 	if err := dec.Decode(&v); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, fmt.Errorf("%s: %w: %v", path, errNotObject, err)
 	}
 	return v, nil
 }
+
+// errNotObject is what readObject gives for a file that holds something
+// other than one JSON object.
+var errNotObject = errors.New("not a JSON object")
 
 // SettingsJSON is the expected settings.json as it is written: indented,
 // keys sorted.
@@ -387,9 +395,19 @@ func (d Difference) Name() string {
 // Diff compares the profile in dir with what its setup expects.
 func Diff(e *Expected, dir Dir) ([]Difference, error) {
 	var out []Difference
-	have, err := readObject(filepath.Join(dir.Path, "settings.json"))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	settingsPath := filepath.Join(dir.Path, "settings.json")
+	have, err := readObject(settingsPath)
+	switch {
+	case errors.Is(err, errNotObject):
+		// Not something to compare key by key: apply replaces it.
+		raw, _ := os.ReadFile(settingsPath)
+		return append(out, Difference{Kind: KindSettings, Key: "(the file)", What: err.Error(), Have: raw, Want: e.SettingsJSON()}), nil
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		return nil, err
+	}
+	if fi, err := os.Lstat(settingsPath); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+		target, _ := os.Readlink(settingsPath)
+		out = append(out, Difference{Kind: KindSettings, Key: "(the file)", What: "a link to " + target + ", not a copy"})
 	}
 	keys := map[string]bool{}
 	for k := range have {
@@ -621,12 +639,14 @@ func ApplyFiles(e *Expected, dir string, dryRun bool) ([]Change, error) {
 
 	path := filepath.Join(dir, "settings.json")
 	have, err := readObject(path)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	// A file that is not a JSON object is replaced like one that differs.
+	broken := errors.Is(err, errNotObject)
+	if err != nil && !broken && !errors.Is(err, fs.ErrNotExist) {
 		return out, err
 	}
 	fi, lerr := os.Lstat(path)
 	isLink := lerr == nil && fi.Mode()&fs.ModeSymlink != 0
-	if lerr != nil || isLink || !reflect.DeepEqual(orEmpty(have), e.Settings) {
+	if lerr != nil || isLink || broken || !reflect.DeepEqual(orEmpty(have), e.Settings) {
 		what := "written"
 		switch {
 		case isLink:
@@ -635,7 +655,10 @@ func ApplyFiles(e *Expected, dir string, dryRun bool) ([]Change, error) {
 			what = "replaced (the old one is settings.json.before-apply)"
 		}
 		c := Change{Path: "settings.json", What: what, Want: e.SettingsJSON()}
-		if lerr == nil {
+		switch {
+		case broken:
+			c.Have, _ = os.ReadFile(path)
+		case lerr == nil:
 			c.Have = pretty(have)
 		}
 		out = append(out, c)
