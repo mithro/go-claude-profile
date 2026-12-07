@@ -23,6 +23,7 @@ import (
 	"github.com/mithro/go-claude-profile/internal/slice"
 	"github.com/mithro/go-claude-profile/internal/term"
 	"github.com/mithro/go-claude-profile/internal/tmpdir"
+	"github.com/mithro/go-claude-profile/internal/tui"
 	"github.com/mithro/go-claude-profile/internal/usage"
 )
 
@@ -130,33 +131,48 @@ func launchClaude(d Deps, o launchOpts) int {
 	if err != nil {
 		return fail(d, err)
 	}
-	// A choice made in the picker is remembered only once it makes a
-	// launch: a config that cannot start must not be where it next starts.
+	// What Enter, Enter in the picker repeats is remembered only once
+	// nothing is left that can refuse the launch: a config that cannot
+	// start must not be where the picker next starts. The path does not
+	// depend on the directory, which is changed before it is written: a
+	// relative XDG_STATE_HOME is ignored (menu.StatePath).
 	window, dir := cmp.Or(sel.window, o.window), cmp.Or(sel.dir, o.dir)
-	remember := func() {
-		if sel.remember == "" {
-			return
-		}
-		path := menu.StatePath(d.Env, w.home)
-		st := menu.LoadState(path)
-		st.Last = sel.remember
-		if sel.did != "" {
-			st.Did[sel.remember] = sel.did
-		}
-		if sel.windowChoice != "" {
-			st.Window = sel.windowChoice
-		}
-		if err := menu.SaveState(path, st); err != nil {
+	statePath := menu.StatePath(d.Env, w.home)
+	// Launchers started together (a script opening tmux windows) each
+	// add to what the others wrote: UpdateState.
+	record := func(change func(st *menu.State)) {
+		if err := menu.UpdateState(statePath, change); err != nil {
 			warn(d, "could not remember the choice: %v", err)
 		}
 	}
+	remember := func() {
+		if sel.remember == "" || (sel.typed && !atTerminal(d)) {
+			return
+		}
+		record(func(st *menu.State) {
+			st.Last = sel.remember
+			if sel.did != "" {
+				st.Did[sel.remember] = sel.did
+			}
+			if sel.windowChoice != "" {
+				st.Window = sel.windowChoice
+			}
+		})
+	}
 	if window == windowNew {
 		// The launch above was built only to check it: the new window
-		// builds its own, from tmux's environment.
-		return launchInWindow(d, p.Name, cfgName, dir, sel.args, remember)
+		// builds its own, from tmux's environment, and can still refuse
+		// it (the directory, the temp directory, the slice units). So
+		// the launch is not remembered here: the run in the window is at
+		// a terminal and remembers it after its own checks. Where the
+		// picker's Tab switch stood is not that run's to know: it is
+		// recorded here.
+		var before func()
+		if sel.windowChoice != "" {
+			before = func() { record(func(st *menu.State) { st.Window = sel.windowChoice }) }
+		}
+		return launchInWindow(d, p.Name, cfgName, dir, sel.args, before)
 	}
-	// Here the launch replaces this process: there is no after.
-	remember()
 	if dir != "" {
 		if err := d.Chdir(dir); err != nil {
 			return fail(d, fmt.Errorf("cannot start in %s: %w", dir, err))
@@ -173,20 +189,42 @@ func launchClaude(d Deps, o launchOpts) int {
 	for _, msg := range plan.Warnings {
 		warn(d, "%s", msg)
 	}
+	// Here the launch replaces this process: there is no after.
+	remember()
 	err = d.Exec(plan.Argv[0], plan.Argv, plan.Env)
 	return fail(d, fmt.Errorf("exec %s: %w", plan.Argv[0], err))
 }
 
+// atTerminal reports whether the program was started by someone at a
+// terminal: standard input is a terminal, and so is the controlling
+// terminal. It is the picker's own rule (pickerTerminal, with what it says
+// of TERM): a launch from the command line is remembered exactly where the
+// picker could have been shown to make the same choice. A script, cron, or
+// a program that runs claude -p has no such terminal, and changes nothing
+// of what Enter, Enter repeats for the person.
+func atTerminal(d Deps) bool {
+	tty, _ := pickerTerminal(d)
+	if tty == nil {
+		return false
+	}
+	tty.Close()
+	return true
+}
+
 // selection is what a launch runs: the profile, the config ("" for none),
 // the arguments for Claude, the key of the picker's row to remember once
-// the launch is built ("" when the picker was not used), and whether the profile
-// is the inherited CLAUDE_PROFILE (the environment is then passed on as it
-// is).
+// nothing can refuse the launch ("" for a launch that named no profile: an
+// inherited CLAUDE_PROFILE), and whether the profile is the inherited
+// CLAUDE_PROFILE (the environment is then passed on as it is).
 type selection struct {
 	profile, config string
 	args            []string
 	remember        string
 	inherited       bool
+	// typed: the profile was named on the command line (run --profile or
+	// --config, a launcher named like a config, a session to resume), not
+	// chosen in the picker. It is remembered only at a terminal: atTerminal.
+	typed bool
 	// From the picker: what was done there (a new session or a resume),
 	// where to start it, where its Tab switch stood, and the directory to
 	// start it in.
@@ -217,8 +255,17 @@ func selectProfile(d Deps, w *world, o launchOpts, stripped map[string]string) (
 // choose.
 func selectNonInteractive(d Deps, w *world, o launchOpts) (_ selection, note string, err error) {
 	profName, cfgName := o.profile, o.config
+	// What the picker would remember of the same choice: the row, and
+	// whether a session was resumed in it.
 	chosen := func(p, c string) (selection, string, error) {
-		return selection{profile: p, config: c, args: o.args}, "", nil
+		item, did := menu.Item{Kind: menu.KindProfile, Profile: p}, tui.DoNew
+		if c != "" {
+			item = menu.Item{Kind: menu.KindConfig, Profile: p, Config: c}
+		}
+		if _, resuming := resume.Value(o.args); resuming {
+			did = tui.DoResume
+		}
+		return selection{profile: p, config: c, args: o.args, remember: item.Key(), did: did, typed: true}, "", nil
 	}
 	if cfgName == "" && o.invoked != toolName {
 		if _, ok := w.cfg.Configs[o.invoked]; ok {

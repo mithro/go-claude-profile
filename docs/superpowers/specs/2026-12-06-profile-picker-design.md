@@ -265,14 +265,85 @@ they move nothing.
 
 `$XDG_STATE_HOME/claude-profile/last.json` holds `last` (the row), `did`
 (per row: `new` or `resume`) and `window` (where the Tab switch stood).
-Older versions read and write only `last`. The cursor starts on `last`.
+Older versions read and write only `last`. A relative `XDG_STATE_HOME` is
+invalid by the XDG Base Directory specification and is ignored
+(`menu.StatePath`): the file is then `~/.local/state/claude-profile/last.json`,
+for reading and writing alike. It is written after the launch has changed
+to the session's directory, so a path that depended on the directory
+would put the file in a project and out of the picker's sight. The cursor
+starts on `last`.
 Enter goes into it and puts the cursor on New session, or, after a resume,
 on the newest past session. If the sessions have not loaded when the
 second Enter arrives, it is held and acted on when they do; moving the
 cursor drops it. It never falls back to starting a new session because
 the list was slow. While the cursor is still in the left pane, the mark
-in the right pane is already on the row the second Enter will act on. A choice is remembered only once its launch is built,
-as before.
+in the right pane is already on the row the second Enter will act on.
+
+What is remembered is the last use, wherever it was made (issue #26):
+
+- A choice in the picker: the row, `new` or `resume`, and where the Tab
+  switch stood.
+- A launch from the command line that names its profile, **made from a
+  terminal**: `run --profile`, `run --config`, a launcher named like a
+  config, `resume`, and a `--resume` that finds its session's profile
+  (everything `selectNonInteractive` chooses, except an inherited
+  `CLAUDE_PROFILE`). It writes the same `last` key the picker's row has
+  (`profile:<name>` or `config:<name>`) and `did`: `resume` when the
+  arguments name a session (`resume.Value`), else `new`. It does not
+  write `window`: `--window` is for that launch, the Tab switch is the
+  picker's.
+- "From a terminal" is one rule, `atTerminal` in
+  `internal/cli/launcher.go`, and it is the picker's own
+  (`pickerTerminal`): stdin is a terminal, the controlling terminal opens
+  and is a terminal, and `TERM` is set and not `dumb`. So a launch is
+  remembered exactly where the picker could have been shown to make the
+  same choice. A script, cron, or a program running `claude -p` is not
+  remembered; `claude -p` typed at a terminal is, and with stdin piped it
+  is not.
+- A launch that takes the inherited `CLAUDE_PROFILE` names no profile and
+  is not remembered. Nothing is ever remembered for the reserved profile:
+  nothing starts there.
+
+It is written only once nothing is left that can refuse the launch: after
+the launch is built, the directory changed, the temp directory made and
+the slice units brought up to date, just before the exec. A file that
+cannot be written is a warning, never a failed launch.
+
+A launch in a new tmux window (`--window new`, or the picker's Tab switch
+on "new window") is two programs. The first builds the launch only to
+check it and asks tmux for the window; the directory, the temp directory
+and the slice units are checked by the `claude-profile run` that tmux
+starts there, which can still refuse. So the first records nothing of the
+launch, whether it was typed or chosen in the picker: the `run` in the
+window names its profile or config and is at a terminal, and writes
+`last` and `did` (the same keys the picker's row has) just before its own
+exec. The one thing the first program records is the picker's `window`,
+just before tmux is started: where the Tab switch stood is a fact about
+the picker, and the `run` in the window does not know it. A choice the
+new window refuses therefore leaves `last` and `did` as they were, and
+the Tab switch remembered.
+
+Several launchers can be started at once (a script, or tmux-resurrect,
+opening windows that each run one), so the file has two rules, both in
+`internal/menu`:
+
+- `SaveState` replaces the file: a temporary file in the same directory,
+  synced, given the mode of the file it replaces (0600 for a new one) and
+  renamed into place. A reader sees the state before or the state after,
+  never a file cut short.
+- `UpdateState` is the only read-change-write, and it holds an exclusive
+  `flock` on `last.json.lock` beside the file from before the read until
+  after the rename. The lock file is never removed. The lock is asked for
+  without blocking, every 5 ms for at most one second: a launch is never
+  hung by it. When it is not had by then, nothing is read or written and
+  the launch goes on with the same warning as a file that cannot be
+  written (`could not remember the choice: … last.json.lock is held by
+  another claude-profile`).
+- A `last.json` that does not parse is treated as empty and replaced by
+  the next update, as before: since the file is only ever renamed into
+  place, such a file is not one of ours cut short, and there is nothing
+  in it that could be kept. The picker only reads the file, without the
+  lock.
 
 ### Nothing moves
 
