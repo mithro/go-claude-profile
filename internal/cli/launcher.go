@@ -410,8 +410,10 @@ func cmdNew(args []string, d Deps) int {
 	if err != nil {
 		return fail(d, err)
 	}
-	if err := checkAccount(*account); err != nil {
-		return fail(d, err)
+	// The picker's "+ new profile" is not checked: its account is one
+	// config.json names, in whatever form it has there.
+	if *account != "" && !config.ValidAddress(*account) {
+		return fail(d, usage.Errorf("%q is not an email address (--account EMAIL)", *account))
 	}
 	if err := createProfile(d, w, name, *account, *configName); err != nil {
 		return fail(d, err)
@@ -436,22 +438,6 @@ func checkNewProfile(w *world, name string) error {
 	}
 	if _, err := os.Lstat(filepath.Join(w.home, ".claude-"+name)); err == nil {
 		return usage.Errorf("%s already exists", filepath.Join(w.home, ".claude-"+name))
-	}
-	return nil
-}
-
-// checkAccount says whether account can be new's --account: the email to
-// log the new profile in as. It is handed to claude as an argument. "" is
-// no account asked for. The picker's "+ new profile" is not checked: its
-// account is one config.json names, in whatever form it has there.
-func checkAccount(account string) error {
-	if account == "" {
-		return nil
-	}
-	local, domain, _ := strings.Cut(account, "@")
-	blank := strings.ContainsFunc(account, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) })
-	if local == "" || domain == "" || strings.Contains(domain, "@") || blank || strings.HasPrefix(account, "-") {
-		return usage.Errorf("%q is not an email address (--account EMAIL)", account)
 	}
 	return nil
 }

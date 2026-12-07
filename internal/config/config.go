@@ -274,10 +274,11 @@ func (f *File) validate() error {
 // notPlain is a character that cannot be in a plugin's ID.
 func notPlain(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }
 
-// validAddress reports whether account can be the address a login is asked
-// for: it is given to claude as an argument, so it is one word that does
-// not start with a dash, with one @ between two parts.
-func validAddress(account string) bool {
+// ValidAddress reports whether account can be the address a login is asked
+// for (a config's account, new's --account): it is given to claude as an
+// argument, so it is one word that does not start with a dash, with one @
+// between two parts.
+func ValidAddress(account string) bool {
 	local, domain, _ := strings.Cut(account, "@")
 	blank := strings.ContainsFunc(account, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) })
 	return local != "" && domain != "" && !strings.Contains(domain, "@") && !blank && !strings.HasPrefix(account, "-")
@@ -293,7 +294,7 @@ func validateTemplate(name string, s Template) error {
 	if ValidProfileName(name) != nil {
 		return fmt.Errorf("configs: invalid config name %q: use lower-case letters, digits and dashes, starting with a letter or digit, or an email address (me@example.com)", name)
 	}
-	if s.Account != "" && !validAddress(s.Account) {
+	if s.Account != "" && !ValidAddress(s.Account) {
 		return fmt.Errorf("%s.account: %q is not an email address", where, s.Account)
 	}
 	switch {
