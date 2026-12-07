@@ -178,6 +178,17 @@ and removes nothing through a directory of the profile that is a link
 (`plainParents`), because a hand-made profile may link `skills/` to the
 base's. Keep the tests that compare the base before and after.
 
+The monitor is beside the pipeline as well, and only reads.
+`internal/monitor` makes a reading (`Take`): each running session's CPU,
+memory and tasks from its scope's cgroup, or from its processes when it
+has no scope of its own, and its tokens from its transcript, read
+incrementally (a first reading of many long transcripts takes seconds:
+keep the reader free of per-line copies and JSON parsing of records that
+are not counted). `internal/tui.Monitor` is its screen, on the same
+terminal loop as the picker (`tui.RunScreen`), and
+`internal/cli/monitor.go` has the timer: every 5 s while the terminal
+reports the focus, every 15 minutes while it does not.
+
 `migrate` is beside the pipeline, not in it: it starts no Claude. It moves or
 forks one session's files between two profiles (`internal/migrate`: plan,
 apply with rollback, verify against the source, and only then remove the
@@ -226,8 +237,8 @@ source of a move), and refuses a session that is running.
   a host limit is compared with the running Chrome's switches as text.
 - **The JSON output is an interface** other tools read. The README says
   which keys are always present: "For other tools" for
-  `claude-profile list --json`, `which --json`, `sessions --json` and
-  `show --json`, "claude-chrome" for
+  `claude-profile list --json`, `which --json`, `sessions --json`,
+  `monitor --json` and `show --json`, "claude-chrome" for
   `claude-chrome list --json`. So is the reserved colour of an account
   without a configured one (`colour.Reserved`; the README gives the values,
   and other implementations keep a copy of them).

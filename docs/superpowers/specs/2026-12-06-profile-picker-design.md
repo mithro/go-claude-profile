@@ -7,7 +7,7 @@ request. This document is kept current as they land.
 |---|---|
 | 1. The picker, and its views and actions as commands | built (branch `tui`) |
 | 2. A new profile gets the normal dot-claude setup | designed below, not built |
-| 3. `claude-profile monitor` | designed below, not built |
+| 3. `claude-profile monitor` | built |
 
 ## Why
 
@@ -568,25 +568,86 @@ from a setup (the `default` profile's, a clean one, or one written in
 `config.json`), `doctor` checks each profile against its setup, and
 `apply` brings one back.
 
-## Piece 3: `claude-profile monitor` (not built)
+## Piece 3: `claude-profile monitor`
 
-Every active session with what it costs: CPU and memory from its scope's
-cgroup (`cpu.stat`, `memory.current`, `memory.peak`, `pids.current`)
-against its session limits and its profile's slice limits; tokens and
-model from the transcript (`message.usage`, summed per `message.id`,
-since a message's usage is repeated across records); sub-agents
-(`<uuid>/subagents/`); child processes. It refreshes every 5 seconds
-while it is being looked at and every 15 minutes while it is not, and
-`monitor --json` prints one snapshot.
+Every running session with what it uses, on a screen that is read again
+every 5 seconds while it is looked at and every 15 minutes while it is
+not; `--once` and `--json` print one reading. It only reads.
 
-Open, to settle with the owner before building:
+### Decided with the owner (7 December 2026)
 
-- What "being looked at" means: the tmux window is the active one of an
-  attached client, or the terminal has focus (focus events), or both.
-- What the 15-minute refresh is for when nobody looks: keeping a history,
-  or only so the screen is not stale when it is next looked at.
-- Sessions started without claude-profile have no scope: shown with what
-  `/proc` gives, marked as outside the limits.
+- **Looked at means the terminal has the focus**, and nothing else: the
+  monitor asks the terminal to report it (`ESC [ ? 1004 h`) and takes
+  `ESC [ I` and `ESC [ O`. It does not ask tmux which window is current.
+  It starts as looked at, so a terminal that never reports (or a tmux
+  without `focus-events`) is read every 5 seconds: the failure is too
+  many readings, never a stale screen that says it is fresh. Getting the
+  focus back reads at once.
+- **The 15 minutes are only so the screen is not stale** when it is next
+  looked at. Nothing is stored; there is no history. A CPU rate is the
+  difference between two readings held in memory.
+- **A session with no scope of its own is shown**, with its processes
+  added up from `/proc` and marked `no limit`. That is every session of
+  `default` (Claude Desktop's) and any started as plain `claude`.
+- **Grouped by account, then profile**, as the picker and `list` are.
+
+### Approaches
+
+- *Where the numbers come from.* (a) The scope's cgroup files: exact,
+  includes children that have exited, has a peak, and is what the limits
+  are enforced on. (b) `/proc` for the process tree: works for any
+  session, but loses exited children and has no peak. Chosen: (a) where
+  the session has a scope to itself, (b) otherwise, with `usage_from`
+  saying which.
+- *Limits.* From `config.json`, or from the cgroup's own files. Chosen:
+  the cgroup's, which are what is in force (a slice file not yet
+  reloaded, or a scope started under older limits, differs from the
+  config).
+- *The screen.* A second model in `internal/tui` on the picker's
+  terminal loop (`RunScreen`), or a mode of the picker. Chosen: its own
+  model; the loop (raw mode, signals, restore on panic) is shared.
+
+### How it is built
+
+- `internal/monitor` makes a `Snapshot` from the running sessions
+  (`sessions.Live`), a `/proc` root and a cgroup root. `Monitor` keeps,
+  between readings, each cgroup's (or process tree's) CPU time for the
+  rate, and how far each transcript has been read.
+- **Scope.** A session's cgroup is `/proc/<pid>/cgroup`. It is `limited`
+  when that is a `.scope` under `claude.slice`. Two sessions in one scope
+  (one started inside the other, which `launch.WantScope` does not give a
+  new scope) are each their own process tree, the other's left out, under
+  the scope's limits, with `scope_shared_with` saying so.
+- **Slice.** `user.slice/user-<uid>.slice/user@<uid>.service/claude.slice/
+  claude-<profile>.slice`, the same path `doctor` reads under.
+- **Transcripts.** Tokens are `message.usage` of `assistant` records,
+  counted once for each `message.id` (the usage is repeated on every
+  record of a message; the last stands). `context` is the last request's
+  input and cached input. Records are found by two byte marks before any
+  JSON is parsed, since nearly all of a transcript is tool results; the
+  file is read in place a megabyte at a time, eight files at once, and
+  only what was added since the last reading. A file that got shorter is
+  read again; a last line with no newline waits. 45 sessions holding
+  1.5 GiB took 4 s the first time and 0.1 s after, on the owner's machine.
+- **Sub-agents** are `<transcript>/subagents/agent-*.jsonl`: how many,
+  how many were written in the last 30 seconds, and their output tokens.
+- **The first screen** is a reading without transcripts, which takes a
+  quarter of a second; the full one replaces it, and a quick one never
+  replaces a full one.
+- **The table** (`monitor.Rows`) has every cell at a fixed width, and
+  drops `WHERE`, `PEAK`, then `AGENTS` below 96 columns, to 74 at the
+  least. `internal/tui.Monitor` scrolls and colours it.
+- **The timer** is in `internal/cli/monitor.go`: it looks at the wait
+  again every second, so losing the focus lengthens it and getting it
+  back (or `r`) ends it.
+
+### Not built
+
+- No history, and so no view of usage over hours.
+- Suspended sessions are not listed: they use nothing.
+- Nothing can be done to a session from the monitor (go to it, stop it).
+- A Chrome's scope is counted in its profile's slice, not shown as a row.
+- CPU limits (`CPUQuota`) are in the JSON but not in the table.
 
 ## claude-fleet-status
 
