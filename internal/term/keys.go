@@ -26,6 +26,10 @@ const (
 	KeyCtrlR
 	KeyCtrlU
 	KeyUnknown // a sequence this decoder does not know; ignored
+	// What a terminal sends when it gains and loses the focus, once it
+	// has been asked to say (ESC [ ? 1004 h). They are not key presses.
+	KeyFocusIn
+	KeyFocusOut
 )
 
 // Key is one key press.
@@ -36,7 +40,7 @@ type Key struct {
 
 // csiKeys are the final bytes (and the ~ codes) of the escape sequences
 // terminals send for the keys the picker uses.
-var csiFinal = map[byte]KeyType{'A': KeyUp, 'B': KeyDown, 'C': KeyRight, 'D': KeyLeft, 'H': KeyHome, 'F': KeyEnd, 'Z': KeyBackTab}
+var csiFinal = map[byte]KeyType{'A': KeyUp, 'B': KeyDown, 'C': KeyRight, 'D': KeyLeft, 'H': KeyHome, 'F': KeyEnd, 'Z': KeyBackTab, 'I': KeyFocusIn, 'O': KeyFocusOut}
 var csiTilde = map[string]KeyType{"1": KeyHome, "7": KeyHome, "4": KeyEnd, "8": KeyEnd, "5": KeyPgUp, "6": KeyPgDn}
 
 // Parse decodes input that is known to be whole: an ESC that ends it is
