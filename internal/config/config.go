@@ -235,9 +235,11 @@ func Load(path, home string) (*File, error) {
 }
 
 // removedNameArg is the error for a config that still has name_arg, the
-// one key that was removed: which config, and what to do. Without it the
-// key is an unknown field like any other, and that error does not say
-// where the key is. Anything else wrong with data is left to Load.
+// one key that was removed: which config, and what to do about both things
+// the key did (it took an argument as the session's name, and set its env
+// variable from it). Without it the key is an unknown field like any
+// other, and that error does not say where the key is. Anything else wrong
+// with data is left to Load.
 func removedNameArg(data []byte) error {
 	var f struct {
 		Configs map[string]map[string]json.RawMessage `json:"configs"`
@@ -247,8 +249,10 @@ func removedNameArg(data []byte) error {
 	}
 	for _, name := range slices.Sorted(maps.Keys(f.Configs)) {
 		if _, ok := f.Configs[name]["name_arg"]; ok {
-			return fmt.Errorf("configs.%s.name_arg: this key was removed: a launcher now passes every argument to Claude unchanged."+
-				" Delete the key, and name a session as with claude: --name NAME", name)
+			return fmt.Errorf("configs.%s.name_arg: this key was removed: a launcher now passes every argument to Claude unchanged,"+
+				" and no longer sets the key's env variable."+
+				" Delete the key, set that variable yourself if the session needs it,"+
+				" and name a session as with claude: --name NAME", name)
 		}
 	}
 	return nil

@@ -134,8 +134,10 @@ func TestLoadRejects(t *testing.T) {
 // with where it is and what to do, whatever its value and whatever else
 // is wrong with the file.
 func TestLoadRejectsRemovedNameArg(t *testing.T) {
-	const removed = ".name_arg: this key was removed: a launcher now passes every argument to Claude unchanged." +
-		" Delete the key, and name a session as with claude: --name NAME"
+	const removed = ".name_arg: this key was removed: a launcher now passes every argument to Claude unchanged," +
+		" and no longer sets the key's env variable." +
+		" Delete the key, set that variable yourself if the session needs it," +
+		" and name a session as with claude: --name NAME"
 	for name, tc := range map[string]struct{ body, where string }{
 		"as it was written":             {`{"configs": {"claude-ac": {"profile": "work", "name_arg": {"env": "AC_SESSION", "prefix": "ac-"}}}}`, "configs.claude-ac"},
 		"null":                          {`{"configs": {"c": {"profile": "work", "name_arg": null}}}`, "configs.c"},

@@ -908,12 +908,14 @@ claude-profile does not read the variable.
   `--name ac-NAME`, so `claude-ac "fix the bug"` named a session and gave
   Claude no prompt. The key was removed: a launcher passes every argument
   to Claude unchanged, and the picker no longer asks for a NAME. A
-  `config.json` that still has the key is refused by every command that
-  reads it (exit 2; `doctor` reports it as a failed check), naming the
-  config: `configs.claude-ac.name_arg: this key was removed: a launcher
-  now passes every argument to Claude unchanged. Delete the key, and name
-  a session as with claude: --name NAME`. Write what it did yourself:
-  `claude-ac issues`
+  `config.json` that still has the key is refused by every
+  `claude-profile` command that reads it (exit 2; `doctor` reports it as
+  a failed check) and by every `claude-chrome` command that reads it
+  (exit 1), naming the config: `configs.claude-ac.name_arg: this key was
+  removed: a launcher now passes every argument to Claude unchanged, and
+  no longer sets the key's env variable. Delete the key, set that
+  variable yourself if the session needs it, and name a session as with
+  claude: --name NAME`. Write what it did yourself: `claude-ac issues`
   becomes `AC_SESSION=ac-issues claude-ac --name ac-issues`. A config that
   needs the variable can say so with `"require_env": ["AC_SESSION"]`; one
   session name for every launch goes in `args` and `env`, as

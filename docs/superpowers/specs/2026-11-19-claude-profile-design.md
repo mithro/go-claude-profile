@@ -260,7 +260,10 @@ its text is ignored.
     the only place a launcher took one of Claude's arguments for itself.
     The loader refuses the key by name, with the config it is in and what
     to do (`configs.<name>.name_arg: this key was removed: …`), instead of
-    the unknown-key error, which does not say where a key is. No other
+    the unknown-key error, which does not say where a key is. The message
+    covers both things the key did: arguments now reach Claude unchanged
+    (name a session with `--name`), and the key's `env` variable is no
+    longer set (set it yourself if the session needs it). No other
     removed key is treated so.
 - A leading `~/` in any path is expanded to the home directory.
 

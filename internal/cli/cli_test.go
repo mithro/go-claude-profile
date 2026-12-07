@@ -155,8 +155,10 @@ func TestConfigWithNameArgIsRefused(t *testing.T) {
 	f.profile("work", "w@example.com")
 	f.config(`{"configs": {"claude-ac": {"profile": "work", "name_arg": {"env": "AC_SESSION", "prefix": "ac-"}}}}`)
 	msg := filepath.Join(f.home, ".config", "claude-profile", "config.json") +
-		": configs.claude-ac.name_arg: this key was removed: a launcher now passes every argument to Claude unchanged." +
-		" Delete the key, and name a session as with claude: --name NAME"
+		": configs.claude-ac.name_arg: this key was removed: a launcher now passes every argument to Claude unchanged," +
+		" and no longer sets the key's env variable." +
+		" Delete the key, set that variable yourself if the session needs it," +
+		" and name a session as with claude: --name NAME"
 	want := "claude-profile: " + msg + "\n"
 	for _, argv := range [][]string{{"claude-ac", "issues"}, {"claude-profile", "run", "--config", "claude-ac"}, {"claude-profile", "list"}} {
 		if got := f.run(argv[0], argv[1:]...); got != exitUsage || f.errb.String() != want {
