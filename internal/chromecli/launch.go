@@ -99,17 +99,27 @@ func sqlite(e sys.Exec, env []string) prep.SQL {
 
 // NewLauncher builds the launcher for d.
 func NewLauncher(d Deps) (*launcher.Launcher, error) {
-	paths := state.NewPaths(d.Env)
+	// Before the config: an environment that state.NewPaths refuses is
+	// reported as that, whatever config.json says.
+	paths, err := state.NewPaths(d.Env)
+	if err != nil {
+		return nil, err
+	}
 	cfg, err := config.Load(config.Path(d.Env, paths.Home), paths.Home)
 	if err != nil {
 		return nil, err
 	}
-	return newLauncher(d, cfg), nil
+	return newLauncher(d, cfg)
 }
 
-func newLauncher(d Deps, cfg *config.File) *launcher.Launcher {
+// newLauncher builds the launcher for d with cfg. The only error is
+// state.NewPaths's: there is no launcher without checked paths.
+func newLauncher(d Deps, cfg *config.File) (*launcher.Launcher, error) {
 	ld := d.launch()
-	paths := state.NewPaths(d.Env)
+	paths, err := state.NewPaths(d.Env)
+	if err != nil {
+		return nil, err
+	}
 	e := sys.OS{}
 	proc := state.Proc{Root: d.ProcRoot}
 	warn := func(format string, args ...any) { fmt.Fprintf(d.Stderr, "warning: "+format+"\n", args...) }
@@ -152,7 +162,7 @@ func newLauncher(d Deps, cfg *config.File) *launcher.Launcher {
 	if ld.Customize != nil {
 		ld.Customize(l)
 	}
-	return l
+	return l, nil
 }
 
 // interspersed parses flags that may come before or after the
@@ -195,8 +205,11 @@ func launcherCommand(name, summary, use string, npos [2]int, setup func(fs *flag
 			if dir == nil || dir.Value.String() == "" {
 				return fail(d, err)
 			}
+			var perr error
+			if l, perr = newLauncher(d, &config.File{}); perr != nil {
+				return fail(d, perr) // not config.json's fault: nothing to go on with
+			}
 			fmt.Fprintf(d.Stderr, "warning: %v\n", err)
-			l = newLauncher(d, &config.File{})
 		}
 		err = do(l, pos)
 		if err == nil {
@@ -338,7 +351,10 @@ func init() {
 			}
 			l, cfgErr := NewLauncher(d)
 			if cfgErr != nil {
-				l = newLauncher(d, &config.File{})
+				var err error
+				if l, err = newLauncher(d, &config.File{}); err != nil {
+					return fail(d, err) // not config.json's fault: doctor has no records to look at
+				}
 			}
 			err := l.Doctor(cfgErr)
 			var ex *launcher.Exit
@@ -354,7 +370,13 @@ func init() {
 	register(command{name: "guard", summary: "the Claude Code hook: reads a hook event on stdin, writes the decision",
 		run: func(args []string, d Deps) int {
 			ld := d.launch()
-			paths := state.NewPaths(d.Env)
+			paths, err := state.NewPaths(d.Env)
+			if err != nil {
+				// Fail closed, before the event is read: no decision is
+				// made from records the caller did not mean.
+				fmt.Fprintf(d.Stderr, "%s guard failed, so the call is refused: %v\n", toolName, err)
+				return exitFail
+			}
 			g := &guard.Guard{Paths: paths, Env: d.Env,
 				Playwright: guard.RealPlaywright(d.ProcRoot, os.Getppid(), d.Env),
 				Alive:      guard.ChromeAlive(state.Proc{Root: d.ProcRoot})}

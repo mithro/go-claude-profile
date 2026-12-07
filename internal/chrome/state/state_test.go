@@ -5,13 +5,27 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/mithro/go-claude-profile/internal/usage"
 )
+
+// mustPaths is NewPaths for an environment it accepts.
+func mustPaths(t *testing.T, env map[string]string) Paths {
+	t.Helper()
+	p, err := NewPaths(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
 
 func testPaths(t *testing.T) Paths {
 	root := t.TempDir()
-	return NewPaths(map[string]string{"HOME": filepath.Join(root, "home"), RuntimeEnv: filepath.Join(root, "run"),
+	return mustPaths(t, map[string]string{"HOME": filepath.Join(root, "home"), RuntimeEnv: filepath.Join(root, "run"),
 		"XDG_RUNTIME_DIR": "/must/not/be/used"})
 }
 
@@ -21,7 +35,7 @@ func TestRuntimeOverride(t *testing.T) {
 	if filepath.Dir(p.GrantsDir()) == "/must/not/be/used" {
 		t.Fatal("XDG_RUNTIME_DIR used despite the override")
 	}
-	q := NewPaths(map[string]string{"HOME": "/h", "XDG_RUNTIME_DIR": "/run/user/1"})
+	q := mustPaths(t, map[string]string{"HOME": "/h", "XDG_RUNTIME_DIR": "/run/user/1"})
 	if q.GrantsDir() != "/run/user/1/nested-chrome-sessions" || q.DisplayDir() != "/run/user/1/nested-chrome" {
 		t.Errorf("paths %+v", q)
 	}
@@ -190,7 +204,7 @@ func TestLockSerialises(t *testing.T) {
 // grant again under it, so a Revoke that comes in the middle of an update
 // waits for it and then removes the Chrome: it is never written back.
 func TestUpdateGrantIsLocked(t *testing.T) {
-	p := NewPaths(map[string]string{"HOME": t.TempDir(), RuntimeEnv: t.TempDir()})
+	p := mustPaths(t, map[string]string{"HOME": t.TempDir(), RuntimeEnv: t.TempDir()})
 	if err := p.GrantChrome("s", "a", "/d/a", "A"); err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +239,7 @@ func TestUpdateGrantIsLocked(t *testing.T) {
 }
 
 func TestDeselect(t *testing.T) {
-	p := NewPaths(map[string]string{"HOME": t.TempDir(), RuntimeEnv: t.TempDir()})
+	p := mustPaths(t, map[string]string{"HOME": t.TempDir(), RuntimeEnv: t.TempDir()})
 	p.GrantChrome("s", "a", "/d/a", "A")
 	p.GrantChrome("s", "b", "/d/b", "B")
 	p.GrantChrome("t", "b", "/d/b", "B")
@@ -261,34 +275,58 @@ func TestMkPrivateDir(t *testing.T) {
 	}
 }
 
+// The override is not an XDG variable and is not read as one: it is there
+// to keep the caller off the real sessions' records, so a value that is
+// not an absolute path is a usage error and there are no paths, whatever
+// XDG_RUNTIME_DIR holds. An empty one is no override.
+func TestRelativeRuntimeOverrideIsAnError(t *testing.T) {
+	for _, rel := range []string{"rel", "./rel", "../rel", "~/run", " /run/x"} {
+		for _, xdg := range []string{"", "/run/user/1", "rel"} {
+			got, err := NewPaths(map[string]string{"HOME": "/h", RuntimeEnv: rel, "XDG_RUNTIME_DIR": xdg})
+			if err == nil || !usage.Is(err) || got != (Paths{}) {
+				t.Errorf("%s=%q, XDG_RUNTIME_DIR=%q: %+v, %v; want a usage error and no paths", RuntimeEnv, rel, xdg, got, err)
+				continue
+			}
+			for _, part := range []string{RuntimeEnv, strconv.Quote(rel), "absolute path"} {
+				if !strings.Contains(err.Error(), part) {
+					t.Errorf("%s=%q: %q does not say %s", RuntimeEnv, rel, err, part)
+				}
+			}
+		}
+	}
+	for _, tc := range []struct{ over, xdg, want string }{
+		{"/o", "/run/user/1", "/o"},
+		{"/o", "", "/o"},
+		{"", "/run/user/1", "/run/user/1"},
+		{"", "", "/h/.cache"},
+	} {
+		got, err := NewPaths(map[string]string{"HOME": "/h", RuntimeEnv: tc.over, "XDG_RUNTIME_DIR": tc.xdg})
+		if err != nil || got.Runtime != tc.want {
+			t.Errorf("%s=%q, XDG_RUNTIME_DIR=%q: Runtime = %q, %v; want %q", RuntimeEnv, tc.over, tc.xdg, got.Runtime, err, tc.want)
+		}
+	}
+}
+
 // A relative path in an XDG variable is ignored, as the specification
 // says: the directory is the one used when the variable is unset. The
 // records must be the same ones from whatever directory claude-chrome and
 // its hook are run in.
 func TestRelativeXDGPathsAreIgnored(t *testing.T) {
-	want := NewPaths(map[string]string{"HOME": "/h"})
+	want := mustPaths(t, map[string]string{"HOME": "/h"})
 	if want.ConfigHome != "/h/.config" || want.CacheHome != "/h/.cache" || want.DataHome != "/h/.local/share" || want.Runtime != "/h/.cache" {
 		t.Fatalf("the defaults: %+v", want)
 	}
 	for _, rel := range []string{"rel", "./rel", "../rel"} {
-		got := NewPaths(map[string]string{"HOME": "/h", "XDG_CONFIG_HOME": rel, "XDG_CACHE_HOME": rel,
+		got := mustPaths(t, map[string]string{"HOME": "/h", "XDG_CONFIG_HOME": rel, "XDG_CACHE_HOME": rel,
 			"XDG_DATA_HOME": rel, "XDG_RUNTIME_DIR": rel})
 		if got != want {
 			t.Errorf("every XDG variable %q: %+v, want %+v", rel, got, want)
 		}
-		// The override is read the same way: a relative one is not an
-		// override.
-		if got := NewPaths(map[string]string{"HOME": "/h", RuntimeEnv: rel}); got != want {
-			t.Errorf("%s=%q: %+v, want %+v", RuntimeEnv, rel, got, want)
-		}
-		if got := NewPaths(map[string]string{"HOME": "/h", RuntimeEnv: rel, "XDG_RUNTIME_DIR": "/run/user/1"}); got.Runtime != "/run/user/1" {
-			t.Errorf("%s=%q with XDG_RUNTIME_DIR: Runtime = %q", RuntimeEnv, rel, got.Runtime)
-		}
-		if got := NewPaths(map[string]string{"HOME": "/h", RuntimeEnv: "/o", "XDG_RUNTIME_DIR": rel}); got.Runtime != "/o" {
+		if got := mustPaths(t, map[string]string{"HOME": "/h", RuntimeEnv: "/o", "XDG_RUNTIME_DIR": rel}); got.Runtime != "/o" {
 			t.Errorf("%s=/o with XDG_RUNTIME_DIR=%q: Runtime = %q", RuntimeEnv, rel, got.Runtime)
 		}
 	}
-	abs := NewPaths(map[string]string{"HOME": "/h", "XDG_CONFIG_HOME": "/c", "XDG_CACHE_HOME": "/k",
+	abs := mustPaths(t, map[string]string{"HOME": "/h", "XDG_CONFIG_HOME": "/c", "XDG_CACHE_HOME": "/k",
 		"XDG_DATA_HOME": "/d", "XDG_RUNTIME_DIR": "/r"})
 	if abs != (Paths{Home: "/h", ConfigHome: "/c", CacheHome: "/k", DataHome: "/d", Runtime: "/r"}) {
 		t.Errorf("absolute ones: %+v", abs)

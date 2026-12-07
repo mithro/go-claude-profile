@@ -13,12 +13,16 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/mithro/go-claude-profile/internal/usage"
 	"github.com/mithro/go-claude-profile/internal/xdg"
 )
 
 // RuntimeEnv overrides $XDG_RUNTIME_DIR for claude-chrome's own records
-// only; systemd still uses the real one. Tests use it. It is read as the
-// XDG variables are: a relative path is not an override.
+// only; systemd still uses the real one. Tests use it, and anything else
+// that must stay away from the real sessions' records. It is not read as
+// the XDG variables are: a value that is not an absolute path is an error
+// (NewPaths), because ignoring it would put the caller on the very records
+// it asked not to touch.
 const RuntimeEnv = "CLAUDE_CHROME_RUNTIME_DIR"
 
 // Paths are the directories claude-chrome uses.
@@ -30,11 +34,14 @@ type Paths struct {
 	Runtime    string // RuntimeEnv, else $XDG_RUNTIME_DIR, else ~/.cache
 }
 
-// NewPaths derives the directories from an environment. A variable that
-// holds a relative path is ignored (xdg.Dir): the records are the same ones
-// from whatever directory claude-chrome, its hook and the unit that closes
-// a Chrome are run in.
-func NewPaths(env map[string]string) Paths {
+// NewPaths derives the directories from an environment. An XDG variable
+// that holds a relative path is ignored (xdg.Dir): the records are the same
+// ones from whatever directory claude-chrome, its hook and the unit that
+// closes a Chrome are run in. A RuntimeEnv that is set and not an absolute
+// path is a usage error, and there are no Paths. NewPaths is the only
+// reader of RuntimeEnv and the only maker of Paths outside the tests, so
+// no command works on records without this check.
+func NewPaths(env map[string]string) (Paths, error) {
 	home := env["HOME"]
 	p := Paths{
 		Home:       home,
@@ -42,8 +49,15 @@ func NewPaths(env map[string]string) Paths {
 		CacheHome:  xdg.Dir(env, "XDG_CACHE_HOME", filepath.Join(home, ".cache")),
 		DataHome:   xdg.Dir(env, "XDG_DATA_HOME", filepath.Join(home, ".local", "share")),
 	}
-	p.Runtime = xdg.Dir(env, RuntimeEnv, xdg.Dir(env, "XDG_RUNTIME_DIR", filepath.Join(home, ".cache")))
-	return p
+	p.Runtime = xdg.Dir(env, "XDG_RUNTIME_DIR", filepath.Join(home, ".cache"))
+	if over := env[RuntimeEnv]; over != "" {
+		if !filepath.IsAbs(over) {
+			return Paths{}, usage.Errorf("%s=%q is not an absolute path: it must be one, or not set "+
+				"(it keeps the records out of XDG_RUNTIME_DIR, so it is not ignored as a relative XDG variable is)", RuntimeEnv, over)
+		}
+		p.Runtime = over
+	}
+	return p, nil
 }
 
 // DisplayDir holds the nested display's state, logs and the start lock.
