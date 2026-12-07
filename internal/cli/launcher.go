@@ -301,6 +301,20 @@ func recordChoice(d Deps, w *world, last, did, window string) {
 	}
 }
 
+// recordProfile records the profile name as used last, for the machine and
+// for this terminal, after a command that made it (new: did is new, as for
+// the picker's "+ new"), changed it (apply) or opened its settings
+// (settings): did "" leaves what was last done in it as it was. Only at a
+// terminal (atTerminal), as for a launch. The coordinating session's call
+// on the owner's "What ever makes the most sense" (names design, section
+// 3): these commands change or create the profile named, so the next
+// claude there starts on it.
+func recordProfile(d Deps, w *world, name, did string) {
+	if atTerminal(d) {
+		recordChoice(d, w, menu.Item{Kind: menu.KindProfile, Profile: name}.Key(), did, "")
+	}
+}
+
 // lastSeen is what was used last, as this terminal sees it: its own
 // record, else the machine's (menu.State.At).
 func lastSeen(d Deps, w *world) menu.Seen {
@@ -608,6 +622,7 @@ func cmdNew(args []string, d Deps) int {
 	if err := createProfile(d, w, name, *account, *configName); err != nil {
 		return fail(d, err)
 	}
+	recordProfile(d, w, name, tui.DoNew)
 	return exitOK
 }
 

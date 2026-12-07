@@ -380,3 +380,80 @@ func TestAnInheritedTmuxIsNotThePane(t *testing.T) {
 		})
 	}
 }
+
+// new, apply and settings, which make, change or open a profile, record
+// it at a terminal once they have done it: the coordinating session's
+// call on the owner's "What ever makes the most sense". new is what the
+// picker's "+ new" records (did new); apply and settings change no
+// session, so what was done in the profile last (did) stays.
+func TestNewApplyAndSettingsRecordTheirProfile(t *testing.T) {
+	for name, tc := range map[string]struct {
+		argv      []string
+		last, did string
+	}{
+		"new":      {[]string{"claude-profile", "new", "fresh"}, "profile:fresh", "new"},
+		"apply":    {[]string{"claude-profile", "apply", "--config", "clean", "work"}, "profile:work", "resume"},
+		"settings": {[]string{"claude-profile", "settings", "work"}, "profile:work", "resume"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, _, _ := configsFixture(t)
+			f.profile("work", "w@example.com")
+			f.d.Env["EDITOR"] = "vi"
+			path := menu.StatePath(f.d.Env, f.home)
+			f.write(path, `{"last":"profile:other","did":{"profile:work":"resume"}}`, 0o600)
+			f.inPane(500, "777", "%1")
+			f.terminalRun(tc.argv[0], tc.argv[1:]...)
+			st := f.state()
+			if st.Last != tc.last || st.Did[tc.last] != tc.did {
+				t.Fatalf("last.json = %+v, want last %q did %q; stderr %s", st, tc.last, tc.did, f.errb)
+			}
+			if r := st.Terminals["tmux:/sock:%1"]; r == nil || r.Last != tc.last || r.Did[tc.last] != map[bool]string{true: "new"}[tc.did == "new"] {
+				t.Errorf("the pane's record = %+v", r)
+			}
+			if got := f.enterEnter(); got != strings.TrimPrefix(tc.last, "profile:") {
+				t.Errorf("Enter, Enter then starts in %q", got)
+			}
+		})
+	}
+}
+
+// What does not record: the same commands without a terminal, when they
+// fail or change nothing (apply --dry-run, settings --path), and the
+// commands that only read (the coordinating session's call).
+func TestCommandsThatDoNotRecord(t *testing.T) {
+	for name, tc := range map[string]struct {
+		argv     []string
+		terminal bool
+	}{
+		"new, no terminal":            {[]string{"claude-profile", "new", "fresh"}, false},
+		"apply, no terminal":          {[]string{"claude-profile", "apply", "--config", "clean", "work"}, false},
+		"settings, no terminal":       {[]string{"claude-profile", "settings", "work"}, false},
+		"new of a profile there is":   {[]string{"claude-profile", "new", "work"}, true},
+		"apply of no such profile":    {[]string{"claude-profile", "apply", "--config", "clean", "nosuch"}, true},
+		"apply of the reserved one":   {[]string{"claude-profile", "apply", "--config", "clean", "default"}, true},
+		"apply --dry-run":             {[]string{"claude-profile", "apply", "--dry-run", "--config", "clean", "work"}, true},
+		"settings --path":             {[]string{"claude-profile", "settings", "--path", "work"}, true},
+		"settings of no such profile": {[]string{"claude-profile", "settings", "nosuch"}, true},
+		"show":                        {[]string{"claude-profile", "show", "work"}, true},
+		"chrome":                      {[]string{"claude-profile", "chrome", "work"}, true},
+		"doctor":                      {[]string{"claude-profile", "doctor"}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, _, _ := configsFixture(t)
+			f.profile("work", "w@example.com")
+			f.d.Env["EDITOR"] = "vi"
+			path := menu.StatePath(f.d.Env, f.home)
+			before := `{"last":"profile:other","did":{"profile:work":"resume"}}`
+			f.write(path, before, 0o600)
+			f.inPane(500, "777", "%1")
+			if tc.terminal {
+				f.terminalRun(tc.argv[0], tc.argv[1:]...)
+			} else {
+				f.run(tc.argv[0], tc.argv[1:]...)
+			}
+			if after := mustRead(t, path); after != before {
+				t.Errorf("%q changed last.json:\n%s\nstderr %s", tc.argv, after, f.errb)
+			}
+		})
+	}
+}

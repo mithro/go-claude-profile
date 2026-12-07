@@ -501,6 +501,8 @@ func openSettings(d Deps, w *world, name string) int {
 	if err != nil {
 		return fail(d, err)
 	}
+	// Here the editor replaces this process: there is no after.
+	recordProfile(d, w, name, "")
 	err = d.Exec(bin, argv, launch.EnvList(d.Env))
 	return fail(d, fmt.Errorf("exec %s: %w", bin, err))
 }
