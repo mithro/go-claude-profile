@@ -277,7 +277,8 @@ func loadPicker(d Deps, w *world, env map[string]string, first string, load int,
 }
 
 // errPickerQuit is what pick returns when the picker was left with q, Esc
-// or Ctrl-C. It is not printed: the exit status alone says that nothing
+// or Ctrl-C, or ended because the terminal hung up or on SIGTERM or
+// SIGHUP. It is not printed: the exit status alone says that nothing
 // was started.
 var errPickerQuit = errors.New("the profile picker was quit")
 
@@ -423,8 +424,13 @@ func pick(d Deps, w *world, o launchOpts, stripped map[string]string, note strin
 	case tui.ActGoto:
 		s := act.Session
 		return selection{instead: func() int { return gotoSession(d, s) }}, nil
+	case tui.ActQuit:
+		return selection{}, errPickerQuit
 	}
-	return selection{}, errPickerQuit
+	// An action that ends the picker and is not named above: said, so
+	// that one added to the picker and forgotten here is not a silent
+	// exit.
+	return selection{}, fmt.Errorf("the profile picker: unknown picker action %d", act.Kind)
 }
 
 // launchInWindow opens a new tmux window that runs this program again for
