@@ -147,6 +147,28 @@ func TestBrokenConfigStopsCommands(t *testing.T) {
 	}
 }
 
+// A config.json that still has launch presets stops every command: its
+// keys are unknown ones like any other, and it is mended by hand.
+func TestConfigWithLaunchPresetsIsRefused(t *testing.T) {
+	f := newFixture(t)
+	f.profile("work", "w@example.com")
+	f.config(`{"configs": {"claude-ac": {"profile": "work", "args": ["--model", "opus"]}}}`)
+	msg := filepath.Join(f.home, ".config", "claude-profile", "config.json") + `: json: unknown field "configs"`
+	want := "claude-profile: " + msg + "\n"
+	for _, argv := range [][]string{{"claude-ac", "issues"}, {"claude-profile", "run", "--profile", "work"}, {"claude-profile", "list"}} {
+		if got := f.run(argv[0], argv[1:]...); got != exitUsage || f.errb.String() != want {
+			t.Errorf("%q: exit %d, stderr:\n got %q\nwant %q", argv, got, f.errb.String(), want)
+		}
+		if len(f.execs) != 0 {
+			t.Errorf("%q: started %+v", argv, f.execs)
+		}
+	}
+	// doctor reports a config it cannot load as one of its checks.
+	if got := f.run("claude-profile", "doctor"); got != exitFail || !strings.Contains(f.out.String(), msg) {
+		t.Errorf("doctor: exit %d, stdout %q, want it to contain %q", got, f.out.String(), msg)
+	}
+}
+
 // bareFixture: me@ has home; w@ has work. The picker's rows: home, new
 // for me@, work, new for w@, new. CLAUDE_PROFILE is inherited, as inside
 // a session of home.

@@ -41,9 +41,7 @@ func TestLoadExpandsAndMerges(t *testing.T) {
 		"session_limits": {"MemoryMax": "4G"},
 		"extra_profiles": {"work": "~/elsewhere/claude"},
 		"profiles": {"work": {"account": "a@example.com",
-			"slice_limits": {"MemoryMax": "20G"}, "session_limits": {"TasksMax": "100"}}},
-		"configs": {"claude-w": {"profile": "work", "args": ["--model", "opus"],
-			"path_prepend": ["~/bin/wrappers"], "session_limits": {"CPUQuota": "200%"}}}
+			"slice_limits": {"MemoryMax": "20G"}, "session_limits": {"TasksMax": "100", "CPUQuota": "200%"}}}
 	}`)
 	f, err := Load(path, "/home/u")
 	if err != nil {
@@ -55,19 +53,16 @@ func TestLoadExpandsAndMerges(t *testing.T) {
 	if got := f.ExtraProfiles["work"]; got != "/home/u/elsewhere/claude" {
 		t.Errorf("ExtraProfiles[work] = %q", got)
 	}
-	if got := f.Configs["claude-w"].PathPrepend; !reflect.DeepEqual(got, []string{"/home/u/bin/wrappers"}) {
-		t.Errorf("PathPrepend = %q", got)
-	}
 	want := Limits{"MemoryHigh": "6G", "MemoryMax": "4G", "MemorySwapMax": "2G", "TasksMax": "4096"}
 	if !reflect.DeepEqual(f.SessionLimits, want) {
 		t.Errorf("SessionLimits = %v, want %v", f.SessionLimits, want)
 	}
-	got := f.SessionLimitsFor("work", "claude-w")
+	got := f.SessionLimitsFor("work")
 	want = Limits{"MemoryHigh": "6G", "MemoryMax": "4G", "MemorySwapMax": "2G", "TasksMax": "100", "CPUQuota": "200%"}
 	if !reflect.DeepEqual(got, want) {
-		t.Errorf("SessionLimitsFor(work, claude-w) = %v, want %v", got, want)
+		t.Errorf("SessionLimitsFor(work) = %v, want %v", got, want)
 	}
-	if got := f.SessionLimitsFor("other", ""); !reflect.DeepEqual(got, f.SessionLimits) {
+	if got := f.SessionLimitsFor("other"); !reflect.DeepEqual(got, f.SessionLimits) {
 		t.Errorf("SessionLimitsFor(other) = %v", got)
 	}
 	if got := f.Profiles["work"].SliceLimits["MemoryMax"]; got != "20G" {
@@ -83,12 +78,7 @@ func TestLoadRejects(t *testing.T) {
 		"profile name":         {`{"profiles": {"Work": {}}}`, `invalid profile name "Work"`},
 		"reserved name":        {`{"profiles": {"tmp": {}}}`, `"tmp" is reserved`},
 		"extra default":        {`{"extra_profiles": {"default": "/x"}}`, "cannot be redefined"},
-		"config name":          {`{"configs": {"claude-profile": {"profile": "default"}}}`, "invalid config name"},
-		"config claude":        {`{"configs": {"claude": {"profile": "default"}}}`, "never creates a `claude` symlink"},
-		"config no profile":    {`{"configs": {"c": {}}}`, "profile is required"},
-		"env name":             {`{"configs": {"c": {"profile": "default", "env": {"A=B": "x"}}}}`, "invalid environment variable name"},
-		"env config dir":       {`{"configs": {"c": {"profile": "work", "env": {"CLAUDE_CONFIG_DIR": "/x"}}}}`, "CLAUDE_CONFIG_DIR cannot be set by a config"},
-		"env_default profile":  {`{"configs": {"c": {"profile": "work", "env_default": {"CLAUDE_PROFILE": "default"}}}}`, "CLAUDE_PROFILE cannot be set by a config"},
+		"launch presets":       {`{"configs": {"claude-w": {"profile": "work"}}}`, `unknown field "configs"`},
 		"slice limit":          {`{"profiles": {"w": {"slice_limits": {"Nice": "5"}}}}`, `"Nice" is not one of`},
 		"bad json":             {`{`, "unexpected EOF"},
 		"account unknown key":  {`{"accounts": [{"email": "a@example.com", "colour": {}}]}`, `accounts[0]: json: unknown field "colour"`},
@@ -111,7 +101,6 @@ func TestLoadRejects(t *testing.T) {
 		"comment list":         {`{"_comment": ["x"]}`, "_comment: must be a string"},
 		"comment in profile":   {`{"profiles": {"w": {"_comment": "x"}}}`, `unknown field "_comment"`},
 		"comment as profile":   {`{"profiles": {"_comment": {}}}`, `invalid profile name "_comment"`},
-		"comment in config":    {`{"configs": {"c": {"profile": "w", "_comment": "x"}}}`, `unknown field "_comment"`},
 		"comment in setup":     {`{"setups": {"s": {"from": "clean", "_comment": "x"}}}`, `unknown field "_comment"`},
 		"comment in chrome":    {`{"chromes": {"a": {"account": "a@example.com", "_comment": "x"}}}`, `unknown field "_comment"`},
 		"comment in display":   {`{"display": {"_comment": "x"}}`, `unknown field "_comment"`},
@@ -130,50 +119,6 @@ func TestLoadRejects(t *testing.T) {
 	}
 }
 
-// name_arg was a key of a config. It is refused like any unknown key, but
-// with where it is and what to do, whatever its value and whatever else
-// is wrong with the file.
-func TestLoadRejectsRemovedNameArg(t *testing.T) {
-	const removed = ".name_arg: this key was removed: a launcher now passes every argument to Claude unchanged," +
-		" and no longer sets the key's env variable." +
-		" Delete the key, set that variable yourself if the session needs it," +
-		" and name a session as with claude: --name NAME"
-	for name, tc := range map[string]struct{ body, where string }{
-		"as it was written":             {`{"configs": {"claude-ac": {"profile": "work", "name_arg": {"env": "AC_SESSION", "prefix": "ac-"}}}}`, "configs.claude-ac"},
-		"null":                          {`{"configs": {"c": {"profile": "work", "name_arg": null}}}`, "configs.c"},
-		"not an object":                 {`{"configs": {"c": {"profile": "work", "name_arg": 5}}}`, "configs.c"},
-		"the first of two":              {`{"configs": {"b": {"profile": "work", "name_arg": {}}, "a": {"profile": "work", "name_arg": {}}}}`, "configs.a"},
-		"before an unknown key":         {`{"nonsense": 1, "configs": {"c": {"profile": "work", "name_arg": {}}}}`, "configs.c"},
-		"before a config that is wrong": {`{"configs": {"a": {}, "c": {"profile": "work", "name_arg": {}}}}`, "configs.c"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			path := writeConfig(t, tc.body)
-			_, err := Load(path, "/home/u")
-			if want := path + ": " + tc.where + removed; err == nil || err.Error() != want {
-				t.Fatalf("err:\n got %v\nwant %s", err, want)
-			}
-		})
-	}
-	// Only a config had the key: anywhere else it is an unknown key, or a
-	// value, as before.
-	for name, tc := range map[string]struct{ body, want string }{
-		"top level":       {`{"name_arg": {}}`, `unknown field "name_arg"`},
-		"in a profile":    {`{"profiles": {"w": {"name_arg": {}}}}`, `unknown field "name_arg"`},
-		"a config's name": {`{"configs": {"name_arg": {"profile": "work"}}}`, ""},
-		"a variable":      {`{"configs": {"c": {"profile": "work", "env": {"name_arg": "x"}}}}`, ""},
-	} {
-		t.Run(name, func(t *testing.T) {
-			_, err := Load(writeConfig(t, tc.body), "/home/u")
-			switch {
-			case tc.want == "" && err != nil:
-				t.Fatalf("err = %v, want none", err)
-			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "removed")):
-				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
-			}
-		})
-	}
-}
-
 func TestPath(t *testing.T) {
 	if got := Path(map[string]string{}, "/home/u"); got != "/home/u/.config/claude-profile/config.json" {
 		t.Errorf("default Path = %q", got)
@@ -185,13 +130,6 @@ func TestPath(t *testing.T) {
 		if got := Path(map[string]string{"XDG_CONFIG_HOME": rel}, "/home/u"); got != "/home/u/.config/claude-profile/config.json" {
 			t.Errorf("Path(XDG_CONFIG_HOME=%q) = %q", rel, got)
 		}
-	}
-}
-
-func TestConfigNamesSorted(t *testing.T) {
-	f := &File{Configs: map[string]Config{"b": {}, "a": {}, "c": {}}}
-	if got := f.ConfigNames(); !reflect.DeepEqual(got, []string{"a", "b", "c"}) {
-		t.Errorf("ConfigNames = %q", got)
 	}
 }
 
@@ -216,14 +154,12 @@ func TestConfiguredLimits(t *testing.T) {
 	f, err = Load(writeConfig(t, `{
 		"session_limits": {"MemoryMax": "4G"},
 		"profiles": {"work": {"slice_limits": {"MemoryMax": "20G"}, "session_limits": {"TasksMax": "100"}},
-			"home": {"account": "a@example.com", "slice_limits": {}}},
-		"configs": {"claude-w": {"profile": "work", "session_limits": {"CPUQuota": "200%"}},
-			"claude-h": {"profile": "home"}}
+			"home": {"account": "a@example.com", "slice_limits": {}}}
 	}`), "/home/u")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"configs.claude-w.session_limits", "profiles.work.session_limits", "profiles.work.slice_limits", "session_limits"}
+	want := []string{"profiles.work.session_limits", "profiles.work.slice_limits", "session_limits"}
 	if got := f.ConfiguredLimits(); !reflect.DeepEqual(got, want) {
 		t.Errorf("ConfiguredLimits = %q, want %q", got, want)
 	}
@@ -686,15 +622,13 @@ func TestNamesThatAreNotProfiles(t *testing.T) {
 }
 
 // TestLoadProfileNamedAfterAccount: every key of config.json that takes a
-// profile's name takes one that is an address, and a config (a launcher's
-// name) may have an @ too.
+// profile's name takes one that is an address.
 func TestLoadProfileNamedAfterAccount(t *testing.T) {
 	f, err := Load(writeConfig(t, `{
 		"profiles": {"me@example.com": {"account": "me@example.com", "slice_limits": {"MemoryMax": "8G"}}},
 		"ignore_profiles": ["old@example.com"],
 		"extra_profiles": {"far@example.com": "~/elsewhere"},
-		"setups": {"mine": {"from": "me@example.com"}},
-		"configs": {"claude-me@example.com": {"profile": "me@example.com"}}
+		"setups": {"mine": {"from": "me@example.com"}}
 	}`), "/home/u")
 	if err != nil {
 		t.Fatal(err)
@@ -702,18 +636,7 @@ func TestLoadProfileNamedAfterAccount(t *testing.T) {
 	if got := f.Profiles["me@example.com"].SliceLimits["MemoryMax"]; got != "8G" {
 		t.Errorf("slice limit = %q", got)
 	}
-	if got := f.Configs["claude-me@example.com"].Profile; got != "me@example.com" {
-		t.Errorf("config's profile = %q", got)
-	}
 	if got := f.ConfiguredLimits(); !slices.Equal(got, []string{"profiles.me@example.com.slice_limits"}) {
 		t.Errorf("ConfiguredLimits = %q", got)
-	}
-	for name, body := range map[string]string{
-		"config starting with @": `{"configs": {"@work": {"profile": "work"}}}`,
-		"config with a slash":    `{"configs": {"a/b@c": {"profile": "work"}}}`,
-	} {
-		if _, err := Load(writeConfig(t, body), "/home/u"); err == nil || !strings.Contains(err.Error(), "invalid config name") {
-			t.Errorf("%s: err = %v", name, err)
-		}
 	}
 }

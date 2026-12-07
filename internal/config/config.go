@@ -76,17 +76,6 @@ func (s Setup) FromDir() bool {
 	return strings.HasPrefix(s.From, "/") || s.From == "~" || strings.HasPrefix(s.From, "~/")
 }
 
-// Config is a named set of launch arguments.
-type Config struct {
-	Profile       string            `json:"profile"`
-	Args          []string          `json:"args"`
-	Env           map[string]string `json:"env"`
-	EnvDefault    map[string]string `json:"env_default"`
-	PathPrepend   []string          `json:"path_prepend"`
-	RequireEnv    []string          `json:"require_env"`
-	SessionLimits Limits            `json:"session_limits"`
-}
-
 // managedComment is the "_comment" key, which only the top level has: the
 // note the writer puts first in the file (ManagedComment). Its text is
 // not kept, so a config is the same with it and without it.
@@ -111,7 +100,6 @@ type File struct {
 	ExtraProfiles  map[string]string  `json:"extra_profiles"`
 	SessionLimits  Limits             `json:"session_limits"`
 	Profiles       map[string]Profile `json:"profiles"`
-	Configs        map[string]Config  `json:"configs"`
 	Setups         map[string]Setup   `json:"setups"`
 	Chromes        map[string]Chrome  `json:"chromes"`
 	Display        Display            `json:"display"`
@@ -137,11 +125,6 @@ func (f *File) ConfiguredLimits() []string {
 			out = append(out, "profiles."+name+".session_limits")
 		}
 	}
-	for name, c := range f.Configs {
-		if len(c.SessionLimits) > 0 {
-			out = append(out, "configs."+name+".session_limits")
-		}
-	}
 	slices.Sort(out)
 	return out
 }
@@ -154,7 +137,6 @@ var (
 	// characters: the first character is still a letter or a digit, and
 	// neither is last or beside another.
 	profileNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*(?:[.@][a-z0-9-]+)*$`)
-	configNameRE  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@-]*$`)
 )
 
 // maxEscapedProfileName is the longest a profile's name may be once
@@ -218,9 +200,6 @@ func Load(path, home string) (*File, error) {
 	case err != nil:
 		return nil, err
 	default:
-		if err := removedNameArg(data); err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
-		}
 		dec := json.NewDecoder(bytes.NewReader(data))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&f); err != nil {
@@ -232,30 +211,6 @@ func Load(path, home string) (*File, error) {
 	}
 	f.finish(home)
 	return &f, nil
-}
-
-// removedNameArg is the error for a config that still has name_arg, the
-// one key that was removed: which config, and what to do about both things
-// the key did (it took an argument as the session's name, and set its env
-// variable from it). Without it the key is an unknown field like any
-// other, and that error does not say where the key is. Anything else wrong
-// with data is left to Load.
-func removedNameArg(data []byte) error {
-	var f struct {
-		Configs map[string]map[string]json.RawMessage `json:"configs"`
-	}
-	if json.Unmarshal(data, &f) != nil {
-		return nil
-	}
-	for _, name := range slices.Sorted(maps.Keys(f.Configs)) {
-		if _, ok := f.Configs[name]["name_arg"]; ok {
-			return fmt.Errorf("configs.%s.name_arg: this key was removed: a launcher now passes every argument to Claude unchanged,"+
-				" and no longer sets the key's env variable."+
-				" Delete the key, set that variable yourself if the session needs it,"+
-				" and name a session as with claude: --name NAME", name)
-		}
-	}
-	return nil
 }
 
 func (f *File) validate() error {
@@ -304,35 +259,6 @@ func (f *File) validate() error {
 		}
 		if err := ValidProfileName(name); err != nil {
 			return fmt.Errorf("extra_profiles: %w", err)
-		}
-	}
-	for name, c := range f.Configs {
-		if !configNameRE.MatchString(name) || name == "claude-profile" {
-			return fmt.Errorf("configs: invalid config name %q", name)
-		}
-		if name == "claude" {
-			return fmt.Errorf("configs: %q is not allowed: setup never creates a `claude` symlink, so a `claude` launcher has to be linked by hand", name)
-		}
-		if c.Profile == "" {
-			return fmt.Errorf("configs.%s: profile is required", name)
-		}
-		if err := ValidProfileName(c.Profile); err != nil {
-			return fmt.Errorf("configs.%s: %w", name, err)
-		}
-		for _, m := range []map[string]string{c.Env, c.EnvDefault} {
-			for k := range m {
-				if k == "" || strings.Contains(k, "=") {
-					return fmt.Errorf("configs.%s: invalid environment variable name %q", name, k)
-				}
-				// These two say which profile a session is in: only the
-				// config's profile sets them.
-				if k == "CLAUDE_CONFIG_DIR" || k == "CLAUDE_PROFILE" {
-					return fmt.Errorf("configs.%s: %s cannot be set by a config: it follows from the config's profile", name, k)
-				}
-			}
-		}
-		if err := checkLimits("configs."+name+".session_limits", c.SessionLimits); err != nil {
-			return err
 		}
 	}
 	return nil
@@ -464,13 +390,6 @@ func (f *File) finish(home string) {
 		}
 		f.Setups[name] = s
 	}
-	for name, c := range f.Configs {
-		c.PathPrepend = slices.Clone(c.PathPrepend)
-		for i, p := range c.PathPrepend {
-			c.PathPrepend[i] = Expand(home, p)
-		}
-		f.Configs[name] = c
-	}
 }
 
 // Expand replaces a leading ~ or ~/ with home.
@@ -484,17 +403,10 @@ func Expand(home, p string) string {
 	return p
 }
 
-// SessionLimitsFor merges the session limits: top level, then the profile's,
-// then the config's.
-func (f *File) SessionLimitsFor(profileName, configName string) Limits {
+// SessionLimitsFor merges the session limits: top level, then the profile's.
+func (f *File) SessionLimitsFor(profileName string) Limits {
 	out := Limits{}
 	maps.Copy(out, f.SessionLimits)
 	maps.Copy(out, f.Profiles[profileName].SessionLimits)
-	if configName != "" {
-		maps.Copy(out, f.Configs[configName].SessionLimits)
-	}
 	return out
 }
-
-// ConfigNames lists the configs, sorted.
-func (f *File) ConfigNames() []string { return slices.Sorted(maps.Keys(f.Configs)) }
