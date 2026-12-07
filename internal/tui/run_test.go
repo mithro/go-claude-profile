@@ -629,3 +629,61 @@ func TestRunLeavesTheProfilePickersInputAlone(t *testing.T) {
 		t.Errorf("the profile picker asked for marked pastes: %q", out)
 	}
 }
+
+// unread is what the terminal holds that nothing has read: what the next
+// program to read it (the shell) would be given.
+func (p *pty) unread() string {
+	p.t.Helper()
+	fd := int(p.tty.Fd())
+	var set syscall.FdSet
+	word := int(unsafe.Sizeof(set.Bits[0])) * 8
+	set.Bits[fd/word] |= 1 << (uint(fd) % uint(word))
+	var tv syscall.Timeval
+	n, err := syscall.Select(fd+1, &set, nil, nil, &tv)
+	if err != nil {
+		p.t.Fatalf("select: %v", err)
+	}
+	if n == 0 {
+		return ""
+	}
+	buf := make([]byte, 8192)
+	n, err = syscall.Read(fd, buf)
+	if err != nil {
+		p.t.Fatalf("reading what was left: %v", err)
+	}
+	return string(buf[:n])
+}
+
+// What is typed into migrate's picker and not taken by it is nobody
+// else's either: when the picker leaves, what the terminal still holds
+// unread is discarded. A paste on a terminal that does not mark pastes
+// arrives as typing; with a q in it the picker leaves, and the lines
+// after the q would otherwise be the shell's next commands.
+func TestRunMigrateLeavesNothingUnreadOnTheTerminal(t *testing.T) {
+	for name, last := range map[string]string{
+		"left with q":          "q",
+		"left at the go-ahead": "\r",
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := openPty(t)
+			before := p.termios()
+			m := migrateModel("work", "other", true, false, false)
+			done := runMigrateOn(p, m)
+			p.asked("Which session of work?")
+			p.typed("\r")
+			p.asked("Move this session?")
+			// Far more than the picker reads at once after the key that
+			// ends it: the rest is still in the terminal when it leaves.
+			p.typed(last + strings.Repeat("rm -rf ./everything\r", 60))
+			if r := p.ended(done); r.err != nil || r.act.Kind != ActQuit {
+				t.Fatalf("RunMigrate = %+v, %v; want a quit", r.act, r.err)
+			}
+			if after := p.termios(); after != before {
+				t.Error("the terminal was not put back as it was")
+			}
+			if left := p.unread(); left != "" {
+				t.Errorf("the terminal was left holding %d bytes for the next program to read: %.60q…", len(left), left)
+			}
+		})
+	}
+}

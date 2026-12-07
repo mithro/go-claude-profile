@@ -82,6 +82,10 @@ func Run(tty *os.File, m *Model, msgs <-chan any, stay func(Action)) (Action, er
 //   - The terminal is asked for bracketed paste: what is pasted arrives
 //     marked as such (term.Key.Paste) and Migrate takes none of it for a
 //     key.
+//   - When the picker leaves, for whatever reason, what the terminal still
+//     holds unread is discarded too, before the terminal is put back: the
+//     rest of a paste that was not marked, with a q in it, is not left
+//     for the shell to run.
 func RunMigrate(tty *os.File, m *Migrate, msgs <-chan any) (Action, error) {
 	return runScreen(tty, m, msgs, nil, term.PasteOn, term.PasteOff, true)
 }
@@ -141,6 +145,12 @@ func runScreen(tty *os.File, m Screen, msgs <-chan any, stay func(Action), enter
 			<-readerDone
 			closeWake()
 			_, _ = tty.WriteString(leave + leaveScreen)
+			if guarded {
+				// What was typed for this picker and not taken by it is
+				// not the next program's either: see RunMigrate. Nothing
+				// can be done about an error (the terminal has gone).
+				_ = term.FlushInput(fd)
+			}
 			_ = term.Restore(fd, old)
 		})
 	}
