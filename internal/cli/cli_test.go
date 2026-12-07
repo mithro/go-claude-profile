@@ -117,6 +117,21 @@ func TestUnknownCommand(t *testing.T) {
 	}
 }
 
+// A config.json written before the colour was reserved may give it to an
+// account: every command but version stops, naming the account.
+func TestReservedColourInConfigStopsCommands(t *testing.T) {
+	f := newFixture(t)
+	f.config(`{"accounts": [{"email": "grey@example.com", "color": {"light": "#585858", "dark": "#767676", "xterm": 243}}]}`)
+	if got := f.run("claude-profile", "list"); got != exitUsage {
+		t.Fatalf("exit %d, want %d", got, exitUsage)
+	}
+	for _, want := range []string{"accounts[0].color (grey@example.com)", "xterm: 243 is reserved for accounts without a configured colour"} {
+		if !strings.Contains(f.errb.String(), want) {
+			t.Errorf("stderr = %q, want it to contain %q", f.errb.String(), want)
+		}
+	}
+}
+
 func TestBrokenConfigStopsCommands(t *testing.T) {
 	f := newFixture(t)
 	f.config(`{"nonsense": 1}`)

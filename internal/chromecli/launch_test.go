@@ -120,6 +120,25 @@ func TestConfigWithTheManagedComment(t *testing.T) {
 	}
 }
 
+// claude-chrome reads config.json through the same loader: an account with
+// the reserved colour stops it too, naming the account.
+func TestReservedColourInConfig(t *testing.T) {
+	f := newFixture(t)
+	f.launchDeps("")
+	f.write(filepath.Join(f.home, ".config", "claude-profile", "config.json"),
+		`{"accounts": [{"email": "grey@example.com", "color": {"light": "#585858", "dark": "#767676", "xterm": 243}}],
+		"chromes": {"work": {"account": "grey@example.com"}}}`)
+	code := Run([]string{"status"}, f.d)
+	if code == 0 {
+		t.Fatalf("status succeeded: %s", f.out.String())
+	}
+	for _, want := range []string{"accounts[0].color (grey@example.com)", "xterm: 243 is reserved for accounts without a configured colour"} {
+		if !strings.Contains(f.errb.String(), want) {
+			t.Errorf("exit %d, stderr = %q, want it to contain %q", code, f.errb.String(), want)
+		}
+	}
+}
+
 func TestInterspersed(t *testing.T) {
 	fs := flag.NewFlagSet("x", flag.ContinueOnError)
 	fresh := fs.Bool("fresh", false, "")
