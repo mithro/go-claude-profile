@@ -141,8 +141,10 @@ claude-profile's are each in the file that implements them
 (`internal/cli/*.go`). claude-chrome's are nearly all added with
 `launcherCommand(…)` in `internal/chromecli/launch.go`, which parses the
 flags and calls a method of `internal/chrome/launcher`, where the work is. A
-command with an empty `summary` is internal (`scope-exec`, `clipbridge`,
-`cdp-broker`: run by claude-chrome itself) and hidden from help.
+command with an empty `summary` is hidden from help. claude-chrome's are
+internal (`scope-exec`, `clipbridge`, `cdp-broker`: run by claude-chrome
+itself). claude-profile's one, `color`, is not: it is the other spelling of
+`colour`, for users, and help lists only the one.
 
 ### claude-profile's pipeline
 

@@ -52,7 +52,8 @@ func Run(tty *os.File, m *Model, msgs <-chan any, stay func(Action)) (Action, er
 	return RunScreen(tty, m, msgs, stay, "", "")
 }
 
-// Screen is what RunScreen shows: the picker's Model, or the monitor's.
+// Screen is what RunScreen shows: the picker's Model, the monitor's, or the
+// list of colours (Colours).
 // Update takes a term.Key, a MsgResize or whatever arrives on msgs; View is
 // as many lines as the terminal has rows, each as wide as it.
 type Screen interface {

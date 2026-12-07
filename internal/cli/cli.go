@@ -118,7 +118,8 @@ func RunMultiCall(argv0 string, args []string, d Deps) int {
 	return runManagement(args, d)
 }
 
-// command is one management subcommand.
+// command is one management subcommand. One with no summary is not listed
+// in help.
 type command struct {
 	name    string
 	summary string
@@ -163,6 +164,9 @@ func printHelp(w io.Writer) {
 	cs := append([]command(nil), commands...)
 	sort.Slice(cs, func(i, j int) bool { return cs[i].name < cs[j].name })
 	for _, c := range cs {
+		if c.summary == "" {
+			continue // a second spelling of another command (color)
+		}
 		fmt.Fprintf(w, "  %-10s %s\n", c.name, c.summary)
 	}
 	fmt.Fprintf(w, "  %-10s %s\n  %-10s %s\n", "help", "show this help", "version", "print the version")

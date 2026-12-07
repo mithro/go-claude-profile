@@ -601,7 +601,9 @@ touching the real home directory.
   profiles from working.
 - The tool never writes inside a profile directory except to create it in
   `new`. It writes `config.json` only for `chrome PROFILE CHROME` (and the
-  picker's Chrome chooser), keeping the rest of the file.
+  picker's Chrome chooser), for `colour ACCOUNT` (an account's colour:
+  the picker's design, "Setting an account's colour") and to record a
+  profile's setup, keeping the rest of the file.
 
 ## Testing
 
