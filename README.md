@@ -626,7 +626,7 @@ then by profile, each account's Chromes after its profiles:
   and threads (its scope's when nothing else runs in that scope, else its
   processes'), and how many
   sessions may drive it and have selected it.
-- **A suspended session** (dimmed, `○`, `STATE` `suspended`) is one a
+- **A suspended session** (in dark grey, `○`, `STATE` `suspended`) is one a
   `claude-resume` placeholder holds in a tmux pane, as `sessions` finds
   them, under the profile whose directory has its transcript. It runs no
   process, so it has no CPU, memory or threads (`·`), no version, remote
@@ -671,9 +671,9 @@ sessions and is then kept up from what is added.
 While it is shown, the terminal's title is `claude monitor: 12 running,
 2 busy, 1 waiting, 1 suspended, 212% CPU, 15G` (the title before is put back on
 leaving, by terminals that keep one), and in tmux the window is named
-`claude monitor` when tmux names it itself (its `automatic-rename` is
-on); a window someone named is left alone, and on leaving tmux names it
-again.
+`claude monitor`. On leaving the window gets its name back (or tmux names
+it again, when its `automatic-rename` is on), unless it has been named
+something else meanwhile.
 
 Keys: `r` reads now, `q` or Esc quits. Where the screen cannot open (stdin
 is not a terminal), `monitor` is a usage error that names `--once` and

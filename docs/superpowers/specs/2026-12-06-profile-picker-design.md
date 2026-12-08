@@ -883,10 +883,14 @@ its own columns file and, in tmux, its window's name.
   narrower terminal dropping them, and **a settings list (`s`)** orders,
   shows and hides them, kept in the state directory.
 - **The terminal's title** has the figures, and the tmux window is
-  named `claude monitor` when tmux names it itself.
+  named `claude monitor`, whatever its name was (at first only when tmux
+  named it itself; the owner has `automatic-rename` off, so it never
+  was), and given its name back on leaving.
 - One column of space on the left; no task limit (the threads alone);
   `waiting` in yellow.
-- **Suspended sessions are shown**, dimmed, with the state `suspended`:
+- **Suspended sessions are shown**, in dark grey (SGR 90: the faint of
+  an idle running session looks the same in many terminals), with the
+  state `suspended`:
   the ones a `claude-resume` placeholder holds in a tmux pane, under
   their profile after its running ones, counted in the profile's row and
   the title apart from the running ones.
@@ -972,9 +976,10 @@ its own columns file and, in tmux, its window's name.
 - **The terminal's title** is written by the loop (`RunScreen`) for a
   screen that has a `Title()`, when it changes, between `ESC [ 22 ; 0 t`
   and `ESC [ 23 ; 0 t`, which keep and give back the one before. **The
-  tmux window** is renamed only when `#{automatic-rename}` is on, and
-  given back to tmux on leaving only when it still has the monitor's
-  name.
+  tmux window** is renamed whatever its name, and on leaving, only when
+  it still has the monitor's name, given back its old name when
+  `#{automatic-rename}` was off (rename-window turns it off on the
+  window) and its own `automatic-rename` as it was (unset, or set).
 - **The timer** is in `internal/cli/monitor.go`: it looks at the wait
   again every second, so losing the focus lengthens it and getting it
   back (or `r`) ends it.

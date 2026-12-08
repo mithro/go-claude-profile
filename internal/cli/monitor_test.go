@@ -375,27 +375,35 @@ func TestMonitorNamesTheTmuxWindow(t *testing.T) {
 	in := map[string]string{"TMUX": "/s/default,1,0", "TMUX_PANE": "%3"}
 	unset := "tmux -S /s/default set-option -w -u -t %3 automatic-rename"
 	setOn := "tmux -S /s/default set-option -w -t %3 automatic-rename on"
+	setOff := "tmux -S /s/default set-option -w -t %3 automatic-rename off"
+	nameBack := "tmux -S /s/default rename-window -t %3 bash"
 	for _, tc := range []struct {
 		name                   string
 		env                    map[string]string
 		auto, own, nameAtLeave string
+		old                    string // the window's name before
 		wantRename             bool
-		wantBack               string // the command that gives it back, "" for none
+		wantBack               string // the set-option that gives it back, "" for none
+		wantName               bool   // the old name is given back
 	}{
 		// The window takes the global option: it is unset on the window
 		// again, so that a later global setting reaches it.
-		{"tmux names it", in, "1", "", monitorWindowName, true, unset},
-		{"tmux names it, set on the window", in, "1", "on", monitorWindowName, true, setOn},
-		{"named since", in, "1", "", "mine", true, ""},
-		{"named by the person", in, "0", "", "", false, ""},
-		{"not in tmux", map[string]string{}, "1", "", "", false, ""},
+		{"tmux names it", in, "1", "", monitorWindowName, "bash", true, unset, false},
+		{"tmux names it, set on the window", in, "1", "on", monitorWindowName, "bash", true, setOn, false},
+		// automatic-rename off (globally, as many have it): the window is
+		// renamed all the same, and its name given back.
+		{"tmux does not name it", in, "0", "", monitorWindowName, "bash", true, unset, true},
+		{"named by the person", in, "0", "off", monitorWindowName, "bash", true, setOff, true},
+		{"named since", in, "0", "", "mine", "bash", true, "", false},
+		{"already so named", in, "0", "", "", monitorWindowName, false, "", false},
+		{"not in tmux", map[string]string{}, "1", "", "", "bash", false, "", false},
 	} {
 		var ran []string
 		d := Deps{Env: tc.env, Run: func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
 			ran = append(ran, strings.Join(argv, " "))
 			switch {
-			case slices.Contains(argv, "#{automatic-rename}"):
-				fmt.Fprintln(stdout, tc.auto)
+			case slices.Contains(argv, "#{automatic-rename} #{window_name}"):
+				fmt.Fprintln(stdout, tc.auto+" "+tc.old)
 			case slices.Contains(argv, "show-options"):
 				fmt.Fprintln(stdout, tc.own)
 			case slices.Contains(argv, "#{window_name}"):
@@ -411,6 +419,9 @@ func TestMonitorNamesTheTmuxWindow(t *testing.T) {
 			if strings.Contains(r, "set-option") {
 				back = r
 			}
+		}
+		if named := slices.Contains(ran, nameBack); named != tc.wantName {
+			t.Errorf("%s: the old name given back: %v: %q", tc.name, named, ran)
 		}
 		if renamed != tc.wantRename || back != tc.wantBack {
 			t.Errorf("%s: renamed %v, given back with %q: %q", tc.name, renamed, back, ran)

@@ -133,9 +133,9 @@ func newMonitorInputs(d Deps, w *world) monitorInputs {
 const monitorWindowName = "claude monitor"
 
 // nameTmuxWindow names the tmux window the monitor runs in "claude
-// monitor", when its name is tmux's own (automatic-rename is on: nobody
-// named it), and returns what puts that back. Outside tmux, or when the
-// window was named, it does nothing.
+// monitor", and returns what puts the window back as it was: its name
+// (or tmux naming it itself, when automatic-rename was on) and its own
+// automatic-rename. Outside tmux it does nothing.
 func nameTmuxWindow(d Deps) (restore func()) {
 	restore = func() {}
 	socket, pane, ok := tmux.Current(d.Env)
@@ -146,26 +146,35 @@ func nameTmuxWindow(d Deps) (restore func()) {
 		out, err := d.output(d.Env, append([]string{"tmux", "-S", socket}, args...)...)
 		return strings.TrimSpace(string(out)), err
 	}
-	auto, err := run("display-message", "-p", "-t", pane, "#{automatic-rename}")
-	if err != nil || auto != "1" {
+	// The window's name and whether tmux names it itself, to give back on
+	// leaving.
+	was, err := run("display-message", "-p", "-t", pane, "#{automatic-rename} #{window_name}")
+	if err != nil {
 		return restore
 	}
+	auto, old, _ := strings.Cut(was, " ")
 	// Whether the window has the option itself, or takes the global one:
 	// it is given back the same way, so that a later global setting
-	// still reaches it.
+	// still reaches it (rename-window sets it off on the window).
 	own, err := run("show-options", "-w", "-q", "-v", "-t", pane, "automatic-rename")
 	if err != nil {
+		return restore
+	}
+	if old == monitorWindowName {
 		return restore
 	}
 	if _, err := run("rename-window", "-t", pane, monitorWindowName); err != nil {
 		return restore
 	}
 	return func() {
-		// Back to tmux's own name, unless someone has named the window
-		// since.
+		// Back as it was, unless someone has named the window since.
 		name, err := run("display-message", "-p", "-t", pane, "#{window_name}")
 		if err != nil || name != monitorWindowName {
 			return
+		}
+		if auto != "1" {
+			// tmux will not name it again: the old name is given back.
+			_, _ = run("rename-window", "-t", pane, old)
 		}
 		if own == "" {
 			_, _ = run("set-option", "-w", "-u", "-t", pane, "automatic-rename")
