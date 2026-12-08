@@ -888,6 +888,11 @@ its own columns file and, in tmux, its window's name.
   was), and given its name back on leaving.
 - One column of space on the left; no task limit (the threads alone);
   `waiting` in yellow.
+- **The rows are a tree** (8 December 2026, later): a blank line above
+  each account; profiles indented under it, a row for each tmux session
+  under a profile and its sessions under that (`WHERE` is then only the
+  window's `index:name`), the sessions in no tmux pane last under `(no
+  tmux)`; window names whole.
 - **Suspended sessions are shown**, in dark grey (SGR 90: the faint of
   an idle running session looks the same in many terminals), with the
   state `suspended`:
@@ -946,11 +951,16 @@ its own columns file and, in tmux, its window's name.
 - **The table** (`monitor.Rows`) is rows of cells by column ID
   (`monitor.Columns`); `Row.Line` lays one out in a `View` (the width,
   the columns shown in their order, and how far it is scrolled): the
-  frozen part (a space, the mark, `WHERE` and the name) and then the
-  whole columns that fit from `Left`, each cell at its column's width.
-  When every column fits and nothing is scrolled, the name has what is
-  over; otherwise it has 28 columns, less on a narrow terminal, with
-  room always left for the widest column (55 columns at the least).
+  frozen part (a space, the row's indent, the mark, `WHERE` and the
+  name) and then the whole columns that fit from `Left`, each cell at
+  its column's width. `WHERE` is as wide as the widest window's
+  (`WhereWidth`, at least 8, given in `View.Where`), less only what a
+  terminal too narrow for it cannot give: its width changes only when the
+  windows do. When every column fits and nothing is scrolled, the name
+  has what is over; otherwise it has 28 columns, less on a narrow
+  terminal, with room always left for the widest column (45 columns at
+  the least). A blank row is one the cursor steps over, in the way it was
+  moving.
   Each piece carries an SGR code where the cell says something (waiting,
   an outdated version, remote control, a selected Chrome, memory near
   its limit); `internal/tui.Monitor` adds the row's own and the cursor's

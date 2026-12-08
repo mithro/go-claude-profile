@@ -576,21 +576,30 @@ then by profile, each account's Chromes after its profiles:
 
 ```
  claude-profile monitor              claude 2.1.339    12 running,   2 busy   23:37:09   every 5s (viewed)
-   WHERE                    NAME                         STATE        CPU   MEM/MAX  PEAK TASKS MODEL         OUT   CTX
+         WHERE     NAME                           STATE        CPU   MEM/MAX  PEAK TASKS MODEL         OUT   CTX
+
  work@example.com
- work  (slice, 3 running, 1 suspended)                                212%     15G/-   16G  1501
- ● proj 3:monitor           monitor fixes                busy          96% 2.3G/8.0G  5.6G   367 fable-5-2    234k  145k
- ◐ proj 2:ship              shipments                    waiting        0% 560M/8.0G  2.3G    88 opus-5-5     1.3M  244k
- ◐ notes 1:bash             notes-51                     idle           0% 584M/8.0G  612M    75 opus-5-5      35k  189k
- ○ proj 5:docs              write the docs               suspended      ·         ·     ·     · opus-5-5      88k  120k
- ◇ Chrome work  (2 may drive, 1 selected)                running        1%    194M/-  904M   295
+   work  (slice, 3 running, 1 suspended)                      212%     15G/-   16G  1501
+     notes
+       ◐ 1:bash    notes-51                       idle          0% 584M/8.0G  612M    75 opus-5-5      35k  189k
+     proj
+       ◐ 2:ship    shipments                      waiting       0% 560M/8.0G  2.2G    88 opus-5-5     1.3M  244k
+       ● 3:monitor monitor fixes                  busy         96% 2.3G/8.0G  5.5G   367 fable-5-2    234k  145k
+       ○ 5:docs    write the docs                 suspended      ·         ·     ·     · opus-5-5      88k  120k
+   ◇ Chrome work  (2 may drive, 1 selected)       running       1%    194M/-  904M   295
  ↑↓ rows  ←→ columns  s settings  r read now  q quit   columns ◀0 4▶
 ```
 
+- **The rows are a tree:** each account (with a blank line above it),
+  its profiles, each profile's sessions under a row for each tmux session
+  they are in (in the order of the tmux sessions' names, then of the
+  windows' indexes; the sessions in no tmux pane last, under `(no
+  tmux)`), and the account's Chromes.
 - **On the left, and never scrolled:** the mark (`●` busy, `◐` not,
   yellow while waiting for an answer or a permission, `○` suspended), **`WHERE`** (the
-  tmux session, then the window's index and name: `proj 3:monitor`) and
-  **`NAME`**.
+  window's index and name, `3:monitor`, as wide as the longest window
+  name so that every one is whole; cut only on a terminal too narrow for
+  it) and **`NAME`**.
 - **A profile's row** is its systemd slice (`claude-<profile>.slice`):
   everything started in it together, against the slice's limits. A profile with nothing running or suspended and no slice is left out.
 - **A session's row** is its own scope: CPU as a rate (100% is one whole
@@ -640,11 +649,11 @@ then by profile, each account's Chromes after its profiles:
 resized. When every column fits, the name has what is over. When they do
 not, `←` and `→` scroll the columns one at a time while the left part
 stays; the footer says how many columns are past each edge. The least is
-55 columns and 4 rows; smaller than that it says so.
+45 columns and 4 rows; smaller than that it says so.
 
 **The cursor** is the reversed row (`>` without colours): `↑` `↓` move it,
 `PgUp` `PgDn` a screen, `Home` `End` to the ends, and the rows shown
-follow it. A new reading leaves it on the same session (or profile, or
+follow it. It steps over the blank lines. A new reading leaves it on the same session (or profile, or
 Chrome), wherever that now is.
 
 **Settings** (`s` or `c`) list the columns: `↑` `↓` choose one, `-` and `+` (or
