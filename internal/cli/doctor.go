@@ -95,6 +95,7 @@ func cmdDoctor(args []string, d Deps) int {
 	check("tmpfiles cleanup timer", checkTimer(d))
 	doctorPluginsTimer(d, w)
 	doctorFailedReinstalls(d, w)
+	doctorPending(d, w)
 	for _, p := range w.profiles {
 		switch {
 		case p.Twin != "":

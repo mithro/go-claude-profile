@@ -831,14 +831,21 @@ give `claude` its `PATH` and, for marketplaces cloned over ssh,
   and gives the command.
 - **A reinstall cut short.** Before the uninstall, a record (profile
   name and directory, plugin ID, `settings.json`'s bytes, whether it
-  existed, its mode) is written, 0600, to
+  existed, its mode, whether the marketplace was in
+  `known_marketplaces.json`) is written, 0600, to
   `plugins-update-pending/<hash>.json` in the state directory, and
   removed once the install and the restore are done. A run stopped in
   between (the unit's timeout, Ctrl-C) or whose install failed leaves it;
   each run, before anything else and for any profile, finishes every
   record it finds (`finishPending`): the install if the plugin is not
-  installed, then the restore. A record whose profile is gone is removed,
-  said as a failure. `--dry-run` lists them (`would be installed again`).
+  installed, then the restore. A record that can never be finished is
+  removed, said as a failure once, rather than failing every run: its
+  profile is gone, its marketplace's clone no longer lists the plugin
+  (`NotOffered`), or the marketplace was known and has left
+  `known_marketplaces.json`. `--dry-run` lists them (`would be installed
+  again`, or `settings.json would be put back` where the plugin is
+  installed) and removes nothing. `doctor` notes each record
+  (`doctorPending`).
 - **A reinstall that failed is not retried blindly.** A failed uninstall
   or install, or a copy that still differs afterwards, is remembered in
   `plugins-update-failed.json` (profile directory, ID, `Offered`, why,

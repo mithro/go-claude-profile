@@ -610,6 +610,12 @@ func TestPluginsUpdateFinishesACutShortReinstall(t *testing.T) {
 		t.Fatal("fixer@mine is installed after its install failed")
 	}
 
+	// doctor notes it.
+	f.run("claude-profile", "doctor")
+	if want := "note  profile work: plugin fixer@mine was uninstalled by a reinstall that was cut short; the next claude-profile plugins update installs it again (record " + pending; !strings.Contains(f.out.String(), want) {
+		t.Errorf("doctor lacks %q:\n%s", want, f.out)
+	}
+
 	// A dry run says it, and changes nothing.
 	if code := f.run("claude-profile", "plugins", "update", "--dry-run"); !strings.Contains(f.out.String(), "work: fixer@mine would be installed again: a reinstall was cut short\n") {
 		t.Errorf("dry run: exit %d: %s%s", code, f.out, f.errb)
@@ -646,6 +652,9 @@ func TestPluginsUpdateFinishesACutShortReinstall(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.calls = nil
+	if f.run("claude-profile", "plugins", "update", "--dry-run", "other"); !strings.Contains(f.out.String(), "work: tidy@mine: settings.json would be put back: a reinstall was cut short after the install\n") {
+		t.Errorf("dry run after the install:\n%s", f.out)
+	}
 	if code := f.run("claude-profile", "plugins", "update", "other"); code != exitOK || len(c.calls) != 0 {
 		t.Fatalf("after the install: exit %d, calls %q: %s%s", code, c.calls, f.out, f.errb)
 	}
@@ -655,3 +664,56 @@ func TestPluginsUpdateFinishesACutShortReinstall(t *testing.T) {
 }
 
 func profileAt(name, dir string) profile.Profile { return profile.Profile{Name: name, Dir: dir} }
+
+// A record that can never be finished (the marketplace no longer lists
+// the plugin, or has left known_marketplaces.json) is dropped once, with
+// a failure, rather than failing every run.
+func TestPluginsUpdateDropsAnUnfinishableRecord(t *testing.T) {
+	f, c, work := pluginsFixture(t)
+	w, err := load(f.d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := filepath.Join(f.home, ".local", "state", "claude-profile", "plugins-update-pending")
+	for _, rec := range []pendingReinstall{
+		{Profile: "work", Dir: work, ID: "dropped@mine", Known: true},
+		{Profile: "work", Dir: work, ID: "left@away", Known: true},
+		{Profile: "work", Dir: work, ID: "dir@anthropic-plugin-directory"},
+	} {
+		if _, err := rec.save(w); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.fail = []string{"plugin install dir@"}
+	if code := f.run("claude-profile", "plugins", "update", "--dry-run"); code != exitFail {
+		t.Errorf("dry run: exit %d", code)
+	}
+	if records, _ := os.ReadDir(pending); len(records) != 3 {
+		t.Errorf("the dry run removed records: %v", records)
+	}
+	if code := f.run("claude-profile", "plugins", "update"); code != exitFail {
+		t.Fatalf("exit %d: %s%s", code, f.out, f.errb)
+	}
+	for _, want := range []string{
+		"dropped@mine: a reinstall was cut short after the uninstall, and its marketplace no longer lists it: it is not installed again, and its record ",
+		"left@away: a reinstall was cut short after the uninstall, and its marketplace away has left known_marketplaces.json: it is not installed again",
+		"dir@anthropic-plugin-directory: UNINSTALLED and not installed again",
+	} {
+		if !strings.Contains(f.errb.String(), want) {
+			t.Errorf("stderr lacks %q:\n%s", want, f.errb)
+		}
+	}
+	// The one Claude Code may still install (a marketplace it resolves
+	// without known_marketplaces.json) stays, to be tried again.
+	if records, _ := os.ReadDir(pending); len(records) != 1 {
+		t.Errorf("records: %v", records)
+	}
+	c.fail = nil
+	f.write(filepath.Join(work, "plugins", "marketplaces", "anthropic-plugin-directory", "plugins", "dir", "SKILL.md"), "dir", 0o644)
+	if code := f.run("claude-profile", "plugins", "update"); code != exitOK || !strings.Contains(f.out.String(), "work: dir@anthropic-plugin-directory reinstalled (a reinstall cut short is finished)") {
+		t.Errorf("again: exit %d: %s%s", code, f.out, f.errb)
+	}
+	if records, _ := os.ReadDir(pending); len(records) != 0 {
+		t.Errorf("records: %v", records)
+	}
+}

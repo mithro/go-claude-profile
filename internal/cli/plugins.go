@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mithro/go-claude-profile/internal/configs"
 	"github.com/mithro/go-claude-profile/internal/launch"
 	"github.com/mithro/go-claude-profile/internal/plugins"
 	"github.com/mithro/go-claude-profile/internal/profile"
@@ -365,7 +366,8 @@ func (u *pluginUpdate) reinstall(in plugins.Install, c plugins.Comparison) {
 	// Recorded before the uninstall, removed once the plugin is back: a
 	// run stopped in between (the unit's timeout, Ctrl-C) leaves it, and
 	// the next run finishes the reinstall (finishPending).
-	rec := pendingReinstall{Profile: u.p.Name, Dir: u.p.Dir, ID: in.ID, Settings: before, Existed: existed, Mode: uint32(mode.Perm())}
+	known, _ := configs.Marketplaces(u.p.Dir)
+	rec := pendingReinstall{Profile: u.p.Name, Dir: u.p.Dir, ID: in.ID, Settings: before, Existed: existed, Mode: uint32(mode.Perm()), Known: known[in.Marketplace]}
 	record, err := rec.save(u.w)
 	if err != nil {
 		u.failed("%s: not reinstalled: %v", in.ID, err)
@@ -505,6 +507,45 @@ type pendingReinstall struct {
 	Settings []byte `json:"settings"`
 	Existed  bool   `json:"settings_existed"`
 	Mode     uint32 `json:"settings_mode"`
+	// Known is whether the plugin's marketplace was in
+	// known_marketplaces.json when the reinstall began: one that has left
+	// it since cannot give the plugin back.
+	Known bool `json:"marketplace_known"`
+}
+
+// pendingRecord is a record found, at path; err when it cannot be read.
+type pendingRecord struct {
+	path string
+	rec  pendingReinstall
+	err  error
+}
+
+// readPending reads the records of reinstalls begun and not finished.
+func readPending(w *world) ([]pendingRecord, error) {
+	entries, err := os.ReadDir(pendingDir(w))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []pendingRecord
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		r := pendingRecord{path: filepath.Join(pendingDir(w), e.Name())}
+		data, err := os.ReadFile(r.path)
+		if err == nil {
+			err = json.Unmarshal(data, &r.rec)
+		}
+		if err == nil && (r.rec.Dir == "" || r.rec.ID == "") {
+			err = errors.New("it names no profile directory or plugin")
+		}
+		r.err = err
+		out = append(out, r)
+	}
+	return out, nil
 }
 
 // pendingDir holds the records of reinstalls begun, one file each.
@@ -532,39 +573,49 @@ func (r pendingReinstall) save(w *world) (string, error) {
 // is installed again and settings.json put back. With dryRun it says what
 // it would do. It reports whether all went well.
 func finishPending(d Deps, w *world, claude string, dryRun, verbose bool) bool {
-	entries, err := os.ReadDir(pendingDir(w))
-	if errors.Is(err, fs.ErrNotExist) {
-		return true
-	}
+	records, err := readPending(w)
 	if err != nil {
 		fmt.Fprintf(d.Stderr, "%s: %v\n", toolName, err)
 		return false
 	}
 	ok := true
-	for _, e := range entries {
-		if !strings.HasSuffix(e.Name(), ".json") {
-			continue
-		}
-		record := filepath.Join(pendingDir(w), e.Name())
-		var rec pendingReinstall
-		data, err := os.ReadFile(record)
-		if err == nil {
-			err = json.Unmarshal(data, &rec)
-		}
-		if err != nil || rec.Dir == "" || rec.ID == "" {
-			fmt.Fprintf(d.Stderr, "%s: %s: not a reinstall's record (%v): look at it and remove it\n", toolName, record, err)
+	for _, r := range records {
+		record, rec := r.path, r.rec
+		if r.err != nil {
+			fmt.Fprintf(d.Stderr, "%s: %s: not a reinstall's record (%v): look at it and remove it\n", toolName, record, r.err)
 			ok = false
 			continue
 		}
 		u := pluginUpdate{d: d, w: w, claude: claude, p: profile.Profile{Name: rec.Profile, Dir: rec.Dir}, dryRun: dryRun, verbose: verbose, ok: true}
-		switch _, have, err := u.installed(rec.ID); {
-		case err != nil:
-			u.failed("%s: %v", rec.ID, err)
-		case !isDir(rec.Dir):
-			u.failed("%s: a reinstall was cut short, and the profile %s is gone: its record %s is removed", rec.ID, rec.Dir, record)
+		// drop removes a record that can never be finished, once, with
+		// a failure that says why.
+		drop := func(why string) {
+			u.failed("%s: a reinstall was cut short after the uninstall, and %s: it is not installed again, and its record %s is removed", rec.ID, why, record)
 			if !dryRun {
 				os.Remove(record)
 			}
+		}
+		_, have, err := u.installed(rec.ID)
+		in := plugins.Install{ID: rec.ID, Scope: "user"}
+		in.Name, in.Marketplace = plugins.SplitID(rec.ID)
+		var c plugins.Comparison
+		var known map[string]bool
+		if err == nil && !have {
+			if c, err = plugins.Compare(rec.Dir, in); err == nil {
+				known, err = configs.Marketplaces(rec.Dir)
+			}
+		}
+		switch {
+		case !isDir(rec.Dir):
+			drop("the profile " + rec.Dir + " is gone")
+		case err != nil:
+			u.failed("%s: %v", rec.ID, err)
+		case !have && c.Verdict == plugins.NotOffered:
+			drop(c.Why)
+		case !have && rec.Known && !known[in.Marketplace]:
+			drop("its marketplace " + in.Marketplace + " has left known_marketplaces.json")
+		case dryRun && have:
+			u.changed("%s: settings.json would be put back: a reinstall was cut short after the install", rec.ID)
 		case dryRun:
 			u.changed("%s would be installed again: a reinstall was cut short", rec.ID)
 		case have:
@@ -582,6 +633,24 @@ func finishPending(d Deps, w *world, claude string, dryRun, verbose bool) bool {
 		ok = ok && u.ok
 	}
 	return ok
+}
+
+// doctorPending notes each reinstall begun and not finished: the next
+// plugins update finishes it.
+func doctorPending(d Deps, w *world) {
+	records, err := readPending(w)
+	if err != nil {
+		fmt.Fprintf(d.Stdout, "note  plugins update: %v\n", err)
+		return
+	}
+	for _, r := range records {
+		if r.err != nil {
+			fmt.Fprintf(d.Stdout, "note  plugins update: %s is not a reinstall's record (%v): look at it and remove it\n", r.path, r.err)
+			continue
+		}
+		fmt.Fprintf(d.Stdout, "note  profile %s: plugin %s was uninstalled by a reinstall that was cut short; the next %s plugins update installs it again (record %s)\n",
+			term.Printable(r.rec.Profile), term.Printable(r.rec.ID), toolName, r.path)
+	}
 }
 
 func isDir(path string) bool {

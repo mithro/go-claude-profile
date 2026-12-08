@@ -1427,7 +1427,13 @@ The reinstall is recorded (in `~/.local/state/claude-profile/`) before the
 uninstall and the record removed once the plugin is back. A run stopped in
 between (the 15 minutes, Ctrl-C) or whose install failed leaves the
 record, and every later run first finishes such a reinstall, for any
-profile: it installs the plugin and puts `settings.json` back.
+profile: it installs the plugin and puts `settings.json` back. `doctor`
+notes each record left. A record that can never be finished (the profile
+is gone, the marketplace no longer lists the plugin, or has left
+`known_marketplaces.json`) is removed by the next run, with a failure
+that says so. To give one up by hand, delete its file in
+`~/.local/state/claude-profile/plugins-update-pending/` (and install the
+plugin yourself if you want it).
 
 A reinstall that fails, or after which the copy still differs, is a
 failure of that run, and is remembered with what the marketplace offered
