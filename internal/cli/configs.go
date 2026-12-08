@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/mithro/go-claude-profile/internal/config"
 	"github.com/mithro/go-claude-profile/internal/configs"
@@ -68,14 +70,36 @@ func toolEnv(env map[string]string, dir string) []string {
 	return launch.EnvList(env)
 }
 
+// connectorsEnv is toolEnv without the API key and token too: with either
+// set, Claude Code fetches no claude.ai connectors, and the ones to deny
+// are those of the profile's claude.ai login.
+func connectorsEnv(env map[string]string, dir string) []string {
+	env = maps.Clone(env)
+	delete(env, "ANTHROPIC_API_KEY")
+	delete(env, "ANTHROPIC_AUTH_TOKEN")
+	return toolEnv(env, dir)
+}
+
+// connectorsTimeout is how long `claude mcp list` may take: a server that
+// does not answer must not hold up apply or doctor.
+var connectorsTimeout = 60 * time.Second
+
 // accountConnectors asks Claude Code which claude.ai connectors the account
 // of the profile in dir has: `claude mcp list`, which makes no model
 // request but does connect to the servers it lists. It is run in an empty
 // directory of its own, so that no project's servers or choices come into
-// it, and Claude Code starts none of the profile's stdio servers in a
-// folder that is not trusted. A connector settings.json denies is not
-// reported.
+// it, and Claude Code (2.1.339) starts none of the profile's stdio servers
+// in a folder that is not trusted. It is stopped after connectorsTimeout.
+// A connector settings.json denies is not reported. An answer that cannot
+// be read is an error (configs.ParseMCPList). It is not asked when the
+// profile's .claude.json or .credentials.json is a link: Claude Code
+// could write through it to another profile's file.
 func accountConnectors(d Deps, w *world, dir configs.Dir) ([]string, error) {
+	for _, path := range []string{dir.GlobalJSON, filepath.Join(dir.Path, ".credentials.json")} {
+		if isLink(path) {
+			return nil, fmt.Errorf("not asked: %s is a link to a file other profiles use, which Claude Code could write to", path)
+		}
+	}
 	claude, err := launch.ResolveClaude(w.cfg.ClaudePath, d.Env["PATH"], w.home, d.Self)
 	if err != nil {
 		return nil, err
@@ -89,7 +113,13 @@ func accountConnectors(d Deps, w *world, dir configs.Dir) ([]string, error) {
 	}
 	defer os.RemoveAll(empty)
 	var out, errOut bytes.Buffer
-	if err := d.RunIn(empty, []string{claude, "mcp", "list"}, toolEnv(d.Env, dir.Path), &out, &errOut); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), connectorsTimeout)
+	defer cancel()
+	err = d.RunIn(ctx, empty, []string{claude, "mcp", "list"}, connectorsEnv(d.Env, dir.Path), &out, &errOut)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return nil, fmt.Errorf("claude mcp list did not finish within %v", connectorsTimeout)
+	}
+	if err != nil {
 		msg := strings.TrimSpace(errOut.String())
 		if i := strings.LastIndexByte(msg, '\n'); i >= 0 {
 			msg = msg[i+1:]
@@ -99,7 +129,7 @@ func accountConnectors(d Deps, w *world, dir configs.Dir) ([]string, error) {
 		}
 		return nil, fmt.Errorf("claude mcp list: %v", err)
 	}
-	return configs.ParseMCPList(out.String()), nil
+	return configs.ParseMCPList(out.String())
 }
 
 // forProfile is e for the profile in dir: with the claude.ai connectors its

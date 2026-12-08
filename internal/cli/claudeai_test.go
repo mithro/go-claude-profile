@@ -1,11 +1,16 @@
 package cli
 
 import (
+	"context"
+	"errors"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 const claudeAIConfig = `{"configs": {"work": {"from": "clean", "claude_ai": {"connectors": ["Claude Docs"], "synced_plugins": false}}}}`
@@ -30,6 +35,9 @@ func TestNewDeniesTheConnectorsTheConfigDoesNotAllow(t *testing.T) {
 	f.config(claudeAIConfig)
 	c.connectors = []string{"Claude Docs", "Gmail", "Google Drive"}
 	f.d.Env["CLAUDECODE"] = "1"
+	f.d.Env["CLAUDE_CODE_ENTRYPOINT"] = "cli"
+	f.d.Env["ANTHROPIC_API_KEY"] = "sk-example"
+	f.d.Env["ANTHROPIC_AUTH_TOKEN"] = "token-example"
 	if code := f.run("claude-profile", "new", "work"); code != exitOK {
 		t.Fatalf("exit %d: %s", code, f.errb)
 	}
@@ -44,7 +52,8 @@ func TestNewDeniesTheConnectorsTheConfigDoesNotAllow(t *testing.T) {
 		t.Errorf("mcp list is not run after the login: %q", c.calls)
 	}
 	j := slices.Index(c.calls, "mcp list")
-	if env := c.envs[j]; env["CLAUDE_CONFIG_DIR"] != dir || env["CLAUDECODE"] != "" {
+	if env := c.envs[j]; env["CLAUDE_CONFIG_DIR"] != dir || env["CLAUDECODE"] != "" || env["CLAUDE_CODE_ENTRYPOINT"] != "" ||
+		env["ANTHROPIC_API_KEY"] != "" || env["ANTHROPIC_AUTH_TOKEN"] != "" {
 		t.Errorf("mcp list's environment: %v", env)
 	}
 	if len(c.listDirs) != 1 || !strings.HasPrefix(c.listDirs[0], filepath.Join(f.home, ".claude-tmp")+"/") {
@@ -161,5 +170,88 @@ func TestApplyDryRunShowsTheDenials(t *testing.T) {
 	}
 	if after := readJSON(t, filepath.Join(dir, "settings.json")); mustJSON(t, after) != mustJSON(t, before) {
 		t.Error("the dry run changed settings.json")
+	}
+}
+
+// Whenever Claude Code's answer cannot be had or read, apply denies what it
+// knows and fails, and doctor notes it: nothing is taken for "no
+// connectors".
+func TestConnectorsWhenTheAnswerIsNoAnswer(t *testing.T) {
+	disabled := "Checking MCP server health…\n\nclaude.ai connectors are disabled because ANTHROPIC_API_KEY or another auth source is set\n"
+	garbled := "Checking MCP server health…\n\n* Gmail [connected]\n"
+	for name, tc := range map[string]struct {
+		prepare func(f *fixture, c *fakeClaude, dir string)
+		why     string
+	}{
+		"it hangs": {func(f *fixture, c *fakeClaude, dir string) { c.hang = true }, "claude mcp list did not finish within 50ms"},
+		"connectors disabled": {func(f *fixture, c *fakeClaude, dir string) { c.listOut = &disabled },
+			"Claude Code says: claude.ai connectors are disabled because ANTHROPIC_API_KEY or another auth source is set"},
+		"another shape": {func(f *fixture, c *fakeClaude, dir string) { c.listOut = &garbled }, "claude mcp list listed no server, and did not say there is none"},
+		".claude.json a link": {func(f *fixture, c *fakeClaude, dir string) {
+			shared := filepath.Join(f.home, "shared.json")
+			if err := os.Rename(filepath.Join(dir, ".claude.json"), shared); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(shared, filepath.Join(dir, ".claude.json")); err != nil {
+				t.Fatal(err)
+			}
+		}, "not asked: " + "DIR/.claude.json is a link to a file other profiles use, which Claude Code could write to"},
+		".credentials.json a link": {func(f *fixture, c *fakeClaude, dir string) {
+			f.write(filepath.Join(f.home, "creds.json"), "{}", 0o600)
+			if err := os.Symlink(filepath.Join(f.home, "creds.json"), filepath.Join(dir, ".credentials.json")); err != nil {
+				t.Fatal(err)
+			}
+		}, "not asked: DIR/.credentials.json is a link"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, c, _ := configsFixture(t)
+			f.config(claudeAIConfig)
+			c.connectors = []string{"Claude Docs", "Gmail"}
+			if code := f.run("claude-profile", "new", "work"); code != exitOK {
+				t.Fatalf("exit %d: %s", code, f.errb)
+			}
+			dir := filepath.Join(f.home, ".claude-work")
+			defer func(old time.Duration) { connectorsTimeout = old }(connectorsTimeout)
+			connectorsTimeout = 50 * time.Millisecond
+			tc.prepare(f, c, dir)
+			c.calls = nil
+			why := strings.ReplaceAll(tc.why, "DIR", dir)
+			if code := f.run("claude-profile", "apply", "work"); code != exitFail || !strings.Contains(f.errb.String(), "FAILED: claude.ai connectors: Claude Code could not be asked which the account has ("+why) {
+				t.Errorf("apply: exit %d:\n%s", code, f.errb)
+			}
+			if got, want := deniedIn(t, dir), []string{"claude.ai Gmail"}; !slices.Equal(got, want) {
+				t.Errorf("deniedMcpServers = %q, want %q", got, want)
+			}
+			f.run("claude-profile", "doctor")
+			if !strings.Contains(f.out.String(), "note  profile work: claude.ai connectors: Claude Code could not be asked which the account has ("+why) {
+				t.Errorf("doctor:\n%s", f.out)
+			}
+			if strings.HasSuffix(name, "a link") && slices.Contains(c.calls, "mcp list") {
+				t.Errorf("mcp list was run: %q", c.calls)
+			}
+		})
+	}
+}
+
+// The real RunIn stops the program when its deadline passes, and runs it in
+// the directory it is given.
+func TestOSRunInStopsAtTheDeadline(t *testing.T) {
+	sleep, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Skip("no sleep")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if err := OSDeps().RunIn(ctx, t.TempDir(), []string{sleep, "30"}, nil, io.Discard, io.Discard); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err = %v", err)
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("took %v", took)
+	}
+	dir := t.TempDir()
+	var out strings.Builder
+	if err := OSDeps().RunIn(context.Background(), dir, []string{"/bin/sh", "-c", "pwd"}, nil, &out, io.Discard); err != nil || strings.TrimSpace(out.String()) != dir {
+		t.Errorf("pwd: %q, %v", out.String(), err)
 	}
 }

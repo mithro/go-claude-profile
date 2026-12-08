@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"io/fs"
@@ -81,7 +82,7 @@ func newFixture(t *testing.T) *fixture {
 			f.runs = append(f.runs, argv)
 			return f.ran(argv, stdout)
 		},
-		RunIn: func(dir string, argv, env []string, stdout, stderr io.Writer) error {
+		RunIn: func(ctx context.Context, dir string, argv, env []string, stdout, stderr io.Writer) error {
 			f.runMu.Lock()
 			defer f.runMu.Unlock()
 			f.runs = append(f.runs, argv)

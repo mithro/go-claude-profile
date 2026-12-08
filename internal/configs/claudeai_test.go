@@ -13,15 +13,42 @@ func TestParseMCPList(t *testing.T) {
 		"claude.ai Claude Docs: https://api.example.com/v1/pages/mcp - ✔ Connected\n" +
 		"claude.ai Gmail: https://gmail.example.com/mcp/v1 - ✔ Connected\r\n" +
 		"claude.ai lastminute.com: https://lm.example.com/mcp - ! Needs authentication\n" +
+		"claude.ai Notes: Work - Home: https://notes.example.com/mcp - ✘ Failed to connect: timed out\n" +
 		"plugin:x:y: node /p/server.js - - Not checked (folder not trusted; run `claude` here)\n" +
 		"playwright: http://127.0.0.1:1/mcp (HTTP) - ✔ Connected\n" +
-		"claude.ai Gmail: https://gmail.example.com/mcp/v1 - ✔ Connected\n" +
-		"claude.ai : nothing\n"
-	if got, want := ParseMCPList(out), []string{"Claude Docs", "Gmail", "lastminute.com"}; !slices.Equal(got, want) {
-		t.Errorf("ParseMCPList = %q, want %q", got, want)
+		"claude.ai Gmail: https://gmail.example.com/mcp/v1 - ✔ Connected\n"
+	got, err := ParseMCPList(out)
+	if want := []string{"Claude Docs", "Gmail", "Notes: Work - Home", "lastminute.com"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("ParseMCPList = %q, %v; want %q", got, err, want)
 	}
-	if got := ParseMCPList("No MCP servers configured.\n"); got != nil {
-		t.Errorf("no servers: %q", got)
+
+	// Colours and CRLF are taken off.
+	coloured := "\x1b[2mChecking MCP server health…\x1b[0m\r\n\r\n\x1b[1mclaude.ai Gmail\x1b[0m: https://g.example.com/mcp - \x1b[32m✔ Connected\x1b[39m\r\n"
+	if got, err := ParseMCPList(coloured); err != nil || !slices.Equal(got, []string{"Gmail"}) {
+		t.Errorf("coloured: %q, %v", got, err)
+	}
+
+	// Servers, and no connector: none, and not nil.
+	if got, err := ParseMCPList("Checking MCP server health…\n\nplaywright: http://127.0.0.1:1/mcp (HTTP) - ✔ Connected\n"); err != nil || got == nil || len(got) != 0 {
+		t.Errorf("no connector: %q, %v", got, err)
+	}
+	if got, err := ParseMCPList("No MCP servers configured. Use `claude mcp add` to add a server.\n"); err != nil || got == nil || len(got) != 0 {
+		t.Errorf("no servers: %q, %v", got, err)
+	}
+
+	// An answer that cannot be read is no answer: it denies nothing by
+	// mistake.
+	for name, out := range map[string]string{
+		"empty":       "",
+		"header only": "Checking MCP server health…\n\n",
+		"disabled": "Checking MCP server health…\n\nclaude.ai connectors are disabled because ANTHROPIC_API_KEY or another auth source is set\n" +
+			"playwright: http://127.0.0.1:1/mcp (HTTP) - ✔ Connected\n",
+		"a connector line of another shape": "Checking MCP server health…\n\nclaude.ai Gmail (https://g.example.com/mcp) Connected\n",
+		"lines of another shape":            "Checking MCP server health…\n\n* Gmail [connected]\n* playwright [connected]\n",
+	} {
+		if got, err := ParseMCPList(out); err == nil {
+			t.Errorf("%s: %q and no error", name, got)
+		}
 	}
 }
 

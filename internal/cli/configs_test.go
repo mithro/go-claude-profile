@@ -2,6 +2,7 @@ package cli
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,6 +43,10 @@ type fakeClaude struct {
 	// listDirs are the directories it was run in.
 	connectors []string
 	listDirs   []string
+	// hang makes mcp list wait until it is stopped; listOut, when set, is
+	// what it prints instead.
+	hang    bool
+	listOut *string
 }
 
 func (c *fakeClaude) edit(path string, change func(map[string]any)) error {
@@ -206,8 +211,16 @@ func configsFixture(t *testing.T) (*fixture, *fakeClaude, string) {
 		`{"oauthAccount": {"emailAddress": "me@example.com"}, "mcpServers": {"tracker": {"type": "http", "url": "https://example.com/mcp", "headers": {"Authorization": "Bearer sekrit-token"}}, "local": {"command": "srv", "args": ["--port", 1]}}}`, 0o644)
 	c := &fakeClaude{f: f, markets: map[string]string{"anthropics/official": "official", "me/plugins": "mine"}, fail: map[string]bool{}}
 	f.d.Run = c.run
-	f.d.RunIn = func(dir string, argv, env []string, stdout, stderr io.Writer) error {
+	f.d.RunIn = func(ctx context.Context, dir string, argv, env []string, stdout, stderr io.Writer) error {
 		c.listDirs = append(c.listDirs, dir)
+		if c.hang {
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		if c.listOut != nil {
+			_, err := io.WriteString(stdout, *c.listOut)
+			return err
+		}
 		if entries, err := os.ReadDir(dir); err != nil || len(entries) > 0 {
 			return fmt.Errorf("not run in an empty directory: %v %v", entries, err)
 		}

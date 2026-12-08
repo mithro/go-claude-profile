@@ -2,9 +2,11 @@ package configs
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"maps"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -20,24 +22,52 @@ const (
 	keySeen = "claudeAiMcpEverConnected"
 )
 
+var (
+	// escapes are the terminal's colour and title sequences.
+	escapes = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]|\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)|\x1b[@-_]")
+	// serverLine is a line of `claude mcp list` about one server:
+	// "NAME: TARGET - STATUS".
+	serverLine = regexp.MustCompile(`^\S.*?: .+ - .*$`)
+	// connectorLine is one about a claude.ai connector, whose target is
+	// a URL: the name is everything before the ": " in front of it, so a
+	// name may hold ": " and " - " itself.
+	connectorLine = regexp.MustCompile(`^claude\.ai (.+?): [A-Za-z][A-Za-z0-9+.-]*://\S*(?: \([A-Za-z]+\))? - .*$`)
+)
+
 // ParseMCPList is the claude.ai connectors in what `claude mcp list`
-// prints, by name without "claude.ai ", sorted: its lines
+// prints, by name without "claude.ai ", sorted, and not nil: its lines
 // "claude.ai NAME: URL - STATUS". A connector the settings deny is not
-// among them.
-func ParseMCPList(out string) []string {
-	var names []string
-	for _, line := range strings.Split(out, "\n") {
-		rest, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), config.ConnectorPrefix)
-		if !ok {
-			continue
-		}
-		name, _, ok := strings.Cut(rest, ": ")
-		if ok && name != "" {
-			names = append(names, name)
+// among them. An answer that cannot be read is an error, never "none":
+// nothing printed, no line about any server and no "No MCP servers
+// configured", a "claude.ai" line of another shape, or Claude Code saying
+// that claude.ai connectors are disabled (another auth source is set).
+func ParseMCPList(out string) ([]string, error) {
+	names := []string{}
+	servers, none := 0, false
+	for _, line := range strings.Split(escapes.ReplaceAllString(out, ""), "\n") {
+		line = strings.TrimSpace(line)
+		lower := strings.ToLower(line)
+		switch {
+		case strings.Contains(lower, "claude.ai connectors are disabled"):
+			return nil, fmt.Errorf("Claude Code says: %s", line)
+		case strings.HasPrefix(lower, "no mcp servers configured"):
+			none = true
+		case strings.HasPrefix(line, config.ConnectorPrefix):
+			m := connectorLine.FindStringSubmatch(line)
+			if m == nil {
+				return nil, fmt.Errorf("a line of claude mcp list that is not \"claude.ai NAME: URL - STATUS\": %q", line)
+			}
+			names = append(names, m[1])
+			servers++
+		case serverLine.MatchString(line):
+			servers++
 		}
 	}
+	if servers == 0 && !none {
+		return nil, errors.New("claude mcp list listed no server, and did not say there is none")
+	}
 	slices.Sort(names)
-	return slices.Compact(names)
+	return slices.Compact(names), nil
 }
 
 // SeenConnectors is the claude.ai connectors Claude Code has connected to
