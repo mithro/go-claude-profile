@@ -53,11 +53,13 @@ claude-profile setup install
 claude-profile doctor
 ```
 
-`setup install` writes the slice units (which carry `slice_limits`) and the
-`tmpfiles.d` rule that cleans the temp directory, enables
-`systemd-tmpfiles-clean.timer`, and makes the launcher symlinks. Until it
-has run, `slice_limits` do nothing and the temp directory is never
-cleaned. Run it again after adding a profile or a config, or changing
+`setup install` writes the slice units (which carry `slice_limits`), the
+timer and service that update plugins (see [Updating
+plugins](#updating-plugins)) and the `tmpfiles.d` rule that cleans the
+temp directory, enables `systemd-tmpfiles-clean.timer` and
+`claude-profile-plugins-update.timer`, and makes the launcher symlinks.
+Until it has run, `slice_limits` do nothing, the temp directory is never
+cleaned and no plugin is updated. Run it again after adding a profile or a config, or changing
 `slice_limits`, `tmp_dir` or `link_dir`; `doctor` says which unit files
 are not set up and which are out of date, and `setup status` says the same
 of the links.
@@ -174,8 +176,9 @@ make build      # ./claude-profile and ./claude-chrome
 | `claude-profile migrate [--move \| --copy] [--to P] [--from P] [--dry-run] [--json] [session-uuid \| session-name]` | Move a session to another profile (never into `default`), or fork it there; with no session, choose it and whatever else was not given in a full-screen picker, or, where that cannot open, a usage error (exit 2) that says what to give (see [Migrating a session](#migrating-a-session)). |
 | `claude-profile new [--account EMAIL] [--config NAME] NAME` | Create `~/.claude-NAME`, give it a config (the one named NAME when there is one, in `config.json` or the built-in `clean`, else the one named after its account, `--account` or `profiles.NAME.account`, else `default`, unless `--config` names another: see [Configs](#configs)) and run Claude's own login in it, for `--account`, else for the account `config.json` already gives the profile (`profiles.NAME.account`), else for the config's `account`. If the login ends in another account than that one (compared without case), `new` logs it out again (`claude auth logout`), records nothing, adds no MCP server or plugin and exits 1, naming both accounts and how to finish the profile: see [Configs](#configs). An `--account` that is not an email address, or a config that does not exist, is a usage error. |
 | `claude-profile apply [--config NAME] [--dry-run] PROFILE` | Bring a profile to its config, or to `--config NAME`, which is then recorded for it. `--dry-run` prints what would change, with the diffs, and changes nothing (exit 1 when there is something to do). A profile with no config recorded is given one only when it is logged in to the account it is for (exit 1 otherwise). See [Configs](#configs). |
-| `claude-profile setup install \| status \| uninstall` | Per-user files: slice units, the temp-dir cleanup rule, and one `claude-XXX` launcher symlink per profile and per config in `link_dir` (see [Once per user on each host](#once-per-user-on-each-host)). |
-| `claude-profile doctor [--configs=fail\|warn\|skip]` | Check that launching will work, that each profile matches its config (see [Configs](#configs); `--configs=warn` reports a difference without failing, `skip` leaves the check out), that `config.json` loads, that `setup install`'s files are there and current ("not set up" or "out of date"), that `claude` runs claude-profile (see [above](#make-claude-run-claude-profile)), and that each Chrome matches its profiles' accounts (with a warning for a Chrome whose account is neither in `accounts` nor logged in to any profile); it notes each running session on an old or deleted Claude Code (see [Sessions on an old Claude Code](#sessions-on-an-old-claude-code)). |
+| `claude-profile plugins update [--dry-run] [-v] [PROFILE...]` | Update the plugins of the profiles named, or of every profile but `default`: refresh the marketplaces, update each plugin, and reinstall one whose files changed without a new version. One line per plugin changed; `-v` also lists the ones left as they are, and why. `--dry-run` compares with the marketplaces as last fetched, and fetches and changes nothing. Exit 1 when anything failed. See [Updating plugins](#updating-plugins). |
+| `claude-profile setup install \| status \| uninstall` | Per-user files: slice units, the plugins update timer, the temp-dir cleanup rule, and one `claude-XXX` launcher symlink per profile and per config in `link_dir` (see [Once per user on each host](#once-per-user-on-each-host)). |
+| `claude-profile doctor [--configs=fail\|warn\|skip]` | Check that launching will work, that each profile matches its config (see [Configs](#configs); `--configs=warn` reports a difference without failing, `skip` leaves the check out), that `config.json` loads, that `setup install`'s files are there and current ("not set up" or "out of date"), that the plugins update timer runs (a note, only when a profile has plugins), that `claude` runs claude-profile (see [above](#make-claude-run-claude-profile)), and that each Chrome matches its profiles' accounts (with a warning for a Chrome whose account is neither in `accounts` nor logged in to any profile); it notes each running session on an old or deleted Claude Code (see [Sessions on an old Claude Code](#sessions-on-an-old-claude-code)). |
 
 **The name the program is run as says what it is.** The package installs
 it as `claude-profile`; the other names are symlinks to it.
@@ -1366,6 +1369,65 @@ rejects a `config.json` that holds them, and `new` always writes the last
 setup (`setups`, `profiles.<name>.setup`, `--setup`, `doctor --setups`),
 and `configs` held launch presets: see [Upgrading](#upgrading-launch-presets-and-setups).
 
+### Updating plugins
+
+Claude Code's auto-updater is off where `DISABLE_AUTOUPDATER=1` is set
+(for example in `/etc/claude-code/managed-settings.json`), and that turns
+off its plugin auto-update too. Where it is on, it updates plugins inside
+a session, some minutes after its first message. `claude-profile plugins
+update` updates them instead, outside every session, from a timer that
+`setup install` installs: `claude-profile-plugins-update.timer`, hourly
+with up to 15 minutes' random delay (a run missed while the machine was
+off happens when it is next on), starting
+`claude-profile-plugins-update.service` (`Nice=10`, stopped after 15
+minutes). A running session keeps the plugins it loaded; it gets the new
+ones when it is restarted. Updates do not wait for a profile's sessions to
+end.
+
+For each profile (every profile but `default`, which is Claude Desktop's,
+unless profiles are named; `default` named is refused):
+
+1. `claude plugin marketplace update` refreshes every marketplace.
+2. `claude plugin update NAME@MARKETPLACE --scope user`, for each plugin
+   installed in user scope.
+3. That goes by the version alone, so a plugin changed without a new
+   version is not fetched. Where the version is the same and the installed
+   copy (`plugins/cache/…`) differs from the marketplace's, the plugin is
+   uninstalled (keeping its data) and installed again, and its
+   `enabledPlugins` entry in `settings.json` is put back as it was (on,
+   off or absent). How a copy is compared depends on the plugin's source
+   in the marketplace:
+   - a directory of the marketplace: its files, by name and content
+     (`.git`, `__pycache__` and Claude Code's `.in_use` and `.orphaned_at`
+     left out);
+   - a repository of its own pinned to a commit (`sha`): that commit with
+     the one the copy was made from (`gitCommitSha` in
+     `plugins/installed_plugins.json`);
+   - a repository followed at its branch, or anything else: not compared
+     (`-v` says so), since what it would get is not on disk. Only its
+     version is.
+
+A copy that still differs after the reinstall is a failure, said every
+run. Not updated, and listed with `-v`: plugins synced from the claude.ai
+account (`NAME@synced`, which Claude Code syncs itself), and plugins
+installed in project or local scope (they belong to a project, and are
+updated from it). A profile whose `.claude.json`, `.credentials.json`,
+`plugins/` or an entry of `plugins/` is a link is left with a line on
+stderr, as `apply` leaves it: the plugins are another profile's.
+
+Each `claude` runs with the profile's `CLAUDE_CONFIG_DIR` and without the
+calling session's `CLAUDECODE` and `CLAUDE_CODE_*` variables. A profile
+that fails is said on stderr and the others go on; the status is then 1.
+A plugin uninstalled and not installed again is said in capitals, with
+the command that installs it. Two runs at once (the timer's and one typed)
+take turns, through a lock file in `$XDG_STATE_HOME/claude-profile/`.
+
+```
+$ claude-profile plugins update
+work: review@claude-plugins-official 1.0.1 -> 1.1.0
+work: my-conventions@mine 1.1.0 reinstalled (same version, new content)
+```
+
 ## Configuration
 
 `~/.config/claude-profile/config.json` (or under `$XDG_CONFIG_HOME`). It is
@@ -1833,6 +1895,11 @@ Edit the file by hand:
   `setup install` enables the user `systemd-tmpfiles-clean.timer` that
   applies that rule, and `doctor` checks that the rule is installed and the
   timer is active.
+- **Plugins.** `setup install` writes
+  `claude-profile-plugins-update.timer` and `.service` beside the slice
+  units, with the same "Managed by claude-profile" rule, and enables the
+  timer; `setup uninstall` stops and disables it and removes both files.
+  See [Updating plugins](#updating-plugins).
 - **Session names.** Claude Code records a session's name in its transcript
   (`custom-title` and `agent-name` records, repeated every turn). The lookup
   reads the registry of running sessions, then the last 256 KiB of each
@@ -1859,8 +1926,8 @@ Edit the file by hand:
   variables out of a new launch; neither is set or read now. The login
   of a new profile (`new`, or the picker's "+ new profile") runs with the
   caller's environment and the new profile's `CLAUDE_CONFIG_DIR`; the
-  `claude plugin` and `claude mcp` commands that `new` and `apply` run
-  have the calling session's own variables (`CLAUDECODE`,
+  `claude plugin` and `claude mcp` commands that `new`, `apply` and
+  `plugins update` run have the calling session's own variables (`CLAUDECODE`,
   `CLAUDE_CODE_*`) removed.
 - `claude-profile which --json <uuid|name|pid>` prints a list of
   objects. `profile`, `config_dir` and `account` are always present (an empty
