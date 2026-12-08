@@ -478,14 +478,21 @@ func TestPluginsUpdateStillDiffers(t *testing.T) {
 func TestRestoreEnabled(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "settings.json")
-	before := []byte("{\"a\": 1,\n \"enabledPlugins\": {\"x@m\": false}}\n")
-	os.WriteFile(path, []byte(`{"a":1,"enabledPlugins":{"x@m":true}}`), 0o644)
-	// Its mode as it was before (Claude Code wrote it 0644).
-	if err := restoreEnabled(path, "x@m", before, true, 0o600); err != nil {
-		t.Fatal(err)
+	restore := func(path string, before []byte, existed bool, mode fs.FileMode) (string, error) {
+		t.Helper()
+		return restoreEnabled(path, "x@m", before, existed, mode)
 	}
-	if now, _ := os.ReadFile(path); string(now) != string(before) {
-		t.Errorf("not restored: %s", now)
+	read := func() string { data, _ := os.ReadFile(path); return string(data) }
+	before := []byte("{\"a\": 1,\n \"enabledPlugins\": {\"x@m\": false}}\n")
+
+	// The entry as install leaves it, all else as it was: the file as it
+	// was, byte for byte, in its mode as it was (Claude Code wrote 0644).
+	os.WriteFile(path, []byte(`{"a":1,"enabledPlugins":{"x@m":true}}`), 0o644)
+	if left, err := restore(path, before, true, 0o600); err != nil || left != "" {
+		t.Fatal(left, err)
+	}
+	if read() != string(before) {
+		t.Errorf("not restored: %s", read())
 	}
 	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Errorf("mode %v, %v", fi.Mode(), err)
@@ -493,25 +500,56 @@ func TestRestoreEnabled(t *testing.T) {
 	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
 		t.Errorf("left beside it: %v", entries)
 	}
+
+	// Something else changed too: only the entry is set, in the file as it
+	// is now, its keys in their order, in its mode now.
+	os.WriteFile(path, []byte(`{"b":2,"a":1,"enabledPlugins":{"y@m":true,"x@m":true,"z@m":false}}`), 0o640)
+	os.Chmod(path, 0o640)
+	if left, err := restore(path, before, true, 0o600); err != nil || left != "" {
+		t.Fatal(left, err)
+	}
+	want := "{\n  \"b\": 2,\n  \"a\": 1,\n  \"enabledPlugins\": {\n    \"y@m\": true,\n    \"x@m\": false,\n    \"z@m\": false\n  }\n}"
+	if read() != want {
+		t.Errorf("patched:\n%s\nwant:\n%s", read(), want)
+	}
+	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o640 {
+		t.Errorf("patched mode %v", fi.Mode())
+	}
+	// Absent before: the entry goes, and an enabledPlugins left empty too.
+	os.WriteFile(path, []byte("{\"b\": 2, \"enabledPlugins\": {\"x@m\": true}}\n"), 0o644)
+	if left, err := restore(path, []byte(`{"a": 1}`), true, 0o644); err != nil || left != "" {
+		t.Fatal(left, err)
+	}
+	if read() != "{\n  \"b\": 2\n}\n" {
+		t.Errorf("entry removed:\n%s", read())
+	}
+
+	// A value install does not leave was set since: left, and said.
+	for _, now := range []string{`{"enabledPlugins":{"x@m":false}}`, `{"a":1}`} {
+		os.WriteFile(path, []byte(now), 0o644)
+		left, err := restore(path, []byte(`{"enabledPlugins":{"x@m":true}}`), true, 0o644)
+		if err != nil || !strings.Contains(left, "set since the reinstall began, and is left so (it was true)") || read() != now {
+			t.Errorf("%s: left %q, %v, file %s", now, left, err, read())
+		}
+	}
+
 	// A link is never written through.
 	target := filepath.Join(dir, "elsewhere.json")
 	os.WriteFile(target, []byte(`{"enabledPlugins":{"x@m":true}}`), 0o644)
 	link := filepath.Join(dir, "linked.json")
 	os.Symlink(target, link)
-	if err := restoreEnabled(link, "x@m", before, true, 0o644); err == nil || !strings.Contains(err.Error(), "is a link") {
+	if _, err := restore(link, before, true, 0o644); err == nil || !strings.Contains(err.Error(), "is a link") {
 		t.Errorf("through a link: %v", err)
 	}
 	if now, _ := os.ReadFile(target); string(now) != `{"enabledPlugins":{"x@m":true}}` {
 		t.Errorf("written through the link: %s", now)
 	}
-	// Something else changed too: left, and said.
-	os.WriteFile(path, []byte(`{"a":2,"enabledPlugins":{"x@m":true}}`), 0o644)
-	if err := restoreEnabled(path, "x@m", before, true, 0o644); err == nil || !strings.Contains(err.Error(), "was false and is true") {
-		t.Errorf("err = %v", err)
-	}
+	os.Remove(link)
+	os.Remove(target)
+
 	// No file before: none after.
 	os.WriteFile(path, []byte(`{"enabledPlugins":{"x@m":true}}`), 0o644)
-	if err := restoreEnabled(path, "x@m", nil, false, 0o644); err != nil {
+	if _, err := restore(path, nil, false, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
@@ -597,7 +635,9 @@ func TestPluginsUpdateFinishesACutShortReinstall(t *testing.T) {
 	}
 
 	// Stopped after the install: only settings.json is put back.
-	rec := pendingReinstall{Profile: "work", Dir: work, ID: "tidy@mine", Settings: settings, Existed: true, Mode: 0o644}
+	// tidy was off before; install left it on.
+	off := []byte(strings.Replace(string(settings), `"tidy@mine": true`, `"tidy@mine": false`, 1))
+	rec := pendingReinstall{Profile: "work", Dir: work, ID: "tidy@mine", Settings: off, Existed: true, Mode: 0o644}
 	w, err := load(f.d)
 	if err != nil {
 		t.Fatal(err)
@@ -605,13 +645,12 @@ func TestPluginsUpdateFinishesACutShortReinstall(t *testing.T) {
 	if _, err := rec.save(w); err != nil {
 		t.Fatal(err)
 	}
-	f.write(settingsPath, `{"model": "opus", "enabledPlugins": {"tidy@mine": false, "fixer@mine": false, "bump@mine": true}}`, 0o644)
 	c.calls = nil
 	if code := f.run("claude-profile", "plugins", "update", "other"); code != exitOK || len(c.calls) != 0 {
 		t.Fatalf("after the install: exit %d, calls %q: %s%s", code, c.calls, f.out, f.errb)
 	}
-	if now, _ := os.ReadFile(settingsPath); string(now) != string(settings) {
-		t.Errorf("settings.json is %s, was %s", now, settings)
+	if now, _ := os.ReadFile(settingsPath); string(now) != string(off) {
+		t.Errorf("settings.json is %s, was %s", now, off)
 	}
 }
 

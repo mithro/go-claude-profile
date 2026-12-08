@@ -1414,9 +1414,13 @@ unless profiles are named; `default` named is refused):
    version: it goes by the version alone.
 4. Where the version is the same and the copy differs, which `claude
    plugin update` would never fetch, the plugin is uninstalled (keeping
-   its data) and installed again, and `settings.json` is put back as it
-   was (by a rename, in its mode), so its `enabledPlugins` entry is on,
-   off or absent as before.
+   its data) and installed again, and its `enabledPlugins` entry in
+   `settings.json` is put back on, off or absent as before: the whole
+   file as it was when the entry is all that changed, else only the
+   entry. Install leaves the entry on; any other value found there was
+   set since (by hand, in a session), and is left, with a line on stderr.
+   The file is replaced by a rename, in its mode, and never through a
+   link.
 5. Nothing runs for a plugin that is the marketplace's.
 
 The reinstall is recorded (in `~/.local/state/claude-profile/`) before the

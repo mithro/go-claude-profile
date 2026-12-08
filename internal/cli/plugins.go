@@ -415,8 +415,10 @@ func (u *pluginUpdate) finish(rec pendingReinstall, record string) bool {
 			rec.ID, err, u.p.Dir, rec.ID)
 		return false
 	}
-	if err := restoreEnabled(filepath.Join(u.p.Dir, "settings.json"), rec.ID, rec.Settings, rec.Existed, fs.FileMode(rec.Mode)); err != nil {
+	if left, err := restoreEnabled(filepath.Join(u.p.Dir, "settings.json"), rec.ID, rec.Settings, rec.Existed, fs.FileMode(rec.Mode)); err != nil {
 		u.failed("%s: reinstalled, but %v", rec.ID, err)
+	} else if left != "" {
+		u.said("%s: %s", rec.ID, left)
 	}
 	if err := os.Remove(record); err != nil {
 		u.failed("%s: reinstalled, but its record %s could not be removed: %v", rec.ID, record, err)
@@ -567,8 +569,10 @@ func finishPending(d Deps, w *world, claude string, dryRun, verbose bool) bool {
 			u.changed("%s would be installed again: a reinstall was cut short", rec.ID)
 		case have:
 			// Cut short after the install: only settings.json is left.
-			if err := restoreEnabled(filepath.Join(rec.Dir, "settings.json"), rec.ID, rec.Settings, rec.Existed, fs.FileMode(rec.Mode)); err != nil {
+			if left, err := restoreEnabled(filepath.Join(rec.Dir, "settings.json"), rec.ID, rec.Settings, rec.Existed, fs.FileMode(rec.Mode)); err != nil {
 				u.failed("%s: %v", rec.ID, err)
+			} else if left != "" {
+				u.said("%s: %s", rec.ID, left)
 			}
 			os.Remove(record)
 			u.changed("%s reinstalled (a reinstall cut short is finished)", rec.ID)
@@ -585,37 +589,145 @@ func isDir(path string) bool {
 	return err == nil && fi.IsDir()
 }
 
-// restoreEnabled puts settings.json back as it was before a reinstall
-// when the plugin's enabledPlugins entry is all that differs (uninstall
-// and install leave the rest as it was). When something else changed
-// meanwhile too, the file is left, and the entry named to set by hand.
-func restoreEnabled(path, id string, before []byte, existed bool, mode fs.FileMode) error {
+// restoreEnabled puts the plugin's enabledPlugins entry in settings.json
+// back as it was before a reinstall (before, existed, mode: the file then).
+// Uninstall removes the entry and install sets it true, so it is put back
+// only when it is true now and was something else; any other value now
+// was set since (by hand, by a session) and is left, with left saying so.
+// When the entry is all that changed, the file is put back byte for byte;
+// when something else in it changed meanwhile, only the entry is set, in
+// the file as it is now. Either way by a rename, in the file's mode, and
+// never through a link.
+func restoreEnabled(path, id string, before []byte, existed bool, mode fs.FileMode) (left string, err error) {
 	if isLink(path) {
-		return fmt.Errorf("%s is a link now, which this never writes through: set enabledPlugins %s back by hand", path, id)
+		return "", fmt.Errorf("%s is a link now, which this never writes through: set enabledPlugins %s back by hand", path, id)
 	}
 	after, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
+		return "", err
 	}
 	if bytes.Equal(before, after) && existed == (err == nil) {
-		return nil
+		return "", nil
 	}
 	was, wasSet, rest1, err1 := enabledEntry(before, id)
 	is, isSet, rest2, err2 := enabledEntry(after, id)
 	if err1 != nil || err2 != nil {
-		return fmt.Errorf("%s does not parse: set enabledPlugins %s back by hand", path, id)
+		return "", fmt.Errorf("%s does not parse: set enabledPlugins %s back by hand (it was %s)", path, id, entryText(was, wasSet))
 	}
 	if wasSet == isSet && reflect.DeepEqual(was, is) {
-		return nil
+		return "", nil
 	}
-	if !reflect.DeepEqual(rest1, rest2) {
-		return fmt.Errorf("%s was changed meanwhile: enabledPlugins %s was %s and is %s; set it back by hand",
-			path, id, entryText(was, wasSet), entryText(is, isSet))
+	if !isSet || is != true {
+		return fmt.Sprintf("enabledPlugins %s in %s is %s, set since the reinstall began, and is left so (it was %s)",
+			id, path, entryText(is, isSet), entryText(was, wasSet)), nil
 	}
-	if !existed {
-		return os.Remove(path)
+	if reflect.DeepEqual(rest1, rest2) {
+		if !existed {
+			return "", os.Remove(path)
+		}
+		return "", writeFileAtomic(path, before, mode)
 	}
-	return writeFileAtomic(path, before, mode)
+	patched, err := setEnabledEntry(after, id, was, wasSet)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w: set enabledPlugins %s back by hand (it was %s)", path, err, id, entryText(was, wasSet))
+	}
+	now := mode
+	if fi, err := os.Stat(path); err == nil {
+		now = fi.Mode()
+	}
+	return "", writeFileAtomic(path, patched, now)
+}
+
+// setEnabledEntry sets enabledPlugins[id] in the settings.json data to v,
+// or removes it when !set, keeping every other key in its order. It is
+// written out as Claude Code writes the file: two spaces a level.
+func setEnabledEntry(data []byte, id string, v any, set bool) ([]byte, error) {
+	top, err := orderedObject(data)
+	if err != nil {
+		return nil, err
+	}
+	var plugins []orderedField
+	i := slices.IndexFunc(top, func(f orderedField) bool { return f.key == "enabledPlugins" })
+	if i >= 0 {
+		if plugins, err = orderedObject(top[i].value); err != nil {
+			return nil, fmt.Errorf("enabledPlugins: %w", err)
+		}
+	}
+	j := slices.IndexFunc(plugins, func(f orderedField) bool { return f.key == id })
+	switch {
+	case !set && j >= 0:
+		plugins = slices.Delete(plugins, j, j+1)
+	case set:
+		raw, err := json.Marshal(v)
+		if err != nil {
+			return nil, err
+		}
+		if j >= 0 {
+			plugins[j].value = raw
+		} else {
+			plugins = append(plugins, orderedField{id, raw})
+		}
+	}
+	switch {
+	case i >= 0 && len(plugins) == 0 && !set:
+		top = slices.Delete(top, i, i+1)
+	case i >= 0:
+		top[i].value = writeOrdered(plugins)
+	case set:
+		top = append(top, orderedField{"enabledPlugins", writeOrdered(plugins)})
+	}
+	var out bytes.Buffer
+	if err := json.Indent(&out, writeOrdered(top), "", "  "); err != nil {
+		return nil, err
+	}
+	if bytes.HasSuffix(data, []byte("\n")) {
+		out.WriteByte('\n')
+	}
+	return out.Bytes(), nil
+}
+
+// orderedField is one key of a JSON object, with its value as it was.
+type orderedField struct {
+	key   string
+	value json.RawMessage
+}
+
+// orderedObject reads a JSON object's fields in their order.
+func orderedObject(data []byte) ([]orderedField, error) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return nil, errors.New("not a JSON object")
+	}
+	var out []orderedField
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		key, _ := tok.(string)
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			return nil, err
+		}
+		out = append(out, orderedField{key, raw})
+	}
+	return out, nil
+}
+
+func writeOrdered(fields []orderedField) []byte {
+	var b bytes.Buffer
+	b.WriteByte('{')
+	for i, f := range fields {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		k, _ := json.Marshal(f.key)
+		b.Write(k)
+		b.WriteByte(':')
+		b.Write(f.value)
+	}
+	b.WriteByte('}')
+	return b.Bytes()
 }
 
 // writeFileAtomic replaces path with data, in mode: a temporary file beside

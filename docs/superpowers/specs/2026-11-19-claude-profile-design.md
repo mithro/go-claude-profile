@@ -816,11 +816,15 @@ give `claude` its `PATH` and, for marketplaces cloned over ssh,
   --keep-data`, `claude plugin install ID --scope user` (never `-y`: a
   plugin that needs a command confirmed fails instead). Uninstall drops
   the plugin's `enabledPlugins` entry and install sets it `true`, so
-  `settings.json` is written back byte for byte as it was before when
-  that entry is all that differs (`restoreEnabled`: a temporary file
-  renamed over it, in the mode it had; never through a link); when
-  something else in it changed meanwhile, it is left and the entry named
-  to set by hand. A profile whose `settings.json` is a link gets no
+  `restoreEnabled` puts the old entry back only when the entry is `true`
+  now and was something else: another value now was set since (by hand,
+  by a session) and is left, with a line on stderr. When that entry is
+  all that differs, `settings.json` is written back byte for byte as it
+  was, in the mode it had; when something else in it changed meanwhile,
+  only `enabledPlugins[id]` is set in the file as it is now
+  (`setEnabledEntry`: every other key kept in its order, two spaces a
+  level as Claude Code writes it), in its mode now. Always a temporary
+  file renamed over it, never through a link. A profile whose `settings.json` is a link gets no
   reinstall (the base is only ever read): a line on stderr each run, no
   failure. The copy is compared again: one that still differs is a
   failure. An install that fails after the uninstall says `UNINSTALLED`
