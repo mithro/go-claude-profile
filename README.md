@@ -1438,8 +1438,14 @@ plugin yourself if you want it).
 A reinstall that fails, or after which the copy still differs, is a
 failure of that run, and is remembered with what the marketplace offered
 (a digest of its files, or its commit): the plugin is not reinstalled
-again, with a line on stderr each run and a note in `doctor`, until the
-marketplace offers something else.
+again by the timer, with a line on stderr each run and a note in
+`doctor`, until the marketplace offers something else. A run that names
+the profile (`claude-profile plugins update work`) tries it again
+whatever was remembered. The memory is
+`~/.local/state/claude-profile/plugins-update-failed.json`, written as it
+changes; deleting it forgets every failure. Entries for a profile or a
+plugin that is gone are dropped by each run, and a file that cannot be
+read is said, ignored and written anew.
 
 Not updated, and listed with `-v`: plugins synced from the claude.ai
 account (`NAME@synced`, which Claude Code syncs itself), plugins installed

@@ -83,19 +83,29 @@ func cmdPlugins(args []string, d Deps) int {
 		defer unlock()
 	}
 	failed := !finishPending(d, w, claude, *dryRun, *verbose)
-	mem, err := loadFailedReinstalls(w)
+	mem, err := loadFailedReinstalls(w, *dryRun)
 	if err != nil {
-		return fail(d, err)
+		// Said, and no failure: it is read as empty, and written anew.
+		warn(d, "%v; it is ignored, so every failed reinstall is tried again", err)
+		if err := mem.save(); err != nil {
+			warn(d, "%v", err)
+		}
 	}
 	for _, p := range ps {
-		u := pluginUpdate{d: d, w: w, claude: claude, p: p, dryRun: *dryRun, verbose: *verbose, mem: mem}
+		// Profiles named by hand: their failed reinstalls are tried again.
+		u := pluginUpdate{d: d, w: w, claude: claude, p: p, dryRun: *dryRun, verbose: *verbose, mem: mem, retry: fs.NArg() > 0}
 		if !u.run() {
 			failed = true
 		}
 	}
-	if !*dryRun && mem.changed {
-		if err := mem.save(w); err != nil {
-			return fail(d, err)
+	if !*dryRun {
+		records, _ := readPending(w)
+		waiting := map[[2]string]bool{}
+		for _, r := range records {
+			waiting[[2]string{r.rec.Dir, r.rec.ID}] = true
+		}
+		if err := mem.prune(waiting); err != nil {
+			warn(d, "%v", err)
 		}
 	}
 	if failed {
@@ -152,6 +162,9 @@ type pluginUpdate struct {
 	ok      bool
 	// mem is the reinstalls that failed, shared by every profile's update.
 	mem *failedReinstalls
+	// retry is set when the profile was named: a reinstall that failed is
+	// tried again whatever mem says.
+	retry bool
 }
 
 // changed prints what was changed in a plugin.
@@ -287,7 +300,7 @@ func (u *pluginUpdate) update(in plugins.Install) {
 			u.failed("%s: not installed after claude plugin update", in.ID)
 			return
 		case now.Version != in.Version:
-			u.mem.forget(u.p.Dir, in.ID)
+			u.forget(in.ID)
 			u.changed("%s %s -> %s", in.ID, in.Version, now.Version)
 			return
 		case c.Verdict == plugins.Unknown:
@@ -315,7 +328,7 @@ func (u *pluginUpdate) update(in plugins.Install) {
 		// One that failed is not tried again, uninstalling the plugin
 		// under running sessions every hour, until the marketplace
 		// offers something else.
-		if f, ok := u.mem.get(u.p.Dir, in.ID); ok && f.Offered == c.Offered {
+		if f, ok := u.mem.get(u.p.Dir, in.ID); ok && f.Offered == c.Offered && !u.retry {
 			u.said("%s: not reinstalled: reinstalling it failed at %s (%s); it is tried again when the marketplace's copy changes",
 				in.ID, f.At, f.Why)
 			return
@@ -326,7 +339,7 @@ func (u *pluginUpdate) update(in plugins.Install) {
 		}
 		u.reinstall(in, c)
 	case plugins.Same:
-		u.mem.forget(u.p.Dir, in.ID)
+		u.forget(in.ID)
 		u.note("%s %s unchanged", in.ID, in.Version)
 	default:
 		u.note("%s %s: content not compared (%s)", in.ID, in.Version, c.Why)
@@ -375,12 +388,12 @@ func (u *pluginUpdate) reinstall(in plugins.Install, c plugins.Comparison) {
 	}
 	if err := u.claudeRun("plugin", "uninstall", in.ID, "--scope", "user", "--keep-data"); err != nil {
 		os.Remove(record)
-		u.mem.remember(u.p.Dir, in.ID, c.Offered, err.Error())
+		u.remember(in.ID, c.Offered, err.Error())
 		u.failed("%s: not reinstalled (its copy differs from the marketplace's: %s): %v", in.ID, why, err)
 		return
 	}
 	if !u.finish(rec, record) {
-		u.mem.remember(u.p.Dir, in.ID, c.Offered, "claude plugin install failed")
+		u.remember(in.ID, c.Offered, "claude plugin install failed")
 		return
 	}
 	now, ok, err := u.installed(in.ID)
@@ -396,11 +409,11 @@ func (u *pluginUpdate) reinstall(in plugins.Install, c plugins.Comparison) {
 		u.failed("%s: %v", in.ID, err)
 		return
 	} else if again.Verdict == plugins.Differs {
-		u.mem.remember(u.p.Dir, in.ID, c.Offered, "its copy still differed from the marketplace's: "+again.Why)
+		u.remember(in.ID, c.Offered, "its copy still differed from the marketplace's: "+again.Why)
 		u.failed("%s: reinstalled, but its copy still differs from the marketplace's (%s); it is not reinstalled again until the marketplace's copy changes", in.ID, again.Why)
 		return
 	}
-	u.mem.forget(u.p.Dir, in.ID)
+	u.forget(in.ID)
 	if now.Version != in.Version {
 		u.changed("%s %s -> %s", in.ID, in.Version, now.Version)
 		return
@@ -429,10 +442,13 @@ func (u *pluginUpdate) finish(rec pendingReinstall, record string) bool {
 }
 
 // failedReinstalls are the reinstalls that failed, by profile directory and
-// plugin ID, kept in plugins-update-failed.json beside the lock.
+// plugin ID, kept in plugins-update-failed.json beside the lock. The file
+// is written as each entry changes (never in a dry run), so a run stopped
+// half way keeps what it learnt.
 type failedReinstalls struct {
-	byDir   map[string]map[string]failedReinstall
-	changed bool
+	byDir  map[string]map[string]failedReinstall
+	path   string
+	dryRun bool
 }
 
 // failedReinstall is one: what the marketplace offered then
@@ -447,10 +463,12 @@ func failedReinstallsPath(w *world) string {
 	return filepath.Join(pluginsStateDir(w), "plugins-update-failed.json")
 }
 
-// loadFailedReinstalls reads the file; none if there is none.
-func loadFailedReinstalls(w *world) (*failedReinstalls, error) {
-	m := &failedReinstalls{byDir: map[string]map[string]failedReinstall{}}
-	data, err := os.ReadFile(failedReinstallsPath(w))
+// loadFailedReinstalls reads the file: none if there is none. One that
+// cannot be read is an error, with the memory empty: the caller says so
+// and goes on.
+func loadFailedReinstalls(w *world, dryRun bool) (*failedReinstalls, error) {
+	m := &failedReinstalls{byDir: map[string]map[string]failedReinstall{}, path: failedReinstallsPath(w), dryRun: dryRun}
+	data, err := os.ReadFile(m.path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return m, nil
 	}
@@ -458,7 +476,8 @@ func loadFailedReinstalls(w *world) (*failedReinstalls, error) {
 		err = json.Unmarshal(data, &m.byDir)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", failedReinstallsPath(w), err)
+		m.byDir = map[string]map[string]failedReinstall{}
+		return m, fmt.Errorf("%s: %w", m.path, err)
 	}
 	return m, nil
 }
@@ -468,34 +487,76 @@ func (m *failedReinstalls) get(dir, id string) (failedReinstall, bool) {
 	return f, ok
 }
 
-func (m *failedReinstalls) remember(dir, id, offered, why string) {
+func (m *failedReinstalls) remember(dir, id, offered, why string) error {
 	if m.byDir[dir] == nil {
 		m.byDir[dir] = map[string]failedReinstall{}
 	}
 	m.byDir[dir][id] = failedReinstall{Offered: offered, Why: why, At: time.Now().UTC().Format(time.RFC3339)}
-	m.changed = true
+	return m.save()
 }
 
-func (m *failedReinstalls) forget(dir, id string) {
+func (m *failedReinstalls) forget(dir, id string) error {
 	if _, ok := m.byDir[dir][id]; !ok {
-		return
+		return nil
 	}
 	delete(m.byDir[dir], id)
 	if len(m.byDir[dir]) == 0 {
 		delete(m.byDir, dir)
 	}
-	m.changed = true
+	return m.save()
 }
 
-func (m *failedReinstalls) save(w *world) error {
-	if err := os.MkdirAll(pluginsStateDir(w), 0o700); err != nil {
+// prune forgets the entries whose profile directory is gone, or whose
+// plugin is no longer installed in user scope there and is not waiting
+// in a reinstall's record (pending, by directory and ID) to be installed
+// again.
+func (m *failedReinstalls) prune(pending map[[2]string]bool) error {
+	changed := false
+	for dir, ids := range m.byDir {
+		installs, _ := plugins.Installed(dir)
+		for id := range ids {
+			_, ok := plugins.Find(installs, id, "user")
+			if !isDir(dir) || !ok && !pending[[2]string{dir, id}] {
+				delete(ids, id)
+				changed = true
+			}
+		}
+		if len(ids) == 0 {
+			delete(m.byDir, dir)
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return m.save()
+}
+
+func (m *failedReinstalls) save() error {
+	if m.dryRun {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(m.path), 0o700); err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(m.byDir, "", "  ")
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(failedReinstallsPath(w), append(data, '\n'), 0o600)
+	return writeFileAtomic(m.path, append(data, '\n'), 0o600)
+}
+
+// remember and forget change the memory of failed reinstalls for the
+// profile; one that cannot be written is a failure of the run.
+func (u *pluginUpdate) remember(id, offered, why string) {
+	if err := u.mem.remember(u.p.Dir, id, offered, why); err != nil {
+		u.failed("%s: %v", id, err)
+	}
+}
+
+func (u *pluginUpdate) forget(id string) {
+	if err := u.mem.forget(u.p.Dir, id); err != nil {
+		u.failed("%s: %v", id, err)
+	}
 }
 
 // pendingReinstall records a reinstall begun: the plugin, its profile, and

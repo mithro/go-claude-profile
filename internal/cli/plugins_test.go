@@ -443,9 +443,10 @@ func TestPluginsUpdateStillDiffers(t *testing.T) {
 		t.Errorf("stderr lacks %q:\n%s", want, f.errb)
 	}
 
-	// The next run leaves it, says so, and does not fail.
+	// The next run (the timer's: no profile named) leaves it, says so,
+	// and does not fail.
 	c.calls = nil
-	if code := f.run("claude-profile", "plugins", "update", "work"); code != exitOK {
+	if code := f.run("claude-profile", "plugins", "update"); code != exitOK {
 		t.Fatalf("again: exit %d: %s%s", code, f.out, f.errb)
 	}
 	if slices.ContainsFunc(c.calls, func(call string) bool { return strings.Contains(call, "lint@mine") }) {
@@ -460,13 +461,20 @@ func TestPluginsUpdateStillDiffers(t *testing.T) {
 		t.Errorf("doctor lacks %q:\n%s", want, f.out)
 	}
 
+	// A run with the profile named, by hand, tries it again.
+	c.calls = nil
+	f.run("claude-profile", "plugins", "update", "work")
+	if !slices.Contains(c.calls, ".claude-work: plugin uninstall lint@mine --scope user --keep-data") {
+		t.Errorf("a named run did not try again: %q", c.calls)
+	}
+
 	// The marketplace's copy changes: it is tried again, and once it
 	// works, forgotten.
 	f.d.Run = c.run
 	marketPlugin(f, work, "mine", "lint", "1.0.0", "lint v1, mended again\n")
 	os.Remove(filepath.Join(work, "plugins", "cache", "mine", "lint", "1.0.0", "generated.json"))
 	c.calls = nil
-	if code := f.run("claude-profile", "plugins", "update", "work"); code != exitOK || !strings.Contains(f.out.String(), "work: lint@mine 1.0.0 reinstalled") {
+	if code := f.run("claude-profile", "plugins", "update"); code != exitOK || !strings.Contains(f.out.String(), "work: lint@mine 1.0.0 reinstalled") {
 		t.Fatalf("changed: exit %d: %s%s", code, f.out, f.errb)
 	}
 	f.run("claude-profile", "doctor")
@@ -715,5 +723,59 @@ func TestPluginsUpdateDropsAnUnfinishableRecord(t *testing.T) {
 	}
 	if records, _ := os.ReadDir(pending); len(records) != 0 {
 		t.Errorf("records: %v", records)
+	}
+}
+
+// The memory of failed reinstalls: written as each entry changes, pruned of
+// profiles and plugins that are gone, and, when it cannot be read, said
+// and ignored.
+func TestPluginsUpdateFailedMemory(t *testing.T) {
+	f, c, work := pluginsFixture(t)
+	path := filepath.Join(f.home, ".local", "state", "claude-profile", "plugins-update-failed.json")
+	gone := filepath.Join(f.root, "gone")
+	f.write(path, `{"`+gone+`": {"x@mine": {"offered": "files 1"}}, "`+work+`": {"nosuch@mine": {"offered": "files 2"}, "tidy@mine": {"offered": "files 3"}}}`, 0o600)
+	if code := f.run("claude-profile", "plugins", "update"); code != exitOK {
+		t.Fatalf("exit %d: %s%s", code, f.out, f.errb)
+	}
+	var mem map[string]map[string]failedReinstall
+	data, _ := os.ReadFile(path)
+	if err := json.Unmarshal(data, &mem); err != nil {
+		t.Fatal(err)
+	}
+	// tidy is the marketplace's now (forgotten); the others are gone.
+	if len(mem) != 0 {
+		t.Errorf("memory after the run: %s", data)
+	}
+
+	// Written as it changes: fixer's failed install is in the file before
+	// the run goes on to the next plugin (follows).
+	marketPlugin(f, work, "mine", "fixer", "1.0.0", "fixer v1, mended twice\n")
+	c.fail = []string{"plugin install fixer@mine"}
+	seen := false
+	f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
+		if strings.Join(argv[1:], " ") == "plugin update follows@mine --scope user" {
+			data, _ := os.ReadFile(path)
+			seen = strings.Contains(string(data), `"fixer@mine"`)
+		}
+		return c.run(argv, env, stdin, stdout, stderr)
+	}
+	f.run("claude-profile", "plugins", "update")
+	if data, _ := os.ReadFile(path); !strings.Contains(string(data), `"fixer@mine"`) || !strings.Contains(string(data), "claude plugin install failed") {
+		t.Errorf("memory: %s", data)
+	}
+	if !seen {
+		t.Error("the memory was not written before the run went on")
+	}
+
+	// Corrupt: said, ignored, and written anew.
+	f.d.Run = c.run
+	c.fail = nil
+	f.write(path, "{not json", 0o600)
+	if code := f.run("claude-profile", "plugins", "update"); code != exitOK || !strings.Contains(f.errb.String(), "claude-profile: warning: "+path+": ") {
+		t.Errorf("corrupt: exit %d: %s", code, f.errb)
+	}
+	f.run("claude-profile", "doctor")
+	if strings.Contains(f.out.String(), "is ignored") {
+		t.Errorf("doctor still finds it corrupt:\n%s", f.out)
 	}
 }

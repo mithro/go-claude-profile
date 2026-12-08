@@ -852,7 +852,14 @@ give `claude` its `PATH` and, for marketplaces cloned over ssh,
   when). While the marketplace offers the same, the plugin is not
   reinstalled again: a line on stderr each run and a `doctor` note, no
   failure. A different `Offered`, a new version, or the copy found the
-  same as the marketplace's forgets it.
+  same as the marketplace's forgets it; so does naming the profile on
+  the command line (`retry`: a run by hand tries again). The file is
+  written as each entry changes, not at the end, so a run cut short keeps
+  it. At the end of a real run, entries whose profile directory is gone,
+  or whose plugin is no longer installed in user scope and has no
+  reinstall record waiting, are dropped (`prune`). A file that does not
+  parse is a warning: it is read as empty and written anew at once;
+  `doctor` says the same as a note.
 - **Output.** stdout: one line per plugin changed, `PROFILE: ID OLD ->
   NEW` or `PROFILE: ID VERSION reinstalled (same version, new content)`;
   with `-v` also `unchanged`, `content not compared (why)` and the skips.

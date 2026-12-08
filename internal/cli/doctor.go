@@ -340,10 +340,9 @@ func doctorPluginsTimer(d Deps, w *world) {
 // reinstall again because its reinstall failed, until the marketplace's
 // copy changes: a note, since a launch works, and the plugin is as it was.
 func doctorFailedReinstalls(d Deps, w *world) {
-	mem, err := loadFailedReinstalls(w)
+	mem, err := loadFailedReinstalls(w, true)
 	if err != nil {
-		fmt.Fprintf(d.Stdout, "note  plugins update: %v\n", err)
-		return
+		fmt.Fprintf(d.Stdout, "note  plugins update: %v (it is ignored, and written anew by the next run)\n", err)
 	}
 	for _, dir := range slices.Sorted(maps.Keys(mem.byDir)) {
 		name := dir
