@@ -89,6 +89,10 @@ type Expected struct {
 	// ReportedConnectors is set when Claude Code reported them.
 	AccountConnectors  []string
 	ReportedConnectors bool
+	// Exact is set when the config is all its profiles have at user
+	// scope: an MCP server or a plugin it does not give is a mismatch
+	// (ExtraPlugins), which apply removes.
+	Exact bool
 }
 
 // Resolve works out what the config named name gives a profile now: bases
@@ -248,6 +252,7 @@ func (e *Expected) finish(s config.Template, known string) error {
 		e.ClaudeMD, e.HasClaudeMD = data, true
 	}
 	e.claudeAI(s.ClaudeAI)
+	e.Exact = s.Exact
 	for link, target := range s.Links {
 		e.Links[link] = target
 	}
@@ -506,8 +511,12 @@ const (
 	KindPlugin   = "plugin" // switched on, and not installed
 	KindMCP      = "mcp"
 	// KindExtraMCP is an MCP server the profile has and the config does
-	// not: reported, and not a mismatch.
+	// not: reported, and a mismatch only when the config is exact.
 	KindExtraMCP = "extra-mcp"
+	// KindExtraPlugin is a plugin installed at user scope that the config
+	// does not switch on (ExtraPlugins): reported only when the config is
+	// exact, and then a mismatch.
+	KindExtraPlugin = "extra-plugin"
 	// KindConnector is a claude.ai connector of the profile's account
 	// that the config does not allow and settings.json does not deny.
 	KindConnector = "connector"
@@ -528,11 +537,22 @@ type Difference struct {
 	// Have and Want are the two texts to show a diff of; both empty when
 	// there is nothing to show.
 	Have, Want []byte
+	// Exact is set on an extra MCP server or plugin when the config is
+	// exact.
+	Exact bool
 }
 
 // Mismatch reports whether the difference means the profile does not match
-// its config.
-func (d Difference) Mismatch() bool { return d.Kind != KindExtraMCP && d.Kind != KindUnknownConnector }
+// its config. Something extra is one only when the config is exact.
+func (d Difference) Mismatch() bool {
+	switch d.Kind {
+	case KindExtraMCP, KindExtraPlugin:
+		return d.Exact
+	case KindUnknownConnector:
+		return false
+	}
+	return true
+}
 
 // Name is what the difference is about, for a line of output.
 func (d Difference) Name() string {
@@ -546,7 +566,7 @@ func (d Difference) Name() string {
 		return "CLAUDE.md"
 	case KindLink:
 		return d.Key
-	case KindPlugin:
+	case KindPlugin, KindExtraPlugin:
 		return "plugin " + d.Key
 	case KindConnector, KindUnknownConnector:
 		return "claude.ai connector " + d.Key
@@ -675,6 +695,15 @@ func Diff(e *Expected, dir Dir) ([]Difference, error) {
 			out = append(out, Difference{Kind: KindPlugin, Key: p.ID, What: "switched on, and not installed"})
 		}
 	}
+	if e.Exact {
+		extra, err := ExtraPlugins(e, dir.Path)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range extra {
+			out = append(out, Difference{Kind: KindExtraPlugin, Key: id, What: "installed, and not in the config", Exact: true})
+		}
+	}
 
 	servers, err := MCPServers(dir.GlobalJSON)
 	if err != nil {
@@ -692,7 +721,7 @@ func Diff(e *Expected, dir Dir) ([]Difference, error) {
 		w, wok := e.MCP[name]
 		switch {
 		case !wok:
-			out = append(out, Difference{Kind: KindExtraMCP, Key: name, What: "not in the config"})
+			out = append(out, Difference{Kind: KindExtraMCP, Key: name, What: "not in the config", Exact: e.Exact})
 		case !hok:
 			out = append(out, Difference{Kind: KindMCP, Key: name, What: "missing"})
 		case !Equal(h, w):
@@ -749,24 +778,69 @@ func staleLinks(e *Expected, dir string) ([]string, error) {
 
 // Installed is the IDs of the plugins installed in the profile in dir.
 func Installed(dir string) (map[string]bool, error) {
-	var store struct {
-		Plugins map[string][]json.RawMessage `json:"plugins"`
+	store, err := installs(dir)
+	if err != nil {
+		return nil, err
 	}
-	data, err := os.ReadFile(filepath.Join(dir, "plugins", "installed_plugins.json"))
+	out := map[string]bool{}
+	for id, entries := range store {
+		out[id] = len(entries) > 0
+	}
+	return out, nil
+}
+
+// SyncedMarketplace is the marketplace of the plugins Claude Code syncs
+// from the claude.ai account (NAME@synced): the config's claude_ai
+// governs them, never exact.
+const SyncedMarketplace = "synced"
+
+// ExtraPlugins is the IDs, sorted, of the plugins installed at user scope
+// in the profile in dir that the config does not switch on. A plugin
+// installed only for a project (scope project or local) is not counted,
+// nor one synced from the claude.ai account.
+func ExtraPlugins(e *Expected, dir string) ([]string, error) {
+	store, err := installs(dir)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for id, entries := range store {
+		_, market, _ := strings.Cut(id, "@")
+		if market == SyncedMarketplace || slices.ContainsFunc(e.Plugins, func(p Plugin) bool { return p.ID == id }) {
+			continue
+		}
+		if slices.ContainsFunc(entries, func(i install) bool { return i.Scope == "user" }) {
+			out = append(out, id)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// install is one entry of plugins/installed_plugins.json: a plugin is
+// installed once for each scope (and project) it is installed in.
+type install struct {
+	Scope string `json:"scope"`
+}
+
+// installs reads the profile's plugins/installed_plugins.json: each
+// plugin's installs, by ID. No file is none.
+func installs(dir string) (map[string][]install, error) {
+	var store struct {
+		Plugins map[string][]install `json:"plugins"`
+	}
+	path := filepath.Join(dir, "plugins", "installed_plugins.json")
+	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return map[string]bool{}, nil
+		return map[string][]install{}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal(data, &store); err != nil {
-		return nil, fmt.Errorf("%s: %w", filepath.Join(dir, "plugins", "installed_plugins.json"), err)
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	out := map[string]bool{}
-	for id, entries := range store.Plugins {
-		out[id] = len(entries) > 0
-	}
-	return out, nil
+	return store.Plugins, nil
 }
 
 // Marketplaces is the names of the marketplaces the profile in dir has
