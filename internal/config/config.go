@@ -76,7 +76,25 @@ type Template struct {
 	// none, and records as profiles.<name>.account. It is not part of
 	// what a profile is compared with.
 	Account string `json:"account"`
+	// ClaudeAI is what the profile's claude.ai account brings into it; nil
+	// for all of it, as Claude Code has it.
+	ClaudeAI *ClaudeAI `json:"claude_ai"`
 }
+
+// ClaudeAI is what of a claude.ai account a config's profiles get. Each key
+// left out (nil) means what Claude Code does by itself.
+type ClaudeAI struct {
+	// Connectors are the account's connectors the profiles get, by name
+	// as Claude Code shows them without "claude.ai " (Gmail, Google
+	// Drive): every other one is denied. Empty: none.
+	Connectors *[]string `json:"connectors"`
+	// SyncedPlugins is settings.json's syncClaudeAiPlugins.
+	SyncedPlugins *bool `json:"synced_plugins"`
+}
+
+// ConnectorPrefix is what Claude Code puts before a claude.ai connector's
+// name to make its MCP server's name.
+const ConnectorPrefix = "claude.ai "
 
 // FromDir reports whether From names a directory rather than a profile.
 func (s Template) FromDir() bool {
@@ -372,6 +390,9 @@ func validateTemplate(name string, s Template) error {
 			return fmt.Errorf("%s.plugins: %q is not NAME@MARKETPLACE", where, id)
 		}
 	}
+	if err := validateClaudeAI(where, s); err != nil {
+		return err
+	}
 	if s.ClaudeMD != "" && !filepath.IsAbs(s.ClaudeMD) && !strings.HasPrefix(s.ClaudeMD, "~/") {
 		return fmt.Errorf("%s.claude_md: %q must be absolute, or start with ~/", where, s.ClaudeMD)
 	}
@@ -395,6 +416,33 @@ func validateTemplate(name string, s Template) error {
 		}
 		if !filepath.IsAbs(target) && !strings.HasPrefix(target, "~/") {
 			return fmt.Errorf("%s.links.%s: %q must be absolute, or start with ~/", where, link, target)
+		}
+	}
+	return nil
+}
+
+// validateClaudeAI checks a config's claude_ai. A connector may be named
+// with its "claude.ai " (finish takes it off), but only once.
+func validateClaudeAI(where string, s Template) error {
+	if s.ClaudeAI == nil || s.ClaudeAI.Connectors == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, name := range *s.ClaudeAI.Connectors {
+		bare := strings.TrimPrefix(name, ConnectorPrefix)
+		if bare == "" || bare != strings.TrimSpace(bare) || strings.ContainsFunc(bare, unicode.IsControl) {
+			return fmt.Errorf("%s.claude_ai.connectors: %q is not a connector's name (as Claude Code shows it, Gmail or Google Drive)", where, name)
+		}
+		if seen[bare] {
+			return fmt.Errorf("%s.claude_ai.connectors: %q is named twice", where, bare)
+		}
+		seen[bare] = true
+	}
+	// The connectors' denials are added to the list the settings give.
+	if raw, ok := s.Settings["deniedMcpServers"]; ok && string(raw) != "null" {
+		var entries []json.RawMessage
+		if json.Unmarshal(raw, &entries) != nil {
+			return fmt.Errorf("%s.settings.deniedMcpServers: must be a list", where)
 		}
 	}
 	return nil
@@ -479,6 +527,15 @@ func (f *File) finish(home string) {
 		s.Links = maps.Clone(s.Links)
 		for k, v := range s.Links {
 			s.Links[k] = Expand(home, v)
+		}
+		if s.ClaudeAI != nil && s.ClaudeAI.Connectors != nil {
+			bare := make([]string, 0, len(*s.ClaudeAI.Connectors))
+			for _, name := range *s.ClaudeAI.Connectors {
+				bare = append(bare, strings.TrimPrefix(name, ConnectorPrefix))
+			}
+			c := *s.ClaudeAI
+			c.Connectors = &bare
+			s.ClaudeAI = &c
 		}
 		f.Configs[name] = s
 	}
