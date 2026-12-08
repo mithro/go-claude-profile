@@ -160,8 +160,9 @@ type applied struct {
 
 // applyConfig makes the profile in dir what e expects: the files and links
 // first, then the MCP servers, marketplaces and plugins through Claude
-// Code's own commands. Each change is a line on d.Stderr. With dryRun
-// nothing is changed, and each file's diff is printed whole.
+// Code's own commands, removing the servers and plugins an exact config
+// does not give. Each change is a line on d.Stderr. With dryRun nothing is
+// changed, and each file's diff is printed whole.
 func applyConfig(d Deps, w *world, dir configs.Dir, e *configs.Expected, dryRun bool) (applied, error) {
 	var res applied
 	say := func(format string, a ...any) {
@@ -255,6 +256,37 @@ func applyConfig(d Deps, w *world, dir configs.Dir, e *configs.Expected, dryRun 
 		}
 		run("MCP server "+name+": added", bytes.NewReader(def), name, "mcp", "add-json", "--scope", "user", name, "-")
 	}
+	// An exact config's extras go: the user-scope servers of .claude.json
+	// only. A claude.ai connector is not among them (claude_ai governs
+	// those), nor a project's server.
+	// Each definition is kept first, in a 0600 file of the profile's, so
+	// that a server can be put back; it is never printed (it can hold a
+	// token). A dry run keeps nothing.
+	if e.Exact {
+		extra := map[string]any{}
+		for name, def := range have {
+			if _, given := e.MCP[name]; !given {
+				extra[name] = def
+			}
+		}
+		kept, keepErr := filepath.Join(dir.Path, configs.MCPKeptFile), error(nil)
+		if len(extra) > 0 && !shared && !dryRun {
+			kept, keepErr = configs.KeepMCP(dir.Path, extra)
+		}
+		for _, name := range slices.Sorted(maps.Keys(extra)) {
+			switch {
+			case shared:
+				res.changes++
+				res.failures = append(res.failures, fmt.Sprintf("MCP server %s: not removed, %s is a link to a file other profiles use", name, sharedFile))
+			case keepErr != nil:
+				res.changes++
+				res.failures = append(res.failures, fmt.Sprintf("MCP server %s: not removed, its definition could not be kept first: %v", name, keepErr))
+			default:
+				run("MCP server "+name+": removed, the config does not give it; its definition is kept in "+kept+" (claude mcp add-json --scope user "+name+" puts it back from there)",
+					nil, name, "mcp", "remove", "--scope", "user", name)
+			}
+		}
+	}
 
 	installed, err := configs.Installed(dir.Path)
 	if err != nil {
@@ -288,6 +320,33 @@ func applyConfig(d Deps, w *world, dir configs.Dir, e *configs.Expected, dryRun 
 			continue
 		}
 		run("plugin "+p.ID+": installed", nil, p.ID, "plugin", "install", p.ID, "--scope", "user")
+	}
+	// An exact config's extra plugins are uninstalled, keeping their data
+	// and their marketplace, so that the command in the message puts one
+	// back as it was. One from the plugin directory is left alone: Claude
+	// Code keeps records of its own for it (doctor notes it).
+	if e.Exact {
+		extra, err := configs.ExtraPlugins(e, dir.Path)
+		if err != nil {
+			return res, err
+		}
+		for _, p := range extra {
+			switch {
+			case p.Directory:
+				say("note: plugin %s: installed from the plugin directory, and not in the config: left alone (/plugin in a session removes it)", p.ID)
+				continue
+			case sharedStore != "":
+				res.changes++
+				res.failures = append(res.failures, fmt.Sprintf("plugin %s: not uninstalled, %s is a link to what other profiles use", p.ID, sharedStore))
+				continue
+			}
+			back := fmt.Sprintf("it came from the marketplace %s, and CLAUDE_CONFIG_DIR=%s claude plugin install %s --scope user puts it back", p.Marketplace, dir.Path, p.ID)
+			if !p.KnownMarketplace {
+				back = fmt.Sprintf("it came from %s, a marketplace the profile does not list, so to put it back add that marketplace first (claude plugin marketplace add SOURCE), then install %s again", p.Marketplace, p.ID)
+			}
+			run(fmt.Sprintf("plugin %s: uninstalled, the config does not give it; %s", p.ID, back),
+				nil, p.ID, "plugin", "uninstall", p.ID, "--scope", "user", "--keep-data")
+		}
 	}
 	if dryRun {
 		return res, nil
@@ -770,6 +829,9 @@ func pickerConfigs(w *world) []tui.Config {
 		}
 		if len(with) > 0 {
 			about += ", with " + strings.Join(with, ", ")
+		}
+		if s.Exact {
+			about += ", exact"
 		}
 		out = append(out, tui.Config{Name: name, About: about})
 	}

@@ -1131,6 +1131,7 @@ Others are written in `config.json`, each a base plus changes:
 | `claude_md` | A file whose content becomes the profile's `CLAUDE.md` instead of the base's. |
 | `links` | A path inside the profile → the path it links to, added to the links the base gives. |
 | `claude_ai` | What the profile's claude.ai account brings into it: see [claude.ai connectors and synced plugins](#claudeai-connectors-and-synced-plugins). Left out, all of it, as Claude Code has it. |
+| `exact` | `true`: the config is all its profiles have; `apply` removes MCP servers and user-scope plugins it does not give, and `doctor` fails on them. See [Exact configs](#exact-configs). Left out or `false`: they are left alone. |
 | `account` | The address `new` asks Claude's login for when `--account` is not given and `config.json` does not already give the new profile an account (`profiles.<name>.account`, which then is the one asked for); it is recorded as `profiles.<name>.account` for the new profile. It is not part of what a profile is compared with: `apply` and `doctor`'s config check ignore it. `doctor`'s account check compares the account a profile is logged in as with `profiles.<name>.account`, as for any profile. |
 
 A config's name is one a profile can have (`work`, `me@example.com`, and
@@ -1237,7 +1238,9 @@ So a `/model` in either the base or the profile fails `doctor` until
 `settings.json` are never printed (they can hold tokens), and numbers
 are compared by value (`1.0` is `1`). No `settings.json` is the same as
 an empty one. A server the
-profile has and the config does not is a `note`, not a failure. A profile
+profile has and the config does not is a `note`, not a failure, unless
+the config is [exact](#exact-configs): then it fails, and so does a
+plugin installed at user scope that the config does not switch on. A profile
 with no recorded config (every profile made before configs, or by hand) is
 not checked, and `doctor` says so in a `note`, with the config it already
 matches or, when it matches none, the nearest:
@@ -1261,7 +1264,8 @@ a regular file or directory where a link belongs (it says so and exits
 1), and refuses `default` and a profile that is not logged in. Extra MCP
 servers are left alone. A plugin the config does not switch on loses its
 `enabledPlugins` entry with the rest of `settings.json`; its installed
-files stay. A `settings.json` keeps its mode.
+files stay. For an [exact](#exact-configs) config, both are removed
+instead. A `settings.json` keeps its mode.
 
 ### claude.ai connectors and synced plugins
 
@@ -1360,6 +1364,74 @@ connector the account has and no session has connected to yet is not
 listed, and one taken off on claude.ai stays listed until it is denied.
 
 `configs.<name>.claude_ai` is a new key: a claude-profile older than this
+rejects a `config.json` that holds it.
+
+### Exact configs
+
+By default a config says what its profiles have, and `apply` adds what
+is missing; an MCP server or a plugin a profile has beyond that is left
+alone. A config with `"exact": true` is all its profiles have:
+
+```json
+"configs": {
+  "review": { "from": "clean", "exact": true,
+              "plugins": ["code-review@claude-plugins-official"] }
+}
+```
+
+For its profiles, `doctor` fails on an extra, and `apply` removes it
+through Claude Code's own commands:
+
+- **An MCP server** in the profile's `.claude.json` (user scope) that
+  the config does not give: `claude mcp remove --scope user NAME`.
+  First its definition is added to `mcp-servers.before-apply.json` in
+  the profile (mode 0600; a server kept there before under the same
+  name is replaced), and the line `apply` prints names that file. The
+  definition itself is never printed: it can hold a token. If it cannot
+  be kept (the file is a link, say), the server is not removed.
+- **A plugin installed at user scope** that the config does not give:
+  `claude plugin uninstall ID --scope user --keep-data`. The config
+  gives the plugins it switches on and every plugin those depend on,
+  directly or through another (the `dependencies` and
+  `optionalDependencies` of each one's installed `plugin.json`; a bare
+  name is in the depending plugin's own marketplace). A plugin it lists
+  as `false` is not given. Its data directory is kept, and so is its
+  marketplace: the line `apply` prints for it names the marketplace and
+  gives the command that puts it back, for example
+
+  ```
+    plugin notes@mine: uninstalled, the config does not give it; it came from the marketplace mine, and CLAUDE_CONFIG_DIR=/home/me/.claude-review claude plugin install notes@mine --scope user puts it back
+  ```
+
+  When the profile does not list the marketplace (its
+  `plugins/known_marketplaces.json`), the line says to add the
+  marketplace first instead. A plugin that is installed for a project
+  too is uninstalled from user scope only.
+
+Left alone, exact or not:
+
+- claude.ai connectors (`claude_ai.connectors` governs them) and plugins
+  synced from claude.ai, `NAME@synced` (`claude_ai.synced_plugins`
+  governs them);
+- MCP servers and plugins of a project (project or local scope, a
+  project's `.mcp.json`), and the servers a plugin brings;
+- plugins installed from the plugin directory (`…@anthropic-plugin-directory`:
+  Claude Code keeps records of its own for them, in
+  `plugins/plugin-directory-bindings.json`): `doctor` notes such a
+  plugin, and `/plugin` in a session removes it;
+- marketplaces.
+
+`apply --dry-run` lists each removal with the command it would run.
+`apply` prints each one as it is made; one that fails is reported, the
+rest carry on, and `apply` exits 1. A dry run keeps nothing in
+`mcp-servers.before-apply.json`. A plugin's `plugin.json` that cannot be
+read stops `apply` and fails `doctor`'s check: what it depends on cannot
+be told from an extra. Nothing is removed
+through a link: where `.claude.json` or `.credentials.json` is a link,
+no server is removed, and where `plugins/` (or an entry of it) is, no
+plugin is uninstalled; each is a failure instead.
+
+`configs.<name>.exact` is a new key: a claude-profile older than this
 rejects a `config.json` that holds it.
 
 `configs` in this meaning, `configs.<name>.account` and
@@ -1557,7 +1629,7 @@ the command wrote.
 | `session_limits` | Limits for every session's scope. | `MemoryHigh=6G`, `MemoryMax=8G`, `MemorySwapMax=2G`, `TasksMax=4096` |
 | `profiles.<name>.account` | The account this profile should be logged into; a mismatch is a warning (a launch) or a failure (`doctor`), and `new` refuses a login into another. | none |
 | `profiles.<name>.config` | The [config](#configs) the profile was made from; `doctor` compares the profile with it. Written by `new` and `apply`. Not for `default`. | none (not checked) |
-| `configs.<name>` | A [config](#configs): `from` (required), `settings`, `plugins`, `claude_md`, `links`, `claude_ai` (`connectors`, `synced_plugins`), `account`. The name is one a profile can have. | `default` and `clean` are built in |
+| `configs.<name>` | A [config](#configs): `from` (required), `settings`, `plugins`, `claude_md`, `links`, `claude_ai` (`connectors`, `synced_plugins`), `exact`, `account`. The name is one a profile can have. | `default` and `clean` are built in |
 | `profiles.<name>.slice_limits` | Limits for all of the profile's sessions together. | none |
 | `profiles.<name>.session_limits` | Per-session overrides for this profile. | none |
 | `profiles.<name>.chromes` | The Chromes this profile's sessions may use, by name; the first is the default. Each must exist in `chromes`; a Chrome may be listed by several profiles. `claude-profile chrome` and the picker's `c` write this key. | none |

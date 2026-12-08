@@ -180,6 +180,27 @@ func (c *fakeClaude) run(argv, env []string, stdin io.Reader, stdout, stderr io.
 			return err
 		}
 		return c.edit(settings, func(v map[string]any) { object(v, "enabledPlugins")[id] = true })
+	case strings.HasPrefix(line, "plugin uninstall ") && len(args) == 6 && args[3] == "--scope" && args[4] == "user" && args[5] == "--keep-data":
+		id := args[2]
+		// Only the user-scope install goes: one for a project stays.
+		if err := c.edit(filepath.Join(dir, "plugins", "installed_plugins.json"), func(v map[string]any) {
+			plugins := object(v, "plugins")
+			entries, _ := plugins[id].([]any)
+			var rest []any
+			for _, entry := range entries {
+				if m, _ := entry.(map[string]any); m["scope"] != "user" {
+					rest = append(rest, entry)
+				}
+			}
+			if len(rest) == 0 {
+				delete(plugins, id)
+			} else {
+				plugins[id] = rest
+			}
+		}); err != nil {
+			return err
+		}
+		return c.edit(settings, func(v map[string]any) { delete(object(v, "enabledPlugins"), id) })
 	}
 	return errors.New("the fake claude does not know: " + line)
 }
@@ -741,7 +762,7 @@ func TestApplyDoesNotReplaceAFileWhereALinkBelongs(t *testing.T) {
 // The picker offers default, clean, then the config's configs by name.
 func TestPickerConfigs(t *testing.T) {
 	f, _, _ := configsFixture(t)
-	f.config(`{"configs": {"zeta": {"from": "~/base"}, "alpha": {"from": "default", "settings": {"model": "x", "theme": "y"}, "plugins": ["a@b"]},
+	f.config(`{"configs": {"zeta": {"from": "~/base", "exact": true}, "alpha": {"from": "default", "settings": {"model": "x", "theme": "y"}, "plugins": ["a@b"]},
 		"beta": {"from": "clean", "claude_ai": {"connectors": ["Gmail"], "synced_plugins": false}}, "gamma": {"from": "clean", "claude_ai": {"connectors": []}}}}`)
 	w, err := load(f.d)
 	if err != nil {
@@ -757,7 +778,7 @@ func TestPickerConfigs(t *testing.T) {
 		"alpha: from default, with 2 settings, 1 plugin",
 		"beta: from clean, with 1 claude.ai connector, no synced plugins",
 		"gamma: from clean, with no claude.ai connectors",
-		"zeta: from ~/base",
+		"zeta: from ~/base, exact",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("got  %q\nwant %q", got, want)

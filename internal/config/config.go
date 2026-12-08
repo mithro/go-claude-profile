@@ -79,6 +79,10 @@ type Template struct {
 	// ClaudeAI is what the profile's claude.ai account brings into it; nil
 	// for all of it, as Claude Code has it.
 	ClaudeAI *ClaudeAI `json:"claude_ai"`
+	// Exact makes the config all its profiles have at user scope: apply
+	// removes the MCP servers and plugins it does not give, and doctor
+	// fails on them. False: they are left alone, as before.
+	Exact bool `json:"exact"`
 }
 
 // ClaudeAI is what of a claude.ai account a config's profiles get. Each key

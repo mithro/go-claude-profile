@@ -366,6 +366,7 @@ func TestLoadRejectsConfigs(t *testing.T) {
 		"connector with a newline":     {entry(`{"from": "clean", "claude_ai": {"connectors": ["Gm\nail"]}}`), `is not a connector's name`},
 		"connector padded":             {entry(`{"from": "clean", "claude_ai": {"connectors": [" Gmail"]}}`), `is not a connector's name`},
 		"connector twice":              {entry(`{"from": "clean", "claude_ai": {"connectors": ["Gmail", "claude.ai Gmail"]}}`), `configs.w.claude_ai.connectors: "Gmail" is named twice`},
+		"exact not a bool":             {entry(`{"from": "clean", "exact": "yes"}`), "cannot unmarshal"},
 		"denied servers not a list":    {entry(`{"from": "clean", "settings": {"deniedMcpServers": {}}, "claude_ai": {"connectors": []}}`), "configs.w.settings.deniedMcpServers: must be a list"},
 	}
 	for name, tc := range cases {
@@ -395,6 +396,8 @@ func TestLoadAcceptsConfigs(t *testing.T) {
 		"no connectors":            `{"from": "clean", "claude_ai": {"connectors": [], "synced_plugins": false}}`,
 		"connectors with a prefix": `{"from": "clean", "claude_ai": {"connectors": ["claude.ai Gmail", "Google Drive", "lastminute.com"]}}`,
 		"synced plugins on":        `{"from": "clean", "claude_ai": {"synced_plugins": true}}`,
+		"exact":                    `{"from": "default", "exact": true}`,
+		"not exact":                `{"from": "default", "exact": false}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := Load(writeConfig(t, `{"configs": {"w": `+body+`}}`), "/home/u"); err != nil {
