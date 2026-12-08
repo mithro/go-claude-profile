@@ -807,6 +807,9 @@ func pickerConfigs(w *world) []tui.Config {
 		if len(with) > 0 {
 			about += ", with " + strings.Join(with, ", ")
 		}
+		if s.Exact {
+			about += ", exact"
+		}
 		out = append(out, tui.Config{Name: name, About: about})
 	}
 	return out

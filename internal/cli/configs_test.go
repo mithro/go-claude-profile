@@ -749,7 +749,7 @@ func TestApplyDoesNotReplaceAFileWhereALinkBelongs(t *testing.T) {
 // The picker offers default, clean, then the config's configs by name.
 func TestPickerConfigs(t *testing.T) {
 	f, _, _ := configsFixture(t)
-	f.config(`{"configs": {"zeta": {"from": "~/base"}, "alpha": {"from": "default", "settings": {"model": "x", "theme": "y"}, "plugins": ["a@b"]},
+	f.config(`{"configs": {"zeta": {"from": "~/base", "exact": true}, "alpha": {"from": "default", "settings": {"model": "x", "theme": "y"}, "plugins": ["a@b"]},
 		"beta": {"from": "clean", "claude_ai": {"connectors": ["Gmail"], "synced_plugins": false}}, "gamma": {"from": "clean", "claude_ai": {"connectors": []}}}}`)
 	w, err := load(f.d)
 	if err != nil {
@@ -765,7 +765,7 @@ func TestPickerConfigs(t *testing.T) {
 		"alpha: from default, with 2 settings, 1 plugin",
 		"beta: from clean, with 1 claude.ai connector, no synced plugins",
 		"gamma: from clean, with no claude.ai connectors",
-		"zeta: from ~/base",
+		"zeta: from ~/base, exact",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("got  %q\nwant %q", got, want)
