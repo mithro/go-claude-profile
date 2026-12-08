@@ -1243,32 +1243,55 @@ included) changes nothing about either.
 
 **How a connector is denied.** The account's list of connectors is kept
 on claude.ai, not in `config.json`, so the allow list is turned into
-denials when `apply` (and `new`, after the login) runs: it asks Claude
-Code which connectors the account has (`claude mcp list`, with the
-profile's `CLAUDE_CONFIG_DIR`, without the calling session's
-`CLAUDECODE` and `CLAUDE_CODE_*` variables, in an empty directory of its
-own under the temp directory so that no project's servers come into it
-and no stdio server is started), and writes a `deniedMcpServers` entry
-`{"serverName": "claude.ai Gmail"}` into the profile's `settings.json`
-for every connector the list does not name. `claude mcp list` makes no
-model request, but it does connect to the servers it lists, so it takes
-a few seconds; only a config that names its connectors runs it. A
-connector denied once stays denied: Claude Code does not list a denied
-one, so the denials already in the profile's `settings.json` count as
-connectors of the account, and so do those Claude Code has connected to
-in the profile before (`claudeAiMcpEverConnected` in its `.claude.json`).
-A config's own `settings.deniedMcpServers` entries stay, first and as
-they are (it must then be a list). If Claude Code cannot be asked,
-`apply` denies what it knows, says why, and exits 1.
+denials when `apply` (and `new`, after the login) runs. It asks Claude
+Code which connectors the account has, with `claude mcp list`:
 
-**What `doctor` says.** The denials are part of `settings.json`, so a
-profile whose denials are not what the config gives now fails the check
-like any other key, with the diff. `doctor` asks Claude Code the same
-way (for these profiles only), and a connector of the account that the
-config does not allow and the profile does not deny yet, one added on
-claude.ai since the last `apply`, is a failure of its own: a session
-started in the profile gets it, which is what the list is there to
-stop. `apply` mends it.
+- with the profile's `CLAUDE_CONFIG_DIR`, and without the calling
+  session's `CLAUDECODE` and `CLAUDE_CODE_*` variables or
+  `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` (with either set, Claude
+  Code fetches no claude.ai connectors; the denials are worked out for the
+  profile's claude.ai login);
+- in an empty directory of its own under the temp directory, so that no
+  project's servers or choices come into it. From a directory it does
+  not trust, Claude Code 2.1.339 was seen to start none of the profile's
+  stdio servers (they are listed as "Not checked"); it does connect to
+  the HTTP servers and to each connector, over the network, so it takes
+  a few seconds;
+- stopped after 60 seconds;
+- not at all when the profile's `.claude.json` or `.credentials.json` is
+  a link (to another profile's file, which Claude Code could write to).
+
+Claude Code may update the profile's own `.claude.json` while it runs
+(as any `claude` command does). Only a config that names its connectors
+runs it. Then `apply` writes a `deniedMcpServers` entry
+`{"serverName": "claude.ai Gmail"}` into the profile's `settings.json`
+for every connector the list does not name. Names are compared without
+case (`gmail` allows `Gmail`), and a denial names the connector as
+Claude Code does. A connector denied once stays denied: Claude Code does
+not list a denied one, so the denials already in the profile's
+`settings.json` count as connectors of the account, and so do those
+Claude Code has connected to in the profile before
+(`claudeAiMcpEverConnected` in its `.claude.json`). The list is, in
+order: the entries the base and the config's `settings.deniedMcpServers`
+give (it must then be a list), as they are; the profile's own entries
+that are not a claude.ai connector's (another server's, a URL's), which
+are kept; then the connectors' denials.
+
+If Claude Code cannot be asked, or its answer cannot be read (it lists
+no server and does not say there is none, a `claude.ai` line is not
+`claude.ai NAME: URL - STATUS`, or it says claude.ai connectors are
+disabled because another auth source is set), nothing is taken for "no
+connectors": `apply` denies what it knows, says why, and exits 1.
+
+**What `doctor` says.** For each profile whose config names its
+connectors, `doctor` runs `claude mcp list` the same way as `apply`
+(network, a few seconds per such profile, at most 60). The denials are
+part of `settings.json`, so a profile whose denials are not what the
+config gives now fails the check like any other key, with the diff. A
+connector of the account that the config does not allow and the profile
+does not deny yet, one added on claude.ai since the last `apply`, is a
+failure of its own: a session started in the profile gets it, which is
+what the list is there to stop. `apply` mends it.
 
 ```
 FAIL  profile writing config (writing): 2 differences; to mend, run claude-profile apply writing (…)
@@ -1279,8 +1302,8 @@ FAIL  profile writing config (writing): 2 differences; to mend, run claude-profi
 
 A connector the config allows that the account does not have (a name
 mistyped, or one taken off on claude.ai) is a `note`. If Claude Code
-cannot be asked, `doctor` says so in a `note` and checks against the
-connectors it knows.
+cannot be asked, or its answer cannot be read, `doctor` says why in a
+`note` and checks against the connectors it knows.
 
 **What `show` and the picker say.** `show` and the picker's `p` pane list
 the connectors Claude Code has connected to in the profile and those its

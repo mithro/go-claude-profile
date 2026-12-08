@@ -273,8 +273,13 @@ so the allow list is turned into denials per profile, at `apply` time:
   (`Expected.LimitsConnectors`, `ConnectorsAllowed`);
   `Expected.ForProfile(dir, reported)` gives a copy whose
   `deniedMcpServers` is the config's (base and `settings`) entries, as
-  they are, then one entry for each connector known for the profile
-  that the list does not allow and those entries do not already deny.
+  they are; then the profile's own entries that are not a claude.ai
+  connector's (another server's, a URL's, anything else), which are not
+  lost; then one entry for each connector known for the profile that
+  the list does not allow (compared without case: `gmail` allows
+  `Gmail`) and the config's entries do not already deny, named as Claude
+  Code names it. `reported` nil means Claude Code was not asked; a
+  successful answer is never nil.
   Known: those `reported` by Claude Code, those in the profile's
   `.claude.json` `claudeAiMcpEverConnected` (`SeenConnectors`), and
   those the profile's `settings.json` or the config's settings deny
@@ -283,14 +288,25 @@ so the allow list is turned into denials per profile, at `apply` time:
   `apply`. A denial of a connector taken off on claude.ai therefore
   stays; it does nothing.
 - `internal/cli` asks: `claude mcp list` (`accountConnectors`), with
-  `toolEnv` (the profile's `CLAUDE_CONFIG_DIR`, the session's
-  `CLAUDECODE`/`CLAUDE_CODE_*` removed), run through `Deps.RunIn` in an
-  empty directory made under the temp directory and removed after.
+  `connectorsEnv` (the profile's `CLAUDE_CONFIG_DIR`; the session's
+  `CLAUDECODE`/`CLAUDE_CODE_*` removed, and `ANTHROPIC_API_KEY` and
+  `ANTHROPIC_AUTH_TOKEN`, with either of which Claude Code fetches no
+  connectors), run through `Deps.RunIn` in an empty directory made under
+  the temp directory and removed after, and stopped after 60 seconds
+  (`connectorsTimeout`; `RunIn` takes a context). It is not run when the
+  profile's `.claude.json` or `.credentials.json` is a link, as
+  `applyConfig` does not run Claude Code's commands through one.
   There no project's `.mcp.json` or per-project choices apply, and
   Claude Code starts no stdio server in a folder that is not trusted
   ("Not checked"); it still connects to the HTTP servers and the
   connectors. Its lines `claude.ai NAME: URL - STATUS` are parsed
-  (`configs.ParseMCPList`). Only a config that names its connectors
+  (`configs.ParseMCPList`), after terminal escapes and carriage returns
+  are taken off; the name is everything before the `: ` in front of the
+  URL, so it may hold `: ` itself. An answer that cannot be read is an
+  error, never "no connectors": no line about any server and no "No MCP
+  servers configured" (empty, or the heading only), a `claude.ai` line
+  of another shape, or "claude.ai connectors are disabled because
+  ANTHROPIC_API_KEY or another auth source is set". Only a config that names its connectors
   runs it.
 - **Cheaper ways looked at (2.1.339).** `claude mcp list` has no JSON
   form (`--help` shows no option). `claudeAiMcpEverConnected` in the
@@ -301,7 +317,8 @@ so the allow list is turned into denials per profile, at `apply` time:
   has run has none. So it is used only to add to what Claude Code
   reports, never instead of it, and by `show` and the picker, which run
   no program.
-- When `claude mcp list` fails, `apply` and `new` deny what they know
+- When `claude mcp list` fails, takes too long, is not run or gives an
+  answer that cannot be read, `apply` and `new` deny what they know
   and fail that step ("Claude Code could not be asked…"); `doctor` says
   so in a `note` and checks against what it knows.
 
