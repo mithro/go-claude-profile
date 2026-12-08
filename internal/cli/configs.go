@@ -259,17 +259,32 @@ func applyConfig(d Deps, w *world, dir configs.Dir, e *configs.Expected, dryRun 
 	// An exact config's extras go: the user-scope servers of .claude.json
 	// only. A claude.ai connector is not among them (claude_ai governs
 	// those), nor a project's server.
+	// Each definition is kept first, in a 0600 file of the profile's, so
+	// that a server can be put back; it is never printed (it can hold a
+	// token). A dry run keeps nothing.
 	if e.Exact {
-		for _, name := range slices.Sorted(maps.Keys(have)) {
-			if _, given := e.MCP[name]; given {
-				continue
+		extra := map[string]any{}
+		for name, def := range have {
+			if _, given := e.MCP[name]; !given {
+				extra[name] = def
 			}
-			if shared {
+		}
+		kept, keepErr := filepath.Join(dir.Path, configs.MCPKeptFile), error(nil)
+		if len(extra) > 0 && !shared && !dryRun {
+			kept, keepErr = configs.KeepMCP(dir.Path, extra)
+		}
+		for _, name := range slices.Sorted(maps.Keys(extra)) {
+			switch {
+			case shared:
 				res.changes++
 				res.failures = append(res.failures, fmt.Sprintf("MCP server %s: not removed, %s is a link to a file other profiles use", name, sharedFile))
-				continue
+			case keepErr != nil:
+				res.changes++
+				res.failures = append(res.failures, fmt.Sprintf("MCP server %s: not removed, its definition could not be kept first: %v", name, keepErr))
+			default:
+				run("MCP server "+name+": removed, the config does not give it; its definition is kept in "+kept+" (claude mcp add-json --scope user "+name+" puts it back from there)",
+					nil, name, "mcp", "remove", "--scope", "user", name)
 			}
-			run("MCP server "+name+": removed, the config does not give it", nil, name, "mcp", "remove", "--scope", "user", name)
 		}
 	}
 
@@ -308,21 +323,29 @@ func applyConfig(d Deps, w *world, dir configs.Dir, e *configs.Expected, dryRun 
 	}
 	// An exact config's extra plugins are uninstalled, keeping their data
 	// and their marketplace, so that the command in the message puts one
-	// back as it was.
+	// back as it was. One from the plugin directory is left alone: Claude
+	// Code keeps records of its own for it (doctor notes it).
 	if e.Exact {
 		extra, err := configs.ExtraPlugins(e, dir.Path)
 		if err != nil {
 			return res, err
 		}
-		for _, id := range extra {
-			if sharedStore != "" {
+		for _, p := range extra {
+			switch {
+			case p.Directory:
+				say("note: plugin %s: installed from the plugin directory, and not in the config: left alone (/plugin in a session removes it)", p.ID)
+				continue
+			case sharedStore != "":
 				res.changes++
-				res.failures = append(res.failures, fmt.Sprintf("plugin %s: not uninstalled, %s is a link to what other profiles use", id, sharedStore))
+				res.failures = append(res.failures, fmt.Sprintf("plugin %s: not uninstalled, %s is a link to what other profiles use", p.ID, sharedStore))
 				continue
 			}
-			_, market, _ := strings.Cut(id, "@")
-			run(fmt.Sprintf("plugin %s: uninstalled, the config does not give it; it came from the marketplace %s, and CLAUDE_CONFIG_DIR=%s claude plugin install %s --scope user puts it back", id, market, dir.Path, id),
-				nil, id, "plugin", "uninstall", id, "--scope", "user", "--keep-data")
+			back := fmt.Sprintf("it came from the marketplace %s, and CLAUDE_CONFIG_DIR=%s claude plugin install %s --scope user puts it back", p.Marketplace, dir.Path, p.ID)
+			if !p.KnownMarketplace {
+				back = fmt.Sprintf("it came from %s, a marketplace the profile does not list, so to put it back add that marketplace first (claude plugin marketplace add SOURCE), then install %s again", p.Marketplace, p.ID)
+			}
+			run(fmt.Sprintf("plugin %s: uninstalled, the config does not give it; %s", p.ID, back),
+				nil, p.ID, "plugin", "uninstall", p.ID, "--scope", "user", "--keep-data")
 		}
 	}
 	if dryRun {

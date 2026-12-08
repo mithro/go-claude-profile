@@ -514,8 +514,8 @@ const (
 	// not: reported, and a mismatch only when the config is exact.
 	KindExtraMCP = "extra-mcp"
 	// KindExtraPlugin is a plugin installed at user scope that the config
-	// does not switch on (ExtraPlugins): reported only when the config is
-	// exact, and then a mismatch.
+	// does not give (ExtraPlugins): reported only when the config is
+	// exact, and then a mismatch, unless it is from the plugin directory.
 	KindExtraPlugin = "extra-plugin"
 	// KindConnector is a claude.ai connector of the profile's account
 	// that the config does not allow and settings.json does not deny.
@@ -537,8 +537,8 @@ type Difference struct {
 	// Have and Want are the two texts to show a diff of; both empty when
 	// there is nothing to show.
 	Have, Want []byte
-	// Exact is set on an extra MCP server or plugin when the config is
-	// exact.
+	// Exact is set on an extra MCP server or plugin that the config, being
+	// exact, has apply remove: it is then a mismatch.
 	Exact bool
 }
 
@@ -700,8 +700,12 @@ func Diff(e *Expected, dir Dir) ([]Difference, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, id := range extra {
-			out = append(out, Difference{Kind: KindExtraPlugin, Key: id, What: "installed, and not in the config", Exact: true})
+		for _, p := range extra {
+			if p.Directory {
+				out = append(out, Difference{Kind: KindExtraPlugin, Key: p.ID, What: "installed from the plugin directory, and not in the config; apply leaves it alone (/plugin in a session removes it)"})
+				continue
+			}
+			out = append(out, Difference{Kind: KindExtraPlugin, Key: p.ID, What: "installed, and not in the config", Exact: true})
 		}
 	}
 
@@ -789,50 +793,19 @@ func Installed(dir string) (map[string]bool, error) {
 	return out, nil
 }
 
-// SyncedMarketplace is the marketplace of the plugins Claude Code syncs
-// from the claude.ai account (NAME@synced): the config's claude_ai
-// governs them, never exact.
-const SyncedMarketplace = "synced"
-
-// ExtraPlugins is the IDs, sorted, of the plugins installed at user scope
-// in the profile in dir that the config does not switch on. A plugin
-// installed only for a project (scope project or local) is not counted,
-// nor one synced from the claude.ai account.
-func ExtraPlugins(e *Expected, dir string) ([]string, error) {
-	store, err := installs(dir)
-	if err != nil {
-		return nil, err
-	}
-	var out []string
-	for id, entries := range store {
-		_, market, _ := strings.Cut(id, "@")
-		if market == SyncedMarketplace || slices.ContainsFunc(e.Plugins, func(p Plugin) bool { return p.ID == id }) {
-			continue
-		}
-		if slices.ContainsFunc(entries, func(i install) bool { return i.Scope == "user" }) {
-			out = append(out, id)
-		}
-	}
-	slices.Sort(out)
-	return out, nil
-}
-
-// install is one entry of plugins/installed_plugins.json: a plugin is
-// installed once for each scope (and project) it is installed in.
-type install struct {
-	Scope string `json:"scope"`
-}
-
 // installs reads the profile's plugins/installed_plugins.json: each
-// plugin's installs, by ID. No file is none.
-func installs(dir string) (map[string][]install, error) {
+// plugin's installs, by ID, one for each scope (and project) it is
+// installed in. Each install is kept as it is written: only an exact
+// config reads into them (install), so that an entry of a shape this does
+// not know changes nothing for any other. No file is none.
+func installs(dir string) (map[string][]json.RawMessage, error) {
 	var store struct {
-		Plugins map[string][]install `json:"plugins"`
+		Plugins map[string][]json.RawMessage `json:"plugins"`
 	}
 	path := filepath.Join(dir, "plugins", "installed_plugins.json")
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return map[string][]install{}, nil
+		return map[string][]json.RawMessage{}, nil
 	}
 	if err != nil {
 		return nil, err

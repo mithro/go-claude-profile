@@ -182,8 +182,21 @@ func (c *fakeClaude) run(argv, env []string, stdin io.Reader, stdout, stderr io.
 		return c.edit(settings, func(v map[string]any) { object(v, "enabledPlugins")[id] = true })
 	case strings.HasPrefix(line, "plugin uninstall ") && len(args) == 6 && args[3] == "--scope" && args[4] == "user" && args[5] == "--keep-data":
 		id := args[2]
+		// Only the user-scope install goes: one for a project stays.
 		if err := c.edit(filepath.Join(dir, "plugins", "installed_plugins.json"), func(v map[string]any) {
-			delete(object(v, "plugins"), id)
+			plugins := object(v, "plugins")
+			entries, _ := plugins[id].([]any)
+			var rest []any
+			for _, entry := range entries {
+				if m, _ := entry.(map[string]any); m["scope"] != "user" {
+					rest = append(rest, entry)
+				}
+			}
+			if len(rest) == 0 {
+				delete(plugins, id)
+			} else {
+				plugins[id] = rest
+			}
 		}); err != nil {
 			return err
 		}
