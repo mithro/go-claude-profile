@@ -176,9 +176,9 @@ make build      # ./claude-profile and ./claude-chrome
 | `claude-profile migrate [--move \| --copy] [--to P] [--from P] [--dry-run] [--json] [session-uuid \| session-name]` | Move a session to another profile (never into `default`), or fork it there; with no session, choose it and whatever else was not given in a full-screen picker, or, where that cannot open, a usage error (exit 2) that says what to give (see [Migrating a session](#migrating-a-session)). |
 | `claude-profile new [--account EMAIL] [--config NAME] NAME` | Create `~/.claude-NAME`, give it a config (the one named NAME when there is one, in `config.json` or the built-in `clean`, else the one named after its account, `--account` or `profiles.NAME.account`, else `default`, unless `--config` names another: see [Configs](#configs)) and run Claude's own login in it, for `--account`, else for the account `config.json` already gives the profile (`profiles.NAME.account`), else for the config's `account`. If the login ends in another account than that one (compared without case), `new` logs it out again (`claude auth logout`), records nothing, adds no MCP server or plugin and exits 1, naming both accounts and how to finish the profile: see [Configs](#configs). An `--account` that is not an email address, or a config that does not exist, is a usage error. |
 | `claude-profile apply [--config NAME] [--dry-run] PROFILE` | Bring a profile to its config, or to `--config NAME`, which is then recorded for it. `--dry-run` prints what would change, with the diffs, and changes nothing (exit 1 when there is something to do). A profile with no config recorded is given one only when it is logged in to the account it is for (exit 1 otherwise). See [Configs](#configs). |
-| `claude-profile plugins update [--dry-run] [-v] [PROFILE...]` | Update the plugins of the profiles named, or of every profile but `default`: refresh the marketplaces, update each plugin, and reinstall one whose files changed without a new version. One line per plugin changed; `-v` also lists the ones left as they are, and why. `--dry-run` compares with the marketplaces as last fetched, and fetches and changes nothing. Exit 1 when anything failed. See [Updating plugins](#updating-plugins). |
+| `claude-profile plugins update [--dry-run] [-v] [PROFILE...]` | Update the plugins of the profiles named, or of every profile but `default`: refresh the marketplaces, compare each plugin's copy with the marketplace's, update one with a new version, and reinstall one whose files changed without a new version. One line per plugin changed; `-v` also lists the ones left as they are, and why. `--dry-run` compares with the marketplaces as last fetched, and fetches and changes nothing. Exit 1 when anything failed. See [Updating plugins](#updating-plugins). |
 | `claude-profile setup install \| status \| uninstall` | Per-user files: slice units, the plugins update timer, the temp-dir cleanup rule, and one `claude-XXX` launcher symlink per profile and per config in `link_dir` (see [Once per user on each host](#once-per-user-on-each-host)). |
-| `claude-profile doctor [--configs=fail\|warn\|skip]` | Check that launching will work, that each profile matches its config (see [Configs](#configs); `--configs=warn` reports a difference without failing, `skip` leaves the check out), that `config.json` loads, that `setup install`'s files are there and current ("not set up" or "out of date"), that the plugins update timer runs (a note, only when a profile has plugins), that `claude` runs claude-profile (see [above](#make-claude-run-claude-profile)), and that each Chrome matches its profiles' accounts (with a warning for a Chrome whose account is neither in `accounts` nor logged in to any profile); it notes each running session on an old or deleted Claude Code (see [Sessions on an old Claude Code](#sessions-on-an-old-claude-code)). |
+| `claude-profile doctor [--configs=fail\|warn\|skip]` | Check that launching will work, that each profile matches its config (see [Configs](#configs); `--configs=warn` reports a difference without failing, `skip` leaves the check out), that `config.json` loads, that `setup install`'s files are there and current ("not set up" or "out of date"), that the plugins update timer runs (a note, only when a profile has plugins), the plugins whose reinstall failed (a note), that `claude` runs claude-profile (see [above](#make-claude-run-claude-profile)), and that each Chrome matches its profiles' accounts (with a warning for a Chrome whose account is neither in `accounts` nor logged in to any profile); it notes each running session on an old or deleted Claude Code (see [Sessions on an old Claude Code](#sessions-on-an-old-claude-code)). |
 
 **The name the program is run as says what it is.** The package installs
 it as `claude-profile`; the other names are symlinks to it.
@@ -1384,43 +1384,74 @@ minutes). A running session keeps the plugins it loaded; it gets the new
 ones when it is restarted. Updates do not wait for a profile's sessions to
 end.
 
+The service runs in the systemd user manager's environment, not a
+shell's: put what `claude` needs there (`PATH` to `claude` and `node`,
+`SSH_AUTH_SOCK` for a marketplace cloned over ssh) through
+`~/.config/environment.d/*.conf` or `systemctl --user import-environment
+PATH SSH_AUTH_SOCK`. `setup install` writes the units only when it is run
+from a file named `claude-profile…` (the service runs that file, and under
+another name the program is a launcher); otherwise it says so and exits 1.
+
 For each profile (every profile but `default`, which is Claude Desktop's,
 unless profiles are named; `default` named is refused):
 
 1. `claude plugin marketplace update` refreshes every marketplace.
-2. `claude plugin update NAME@MARKETPLACE --scope user`, for each plugin
-   installed in user scope.
-3. That goes by the version alone, so a plugin changed without a new
-   version is not fetched. Where the version is the same and the installed
-   copy (`plugins/cache/…`) differs from the marketplace's, the plugin is
-   uninstalled (keeping its data) and installed again, and its
-   `enabledPlugins` entry in `settings.json` is put back as it was (on,
-   off or absent). How a copy is compared depends on the plugin's source
-   in the marketplace:
+2. Each plugin installed in user scope is compared with the marketplace's
+   copy, as just refreshed. How depends on the plugin's source in the
+   marketplace:
    - a directory of the marketplace: its files, by name and content
      (`.git`, `__pycache__` and Claude Code's `.in_use` and `.orphaned_at`
      left out);
    - a repository of its own pinned to a commit (`sha`): that commit with
      the one the copy was made from (`gitCommitSha` in
      `plugins/installed_plugins.json`);
-   - a repository followed at its branch, or anything else: not compared
-     (`-v` says so), since what it would get is not on disk. Only its
-     version is.
+   - a repository followed at its branch, or anything else: not compared,
+     since what it would get is not on disk.
+3. `claude plugin update NAME@MARKETPLACE --scope user` runs only where
+   the copy could not be compared, or where the marketplace gives another
+   version: it goes by the version alone.
+4. Where the version is the same and the copy differs, which `claude
+   plugin update` would never fetch, the plugin is uninstalled (keeping
+   its data) and installed again, and `settings.json` is put back as it
+   was (by a rename, in its mode), so its `enabledPlugins` entry is on,
+   off or absent as before.
+5. Nothing runs for a plugin that is the marketplace's.
 
-A copy that still differs after the reinstall is a failure, said every
-run. Not updated, and listed with `-v`: plugins synced from the claude.ai
-account (`NAME@synced`, which Claude Code syncs itself), and plugins
-installed in project or local scope (they belong to a project, and are
-updated from it). A profile whose `.claude.json`, `.credentials.json`,
-`plugins/` or an entry of `plugins/` is a link is left with a line on
-stderr, as `apply` leaves it: the plugins are another profile's.
+The reinstall is recorded (in `~/.local/state/claude-profile/`) before the
+uninstall and the record removed once the plugin is back. A run stopped in
+between (the 15 minutes, Ctrl-C) or whose install failed leaves the
+record, and every later run first finishes such a reinstall, for any
+profile: it installs the plugin and puts `settings.json` back.
+
+A reinstall that fails, or after which the copy still differs, is a
+failure of that run, and is remembered with what the marketplace offered
+(a digest of its files, or its commit): the plugin is not reinstalled
+again, with a line on stderr each run and a note in `doctor`, until the
+marketplace offers something else.
+
+Not updated, and listed with `-v`: plugins synced from the claude.ai
+account (`NAME@synced`, which Claude Code syncs itself), plugins installed
+in project or local scope (they belong to a project, and are updated from
+it), and plugins whose marketplace is not in the profile's
+`known_marketplaces.json` or no longer lists them (`claude plugin update`
+can only fail on them). A profile whose `.claude.json`,
+`.credentials.json`, `plugins/` or an entry of `plugins/` is a link is
+left with a line on stderr, as `apply` leaves it: the plugins are another
+profile's. A profile whose `settings.json` is a link gets no reinstall
+(that would write through it), with a line on stderr each time; new
+versions still come through `claude plugin update`.
 
 Each `claude` runs with the profile's `CLAUDE_CONFIG_DIR` and without the
 calling session's `CLAUDECODE` and `CLAUDE_CODE_*` variables. A profile
 that fails is said on stderr and the others go on; the status is then 1.
 A plugin uninstalled and not installed again is said in capitals, with
-the command that installs it. Two runs at once (the timer's and one typed)
-take turns, through a lock file in `$XDG_STATE_HOME/claude-profile/`.
+the command that installs it. Two runs at once take turns through a lock
+file, `~/.local/state/claude-profile/plugins-update.lock`: a run typed
+while the timer's runs waits for it to end, and says so. The lock and the
+records are found from `HOME` alone, not `XDG_STATE_HOME`, which the
+timer's environment and a shell's may set differently. `--dry-run`
+compares with the marketplaces as last fetched, runs no `claude` (and
+needs none), and takes no lock.
 
 ```
 $ claude-profile plugins update
