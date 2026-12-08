@@ -352,6 +352,7 @@ or `claude-profile run` launches Claude.
 - `sessions`, `show`, `resume`, `goto`, `chrome`, `settings`: the picker's
   views and actions as commands. See
   `2026-12-06-profile-picker-design.md`.
+- `plugins update [--dry-run] [-v] [PROFILE...]`: see "Plugins".
 - `setup install | status | uninstall`: per-user files, see "Setup".
 - `doctor`: checks listed under "Doctor".
 - `version`, `--version`, `help`.
@@ -667,6 +668,20 @@ claude-profile keep the slice units current afterwards; sessions started
 any other way do not. It is idempotent and writes only per-user files:
 
 - `claude.slice` and one `claude-<profile>.slice` per discovered profile;
+- `claude-profile-plugins-update.timer` and `.service` in the same
+  directory (`setup.PluginsUpdateUnits`; `ExecStart` is the program's
+  path with `%` and `$` doubled, quoted when it holds a space, refused
+  when it holds a line break), under the same marker rule. The path
+  (`pluginsUnits`) is `Self` when its file name starts with
+  `claude-profile`, else the path it was run by (`Deps.Argv0`, found on
+  `PATH` when it has no slash) when that has such a name and resolves to
+  `Self` (a packaged link to a file named otherwise); with neither the
+  units are `not written`, exit 1, and doctor's note says why (under any
+  other name the program is a launcher, and the service would start
+  Claude). The timer is enabled with `systemctl --user enable --now`
+  after the `daemon-reload` only when its file was just written (made, or
+  changed by a new version): a timer the user disabled stays off, and
+  doctor's note then gives the command that enables it; see "Plugins";
 - the `tmpfiles.d` rule and the temp directory;
 - the launcher symlinks in `link_dir` (`launcherLinks`, `setup.SyncLinks`):
   `claude-XXX`, pointing at this binary, for each discovered profile that
@@ -702,8 +717,9 @@ any other way do not. It is idempotent and writes only per-user files:
   name are left alone.
 
 `setup status` reports what differs and exits 1 for a link that `install`
-would make or remove. `setup uninstall` removes only files that carry the
-marker, the symlinks `install` makes and the ones it would remove; a kept
+would make or remove. `setup uninstall` stops and disables the plugins
+update timer when its file is ours (a failure there is a warning), then
+removes only files that carry the marker, the symlinks `install` makes and the ones it would remove; a kept
 link stays. `doctor` has no check for the links (it had none for the
 preset links): `setup status` is the check.
 
@@ -721,7 +737,13 @@ and the `tmpfiles.d` rule are current, saying "not set up" when none of the
 files exist and "out of date" (naming each missing or differing file)
 otherwise; the cleanup timer is enabled ("not enabled") and active; each
 profile's detected account against its expected account; each profile
-with a recorded config against that config (`--configs`).
+with a recorded config against that config (`--configs`). The plugins
+update timer is `ok` when its two files are current and it is active;
+otherwise it is a note, and only when a profile that is not reserved has
+a plugin `plugins update` would update (`note  the plugins of profile
+work are not updated by the timer: …`): a launch works without it. Each
+remembered failed reinstall is a note too (`note  profile work: plugin
+ID is not reinstalled until its marketplace's copy changes: …`).
 
 "claude command" says what running `claude` starts (`launch.FindClaude`
 without passing over claude-profile). When it is not claude-profile,
@@ -731,6 +753,141 @@ warning, or a failure when `config.json` sets `session_limits` or
 alone do not count). Missing or stale slice units name the `slice_limits`
 that do not take effect. `list` repeats both as warnings on stderr, with its
 output and exit status unchanged.
+
+## Plugins
+
+Claude Code's plugin auto-update is off wherever its auto-updater is
+(`DISABLE_AUTOUPDATER=1`, which the owner's managed settings set on every
+machine because its lock sweep froze sessions on a busy host), and where
+it is on it runs inside a session after the first message, so that
+message sees different plugins (issue #76). `plugins update` replaces it,
+run outside every session by the hourly timer `setup install` writes
+(`OnCalendar=hourly`, `Persistent=true`, `RandomizedDelaySec=15min`;
+the service `Type=oneshot`, `Nice=10`, `TimeoutStartSec=15min`). The
+owner: "Plugins can be updated any time": it does not wait for a
+profile's sessions to stop, and a running session gets the new plugins
+when it restarts. The service runs in the user manager's environment
+(`environment.d`, `systemctl --user import-environment`), which must
+give `claude` its `PATH` and, for marketplaces cloned over ssh,
+`SSH_AUTH_SOCK`.
+
+- **Which profiles.** Those named (`lookup`; the reserved profile is
+  refused as `apply` refuses it), else every profile that can be started
+  in (`usableProfiles`: not the reserved one, not a twin). A profile
+  whose `.claude.json`, `.credentials.json`, `plugins/` or an entry of
+  `plugins/` is a link (`sharedPluginStore`, shared with `apply`) is left,
+  with a line on stderr and no failure.
+- **Which plugins.** The entries of `plugins/installed_plugins.json` in
+  `user` scope (`internal/plugins.Installed`). Skipped, and listed with
+  `-v`: `NAME@synced` (Claude Code syncs those from the account itself),
+  `project`, `local` or `managed` scope (an entry with `projectPath`:
+  `claude plugin update --scope project` has to run in that project), and
+  `NotOffered` ones: the marketplace's clone is there and no longer lists
+  the plugin, where `claude plugin update` can only fail, which would
+  fail every hourly run. A marketplace not in `known_marketplaces.json`
+  is not that: Claude Code resolves its plugin directory
+  (`…@anthropic-plugin-directory`, whose entries carry
+  `directoryRepositoryKey` and `gitCommitSha` and versions like
+  `0.7.0-b457032858f4`) without it, so such a plugin is `Unknown`. A profile with none runs nothing.
+- **The comparison comes first.** `claude plugin marketplace update` once
+  per profile (a failure is reported and the plugins are still looked
+  at). Then `plugins.Compare` compares each installed copy
+  (`installPath`) with the marketplace's clone as just refreshed:
+  - a string source (a directory of the clone, under `metadata.pluginRoot`
+    when set, and never outside the clone): every file and link by
+    relative path and SHA-256 (or link target), with `.git`,
+    `__pycache__`, `.in_use` and `.orphaned_at` left out at any depth.
+    On this machine (9 December 2026) that found one real case, a plugin
+    at 2.0.23 whose marketplace copy had eight changed and two new files,
+    and nothing else once `__pycache__` was left out;
+  - an object source with `sha`: that commit against the copy's
+    `gitCommitSha`;
+  - anything else (`url`, `github` or `git-subdir` followed at a branch,
+    `npm`, `command`, an unreadable clone, a marketplace not in
+    `known_marketplaces.json`): `Unknown`.
+
+  `Comparison.Offered` names what the marketplace offers: `files
+  <sha256 over the tree>` or `commit <sha>`.
+- **What runs.** `claude plugin update ID --scope user` only for
+  `Unknown`, or where the marketplace's version (the plugin's
+  `plugin.json`, else its entry) is not the installed one; a new version
+  in `installed_plugins.json` afterwards is the change reported (`work: ID
+  OLD -> NEW`), and the same version is compared again. A reinstall for
+  `Differs` with the same version. Nothing for `Same`. On this machine
+  (a dry run, 9 December 2026) that is 20 `claude` processes a run, 7
+  marketplace refreshes and 13 plugins that cannot be compared (11
+  `superpowers-marketplace` ones, followed at a branch, and 2 from the
+  plugin directory), where it was about 170, one per plugin; so
+  `TimeoutStartSec` stays at 15 minutes.
+- **The reinstall.** `claude plugin uninstall ID --scope user
+  --keep-data`, `claude plugin install ID --scope user` (never `-y`: a
+  plugin that needs a command confirmed fails instead). Uninstall drops
+  the plugin's `enabledPlugins` entry and install sets it `true`, so
+  `restoreEnabled` puts the old entry back only when the entry is `true`
+  now and was something else: another value now was set since (by hand,
+  by a session) and is left, with a line on stderr. When that entry is
+  all that differs, `settings.json` is written back byte for byte as it
+  was, in the mode it had; when something else in it changed meanwhile,
+  only `enabledPlugins[id]` is set in the file as it is now
+  (`setEnabledEntry`: every other key kept in its order, two spaces a
+  level as Claude Code writes it), in its mode now. Always a temporary
+  file renamed over it, never through a link. A profile whose `settings.json` is a link gets no
+  reinstall (the base is only ever read): a line on stderr each run, no
+  failure. The copy is compared again: one that still differs is a
+  failure. An install that fails after the uninstall says `UNINSTALLED`
+  and gives the command.
+- **A reinstall cut short.** Before the uninstall, a record (profile
+  name and directory, plugin ID, `settings.json`'s bytes, whether it
+  existed, its mode, whether the marketplace was in
+  `known_marketplaces.json`) is written, 0600, to
+  `plugins-update-pending/<hash>.json` in the state directory, and
+  removed once the install and the restore are done. A run stopped in
+  between (the unit's timeout, Ctrl-C) or whose install failed leaves it;
+  each run, before anything else and for any profile, finishes every
+  record it finds (`finishPending`): the install if the plugin is not
+  installed, then the restore. A record that can never be finished is
+  removed, said as a failure once, rather than failing every run: its
+  profile is gone, its marketplace's clone no longer lists the plugin
+  (`NotOffered`), or the marketplace was known and has left
+  `known_marketplaces.json`. `--dry-run` lists them (`would be installed
+  again`, or `settings.json would be put back` where the plugin is
+  installed) and removes nothing. `doctor` notes each record
+  (`doctorPending`).
+- **A reinstall that failed is not retried blindly.** A failed uninstall
+  or install, or a copy that still differs afterwards, is remembered in
+  `plugins-update-failed.json` (profile directory, ID, `Offered`, why,
+  when). While the marketplace offers the same, the plugin is not
+  reinstalled again: a line on stderr each run and a `doctor` note, no
+  failure. A different `Offered`, a new version, or the copy found the
+  same as the marketplace's forgets it; so does naming the profile on
+  the command line (`retry`: a run by hand tries again). The file is
+  written as each entry changes, not at the end, so a run cut short keeps
+  it. At the end of a real run, entries whose profile directory is gone,
+  or whose plugin is no longer installed in user scope and has no
+  reinstall record waiting, are dropped (`prune`). A file that does not
+  parse is a warning: it is read as empty and written anew at once;
+  `doctor` says the same as a note.
+- **Output.** stdout: one line per plugin changed, `PROFILE: ID OLD ->
+  NEW` or `PROFILE: ID VERSION reinstalled (same version, new content)`;
+  with `-v` also `unchanged`, `content not compared (why)` and the skips.
+  stderr: failures, `claude-profile: PROFILE: …`, and what is left
+  undone for a reason that is no failure. Exit 1 when any step failed;
+  the other plugins and profiles still go on. No `--json`: `apply` and
+  `setup`, the other commands that change profiles, have none.
+- **`--dry-run`** runs no `claude`, needs none, and takes no lock: it
+  compares with the clones as last fetched, reporting `would be updated`
+  where the marketplace gives another version, `would be reinstalled`
+  where the files differ, and, with `-v`, `would be checked by claude
+  plugin update` for `Unknown` (with no version guessed).
+- **Environment.** Each `claude` gets `toolEnv`: the caller's
+  environment, the profile's `CLAUDE_CONFIG_DIR`, without `CLAUDECODE`
+  and `CLAUDE_CODE_*`; stdin is not a terminal.
+- **The state directory and the lock.** `~/.local/state/claude-profile/`
+  from `HOME` alone (`pluginsStateDir`), not `XDG_STATE_HOME`: the
+  timer's environment and a shell's may set that differently, and both
+  must find the same lock and records. A real run holds an exclusive
+  `flock` on `plugins-update.lock` there; a run typed while the timer's
+  runs waits for it, saying so on stderr.
 
 ## Interfaces for other tools
 
@@ -760,6 +917,9 @@ covered by tests, since later work in other repositories depends on it.
   `internal/inventory`: the picker and what it reads (see its design).
 - `internal/launch`: environment, `systemd-run` argument list, exec.
 - `internal/slice`: unit naming, escaping, rendering, sync.
+- `internal/plugins`: reads `installed_plugins.json`,
+  `known_marketplaces.json` and a marketplace's `marketplace.json`, and
+  compares an installed copy with the marketplace's; runs nothing.
 - `internal/setup`: install, status, uninstall, doctor checks.
 
 Each package takes its inputs (home directory, environment, readers,

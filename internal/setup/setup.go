@@ -5,6 +5,7 @@ package setup
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -29,6 +30,52 @@ func TmpfilesDir(env map[string]string, home string) string {
 // untouched for 14 days.
 func TmpfilesContent(tmpDir string) string {
 	return managed.Marker + "\nd " + tmpDir + " 0700 - - 14d\n"
+}
+
+// The systemd user units that run claude-profile plugins update: a timer,
+// hourly, and the service it starts. Their names start with
+// claude-profile, which no profile's slice can have (every name that
+// starts with profile is reserved).
+const (
+	PluginsUpdateTimer   = "claude-profile-plugins-update.timer"
+	PluginsUpdateService = "claude-profile-plugins-update.service"
+	// PluginsUpdateGlob matches both.
+	PluginsUpdateGlob = "claude-profile-plugins-update.*"
+)
+
+// PluginsUpdateUnits are the timer and service, by file name, for the
+// program at self. The update runs outside every session, at low priority,
+// at most a quarter of an hour; a run missed while the machine was off
+// happens when it is next on.
+//
+// A path that cannot be one word of ExecStart (it holds a newline) is an
+// error.
+func PluginsUpdateUnits(self string) (map[string]string, error) {
+	arg, err := execArg(self)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]string{
+		PluginsUpdateService: managed.Marker + "\n[Unit]\nDescription=Update the plugins of Claude Code's profiles (claude-profile)\n\n" +
+			"[Service]\nType=oneshot\nExecStart=" + arg + " plugins update\nNice=10\nTimeoutStartSec=15min\n",
+		PluginsUpdateTimer: managed.Marker + "\n[Unit]\nDescription=Update the plugins of Claude Code's profiles hourly (claude-profile)\n\n" +
+			"[Timer]\nOnCalendar=hourly\nPersistent=true\nRandomizedDelaySec=15min\n\n[Install]\nWantedBy=timers.target\n",
+	}, nil
+}
+
+// execArg writes a path as one word of a unit's ExecStart: % and $
+// doubled (systemd would expand a specifier or a variable), and quoted
+// when it holds a space, a quote or a backslash. A newline would end the
+// line in the unit file: such a path is refused.
+func execArg(path string) (string, error) {
+	if strings.ContainsAny(path, "\n\r") {
+		return "", fmt.Errorf("%q holds a line break, which a unit's ExecStart cannot", path)
+	}
+	path = strings.NewReplacer("%", "%%", "$", "$$").Replace(path)
+	if !strings.ContainsAny(path, " \t\"'\\") {
+		return path, nil
+	}
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(path) + `"`, nil
 }
 
 // LinkResult reports what SyncLinks or RemoveLinks did, or would do, to

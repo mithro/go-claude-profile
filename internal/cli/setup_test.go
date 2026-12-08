@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mithro/go-claude-profile/internal/managed"
 )
 
 var (
@@ -518,5 +520,125 @@ func TestSetupInstallLinksBothSpellings(t *testing.T) {
 	}
 	if got := dirNames(t, filepath.Join(f.home, "bin")); !slices.Equal(got, links) {
 		t.Errorf("links now %q, were %q", got, links)
+	}
+}
+
+// setup install writes the timer and service that run plugins update and
+// enables the timer; status reports them; uninstall stops the timer and
+// removes both.
+func TestSetupPluginsUpdateTimer(t *testing.T) {
+	f := newFixture(t)
+	f.profile("default", "me@example.com")
+	units := filepath.Join(f.home, ".config", "systemd", "user")
+	service := filepath.Join(units, "claude-profile-plugins-update.service")
+	timer := filepath.Join(units, "claude-profile-plugins-update.timer")
+	enable := []string{"systemctl", "--user", "enable", "--now", "claude-profile-plugins-update.timer"}
+	disable := []string{"systemctl", "--user", "disable", "--now", "claude-profile-plugins-update.timer"}
+	ran := func(argv []string) bool {
+		return slices.ContainsFunc(f.runs, func(a []string) bool { return slices.Equal(a, argv) })
+	}
+
+	if code := f.run("claude-profile", "setup", "status"); code != exitFail || !strings.Contains(f.out.String(), "would write  "+timer+"\n") {
+		t.Errorf("status before install: exit %d:\n%s", code, f.out)
+	}
+	if code := f.run("claude-profile", "setup", "install"); code != exitOK {
+		t.Fatalf("install: exit %d: %s%s", code, f.out, f.errb)
+	}
+	data, err := os.ReadFile(service)
+	if err != nil || !strings.Contains(string(data), "ExecStart="+f.d.Self+" plugins update\n") {
+		t.Errorf("service: %v:\n%s", err, data)
+	}
+	if _, err := os.Stat(timer); err != nil {
+		t.Errorf("timer: %v", err)
+	}
+	if !ran(enable) || !ran(reload) || !strings.Contains(f.out.String(), "enabled  claude-profile-plugins-update.timer\n") {
+		t.Errorf("install: runs %q:\n%s", f.runs, f.out)
+	}
+	if code := f.run("claude-profile", "setup", "status"); code != exitOK {
+		t.Errorf("status after install: exit %d:\n%s", code, f.out)
+	}
+	// Installed again, with the timer file as it is, the timer is not
+	// enabled again: one the user disabled stays off.
+	f.runs = nil
+	if code := f.run("claude-profile", "setup", "install"); code != exitOK || ran(enable) {
+		t.Errorf("install again: exit %d, runs %q", code, f.runs)
+	}
+	// A timer file that changes (a new version's) is enabled again.
+	os.WriteFile(timer, []byte(managed.Marker+"\n[Timer]\nOnCalendar=daily\n"), 0o644)
+	f.runs = nil
+	if code := f.run("claude-profile", "setup", "install"); code != exitOK || !ran(enable) {
+		t.Errorf("install over an old timer: exit %d, runs %q", code, f.runs)
+	}
+	f.runs = nil
+	if code := f.run("claude-profile", "setup", "uninstall"); code != exitOK {
+		t.Fatalf("uninstall: exit %d: %s%s", code, f.out, f.errb)
+	}
+	for _, p := range []string{service, timer} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) || !strings.Contains(f.out.String(), "removed      "+p+"\n") {
+			t.Errorf("%s after uninstall: %v:\n%s", p, err, f.out)
+		}
+	}
+	if !ran(disable) || !ran(reload) {
+		t.Errorf("uninstall: runs %q", f.runs)
+	}
+
+	// A timer of the user's own is left, and not enabled or disabled.
+	f.write(timer, "[Timer]\nOnCalendar=daily\n", 0o644)
+	f.runs = nil
+	if code := f.run("claude-profile", "setup", "install"); code != exitFail || !strings.Contains(f.out.String(), "not managed  "+timer+"\n") || ran(enable) {
+		t.Errorf("install over the user's timer: exit %d, runs %q:\n%s", code, f.runs, f.out)
+	}
+	f.runs = nil
+	f.run("claude-profile", "setup", "uninstall")
+	if data, _ := os.ReadFile(timer); string(data) != "[Timer]\nOnCalendar=daily\n" || ran(disable) {
+		t.Errorf("uninstall changed the user's timer (runs %q): %q", f.runs, data)
+	}
+}
+
+// Run from a file not named claude-profile, the program is a launcher: a
+// service running it would start Claude. setup install writes no plugins
+// update units then, and says why; doctor says it too.
+func TestSetupPluginsUpdateTimerNeedsTheToolsName(t *testing.T) {
+	f := newFixture(t)
+	f.profile("default", "me@example.com")
+	work := f.profile("work", "w@example.com")
+	f.write(filepath.Join(work, "plugins", "installed_plugins.json"), `{"version": 2, "plugins": {"tidy@mine": [{"scope": "user"}]}}`, 0o644)
+	f.d.Self = filepath.Join(f.root, "cc")
+	f.write(f.d.Self, "#!/bin/sh\n", 0o755)
+	timer := filepath.Join(f.home, ".config", "systemd", "user", "claude-profile-plugins-update.timer")
+	if code := f.run("claude-profile", "setup", "install"); code != exitFail {
+		t.Errorf("install: exit %d:\n%s", code, f.out)
+	}
+	if want := "not written  " + timer + " (this program's file is " + f.d.Self + ", and it was not run through a path named claude-profile… that leads to it"; !strings.Contains(f.out.String(), want) {
+		t.Errorf("install output lacks %q:\n%s", want, f.out)
+	}
+	if _, err := os.Stat(timer); !os.IsNotExist(err) {
+		t.Errorf("timer written: %v", err)
+	}
+	if slices.ContainsFunc(f.runs, func(a []string) bool { return slices.Contains(a, "claude-profile-plugins-update.timer") }) {
+		t.Errorf("runs: %q", f.runs)
+	}
+	f.run("claude-profile", "doctor")
+	if want := "note  the plugins of profile work are not updated by the timer: this program's file is " + f.d.Self; !strings.Contains(f.out.String(), want) {
+		t.Errorf("doctor lacks %q:\n%s", want, f.out)
+	}
+
+	// Run through a link named claude-profile to that file (as a package
+	// may install it), the units are written, and the service runs the link.
+	link := filepath.Join(f.root, "linkbin", "claude-profile")
+	os.MkdirAll(filepath.Dir(link), 0o755)
+	if err := os.Symlink(f.d.Self, link); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := filepath.EvalSymlinks(f.d.Self); err == nil {
+		f.d.Self = r
+	}
+	f.runs = nil
+	if code := f.run(link, "setup", "install"); code != exitOK {
+		t.Fatalf("install through the link: exit %d:\n%s%s", code, f.out, f.errb)
+	}
+	data, err := os.ReadFile(filepath.Join(f.home, ".config", "systemd", "user", "claude-profile-plugins-update.service"))
+	if err != nil || !strings.Contains(string(data), "ExecStart="+link+" plugins update\n") {
+		t.Errorf("service: %v:\n%s", err, data)
 	}
 }

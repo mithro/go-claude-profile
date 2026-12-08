@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,7 +21,75 @@ import (
 
 const tmpfilesTimer = "systemd-tmpfiles-clean.timer"
 
-var tmpfilesTimerEnable = []string{"systemctl", "--user", "enable", "--now", tmpfilesTimer}
+var (
+	tmpfilesTimerEnable = []string{"systemctl", "--user", "enable", "--now", tmpfilesTimer}
+	pluginsTimerEnable  = []string{"systemctl", "--user", "enable", "--now", setup.PluginsUpdateTimer}
+	pluginsTimerDisable = []string{"systemctl", "--user", "disable", "--now", setup.PluginsUpdateTimer}
+)
+
+// setupUnits are the systemd user units setup install writes, by file
+// name: the slices, and the timer and service that update plugins. The
+// last two only when pluginsUnits gives them.
+func setupUnits(d Deps, w *world) map[string]string {
+	units := slice.Desired(w.profiles, w.cfg)
+	if pu, refused := pluginsUnits(d); refused == "" {
+		maps.Copy(units, pu)
+	}
+	return units
+}
+
+// pluginsUnits are the plugins update timer and service, or why they are
+// not written. The service runs this program by a path whose file name
+// starts with claude-profile: under any other name the program is a
+// launcher, and would start Claude with the arguments "plugins update".
+// That is the file it is (Self, links resolved), else the path it was
+// run by, when that is a link with such a name to the same file (a
+// packaged claude-profile that links to a file named otherwise).
+func pluginsUnits(d Deps) (units map[string]string, refused string) {
+	program := ""
+	switch {
+	case launch.IsToolName(filepath.Base(d.Self)):
+		program = d.Self
+	default:
+		if p := invokedPath(d); p != "" && launch.IsToolName(filepath.Base(p)) {
+			program = p
+		}
+	}
+	if program == "" {
+		return nil, fmt.Sprintf("this program's file is %s, and it was not run through a path named %s… that leads to it (it was run as %s): the service runs it by a file name, and under any name but %s… it is a launcher; run setup install through a file or link named %s",
+			d.Self, toolName, cmp.Or(d.Argv0, "?"), toolName, toolName)
+	}
+	units, err := setup.PluginsUpdateUnits(program)
+	if err != nil {
+		return nil, err.Error()
+	}
+	return units, ""
+}
+
+// invokedPath is the absolute path the program was run by (argv[0], found
+// on PATH when it has no slash), when that leads to this program's file;
+// "" otherwise.
+func invokedPath(d Deps) string {
+	p := d.Argv0
+	switch {
+	case p == "":
+		return ""
+	case !strings.Contains(p, "/"):
+		found, err := d.LookPath(p)
+		if err != nil {
+			return ""
+		}
+		p = found
+	}
+	p, err := filepath.Abs(p)
+	if err != nil {
+		return ""
+	}
+	if r, err := filepath.EvalSymlinks(p); err != nil || r != d.Self {
+		return ""
+	}
+	return p
+}
 
 func init() {
 	register(command{"setup", "manage per-user files: setup install|status|uninstall", cmdSetup})
@@ -45,7 +115,8 @@ func cmdSetup(args []string, d Deps) int {
 }
 
 // setupApply installs (or, with dryRun, reports) the slice units, the
-// tmpfiles.d rule and the launcher symlinks in link_dir: one claude-XXX
+// timer and service that run plugins update (enabled with the tmpfiles
+// timer), the tmpfiles.d rule and the launcher symlinks in link_dir: one claude-XXX
 // per profile and per config (launcherLinks), without those of its own
 // that are named after nothing now. With dryRun it fails if anything
 // would change; either way it fails if a path is not ours: a file or
@@ -71,7 +142,7 @@ func setupApply(d Deps, w *world, dryRun bool) int {
 			return fail(d, err)
 		}
 	}
-	units, err := managed.Sync(slice.UnitDir(d.Env, w.home), slice.Desired(w.profiles, w.cfg), dryRun)
+	units, err := managed.Sync(slice.UnitDir(d.Env, w.home), setupUnits(d, w), dryRun)
 	if err != nil {
 		return fail(d, err)
 	}
@@ -105,6 +176,10 @@ func setupApply(d Deps, w *world, dryRun bool) int {
 	report("not managed", links.Foreign)
 	report("kept", links.Kept)
 	reportRemovedLinks(d, removed, links.Removed)
+	_, refused := pluginsUnits(d)
+	if refused != "" {
+		fmt.Fprintf(d.Stdout, "%-12s %s (%s)\n", "not written", filepath.Join(slice.UnitDir(d.Env, w.home), setup.PluginsUpdateTimer), refused)
+	}
 	if linksRead {
 		// Said, and no failure: there is nothing to mend.
 		for _, n := range unlinked {
@@ -128,8 +203,17 @@ func setupApply(d Deps, w *world, dryRun bool) int {
 			return fail(d, fmt.Errorf("%s: %w", strings.Join(tmpfilesTimerEnable, " "), err))
 		}
 		fmt.Fprintf(d.Stdout, "%-8s %s\n", "enabled", tmpfilesTimer)
+		// Enabled when its file was just written (made, or changed by a
+		// new version): a timer the user disabled stays off, and one
+		// someone else wrote is theirs.
+		if refused == "" && slices.Contains(units.Written, filepath.Join(slice.UnitDir(d.Env, w.home), setup.PluginsUpdateTimer)) {
+			if err := d.Run(pluginsTimerEnable, launch.EnvList(d.Env), nil, d.Stderr, d.Stderr); err != nil {
+				return fail(d, fmt.Errorf("%s: %w", strings.Join(pluginsTimerEnable, " "), err))
+			}
+			fmt.Fprintf(d.Stdout, "%-8s %s\n", "enabled", setup.PluginsUpdateTimer)
+		}
 	}
-	bad := len(units.Foreign)+len(rule.Foreign)+len(links.Foreign) > 0
+	bad := len(units.Foreign)+len(rule.Foreign)+len(links.Foreign) > 0 || refused != ""
 	if dryRun && (units.Changed() || rule.Changed() || len(links.Created)+len(links.Removed) > 0) {
 		bad = true
 	}
@@ -250,7 +334,8 @@ func otherSpellings(w *world, name string) []string {
 	return out
 }
 
-// setupUninstall removes the slice units, the tmpfiles.d rule and the
+// setupUninstall removes the slice units, the plugins update timer and
+// service (the timer stopped and disabled first), the tmpfiles.d rule and the
 // launcher links: the ones setup install makes and the ones it would
 // remove. A link someone else made that is named after a profile or a
 // config (launcherLinks' keep) stays. link_dir is looked at first, and one
@@ -262,7 +347,19 @@ func setupUninstall(d Deps, w *world) int {
 		warnLinksNotRead(d, w, err)
 		linksRead = false
 	}
-	units, err := managed.Remove(slice.UnitDir(d.Env, w.home), "claude*.slice")
+	unitDir := slice.UnitDir(d.Env, w.home)
+	// The timer is stopped before its file goes, when the file is its own.
+	if data, err := os.ReadFile(filepath.Join(unitDir, setup.PluginsUpdateTimer)); err == nil && managed.Owned(data) {
+		if err := d.Run(pluginsTimerDisable, launch.EnvList(d.Env), nil, d.Stderr, d.Stderr); err != nil {
+			warn(d, "%s: %v", strings.Join(pluginsTimerDisable, " "), err)
+		}
+	}
+	units, err := managed.Remove(unitDir, "claude*.slice")
+	if err != nil {
+		return fail(d, err)
+	}
+	timer, err := managed.Remove(unitDir, setup.PluginsUpdateGlob)
+	units = append(units, timer...)
 	if err != nil {
 		return fail(d, err)
 	}

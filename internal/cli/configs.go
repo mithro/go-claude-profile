@@ -233,17 +233,7 @@ func applyConfig(d Deps, w *world, dir configs.Dir, e *configs.Expected, dryRun 
 	if err != nil {
 		return res, err
 	}
-	// A .claude.json that is a link is another profile's too (Claude
-	// Desktop's, if it leads to ~/.claude.json): not changed through here.
-	// The login file likewise: claude may write a renewed token to it.
-	credentials := filepath.Join(dir.Path, ".credentials.json")
-	sharedFile := ""
-	for _, path := range []string{dir.GlobalJSON, credentials} {
-		if isLink(path) {
-			sharedFile = path
-			break
-		}
-	}
+	sharedFile := sharedFiles(dir)
 	shared := sharedFile != ""
 	for _, name := range slices.Sorted(maps.Keys(e.MCP)) {
 		got, ok := have[name]
@@ -274,22 +264,7 @@ func applyConfig(d Deps, w *world, dir configs.Dir, e *configs.Expected, dryRun 
 	if err != nil {
 		return res, err
 	}
-	// The same for plugins/ and the two files Claude Code keeps in it: a
-	// link there is another profile's store (the base's, if it is shared),
-	// and claude would install into it.
-	// Any entry of plugins/ counts: claude clones marketplaces into one
-	// and unpacks plugins into another.
-	sharedStore := sharedFile
-	if store := filepath.Join(dir.Path, "plugins"); isLink(store) {
-		sharedStore = store
-	} else if entries, err := os.ReadDir(store); err == nil {
-		for _, entry := range entries {
-			if entry.Type()&os.ModeSymlink != 0 {
-				sharedStore = filepath.Join(store, entry.Name())
-				break
-			}
-		}
-	}
+	sharedStore := sharedPluginStore(dir)
 	failed := map[string]bool{}
 	for _, p := range e.Plugins {
 		if p.Source == "" || installed[p.ID] {
@@ -464,6 +439,43 @@ func reportApplied(d Deps, name, configName string, res applied) int {
 		fmt.Fprintf(d.Stdout, "profile %s now matches config %s (%s)\n", name, configName, countOf(res.changes, "change"))
 	}
 	return exitOK
+}
+
+// sharedFiles is the first of the profile's .claude.json and
+// .credentials.json that is a link, "" if neither is. A .claude.json that
+// is a link is another profile's too (Claude Desktop's, if it leads to
+// ~/.claude.json): not changed through here. The login file likewise:
+// claude may write a renewed token to it.
+func sharedFiles(dir configs.Dir) string {
+	for _, path := range []string{dir.GlobalJSON, filepath.Join(dir.Path, ".credentials.json")} {
+		if isLink(path) {
+			return path
+		}
+	}
+	return ""
+}
+
+// sharedPluginStore is what makes the profile's plugins other profiles'
+// too, "" if nothing does: sharedFiles, else plugins/ or one of its
+// entries that is a link. A link there is another profile's store (the
+// base's, if it is shared), and claude would install into it. Any entry
+// of plugins/ counts: claude clones marketplaces into one and unpacks
+// plugins into another.
+func sharedPluginStore(dir configs.Dir) string {
+	if file := sharedFiles(dir); file != "" {
+		return file
+	}
+	store := filepath.Join(dir.Path, "plugins")
+	if isLink(store) {
+		return store
+	}
+	entries, _ := os.ReadDir(store)
+	for _, entry := range entries {
+		if entry.Type()&os.ModeSymlink != 0 {
+			return filepath.Join(store, entry.Name())
+		}
+	}
+	return ""
 }
 
 func isLink(path string) bool {
