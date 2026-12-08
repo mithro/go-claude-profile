@@ -2,6 +2,8 @@ package cli
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -78,7 +80,7 @@ func cmdPlugins(args []string, d Deps) int {
 		}
 		defer unlock()
 	}
-	failed := false
+	failed := !finishPending(d, w, claude, *dryRun, *verbose)
 	for _, p := range ps {
 		u := pluginUpdate{d: d, w: w, claude: claude, p: p, dryRun: *dryRun, verbose: *verbose}
 		if !u.run() {
@@ -334,17 +336,22 @@ func (u *pluginUpdate) reinstall(in plugins.Install, why string) {
 	if fi, err := os.Stat(settings); err == nil {
 		mode = fi.Mode()
 	}
+	// Recorded before the uninstall, removed once the plugin is back: a
+	// run stopped in between (the unit's timeout, Ctrl-C) leaves it, and
+	// the next run finishes the reinstall (finishPending).
+	rec := pendingReinstall{Profile: u.p.Name, Dir: u.p.Dir, ID: in.ID, Settings: before, Existed: existed, Mode: uint32(mode.Perm())}
+	record, err := rec.save(u.w)
+	if err != nil {
+		u.failed("%s: not reinstalled: %v", in.ID, err)
+		return
+	}
 	if err := u.claudeRun("plugin", "uninstall", in.ID, "--scope", "user", "--keep-data"); err != nil {
+		os.Remove(record)
 		u.failed("%s: not reinstalled (its copy differs from the marketplace's: %s): %v", in.ID, why, err)
 		return
 	}
-	if err := u.claudeRun("plugin", "install", in.ID, "--scope", "user"); err != nil {
-		u.failed("%s: UNINSTALLED and not installed again: %v; install it with: CLAUDE_CONFIG_DIR=%s claude plugin install %s --scope user",
-			in.ID, err, u.p.Dir, in.ID)
+	if !u.finish(rec, record) {
 		return
-	}
-	if err := restoreEnabled(settings, in.ID, before, existed, mode); err != nil {
-		u.failed("%s: reinstalled, but %v", in.ID, err)
 	}
 	now, ok, err := u.installed(in.ID)
 	switch {
@@ -367,6 +374,115 @@ func (u *pluginUpdate) reinstall(in plugins.Install, why string) {
 		return
 	}
 	u.changed("%s %s reinstalled (same version, new content)", in.ID, in.Version)
+}
+
+// finish installs the plugin rec names again and puts settings.json back,
+// and removes the record when the plugin is installed. It reports whether
+// the plugin is installed.
+func (u *pluginUpdate) finish(rec pendingReinstall, record string) bool {
+	if err := u.claudeRun("plugin", "install", rec.ID, "--scope", "user"); err != nil {
+		u.failed("%s: UNINSTALLED and not installed again: %v; the next run tries again, or install it with: CLAUDE_CONFIG_DIR=%s claude plugin install %s --scope user",
+			rec.ID, err, u.p.Dir, rec.ID)
+		return false
+	}
+	if err := restoreEnabled(filepath.Join(u.p.Dir, "settings.json"), rec.ID, rec.Settings, rec.Existed, fs.FileMode(rec.Mode)); err != nil {
+		u.failed("%s: reinstalled, but %v", rec.ID, err)
+	}
+	if err := os.Remove(record); err != nil {
+		u.failed("%s: reinstalled, but its record %s could not be removed: %v", rec.ID, record, err)
+	}
+	return true
+}
+
+// pendingReinstall records a reinstall begun: the plugin, its profile, and
+// settings.json as it was, to put back.
+type pendingReinstall struct {
+	Profile  string `json:"profile"`
+	Dir      string `json:"dir"`
+	ID       string `json:"id"`
+	Settings []byte `json:"settings"`
+	Existed  bool   `json:"settings_existed"`
+	Mode     uint32 `json:"settings_mode"`
+}
+
+// pendingDir holds the records of reinstalls begun, one file each.
+func pendingDir(w *world) string {
+	return filepath.Join(pluginsStateDir(w), "plugins-update-pending")
+}
+
+// save writes the record (mode 0600: it holds settings.json), and gives
+// its path.
+func (r pendingReinstall) save(w *world) (string, error) {
+	data, err := json.Marshal(r)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(pendingDir(w), 0o700); err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(r.Dir + "\x00" + r.ID))
+	path := filepath.Join(pendingDir(w), hex.EncodeToString(sum[:16])+".json")
+	return path, writeFileAtomic(path, data, 0o600)
+}
+
+// finishPending finishes each reinstall a run before this one began and
+// did not end (stopped between the uninstall and the install): the plugin
+// is installed again and settings.json put back. With dryRun it says what
+// it would do. It reports whether all went well.
+func finishPending(d Deps, w *world, claude string, dryRun, verbose bool) bool {
+	entries, err := os.ReadDir(pendingDir(w))
+	if errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	if err != nil {
+		fmt.Fprintf(d.Stderr, "%s: %v\n", toolName, err)
+		return false
+	}
+	ok := true
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		record := filepath.Join(pendingDir(w), e.Name())
+		var rec pendingReinstall
+		data, err := os.ReadFile(record)
+		if err == nil {
+			err = json.Unmarshal(data, &rec)
+		}
+		if err != nil || rec.Dir == "" || rec.ID == "" {
+			fmt.Fprintf(d.Stderr, "%s: %s: not a reinstall's record (%v): look at it and remove it\n", toolName, record, err)
+			ok = false
+			continue
+		}
+		u := pluginUpdate{d: d, w: w, claude: claude, p: profile.Profile{Name: rec.Profile, Dir: rec.Dir}, dryRun: dryRun, verbose: verbose, ok: true}
+		switch _, have, err := u.installed(rec.ID); {
+		case err != nil:
+			u.failed("%s: %v", rec.ID, err)
+		case !isDir(rec.Dir):
+			u.failed("%s: a reinstall was cut short, and the profile %s is gone: its record %s is removed", rec.ID, rec.Dir, record)
+			if !dryRun {
+				os.Remove(record)
+			}
+		case dryRun:
+			u.changed("%s would be installed again: a reinstall was cut short", rec.ID)
+		case have:
+			// Cut short after the install: only settings.json is left.
+			if err := restoreEnabled(filepath.Join(rec.Dir, "settings.json"), rec.ID, rec.Settings, rec.Existed, fs.FileMode(rec.Mode)); err != nil {
+				u.failed("%s: %v", rec.ID, err)
+			}
+			os.Remove(record)
+			u.changed("%s reinstalled (a reinstall cut short is finished)", rec.ID)
+		case u.finish(rec, record):
+			u.changed("%s reinstalled (a reinstall cut short is finished)", rec.ID)
+		}
+		ok = ok && u.ok
+	}
+	return ok
+}
+
+func isDir(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && fi.IsDir()
 }
 
 // restoreEnabled puts settings.json back as it was before a reinstall

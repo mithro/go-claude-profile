@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mithro/go-claude-profile/internal/profile"
 )
 
 // pluginsClaude stands in for Claude Code's plugin commands as plugins
@@ -387,7 +389,7 @@ func TestPluginsUpdateInstallFails(t *testing.T) {
 	if code := f.run("claude-profile", "plugins", "update", "work"); code != exitFail {
 		t.Fatalf("exit %d: %s%s", code, f.out, f.errb)
 	}
-	want := "fixer@mine: UNINSTALLED and not installed again: claude plugin install fixer@mine --scope user: exit status 1: the last line of the error; install it with: CLAUDE_CONFIG_DIR=" + work + " claude plugin install fixer@mine --scope user"
+	want := "fixer@mine: UNINSTALLED and not installed again: claude plugin install fixer@mine --scope user: exit status 1: the last line of the error; the next run tries again, or install it with: CLAUDE_CONFIG_DIR=" + work + " claude plugin install fixer@mine --scope user"
 	if !strings.Contains(f.errb.String(), want) {
 		t.Errorf("stderr lacks %q:\n%s", want, f.errb)
 	}
@@ -511,3 +513,71 @@ func TestPluginsUpdateLinkedSettings(t *testing.T) {
 		t.Errorf("the base's settings changed: %s", now)
 	}
 }
+
+// A reinstall stopped between the uninstall and the install (the unit's
+// timeout, Ctrl-C, or an install that failed) leaves its record, and the
+// next run installs the plugin again and puts settings.json back.
+func TestPluginsUpdateFinishesACutShortReinstall(t *testing.T) {
+	f, c, work := pluginsFixture(t)
+	settingsPath := filepath.Join(work, "settings.json")
+	settings, _ := os.ReadFile(settingsPath)
+	pending := filepath.Join(f.home, ".local", "state", "claude-profile", "plugins-update-pending")
+	c.fail = []string{"plugin install fixer@mine"}
+	if code := f.run("claude-profile", "plugins", "update", "work"); code != exitFail {
+		t.Fatalf("exit %d: %s%s", code, f.out, f.errb)
+	}
+	records, _ := os.ReadDir(pending)
+	if len(records) != 1 {
+		t.Fatalf("records: %v", records)
+	}
+	if fi, _ := os.Stat(filepath.Join(pending, records[0].Name())); fi.Mode().Perm() != 0o600 {
+		t.Errorf("record mode %v", fi.Mode())
+	}
+	if _, ok, _ := (&pluginUpdate{p: profileAt("work", work)}).installed("fixer@mine"); ok {
+		t.Fatal("fixer@mine is installed after its install failed")
+	}
+
+	// A dry run says it, and changes nothing.
+	if code := f.run("claude-profile", "plugins", "update", "--dry-run"); !strings.Contains(f.out.String(), "work: fixer@mine would be installed again: a reinstall was cut short\n") {
+		t.Errorf("dry run: exit %d: %s%s", code, f.out, f.errb)
+	}
+
+	c.fail, c.calls = nil, nil
+	// Any profile's record is finished, whichever profiles are named.
+	f.profile("other", "o@example.com")
+	if code := f.run("claude-profile", "plugins", "update", "other"); code != exitOK {
+		t.Fatalf("again: exit %d: %s%s", code, f.out, f.errb)
+	}
+	if want := "work: fixer@mine reinstalled (a reinstall cut short is finished)\n"; f.out.String() != want {
+		t.Errorf("stdout %q, want %q", f.out, want)
+	}
+	if want := []string{".claude-work: plugin install fixer@mine --scope user"}; !slices.Equal(c.calls, want) {
+		t.Errorf("calls %q, want %q", c.calls, want)
+	}
+	if now, _ := os.ReadFile(settingsPath); string(now) != string(settings) {
+		t.Errorf("settings.json is %s, was %s", now, settings)
+	}
+	if records, _ := os.ReadDir(pending); len(records) != 0 {
+		t.Errorf("records left: %v", records)
+	}
+
+	// Stopped after the install: only settings.json is put back.
+	rec := pendingReinstall{Profile: "work", Dir: work, ID: "tidy@mine", Settings: settings, Existed: true, Mode: 0o644}
+	w, err := load(f.d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rec.save(w); err != nil {
+		t.Fatal(err)
+	}
+	f.write(settingsPath, `{"model": "opus", "enabledPlugins": {"tidy@mine": false, "fixer@mine": false, "bump@mine": true}}`, 0o644)
+	c.calls = nil
+	if code := f.run("claude-profile", "plugins", "update", "other"); code != exitOK || len(c.calls) != 0 {
+		t.Fatalf("after the install: exit %d, calls %q: %s%s", code, c.calls, f.out, f.errb)
+	}
+	if now, _ := os.ReadFile(settingsPath); string(now) != string(settings) {
+		t.Errorf("settings.json is %s, was %s", now, settings)
+	}
+}
+
+func profileAt(name, dir string) profile.Profile { return profile.Profile{Name: name, Dir: dir} }
