@@ -220,7 +220,8 @@ func (v View) fits() (name int, cols []Column) {
 // FullWidth is the width that shows every column of Order with the name
 // at its preferred width.
 func (v View) FullWidth() int {
-	w := v.lead() + prefName
+	// Where as wide as asked: lead() would cap it by a Width not yet set.
+	w := beforeWhere + max(v.Where, minWhere) + 1 + prefName
 	for _, id := range v.Order {
 		if c, ok := ColumnByID(id); ok {
 			w += 1 + c.Width

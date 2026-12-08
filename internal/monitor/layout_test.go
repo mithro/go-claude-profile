@@ -68,6 +68,13 @@ func TestWhereIsWhole(t *testing.T) {
 			}
 		}
 	}
+	// FullWidth (--once into a pipe) has room for every column and the
+	// whole window name.
+	full := View{Order: ColumnIDs(), Where: WhereWidth(rows)}
+	full.Width = full.FullWidth()
+	if _, cols := full.fits(); len(cols) != len(ColumnIDs()) || full.where() != WhereWidth(rows) {
+		t.Errorf("at FullWidth %d: %d columns of %d, where %d", full.Width, len(cols), len(ColumnIDs()), full.where())
+	}
 	// Too narrow for it: cut, and the row still fits.
 	v := View{Width: MinWidth, Order: ColumnIDs(), Where: WhereWidth(rows)}
 	for _, r := range rows {
