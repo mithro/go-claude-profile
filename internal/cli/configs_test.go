@@ -209,6 +209,9 @@ func configsFixture(t *testing.T) (*fixture, *fakeClaude, string) {
 		`{"official": {"source": {"source": "github", "repo": "anthropics/official"}}, "mine": {"source": {"source": "github", "repo": "me/plugins"}}}`, 0o644)
 	f.write(filepath.Join(f.home, ".claude.json"),
 		`{"oauthAccount": {"emailAddress": "me@example.com"}, "mcpServers": {"tracker": {"type": "http", "url": "https://example.com/mcp", "headers": {"Authorization": "Bearer sekrit-token"}}, "local": {"command": "srv", "args": ["--port", 1]}}}`, 0o644)
+	// The installed version from the link: the picker's loaders run no
+	// claude --version beside what the test runs and reads.
+	f.nativeClaude("2.1.339")
 	c := &fakeClaude{f: f, markets: map[string]string{"anthropics/official": "official", "me/plugins": "mine"}, fail: map[string]bool{}}
 	f.d.Run = c.run
 	f.d.RunIn = func(ctx context.Context, dir string, argv, env []string, stdout, stderr io.Writer) error {

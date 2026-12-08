@@ -155,6 +155,9 @@ func cmdSessions(args []string, d Deps) int {
 		}
 		version := cmp.Or(s.Version, "-")
 		switch {
+		case s.BinaryDeleted && s.Version == installed:
+			// The same version installed again over the one it runs.
+			version += " (file replaced)"
 		case s.BinaryDeleted && installed != "":
 			version += " (deleted; installed " + installed + ")"
 		case s.BinaryDeleted:

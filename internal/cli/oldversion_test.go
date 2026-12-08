@@ -13,6 +13,22 @@ import (
 // run versions/<running>, deleted when deleted is set.
 func nativeInstall(f *fixture, installed, running string, deleted bool) {
 	f.t.Helper()
+	versions := f.nativeClaude(installed)
+	target := filepath.Join(versions, running)
+	if deleted {
+		target += " (deleted)"
+	}
+	if err := os.Symlink(target, filepath.Join(f.d.ProcRoot, "500", "exe")); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// nativeClaude makes PATH's claude the native installer's link to
+// versions/<installed> in the fake home, and returns that directory: the
+// installed version is then read from the link, and claude --version is
+// never run (by the picker's loaders either, beside a test's own runs).
+func (f *fixture) nativeClaude(installed string) string {
+	f.t.Helper()
 	versions := filepath.Join(f.home, ".local", "share", "claude", "versions")
 	f.write(filepath.Join(versions, installed), "#!/bin/sh\nexit 0\n", 0o755)
 	if err := os.Remove(filepath.Join(f.bin, "claude")); err != nil {
@@ -21,13 +37,7 @@ func nativeInstall(f *fixture, installed, running string, deleted bool) {
 	if err := os.Symlink(filepath.Join(versions, installed), filepath.Join(f.bin, "claude")); err != nil {
 		f.t.Fatal(err)
 	}
-	target := filepath.Join(versions, running)
-	if deleted {
-		target += " (deleted)"
-	}
-	if err := os.Symlink(target, filepath.Join(f.d.ProcRoot, "500", "exe")); err != nil {
-		f.t.Fatal(err)
-	}
+	return versions
 }
 
 // ranVersion says whether claude --version was run.
@@ -147,5 +157,25 @@ func TestMonitorOnADeletedVersion(t *testing.T) {
 		if _, ok := s["binary_deleted"]; !ok {
 			t.Errorf("binary_deleted missing: %v", s)
 		}
+	}
+}
+
+// The same version installed again: the session's file was deleted and
+// another put in its place. It is counted (a /restart takes the new
+// file), and said so without naming one version as two.
+func TestSessionsOnAReplacedFile(t *testing.T) {
+	f, _ := sessionWorld(t)
+	nativeInstall(f, "2.1.339", "2.1.339", true)
+	if code := f.run("claude-profile", "sessions"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	if !strings.Contains(f.out.String(), "2.1.339 (file replaced)") || strings.Contains(f.out.String(), "installed 2.1.339") {
+		t.Errorf("text:\n%s", f.out)
+	}
+	f.run("claude-profile", "doctor", "--configs=skip")
+	want := "note  session " + sidRun + " (profile work, pid 500) runs Claude Code 2.1.339, whose file has since been replaced by another install of it: " +
+		"type /restart in it to start it again on the installed one\n"
+	if !strings.Contains(f.out.String(), want) {
+		t.Errorf("doctor:\n%s", f.out)
 	}
 }

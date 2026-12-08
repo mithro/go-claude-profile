@@ -393,10 +393,13 @@ func noteOldVersions(d Deps, w *world) {
 			continue
 		}
 		runs := "Claude Code " + cmp.Or(s.Version, "of an unknown version")
-		if s.BinaryDeleted {
+		switch {
+		case s.BinaryDeleted && s.Version == installed:
+			runs += ", whose file has since been replaced by another install of it"
+		case s.BinaryDeleted:
 			runs += ", whose file has been deleted"
 		}
-		if installed != "" {
+		if installed != "" && s.Version != installed {
 			runs += " (installed: " + installed + ")"
 		}
 		fmt.Fprintf(d.Stdout, "note  session %s (profile %s, pid %d) runs %s: type /restart in it to start it again on the installed one\n",
