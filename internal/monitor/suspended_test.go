@@ -82,7 +82,7 @@ func TestSuspendedRows(t *testing.T) {
 		}
 	}
 	text := held.Text(v)
-	if !held.Dim || held.Busy || held.Mark.text != "○" || held.Where != "proj 4:docs" {
+	if !held.Dim || held.Busy || held.Mark.text != "○" || held.Where != "4:docs" {
 		t.Errorf("the row: %+v", held)
 	}
 	for _, want := range []string{"suspended", "held", "opus-5-5", " 70 "} {

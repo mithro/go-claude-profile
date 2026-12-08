@@ -55,12 +55,13 @@ func TestMonitorSuspended(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, f.errb)
 	}
 	lines := strings.Split(strings.TrimRight(f.out.String(), "\n"), "\n")
-	if len(lines) != 5 || !strings.Contains(lines[2], "work  (slice, 1 running, 1 suspended)") {
+	// Its tmux session first, then the sessions in no tmux pane.
+	if len(lines) != 8 || !strings.Contains(lines[3], "work  (slice, 1 running, 1 suspended)") || lines[4] != "     main" || lines[6] != "     (no tmux)" {
 		t.Fatalf("the table:\n%s", f.out)
 	}
-	for _, want := range []string{"○", "main 5:docs", "write-the-docs", "suspended"} {
-		if !strings.Contains(lines[4], want) {
-			t.Errorf("the suspended session's line has no %q: %q", want, lines[4])
+	for _, want := range []string{"○", " 5:docs ", "write-the-docs", "suspended"} {
+		if !strings.Contains(lines[5], want) {
+			t.Errorf("the suspended session's line has no %q: %q", want, lines[5])
 		}
 	}
 	if code := f.run("claude-profile", "monitor", "--json", "--sample", "0"); code != exitOK {
@@ -164,11 +165,11 @@ func TestMonitorOnce(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, f.errb)
 	}
 	lines := strings.Split(strings.TrimRight(f.out.String(), "\n"), "\n")
-	if len(lines) != 4 {
+	if len(lines) != 6 || lines[1] != "" {
 		t.Fatalf("the table:\n%s", f.out)
 	}
-	for i, want := range [][]string{{"WHERE", "NAME", "STATE", "CPU", "MEM/MAX", "TASKS", "MODEL"}, {"b@example.com"}, {" work  (slice, 1 running)", "3.0G/-"},
-		{"●", "busy", "running-one", "0%", "1.0G/8.0G", "2.0G", " 12 ", "opus-5-5", "1.5k", "90k"}} {
+	for i, want := range [][]string{{"WHERE", "NAME", "STATE", "CPU", "MEM/MAX", "TASKS", "MODEL"}, {}, {" b@example.com"}, {"   work  (slice, 1 running)", "3.0G/-"},
+		{"     (no tmux)"}, {"       ●", "busy", "running-one", "0%", "1.0G/8.0G", "2.0G", " 12 ", "opus-5-5", "1.5k", "90k"}} {
 		for _, w := range want {
 			if !strings.Contains(lines[i], w) {
 				t.Errorf("line %d has no %q: %q", i, w, lines[i])

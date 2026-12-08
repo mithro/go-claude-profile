@@ -49,6 +49,7 @@ type Monitor struct {
 	snap   *monitor.Snapshot
 	full   bool
 	cur    int // the cursor's row of the table (not counting its heading)
+	dir    int // which way the cursor last moved: -1 up, 1 down
 	top    int // the first row of the table shown
 	left   int // the first column shown after the frozen part
 	order  []string
@@ -101,7 +102,7 @@ func (m *Monitor) view() monitor.View {
 			shown = append(shown, id)
 		}
 	}
-	return monitor.View{Width: m.W, Order: shown, Left: m.left}
+	return monitor.View{Width: m.W, Order: shown, Left: m.left, Where: monitor.WhereWidth(m.rows())}
 }
 
 // minMonitorRows is the title, the table's heading, one row of it and the
@@ -163,17 +164,17 @@ func (m *Monitor) Update(msg any) Action {
 		case t.Type == term.KeyRune && t.Rune == 'r', t.Type == term.KeyCtrlR:
 			return Action{Kind: ActRefresh}
 		case t.Type == term.KeyUp, t.Type == term.KeyRune && t.Rune == 'k':
-			m.cur--
+			m.cur, m.dir = m.cur-1, -1
 		case t.Type == term.KeyDown, t.Type == term.KeyRune && t.Rune == 'j':
-			m.cur++
+			m.cur, m.dir = m.cur+1, 1
 		case t.Type == term.KeyPgUp:
-			m.cur -= max(m.room()-1, 1)
+			m.cur, m.dir = m.cur-max(m.room()-1, 1), -1
 		case t.Type == term.KeyPgDn, t.Type == term.KeyRune && t.Rune == ' ':
-			m.cur += max(m.room()-1, 1)
+			m.cur, m.dir = m.cur+max(m.room()-1, 1), 1
 		case t.Type == term.KeyHome, t.Type == term.KeyRune && t.Rune == 'g':
-			m.cur = 0
+			m.cur, m.dir = 0, 1
 		case t.Type == term.KeyEnd, t.Type == term.KeyRune && t.Rune == 'G':
-			m.cur = 1 << 30
+			m.cur, m.dir = 1<<30, -1
 		case t.Type == term.KeyLeft, t.Type == term.KeyRune && t.Rune == 'h':
 			m.left--
 		case t.Type == term.KeyRight, t.Type == term.KeyRune && t.Rune == 'l':
@@ -187,11 +188,29 @@ func (m *Monitor) Update(msg any) Action {
 // clamp keeps the cursor on a row, the rows shown around it, and the
 // columns from scrolling past the last.
 func (m *Monitor) clamp() {
-	n := len(m.rows())
+	rows := m.rows()
+	n := len(rows)
 	m.cur = max(0, min(m.cur, n-1))
+	// The cursor is never on the blank line above an account: it goes on
+	// the way it was going, or back when there is nothing that way.
+	if m.cur < n && rows[m.cur].Kind == "blank" {
+		dir := m.dir
+		if dir == 0 {
+			dir = 1
+		}
+		if next := m.cur + dir; next >= 0 && next < n {
+			m.cur = next
+		} else if back := m.cur - dir; back >= 0 && back < n {
+			m.cur = back
+		}
+	}
 	room := max(m.room(), 1)
 	if m.cur < m.top {
 		m.top = m.cur
+	}
+	// The blank line above the cursor's account is shown with it.
+	if m.top == m.cur && m.cur > 0 && rows[m.cur-1].Kind == "blank" && room > 1 {
+		m.top--
 	}
 	if m.cur >= m.top+room {
 		m.top = m.cur - room + 1
