@@ -253,3 +253,38 @@ func TestReadSettingsLinkedToNothingThroughOtherLinks(t *testing.T) {
 		t.Errorf("links in a circle: target %q exists %v notes %q", inv.SettingsTarget, inv.SettingsExists, inv.Notes)
 	}
 }
+
+func TestReadClaudeAI(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, ".claude-work")
+	write(t, filepath.Join(dir, "settings.json"), `{"syncClaudeAiPlugins": false,
+		"deniedMcpServers": [{"serverName": "claude.ai Gmail"}, {"serverName": "claude.ai Old"}, {"serverName": "web"}, {"serverUrl": "https://x"}]}`)
+	write(t, filepath.Join(dir, ".claude.json"), `{"claudeAiMcpEverConnected": ["claude.ai Gmail", "claude.ai Claude Docs", "claude.ai "]}`)
+	got := Read(profile.Profile{Name: "work", Dir: dir}, home).ClaudeAI
+	want := ClaudeAI{SyncedPlugins: "off", Connectors: []Connector{
+		{"Claude Docs", ConnectorOn}, {"Gmail", ConnectorDenied}, {"Old", ConnectorDenied}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("ClaudeAI:\n got %+v\nwant %+v", got, want)
+	}
+
+	// All of them off; synced plugins on.
+	write(t, filepath.Join(dir, "settings.json"), `{"syncClaudeAiPlugins": true, "disableClaudeAiConnectors": true}`)
+	got = Read(profile.Profile{Name: "work", Dir: dir}, home).ClaudeAI
+	want = ClaudeAI{SyncedPlugins: "on", Connectors: []Connector{{"Claude Docs", ConnectorOff}, {"Gmail", ConnectorOff}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("all off:\n got %+v\nwant %+v", got, want)
+	}
+
+	// Values of other types say nothing, and lose nothing else.
+	write(t, filepath.Join(dir, "settings.json"), `{"model": "opus", "syncClaudeAiPlugins": "no", "deniedMcpServers": {}, "disableClaudeAiConnectors": 1}`)
+	inv := Read(profile.Profile{Name: "work", Dir: dir}, home)
+	if inv.Model != "opus" || len(inv.Notes) != 0 || inv.ClaudeAI.SyncedPlugins != "unset" || len(inv.ClaudeAI.Connectors) != 2 || inv.ClaudeAI.Connectors[0].State != ConnectorOn {
+		t.Errorf("odd types: %+v", inv)
+	}
+
+	// Nothing known: an empty list, not null.
+	inv = Read(profile.Profile{Name: "none", Dir: filepath.Join(home, ".claude-none")}, home)
+	if inv.ClaudeAI.Connectors == nil || inv.ClaudeAI.SyncedPlugins != "unset" {
+		t.Errorf("nothing: %+v", inv.ClaudeAI)
+	}
+}

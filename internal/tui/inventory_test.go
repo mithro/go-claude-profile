@@ -51,3 +51,35 @@ func TestInventoryShowsWhatIsNotABooleanAndALinkToNothing(t *testing.T) {
 		}
 	}
 }
+
+// The inventory lists the claude.ai connectors, on or denied, and whether
+// synced plugins are on. Every line keeps its width; a narrow one cuts
+// what does not fit.
+func TestInventoryShowsClaudeAI(t *testing.T) {
+	for _, tc := range []struct {
+		ai   inventory.ClaudeAI
+		want []string
+	}{
+		{inventory.ClaudeAI{SyncedPlugins: "off", Connectors: []inventory.Connector{{Name: "Claude Docs", State: inventory.ConnectorOn}, {Name: "Gmail", State: inventory.ConnectorDenied}}},
+			[]string{"claude.ai connectors (2)", symOn + "  Claude Docs", symOff + " Gmail  denied in settings.json", symOff + " Plugins synced from claude.ai: off"}},
+		{inventory.ClaudeAI{SyncedPlugins: "unset", Connectors: []inventory.Connector{{Name: "Gmail", State: inventory.ConnectorOff}}},
+			[]string{symOff + " Gmail  settings.json turns every connector off", symOn + "  Plugins synced from claude.ai: on  Claude Code's default"}},
+		{inventory.ClaudeAI{SyncedPlugins: "on", Connectors: []inventory.Connector{}},
+			[]string{"(0)", "none yet", symOn + "  Plugins synced from claude.ai: on"}},
+	} {
+		for _, w := range []int{72, 120} {
+			m := testModel("default")
+			m.Update(MsgResize{w, 40})
+			load(m)
+			m.Update(MsgInventory{"default", inventory.Inventory{Settings: "/home/u/.claude/settings.json", SettingsExists: true, RemoteControl: "on", ClaudeAI: tc.ai}})
+			press(m, 'p')
+			checkSize(t, m, "the inventory")
+			s := screen(m)
+			for _, want := range tc.want {
+				if w >= 120 && !strings.Contains(s, want) {
+					t.Errorf("%d columns: missing %q in:\n%s", w, want, s)
+				}
+			}
+		}
+	}
+}

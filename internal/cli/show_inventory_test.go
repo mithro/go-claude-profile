@@ -78,3 +78,46 @@ func TestShowAPluginThatIsNotABooleanAndSettingsLinkedToNothing(t *testing.T) {
 		t.Errorf("json: %v %+v\n%s", err, link, f.out)
 	}
 }
+
+// show lists the claude.ai connectors the profile has connected to or
+// denies, and whether synced plugins are on; --json under claude_ai.
+func TestShowClaudeAI(t *testing.T) {
+	f := newFixture(t)
+	work := f.profile("work", "b@example.com")
+	f.d.Env["TMUX_TMPDIR"] = f.root
+	f.write(filepath.Join(work, "settings.json"), `{"syncClaudeAiPlugins": false, "deniedMcpServers": [{"serverName": "claude.ai Gmail"}]}`, 0o644)
+	f.write(filepath.Join(work, ".claude.json"), `{"oauthAccount": {"emailAddress": "b@example.com"}, "claudeAiMcpEverConnected": ["claude.ai Gmail", "claude.ai Claude Docs"]}`, 0o644)
+	if code := f.run("claude-profile", "show", "work"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	want := "claude.ai synced plugins: off\nclaude.ai connectors connected to in this profile, or denied (2):\n  on        Claude Docs\n  denied    Gmail\n"
+	if !strings.Contains(f.out.String(), want) {
+		t.Errorf("no %q in:\n%s", want, f.out)
+	}
+	if code := f.run("claude-profile", "show", "--json", "work"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	var out struct {
+		ClaudeAI map[string]any `json:"claude_ai"`
+	}
+	if err := json.Unmarshal(f.out.Bytes(), &out); err != nil {
+		t.Fatalf("%v\n%s", err, f.out)
+	}
+	if got, want := mustJSON(t, out.ClaudeAI), mustJSON(t, map[string]any{"synced_plugins": "off", "connectors": []any{
+		map[string]any{"name": "Claude Docs", "state": "on"}, map[string]any{"name": "Gmail", "state": "denied"}}}); got != want {
+		t.Errorf("claude_ai:\n got %s\nwant %s", got, want)
+	}
+
+	// Nothing set: synced plugins on, as Claude Code has it; the keys are there.
+	f.write(filepath.Join(work, "settings.json"), `{}`, 0o644)
+	f.write(filepath.Join(work, ".claude.json"), `{"oauthAccount": {"emailAddress": "b@example.com"}}`, 0o644)
+	if code := f.run("claude-profile", "show", "work"); code != exitOK || !strings.Contains(f.out.String(), "claude.ai synced plugins: on (unset: Claude Code's default)\nclaude.ai connectors connected to in this profile, or denied (0):\n") {
+		t.Errorf("exit %d:\n%s", code, f.out)
+	}
+	if code := f.run("claude-profile", "show", "--json", "work"); code != exitOK || !strings.Contains(f.out.String(), `"claude_ai": {
+    "synced_plugins": "unset",
+    "connectors": []
+  }`) {
+		t.Errorf("exit %d:\n%s", code, f.out)
+	}
+}

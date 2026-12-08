@@ -301,6 +301,15 @@ func cmdShow(args []string, d Deps) int {
 		say("  %s  %s\n", s.Name, s.Type)
 	}
 	say("\nplugin marketplaces: %s\n", cmp.Or(strings.Join(out.Marketplaces, ", "), "none"))
+	synced := out.ClaudeAI.SyncedPlugins
+	if synced == "unset" {
+		synced = "on (unset: Claude Code's default)"
+	}
+	say("\nclaude.ai synced plugins: %s\n", synced)
+	say("claude.ai connectors connected to in this profile, or denied (%d):\n", len(out.ClaudeAI.Connectors))
+	for _, c := range out.ClaudeAI.Connectors {
+		say("  %-9s %s\n", c.State, c.Name)
+	}
 	for _, n := range out.Notes {
 		warn(d, "%s", n)
 	}
