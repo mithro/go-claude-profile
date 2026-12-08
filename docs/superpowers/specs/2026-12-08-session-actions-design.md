@@ -1,6 +1,7 @@
 # Session actions in the monitor and the picker
 
-Status: design, for the owner's approval (8 December 2026).
+Status: approved by the owner (8 December 2026). Plans:
+`docs/superpowers/plans/2026-12-08-session-actions-{a-tmux-saver,b-screens,c-actions}.md`.
 
 ## Why
 
@@ -90,8 +91,10 @@ colours, one set of keys.
 
 ### Marks and colours
 
-One table in `internal/tui` (`marks.go`) gives each state its mark and
-colour, and both screens and both help screens read it:
+One table in a package of its own, `internal/marks` (both
+`internal/monitor` and `internal/tui` read it, and `tui` imports
+`monitor`), gives each state its mark and colour, and both screens and
+both help screens read it:
 
 | state | mark | colour |
 |---|---|---|
@@ -146,9 +149,9 @@ All of them go through `Deps.Run`, so the tests record the commands.
 - **Resume** (suspended): `tmux send-keys -t <pane> Enter` to the
   placeholder, after checking the pane still runs `claude-resume <id>`.
   (Past, picker only: as now.)
-- **Restart** (running, in a pane): suspend, then resume once the
-  placeholder is in the pane (waiting for it as `claude-suspend` does,
-  up to its own limit). Refused when suspend would be. Suspended: the
+- **Restart** (running, in a pane): `claude-suspend --pane <pane>
+  --restart`, which types the placeholder with `--now`, so it resumes
+  without waiting for Enter. Refused when suspend would be. Suspended: the
   same as resume. Picks up the installed Claude Code, the profile's
   current settings and the session's own flags.
 - **Limits** (running in a scope of its own: `limited`, shared with no
@@ -185,8 +188,14 @@ Its own pull requests, in `mithro/go-tmux-saver`, before the actions here:
    `--continue`, `-p`/`--print` or a prompt argument is not passed on.
    Remote control is a session setting Claude Code keeps itself; if a
    trial shows it is not, that is a follow-up.
-3. **One pane.** `claude-suspend --pane %N` suspends that pane alone, and
-   `--json` says what it did or why not, for claude-profile to read.
+3. **One pane.** `claude-suspend --pane %N` suspends that pane alone,
+   `--json` says what it did or why not, for claude-profile to read, and
+   `--restart` makes the placeholder resume at once (`claude-resume
+   --now`).
+5. **Without claude-profile**, the placeholder resumes with `claude`
+   and, for a session outside `~/.claude`, the `CLAUDE_CONFIG_DIR` it
+   was found in (a Claude's registry is read from its own
+   `CLAUDE_CONFIG_DIR`, from `/proc/<pid>/environ`).
 4. **Install** on this machine: `setup install` replaces
    `~/bin/claude-resume` only when it is a known predecessor; the rcfiles
    script has changed since its checksum was recorded, so the link is
@@ -201,8 +210,8 @@ claude-profile recognises the placeholder by its command line as now
   and `Monitor`; new `ActionKind`s (`ActSuspend`, `ActResume`,
   `ActRestart`, `ActLimits`, `ActMove`, `ActGoto` reused) that stay
   (`Stays`), carrying the session; the questions use the guarded input
-  the migrate picker has (`ActAsk`), so the monitor's loop becomes
-  guarded while a question is open.
+  the migrate picker has (`ActAsk`): the picker's and the monitor's
+  loop discard typed-ahead keys when a question comes up, and only then.
 - `internal/cli/actions.go`: the actions, one function each, shared by
   the picker and the monitor, each also a subcommand for scripts and
   tests: `claude-profile suspend|restart|limits <session>`
@@ -237,11 +246,9 @@ claude-profile recognises the placeholder by its command line as now
    from `s`/`c` to `o`.
 4. Letters: `w` window, `z` suspend, `r` resume, `R` restart, `L` limits,
    `m` move.
-5. Restart is suspend then an Enter to the placeholder.
-6. Each action is also a subcommand. Where the screens would ask (a move,
-   a restart of a suspended session: none ask while busy, since suspend
-   refuses then), the subcommand goes ahead: it is the person's own
-   command.
+5. Restart is `claude-suspend --restart`: the placeholder resumes at once.
+6. Each action is also a subcommand. Only a move asks first in the
+   screens; the subcommand goes ahead: it is the person's own command.
 7. The limits form shows the profile's slice limit beside each value and
    warns about a value above it, which would have no effect; it has
    `MemoryHigh`, `MemoryMax`, `MemorySwapMax`, `CPUQuota` and `TasksMax`
