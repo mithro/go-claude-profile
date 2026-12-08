@@ -299,9 +299,15 @@ func checkTimer(d Deps) error {
 // Claude Code's auto-updater is off). A note, not a failure: a launch
 // works without it.
 func doctorPluginsTimer(d Deps, w *world) {
-	res, err := managed.Sync(slice.UnitDir(d.Env, w.home), setup.PluginsUpdateUnits(d.Self), true)
-	if err == nil {
-		err = setupState(res)
+	var err error
+	if refused := pluginsUnitsRefused(d); refused != "" {
+		err = errors.New(refused)
+	} else {
+		var res managed.Result
+		res, err = managed.Sync(slice.UnitDir(d.Env, w.home), setup.PluginsUpdateUnits(d.Self), true)
+		if err == nil {
+			err = setupState(res)
+		}
 	}
 	if err == nil {
 		active := []string{"systemctl", "--user", "is-active", "--quiet", setup.PluginsUpdateTimer}

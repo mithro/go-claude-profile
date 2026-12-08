@@ -27,11 +27,26 @@ var (
 )
 
 // setupUnits are the systemd user units setup install writes, by file
-// name: the slices, and the timer and service that update plugins.
+// name: the slices, and the timer and service that update plugins. The
+// last two only when this program's file is named as the tool
+// (pluginsUnitsRefused): the service runs it by that path.
 func setupUnits(d Deps, w *world) map[string]string {
 	units := slice.Desired(w.profiles, w.cfg)
-	maps.Copy(units, setup.PluginsUpdateUnits(d.Self))
+	if pluginsUnitsRefused(d) == "" {
+		maps.Copy(units, setup.PluginsUpdateUnits(d.Self))
+	}
 	return units
+}
+
+// pluginsUnitsRefused says why the plugins update units are not written,
+// "" if they are: under a name that does not start with claude-profile
+// this program is a launcher, and the service would start Claude with the
+// arguments "plugins update" instead.
+func pluginsUnitsRefused(d Deps) string {
+	if launch.IsToolName(filepath.Base(d.Self)) {
+		return ""
+	}
+	return fmt.Sprintf("this program is %s, which under that name is a launcher, not %s: run setup install from a file named %s", d.Self, toolName, toolName)
 }
 
 func init() {
@@ -119,6 +134,10 @@ func setupApply(d Deps, w *world, dryRun bool) int {
 	report("not managed", links.Foreign)
 	report("kept", links.Kept)
 	reportRemovedLinks(d, removed, links.Removed)
+	refused := pluginsUnitsRefused(d)
+	if refused != "" {
+		fmt.Fprintf(d.Stdout, "%-12s %s (%s)\n", "not written", filepath.Join(slice.UnitDir(d.Env, w.home), setup.PluginsUpdateTimer), refused)
+	}
 	if linksRead {
 		// Said, and no failure: there is nothing to mend.
 		for _, n := range unlinked {
@@ -143,14 +162,14 @@ func setupApply(d Deps, w *world, dryRun bool) int {
 		}
 		fmt.Fprintf(d.Stdout, "%-8s %s\n", "enabled", tmpfilesTimer)
 		// A timer file someone else wrote is theirs to enable.
-		if !slices.Contains(units.Foreign, filepath.Join(slice.UnitDir(d.Env, w.home), setup.PluginsUpdateTimer)) {
+		if refused == "" && !slices.Contains(units.Foreign, filepath.Join(slice.UnitDir(d.Env, w.home), setup.PluginsUpdateTimer)) {
 			if err := d.Run(pluginsTimerEnable, launch.EnvList(d.Env), nil, d.Stderr, d.Stderr); err != nil {
 				return fail(d, fmt.Errorf("%s: %w", strings.Join(pluginsTimerEnable, " "), err))
 			}
 			fmt.Fprintf(d.Stdout, "%-8s %s\n", "enabled", setup.PluginsUpdateTimer)
 		}
 	}
-	bad := len(units.Foreign)+len(rule.Foreign)+len(links.Foreign) > 0
+	bad := len(units.Foreign)+len(rule.Foreign)+len(links.Foreign) > 0 || refused != ""
 	if dryRun && (units.Changed() || rule.Changed() || len(links.Created)+len(links.Removed) > 0) {
 		bad = true
 	}

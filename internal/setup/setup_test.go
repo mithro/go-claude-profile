@@ -44,8 +44,8 @@ func TestPluginsUpdateUnits(t *testing.T) {
 			t.Errorf("timer lacks %q:\n%s", want, timer)
 		}
 	}
-	odd := PluginsUpdateUnits(`/opt/my tools/100%/claude-profile`)[PluginsUpdateService]
-	if !strings.Contains(odd, `ExecStart="/opt/my tools/100%%/claude-profile" plugins update`) {
+	odd := PluginsUpdateUnits(`/opt/my tools/100%/$HOME/claude-profile`)[PluginsUpdateService]
+	if !strings.Contains(odd, `ExecStart="/opt/my tools/100%%/$$HOME/claude-profile" plugins update`) {
 		t.Errorf("a path with a space and a percent sign:\n%s", odd)
 	}
 	if m, _ := filepath.Match(PluginsUpdateGlob, PluginsUpdateTimer); !m {

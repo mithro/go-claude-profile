@@ -580,3 +580,32 @@ func TestSetupPluginsUpdateTimer(t *testing.T) {
 		t.Errorf("uninstall changed the user's timer (runs %q): %q", f.runs, data)
 	}
 }
+
+// Run from a file not named claude-profile, the program is a launcher: a
+// service running it would start Claude. setup install writes no plugins
+// update units then, and says why; doctor says it too.
+func TestSetupPluginsUpdateTimerNeedsTheToolsName(t *testing.T) {
+	f := newFixture(t)
+	f.profile("default", "me@example.com")
+	work := f.profile("work", "w@example.com")
+	f.write(filepath.Join(work, "plugins", "installed_plugins.json"), `{"version": 2, "plugins": {"tidy@mine": [{"scope": "user"}]}}`, 0o644)
+	f.d.Self = filepath.Join(f.root, "cc")
+	f.write(f.d.Self, "#!/bin/sh\n", 0o755)
+	timer := filepath.Join(f.home, ".config", "systemd", "user", "claude-profile-plugins-update.timer")
+	if code := f.run("claude-profile", "setup", "install"); code != exitFail {
+		t.Errorf("install: exit %d:\n%s", code, f.out)
+	}
+	if want := "not written  " + timer + " (this program is " + f.d.Self + ", which under that name is a launcher"; !strings.Contains(f.out.String(), want) {
+		t.Errorf("install output lacks %q:\n%s", want, f.out)
+	}
+	if _, err := os.Stat(timer); !os.IsNotExist(err) {
+		t.Errorf("timer written: %v", err)
+	}
+	if slices.ContainsFunc(f.runs, func(a []string) bool { return slices.Contains(a, "claude-profile-plugins-update.timer") }) {
+		t.Errorf("runs: %q", f.runs)
+	}
+	f.run("claude-profile", "doctor")
+	if want := "note  the plugins of profile work are not updated by the timer: this program is " + f.d.Self; !strings.Contains(f.out.String(), want) {
+		t.Errorf("doctor lacks %q:\n%s", want, f.out)
+	}
+}

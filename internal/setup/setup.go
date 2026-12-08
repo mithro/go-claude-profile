@@ -55,10 +55,11 @@ func PluginsUpdateUnits(self string) map[string]string {
 	}
 }
 
-// execArg writes a path as one word of a unit's ExecStart: % doubled, and
-// quoted when it holds a space, a quote or a backslash.
+// execArg writes a path as one word of a unit's ExecStart: % and $
+// doubled (systemd would expand a specifier or a variable), and quoted
+// when it holds a space, a quote or a backslash.
 func execArg(path string) string {
-	path = strings.ReplaceAll(path, "%", "%%")
+	path = strings.NewReplacer("%", "%%", "$", "$$").Replace(path)
 	if !strings.ContainsAny(path, " \t\"'\\") {
 		return path
 	}
