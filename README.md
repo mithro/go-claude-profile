@@ -1384,9 +1384,18 @@ through Claude Code's own commands:
 
 - **An MCP server** in the profile's `.claude.json` (user scope) that
   the config does not give: `claude mcp remove --scope user NAME`.
-- **A plugin installed at user scope** that the config does not switch
-  on (one it lists as `false` included): `claude plugin uninstall ID
-  --scope user --keep-data`. Its data directory is kept, and so is its
+  First its definition is added to `mcp-servers.before-apply.json` in
+  the profile (mode 0600; a server kept there before under the same
+  name is replaced), and the line `apply` prints names that file. The
+  definition itself is never printed: it can hold a token. If it cannot
+  be kept (the file is a link, say), the server is not removed.
+- **A plugin installed at user scope** that the config does not give:
+  `claude plugin uninstall ID --scope user --keep-data`. The config
+  gives the plugins it switches on and every plugin those depend on,
+  directly or through another (the `dependencies` and
+  `optionalDependencies` of each one's installed `plugin.json`; a bare
+  name is in the depending plugin's own marketplace). A plugin it lists
+  as `false` is not given. Its data directory is kept, and so is its
   marketplace: the line `apply` prints for it names the marketplace and
   gives the command that puts it back, for example
 
@@ -1394,10 +1403,10 @@ through Claude Code's own commands:
     plugin notes@mine: uninstalled, the config does not give it; it came from the marketplace mine, and CLAUDE_CONFIG_DIR=/home/me/.claude-review claude plugin install notes@mine --scope user puts it back
   ```
 
-  A plugin that another plugin pulled in as a dependency counts as
-  extra unless the config switches it on too: Claude Code's records do
-  not say why a plugin was installed, so list dependencies in the
-  config.
+  When the profile does not list the marketplace (its
+  `plugins/known_marketplaces.json`), the line says to add the
+  marketplace first instead. A plugin that is installed for a project
+  too is uninstalled from user scope only.
 
 Left alone, exact or not:
 
@@ -1406,13 +1415,18 @@ Left alone, exact or not:
   governs them);
 - MCP servers and plugins of a project (project or local scope, a
   project's `.mcp.json`), and the servers a plugin brings;
+- plugins installed from the plugin directory (`…@anthropic-plugin-directory`:
+  Claude Code keeps records of its own for them, in
+  `plugins/plugin-directory-bindings.json`): `doctor` notes such a
+  plugin, and `/plugin` in a session removes it;
 - marketplaces.
 
 `apply --dry-run` lists each removal with the command it would run.
 `apply` prints each one as it is made; one that fails is reported, the
-rest carry on, and `apply` exits 1. An MCP server's definition is never
-printed (it can hold a token), so a removed server is put back by hand
-or by the next `apply` of a config that gives it. Nothing is removed
+rest carry on, and `apply` exits 1. A dry run keeps nothing in
+`mcp-servers.before-apply.json`. A plugin's `plugin.json` that cannot be
+read stops `apply` and fails `doctor`'s check: what it depends on cannot
+be told from an extra. Nothing is removed
 through a link: where `.claude.json` or `.credentials.json` is a link,
 no server is removed, and where `plugins/` (or an entry of it) is, no
 plugin is uninstalled; each is a failure instead.

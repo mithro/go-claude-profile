@@ -356,17 +356,38 @@ left alone, as before.
   connectors), nor a server a plugin brings, nor a project's server
   (`.claude.json` `projects.*.mcpServers`, a project's `.mcp.json`).
 - A plugin with an install at `"scope": "user"` in
-  `plugins/installed_plugins.json` that the config does not switch on
-  (`Expected.Plugins`: on in the expected `enabledPlugins`). One the
-  config lists as `false` is extra too. A plugin installed only for a
+  `plugins/installed_plugins.json` that the config does not give. The
+  config gives the plugins it switches on (`Expected.Plugins`: on in the
+  expected `enabledPlugins`) and, transitively, every plugin those
+  depend on: the `dependencies` and `optionalDependencies` of each one's
+  `.claude-plugin/plugin.json` under its install's `installPath`, each
+  `"name"`, `"name@marketplace"` or an object with a `name`, a bare name
+  being in the depending plugin's own marketplace (as Claude Code
+  2.1.340 describes the field). A `plugin.json` that is missing declares
+  none; one that cannot be read is an error, because its dependencies
+  cannot be told from extras. One the config lists as `false` is extra. A plugin installed only for a
   project (`project` or `local` scope) is not counted, and a plugin
   installed at both is uninstalled from user scope only. A
   `NAME@synced` plugin (synced from the claude.ai account) is never
   extra: `claude_ai.synced_plugins` governs those.
-- A plugin that another plugin pulled in as a dependency is extra too,
-  unless the config switches it on: `installed_plugins.json` does not
-  say why a plugin was installed (Claude Code 2.1.340), so an exact
-  config lists dependencies itself.
+- Claude Code 2.1.340 also marks an install it made as a dependency
+  ("True when pulled in as a dependency. Eligible for orphan sweep."),
+  but the key's name could not be found in it with certainty, and no
+  profile here has one; the manifests are read instead. A dependency
+  declared only in a marketplace's entry (a plugin with no
+  `plugin.json`) is not seen.
+- A plugin from the plugin directory (an install with a
+  `directoryRepositoryKey`, or an ID that
+  `plugins/plugin-directory-bindings.json` binds) is not removed:
+  Claude Code keeps records of its own for it (the bindings, which its
+  own uninstall and orphan sweep look after), and it is installed again
+  from `/plugin`, not with `claude plugin install`. `Diff` gives it as
+  `KindExtraPlugin` without `Exact`: a `note`, and `apply` says it
+  leaves it alone.
+- Entries of `installed_plugins.json` are read leniently: each is kept
+  as it is, and only an exact config reads `scope`, `installPath` and
+  `directoryRepositoryKey` from it, so an entry of another shape changes
+  nothing for other configs.
 - Marketplaces are not removed. A marketplace runs nothing by itself,
   Claude Code adds `claude-plugins-official` on its own, and keeping
   the marketplace is what lets the command in `apply`'s message put an
@@ -378,9 +399,17 @@ uninstall ID --scope user --keep-data` (the plugin's data directory is
 kept, so that installing it again gives it back). Each removal is a line
 of its own; a plugin's says which marketplace it came from and gives
 the command that puts it back
-(`CLAUDE_CONFIG_DIR=DIR claude plugin install ID --scope user`). An MCP
-server's definition is not printed (it can hold a token). `--dry-run`
-lists every removal with the command it would run. A removal that fails
+(`CLAUDE_CONFIG_DIR=DIR claude plugin install ID --scope user`) when
+the profile's `known_marketplaces.json` lists the marketplace, and
+otherwise says to add the marketplace first. Before any server is
+removed, the definitions of all the servers to remove are added to
+`mcp-servers.before-apply.json` in the profile (`configs.KeepMCP`:
+`{"mcpServers": {NAME: definition}}`, 0600, through a temporary file;
+an earlier one's other servers are kept), and each server's line names
+that file. A definition is never printed (it can hold a token). If the
+file cannot be written, or is a link or not a regular file, no server
+is removed (each a failure). `--dry-run` lists every removal with the
+command it would run, and writes nothing. A removal that fails
 is reported, the rest carry on, and `apply` exits 1. As for additions,
 nothing is removed through a link: where `.claude.json` or
 `.credentials.json` is a link, each extra MCP server is a failure ("not
@@ -390,7 +419,8 @@ uninstalled").
 
 **`doctor`.** `Diff` gives an extra server as `KindExtraMCP` (as
 before) and, only for an exact config, an extra plugin as
-`KindExtraPlugin`; both carry `Exact`, which makes them mismatches. So
+`KindExtraPlugin`; both carry `Exact` (except a plugin from the plugin
+directory), which makes them mismatches. So
 for an exact config they fail the check, listed with the other
 differences; without `exact` a server stays a `note` and a plugin is
 not mentioned.
@@ -476,7 +506,8 @@ this exists gets a config, and the repair for a failed `doctor`.
   see [Exact configs](#exact-configs)).
 - Missing plugins are installed. Plugins installed but not enabled are
   left alone, unless the config is exact (then those installed at user
-  scope are uninstalled).
+  scope are uninstalled, except what an enabled plugin depends on and
+  what came from the plugin directory).
 - Refuses the `default` profile, and a profile that is not logged in
   (the login it suggests has `--claudeai --email ACCOUNT` when an
   account is expected: `profiles.<name>.account`, else the config's).
@@ -641,7 +672,8 @@ repository.
 - `internal/configs`: `Resolve(cfg, home, lookup, name)` gives the
   expected state (settings as a JSON object, links, MCP servers, plugins
   with their marketplaces' sources); `Diff(expected, dir)` gives the
-  differences; `ExtraPlugins` the plugins an exact config does not give; `ApplyFiles` writes the files and links; `Unified` is the
+  differences; `ExtraPlugins` the plugins an exact config does not give,
+  and `KeepMCP` keeps the definitions of the servers `apply` removes; `ApplyFiles` writes the files and links; `Unified` is the
   line diff. No program is run here.
 - `internal/cli/configs.go`: `apply`, the steps `new` shares with it
   (running `claude plugin …` and `claude mcp …` through `Deps.Run`),
