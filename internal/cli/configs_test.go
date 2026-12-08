@@ -28,6 +28,8 @@ type fakeClaude struct {
 	// account is the one auth login logs in as, whatever it is asked:
 	// new@example.com when it is "".
 	account string
+	// logoutKeeps makes auth logout exit 0 and leave the login as it is.
+	logoutKeeps bool
 	// calls are the command lines, without the program; envs their
 	// environments; stdins what each was given on stdin.
 	calls  []string
@@ -92,6 +94,9 @@ func (c *fakeClaude) run(argv, env []string, stdin io.Reader, stdout, stderr io.
 			v["oauthAccount"] = map[string]any{"emailAddress": cmp.Or(c.account, "new@example.com")}
 		})
 	case line == "auth logout":
+		if c.logoutKeeps {
+			return nil
+		}
 		return c.edit(global, func(v map[string]any) { delete(v, "oauthAccount") })
 	case strings.HasPrefix(line, "mcp add-json --scope user ") && len(args) == 6 && args[5] == "-":
 		// The real one refuses stdin inside a session.

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -272,17 +273,24 @@ func cmdApply(args []string, d Deps) int {
 		return fail(d, err)
 	}
 	p, ok := profile.Find(w.profiles, fs.Arg(0))
-	switch {
-	case !ok:
+	if !ok {
 		return fail(d, noProfile(fs.Arg(0)))
+	}
+	recorded := w.cfg.Profiles[p.Name].Config
+	name := cmp.Or(*configName, recorded)
+	// The account the profile is for, as new works it out: config.json's
+	// for the profile, else the config's.
+	tmpl, _ := w.cfg.ConfigNamed(name)
+	account := cmp.Or(w.cfg.Profiles[p.Name].Account, tmpl.Account)
+	switch {
 	case p.Reserved():
 		return fail(d, w.reserved(p, "changes nothing"))
 	case p.Account == "":
-		return fail(d, usage.Errorf("profile %s is not logged in: log it in first (CLAUDE_CONFIG_DIR=%s claude auth login)", p.Name, p.Dir))
-	}
-	name := *configName
-	if name == "" {
-		name = w.cfg.Profiles[p.Name].Config
+		login := "claude auth login"
+		if account != "" {
+			login += " --claudeai --email " + account
+		}
+		return fail(d, usage.Errorf("profile %s is not logged in: log it in first (CLAUDE_CONFIG_DIR=%s %s)", p.Name, p.Dir, login))
 	}
 	if name == "" {
 		return fail(d, usage.Errorf("profile %s has no config recorded: name one with --config (configs: %s)", p.Name, strings.Join(w.cfg.ConfigNames(), ", ")))
@@ -293,6 +301,15 @@ func cmdApply(args []string, d Deps) int {
 	}
 	if ownBase(e, p) {
 		return fail(d, usage.Errorf("config %s is made from profile %s itself: a profile cannot be brought to its own state", name, p.Name))
+	}
+	// A profile with no config recorded is one new may have left, and
+	// apply is how it is finished: in the right account only, as new
+	// itself would (wrongAccount). One with its config recorded is not
+	// compared here: doctor and every launch compare it with
+	// profiles.<name>.account.
+	finishing := recorded == ""
+	if wrong := wrongLogin(p, account); finishing && wrong != "" {
+		return fail(d, fmt.Errorf("%s: nothing is changed or recorded; %s", wrong, howToRelogin(p.Dir, name, p.Name, account)))
 	}
 	verb := "Bringing"
 	if *dryRun {
@@ -314,8 +331,17 @@ func cmdApply(args []string, d Deps) int {
 		fmt.Fprintf(d.Stdout, "profile %s does not match config %s: %s (nothing was changed)\n", p.Name, name, countOf(res.changes, "change"))
 		return exitFail
 	}
-	if w.cfg.Profiles[p.Name].Config != name {
-		if err := config.SetProfileConfig(config.Path(d.Env, w.home), w.home, p.Name, name); err != nil {
+	if recorded != name {
+		path := config.Path(d.Env, w.home)
+		var err error
+		if finishing {
+			// As new records it: the config's account too, when it was
+			// the one used (RecordNewProfile keeps one the file gives).
+			err = config.RecordNewProfile(path, w.home, p.Name, name, tmpl.Account)
+		} else {
+			err = config.SetProfileConfig(path, w.home, p.Name, name)
+		}
+		if err != nil {
 			return fail(d, fmt.Errorf("profile %s was changed, but its config could not be recorded: %w", p.Name, err))
 		}
 	}

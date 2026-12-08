@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -186,5 +187,197 @@ func TestNewAcceptsTheAccountInAnotherCase(t *testing.T) {
 	}
 	if got := f.recordedConfig("acct"); got != "acct" {
 		t.Errorf("profiles.acct.config = %q", got)
+	}
+}
+
+// The login and logout envs: the login has the caller's environment, as
+// it always had; the logout, as Claude Code's other commands that new and
+// apply run, has the calling session's own variables removed.
+func TestTheLogoutRunsOutsideTheCallingSession(t *testing.T) {
+	f, c, _ := configsFixture(t)
+	f.config(strings.Replace(wrongLoginConfig, "%s", "", 1))
+	f.d.Env["CLAUDECODE"] = "1"
+	f.d.Env["CLAUDE_CODE_ENTRYPOINT"] = "cli"
+	if code := f.run("claude-profile", "new", "acct"); code != exitFail {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	if len(c.envs) != 2 {
+		t.Fatalf("claude was run as %q", c.calls)
+	}
+	if e := c.envs[0]; e["CLAUDECODE"] != "1" || e["CLAUDE_CODE_ENTRYPOINT"] != "cli" {
+		t.Errorf("the login's environment lost the caller's variables: %v", e)
+	}
+	if e := c.envs[1]; e["CLAUDECODE"] != "" || e["CLAUDE_CODE_ENTRYPOINT"] != "" || e["PATH"] != f.d.Env["PATH"] {
+		t.Errorf("the logout's environment: %v", e)
+	}
+}
+
+// A logout that exits 0 and leaves the login there is a logout that failed.
+func TestNewRefusesALoginIntoAnotherAccountThatStaysLoggedIn(t *testing.T) {
+	f, c, _ := configsFixture(t)
+	f.config(strings.Replace(wrongLoginConfig, "%s", "", 1))
+	c.logoutKeeps = true
+	conf, desktop := f.configJSON(), f.desktop()
+	if code := f.run("claude-profile", "new", "acct"); code != exitFail {
+		t.Errorf("exit %d, want %d", code, exitFail)
+	}
+	dir := filepath.Join(f.home, ".claude-acct")
+	want := "profile acct logged in as new@example.com, not else@example.com, the account it is for: " +
+		"nothing is recorded in config.json and its config's MCP servers and plugins are not added, " +
+		"but logging it out did not take effect (it is still logged in as new@example.com): log it out yourself with CLAUDE_CONFIG_DIR=" + dir + " claude auth logout; " +
+		dir + " is left as it is: log it in with CLAUDE_CONFIG_DIR=" + dir +
+		" claude auth login --claudeai --email else@example.com, then finish its config with claude-profile apply --config acct acct"
+	wrongLoginLeft(t, f, c, "acct", "acct", conf, desktop, want)
+}
+
+// relogin is the advice for a profile logged in to the wrong account.
+func relogin(dir, configName, name string) string {
+	return "log it out with CLAUDE_CONFIG_DIR=" + dir + " claude auth logout, then log it in with CLAUDE_CONFIG_DIR=" + dir +
+		" claude auth login --claudeai --email else@example.com, then finish its config with claude-profile apply --config " + configName + " " + name
+}
+
+// A logout that did not work leaves a profile logged in to the wrong
+// account with no config recorded: the next launch says so, and starts.
+func TestALauncherSaysItsProfileIsInTheWrongAccount(t *testing.T) {
+	for name, logoutKeeps := range map[string]bool{"the logout fails": false, "the logout does not take effect": true} {
+		t.Run(name, func(t *testing.T) {
+			f, c, _ := configsFixture(t)
+			f.config(strings.Replace(wrongLoginConfig, "%s", "", 1))
+			c.fail["auth logout"] = !logoutKeeps
+			c.logoutKeeps = logoutKeeps
+			if code := f.run("claude-profile", "new", "acct"); code != exitFail {
+				t.Fatalf("exit %d: %s", code, f.errb)
+			}
+			dir := filepath.Join(f.home, ".claude-acct")
+			f.execs = nil
+			f.run("claude-acct", "-p", "hi")
+			want := "claude-profile: warning: profile acct is logged in as new@example.com, not else@example.com, the account it is for, and no config is recorded for it: " +
+				relogin(dir, "acct", "acct") + "\n"
+			if !strings.HasPrefix(f.errb.String(), want) {
+				t.Errorf("stderr does not start with %q:\n%s", want, f.errb)
+			}
+			if len(f.execs) != 1 {
+				t.Errorf("execs %+v", f.execs)
+			}
+		})
+	}
+	// Nothing is said of a profile in the right account (in another case),
+	// of one with its config recorded, or of one with no account expected.
+	f, _, _ := configsFixture(t)
+	f.profile("acct", "ELSE@example.com")
+	f.profile("rec", "new@example.com")
+	f.profile("fresh", "new@example.com")
+	f.config(`{"configs": {"fresh": {"from": "default"}, "acct": {"from": "default", "account": "else@example.com"}, "rec": {"from": "default", "account": "else@example.com"}}, "profiles": {"rec": {"config": "rec"}}}`)
+	for _, launcher := range []string{"claude-acct", "claude-rec", "claude-fresh"} {
+		if _, e, stderr := f.lastExec(launcher); e.path == "" || strings.Contains(stderr, "not else@example.com") {
+			t.Errorf("%s: exec %+v, stderr %s", launcher, e, stderr)
+		}
+	}
+}
+
+// The route the error gives finishes the profile only in the right
+// account: apply --config, on a profile that has no config recorded,
+// compares the login with the account new would have asked for, and
+// records that account as new would have.
+func TestApplyFinishesAProfileOnlyInTheRightAccount(t *testing.T) {
+	f, c, _ := configsFixture(t)
+	f.config(strings.Replace(wrongLoginConfig, "%s", "", 1))
+	if code := f.run("claude-profile", "new", "acct"); code != exitFail {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	dir := filepath.Join(f.home, ".claude-acct")
+	// Before a login, apply's refusal gives the login with the account.
+	if code := f.run("claude-profile", "apply", "--config", "acct", "acct"); code != exitUsage ||
+		!strings.Contains(f.errb.String(), "log it in first (CLAUDE_CONFIG_DIR="+dir+" claude auth login --claudeai --email else@example.com)") {
+		t.Errorf("apply before the login: exit %d, stderr %s", code, f.errb)
+	}
+	// A second login into the wrong account, by hand.
+	f.write(filepath.Join(dir, ".claude.json"), `{"oauthAccount": {"emailAddress": "other@example.com"}}`, 0o600)
+	conf, desktop, tree := f.configJSON(), f.desktop(), treeOf(t, dir)
+	c.calls = nil
+	for _, args := range [][]string{{"apply", "--config", "acct", "acct"}, {"apply", "--dry-run", "--config", "acct", "acct"}} {
+		if code := f.run("claude-profile", args...); code != exitFail {
+			t.Errorf("%q: exit %d, want %d", args, code, exitFail)
+		}
+		want := "claude-profile: profile acct is logged in as other@example.com, not else@example.com, the account it is for: nothing is changed or recorded; " +
+			relogin(dir, "acct", "acct") + "\n"
+		if f.errb.String() != want {
+			t.Errorf("%q: stderr\n got %q\nwant %q", args, f.errb, want)
+		}
+	}
+	if len(c.calls) != 0 {
+		t.Errorf("claude was run: %q", c.calls)
+	}
+	if got := f.configJSON(); got != conf {
+		t.Errorf("config.json changed:\n was %q\n now %q", conf, got)
+	}
+	if after := f.desktop(); !maps.Equal(desktop, after) {
+		t.Errorf("the default profile changed")
+	}
+	if after := treeOf(t, dir); !slices.Equal(tree, after) {
+		t.Errorf("the profile changed:\n was %q\n now %q", tree, after)
+	}
+	// The right one, in another case: apply finishes it, and records the
+	// config and the config's account.
+	f.write(filepath.Join(dir, ".claude.json"), `{"oauthAccount": {"emailAddress": "Else@example.com"}}`, 0o600)
+	if code := f.run("claude-profile", "apply", "--config", "acct", "acct"); code != exitOK {
+		t.Fatalf("apply: exit %d: %s", code, f.errb)
+	}
+	if got := f.recordedConfig("acct"); got != "acct" {
+		t.Errorf("profiles.acct.config = %q", got)
+	}
+	if got := f.recordedAccount("acct"); got != "else@example.com" {
+		t.Errorf("profiles.acct.account = %q", got)
+	}
+	// profiles.<name>.account comes before the config's, and is not
+	// rewritten.
+	g, _, _ := configsFixture(t)
+	g.config(`{"configs": {"acct": {"from": "clean", "account": "else@example.com"}}, "profiles": {"acct": {"account": "mine@example.com"}}}`)
+	g.profile("acct", "else@example.com")
+	if code := g.run("claude-profile", "apply", "--config", "acct", "acct"); code != exitFail || !strings.Contains(g.errb.String(), "logged in as else@example.com, not mine@example.com") {
+		t.Errorf("apply against profiles.acct.account: exit %d, stderr %s", code, g.errb)
+	}
+	g.profile("acct", "mine@example.com")
+	if code := g.run("claude-profile", "apply", "--config", "acct", "acct"); code != exitOK || g.recordedAccount("acct") != "mine@example.com" {
+		t.Errorf("apply: exit %d, account %q, stderr %s", code, g.recordedAccount("acct"), g.errb)
+	}
+}
+
+// The picker's "+ new profile" under work's account, with a login into
+// another: nothing is started or remembered, nothing recorded.
+func TestThePickersPlusRefusesALoginIntoAnotherAccount(t *testing.T) {
+	f := bareFixture(t)
+	conf := f.configJSON()
+	var auth [][]string
+	f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
+		f.runMu.Lock()
+		defer f.runMu.Unlock()
+		if len(argv) < 2 || argv[1] != "auth" {
+			return nil
+		}
+		auth = append(auth, argv)
+		dir := envOf(env)["CLAUDE_CONFIG_DIR"]
+		if argv[2] == "logout" {
+			return os.WriteFile(filepath.Join(dir, ".claude.json"), []byte(`{}`), 0o600)
+		}
+		return os.WriteFile(filepath.Join(dir, ".claude.json"), []byte(`{"oauthAccount": {"emailAddress": "me@example.com"}}`), 0o600)
+	}
+	code, _ := f.pickerRun(keysNewFresh, "claude-profile")
+	if code != exitFail || len(f.execs) != 0 {
+		t.Errorf("exit %d, execs %+v; stderr %s", code, f.execs, f.errb)
+	}
+	claude := filepath.Join(f.bin, "claude")
+	want := [][]string{{claude, "auth", "login", "--claudeai", "--email", "w@example.com"}, {claude, "auth", "logout"}}
+	if !slices.EqualFunc(auth, want, slices.Equal) {
+		t.Errorf("auth runs %q, want %q", auth, want)
+	}
+	if got := f.lastChoice(); got != "" {
+		t.Errorf("last choice = %q", got)
+	}
+	if got := f.configJSON(); got != conf {
+		t.Errorf("config.json changed:\n was %q\n now %q", conf, got)
+	}
+	if !strings.Contains(f.errb.String(), "profile fresh logged in as me@example.com, not w@example.com, the account it is for: it is logged out again") {
+		t.Errorf("stderr: %s", f.errb)
 	}
 }

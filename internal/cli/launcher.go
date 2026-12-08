@@ -85,20 +85,26 @@ func runLauncher(name string, args []string, d Deps) int {
 		if err := makeNamedProfile(d, w, name, xxx, args); err != nil {
 			return fail(d, err)
 		}
-	} else if _, isConfig := w.cfg.ConfigNamed(xxx); isConfig && !p.Reserved() && p.Account == "" && p.Note == "" && w.cfg.Profiles[xxx].Config == "" {
-		// What making it leaves when the login fails after Claude wrote
-		// its own files: a profile nobody is logged in to, with the
-		// config's files and no config recorded. It is started all the
-		// same, and whoever started it is told what new told them. A
-		// .claude.json that cannot be read (Note) says nothing of a
-		// login either way: doctor says why. Only oauthAccount is read,
-		// so a profile that authenticates another way (an API key) looks
-		// the same: recording its config stops the warning.
+	} else if tmpl, isConfig := w.cfg.ConfigNamed(xxx); isConfig && !p.Reserved() && p.Note == "" && w.cfg.Profiles[xxx].Config == "" {
 		// The account is the one new asked the login for, unless new was
 		// given one (--account, the picker's group), which is not recorded.
-		tmpl, _ := w.cfg.ConfigNamed(xxx)
-		warn(d, "profile %s looks unfinished (it is not logged in, and no config is recorded for it): %s (which records profiles.%s.config in config.json; recording it there by hand also stops this warning)",
-			xxx, howToFinish(p.Dir, xxx, xxx, cmp.Or(w.cfg.Profiles[xxx].Account, tmpl.Account)), xxx)
+		account := cmp.Or(w.cfg.Profiles[xxx].Account, tmpl.Account)
+		if p.Account == "" {
+			// What making it leaves when the login fails after Claude
+			// wrote its own files: a profile nobody is logged in to, with
+			// the config's files and no config recorded. It is started all
+			// the same, and whoever started it is told what new told them.
+			// A .claude.json that cannot be read (Note) says nothing of a
+			// login either way: doctor says why. Only oauthAccount is
+			// read, so a profile that authenticates another way (an API
+			// key) looks the same: recording its config stops the warning.
+			warn(d, "profile %s looks unfinished (it is not logged in, and no config is recorded for it): %s (which records profiles.%s.config in config.json; recording it there by hand also stops this warning)",
+				xxx, howToFinish(p.Dir, xxx, xxx, account), xxx)
+		} else if wrong := wrongLogin(p, account); wrong != "" {
+			// What new leaves when the logout after a login into the
+			// wrong account did not work.
+			warn(d, "%s, and no config is recorded for it: %s", wrong, howToRelogin(p.Dir, xxx, xxx, account))
+		}
 	}
 	return launchIn(d, w, launchOpts{profile: xxx, named: true, args: args})
 }
@@ -781,15 +787,39 @@ func createProfile(d Deps, w *world, name, account, configName string) error {
 // logout, in the same directory; the directory stays, as after any login
 // that wrote Claude's files, and the error says what finishes it.
 func wrongAccount(d Deps, claude string, env map[string]string, name, dir, got, account, finish string) error {
-	what := fmt.Sprintf("profile %s logged in as %s, not %s, the account it is for", name, got, account)
+	what := fmt.Sprintf("profile %s logged in as %s, not %s, the account it is for", name, term.Printable(got), account)
 	kept := "nothing is recorded in config.json and its config's MCP servers and plugins are not added"
-	// Its output is no answer of the command's: it goes with the login's
-	// messages, to stderr.
-	if err := d.Run([]string{claude, "auth", "logout"}, launch.EnvList(env), nil, d.Stderr, d.Stderr); err != nil {
-		return fmt.Errorf("%s: %s, but logging it out failed (%v): log it out yourself with CLAUDE_CONFIG_DIR=%s claude auth logout; %s is left as it is: %s",
-			what, kept, err, dir, dir, finish)
+	failed := func(why string) error {
+		return fmt.Errorf("%s: %s, but logging it out %s: log it out yourself with CLAUDE_CONFIG_DIR=%s claude auth logout; %s is left as it is: %s",
+			what, kept, why, dir, dir, finish)
+	}
+	// It runs outside the calling session, as Claude Code's other commands
+	// that new runs (toolEnv); the login is the one that keeps the caller's
+	// environment. Its output is no answer of the command's: it goes with
+	// the login's messages, to stderr.
+	if err := d.Run([]string{claude, "auth", "logout"}, toolEnv(env, dir), nil, d.Stderr, d.Stderr); err != nil {
+		return failed(fmt.Sprintf("failed (%v)", err))
+	}
+	// A logout is taken at its word only when the login is gone.
+	if still, _ := profile.ReadAccount(filepath.Join(dir, ".claude.json")); still != "" {
+		return failed(fmt.Sprintf("did not take effect (it is still logged in as %s)", term.Printable(still)))
 	}
 	return fmt.Errorf("%s: it is logged out again, %s; %s is left as it is: %s", what, kept, dir, finish)
+}
+
+// howToRelogin says what puts right a profile made in dir, with no config
+// recorded, that is logged in to another account than the one it is for.
+func howToRelogin(dir, configName, name, account string) string {
+	return fmt.Sprintf("log it out with CLAUDE_CONFIG_DIR=%s claude auth logout, then %s", dir, howToFinish(dir, configName, name, account))
+}
+
+// wrongLogin is the mismatch of a profile's login with the account it is
+// for, "" when there is none (or nothing to compare).
+func wrongLogin(p profile.Profile, account string) string {
+	if p.Account == "" || account == "" || strings.EqualFold(p.Account, account) {
+		return ""
+	}
+	return fmt.Sprintf("profile %s is logged in as %s, not %s, the account it is for", p.Name, term.Printable(p.Account), account)
 }
 
 // howToFinish says what finishes a profile that was made in dir and not
