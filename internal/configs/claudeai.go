@@ -81,15 +81,22 @@ func DeniedConnectors(settings map[string]any) []string {
 
 // ForProfile is e for the profile in dir, whose account Claude Code
 // reports the connectors reported for (by name without "claude.ai "; nil
-// when that could not be found out). When e's config names the connectors
-// its profiles get, every other connector the profile is known to have is
-// added to settings.json's deniedMcpServers: those reported, those Claude
-// Code has connected to there (SeenConnectors), and those its settings.json
-// or the config's settings already deny. A connector denied once is
-// therefore still denied when Claude Code no longer reports it, which it
-// does not do for a denied one. The entries the config's settings give
-// stay, first and as they are. A config that names no connectors gives e
-// itself.
+// when Claude Code could not be asked, and not nil, empty, when it
+// reports none). When e's config names the connectors its profiles get,
+// settings.json's deniedMcpServers is, in this order:
+//
+//   - the entries the base and the config's settings give, as they are;
+//   - the profile's own entries that are not a claude.ai connector's
+//     (another server's, a URL's, anything else), which are not lost;
+//   - one entry for every other connector the profile is known to have
+//     that the config does not allow (compared without case): those
+//     reported, those Claude Code has connected to there
+//     (SeenConnectors), and those its settings.json already denies. A
+//     connector denied once is therefore still denied when Claude Code no
+//     longer reports it, which it does not do for a denied one. Each is
+//     named as Claude Code names it.
+//
+// A config that names no connectors gives e itself.
 func (e *Expected) ForProfile(dir Dir, reported []string) (*Expected, error) {
 	if !e.LimitsConnectors {
 		return e, nil
@@ -105,7 +112,7 @@ func (e *Expected) ForProfile(dir Dir, reported []string) (*Expected, error) {
 	account := slices.Concat(reported, seen)
 	slices.Sort(account)
 	account = slices.Compact(account)
-	known := slices.Concat(account, DeniedConnectors(have), DeniedConnectors(e.Settings))
+	known := slices.Concat(account, DeniedConnectors(have))
 	slices.Sort(known)
 	known = slices.Compact(known)
 
@@ -116,8 +123,15 @@ func (e *Expected) ForProfile(dir Dir, reported []string) (*Expected, error) {
 	list, _ := e.Settings[keyDenied].([]any)
 	list = slices.Clone(list)
 	given := DeniedConnectors(e.Settings)
+	own, _ := have[keyDenied].([]any)
+	for _, entry := range own {
+		if connectorEntry(entry) || slices.ContainsFunc(list, func(v any) bool { return Equal(v, entry) }) {
+			continue
+		}
+		list = append(list, entry)
+	}
 	for _, name := range known {
-		if slices.Contains(e.ConnectorsAllowed, name) || slices.Contains(given, name) {
+		if containsFold(e.ConnectorsAllowed, name) || slices.Contains(given, name) {
 			continue
 		}
 		list = append(list, map[string]any{"serverName": config.ConnectorPrefix + name})
@@ -126,6 +140,20 @@ func (e *Expected) ForProfile(dir Dir, reported []string) (*Expected, error) {
 		out.Settings[keyDenied] = list
 	}
 	return &out, nil
+}
+
+// connectorEntry reports whether an entry of deniedMcpServers is a
+// claude.ai connector's, one DeniedConnectors counts: ForProfile works
+// those out again.
+func connectorEntry(v any) bool {
+	entry, _ := v.(map[string]any)
+	name, _ := entry["serverName"].(string)
+	return strings.HasPrefix(name, config.ConnectorPrefix) && name != config.ConnectorPrefix
+}
+
+// containsFold reports whether list holds name, compared without case.
+func containsFold(list []string, name string) bool {
+	return slices.ContainsFunc(list, func(s string) bool { return strings.EqualFold(s, name) })
 }
 
 // claudeAI lays a config's claude_ai over the settings.
@@ -154,14 +182,14 @@ func connectorDiffs(e *Expected, have map[string]any) []Difference {
 	var out []Difference
 	denied := DeniedConnectors(have)
 	for _, name := range e.AccountConnectors {
-		if !slices.Contains(e.ConnectorsAllowed, name) && !slices.Contains(denied, name) {
+		if !containsFold(e.ConnectorsAllowed, name) && !slices.Contains(denied, name) {
 			out = append(out, Difference{Kind: KindConnector, Key: name,
 				What: "not allowed by the config, and not denied: a session gets it (new on claude.ai since the last apply?)"})
 		}
 	}
 	if e.ReportedConnectors {
 		for _, name := range e.ConnectorsAllowed {
-			if !slices.Contains(e.AccountConnectors, name) && !slices.Contains(denied, name) {
+			if !containsFold(e.AccountConnectors, name) && !containsFold(denied, name) {
 				out = append(out, Difference{Kind: KindUnknownConnector, Key: name,
 					What: "allowed by the config, and the account has no connector by that name"})
 			}

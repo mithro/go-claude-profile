@@ -1,6 +1,7 @@
 package configs
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -243,4 +244,54 @@ func TestDiffAllowedConnectorTheAccountLacks(t *testing.T) {
 	if diffs, _ := Diff(got, dir); len(diffs) != 0 {
 		t.Errorf("not reported: %s", show(diffs))
 	}
+}
+
+// The profile's own denials of other servers are kept, after the config's;
+// one the config gives too is not repeated.
+func TestForProfileKeepsTheProfilesOtherDenials(t *testing.T) {
+	e, dir := claudeAIProfile(t, `{"connectors": []}`,
+		`{"deniedMcpServers": [{"serverName": "web"}]}`,
+		`{"deniedMcpServers": [{"serverName": "claude.ai Gmail"}, {"serverUrl": "https://x.example.com/*"}, {"serverName": "web"}, {"serverName": "tracker"}, "odd"]}`, "")
+	got, err := e.ForProfile(dir, []string{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `[{"serverName":"web"},{"serverUrl":"https://x.example.com/*"},{"serverName":"tracker"},"odd",{"serverName":"claude.ai Gmail"}]`
+	if d, _ := json.Marshal(got.Settings[keyDenied]); string(d) != want {
+		t.Errorf("deniedMcpServers =\n%s\nwant\n%s", d, want)
+	}
+	// And so the profile matches once applied.
+	if _, err := ApplyFiles(got, dir.Path, false); err != nil {
+		t.Fatal(err)
+	}
+	again, _ := e.ForProfile(dir, []string{})
+	if diffs, err := Diff(again, dir); err != nil || len(diffs) != 0 {
+		t.Errorf("after apply: %s, %v", show(diffs), err)
+	}
+}
+
+// A config's names are compared with the account's without case; the
+// denial names a connector as Claude Code does.
+func TestForProfileComparesNamesWithoutCase(t *testing.T) {
+	e, dir := claudeAIProfile(t, `{"connectors": ["gmail", "google DRIVE", "Nothing"]}`, "",
+		`{"deniedMcpServers": [{"serverName": "claude.ai Gmail"}]}`, "")
+	got, err := e.ForProfile(dir, []string{"Google Drive", "Claude Docs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := deniedOf(t, got); strings.Contains(d, "Gmail") || strings.Contains(d, "Drive") || !strings.Contains(d, `"claude.ai Claude Docs"`) {
+		t.Errorf("deniedMcpServers = %s", d)
+	}
+	if _, err := ApplyFiles(got, dir.Path, false); err != nil {
+		t.Fatal(err)
+	}
+	diffs, err := Diff(got, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// gmail: no longer denied, and not reported (it was denied when asked):
+	// noted like Nothing, which matches nothing.
+	expect(t, diffs,
+		Difference{Kind: KindUnknownConnector, Key: "Nothing", What: "allowed by the config, and the account has no connector by that name"},
+		Difference{Kind: KindUnknownConnector, Key: "gmail", What: "allowed by the config, and the account has no connector by that name"})
 }
