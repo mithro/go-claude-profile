@@ -766,8 +766,12 @@ conversation.
   `versions/<version>`, the version is its name, and nothing is run;
   otherwise it is the first word of `claude --version`.
 - **Outdated** is a running session on another version than the
-  installed one, or on a file that has been deleted (whatever the
-  versions say).
+  installed one, or on an installer's file that has been deleted
+  (whatever the versions say). That includes the same version installed
+  again, which replaces the file: the session runs the old copy until a
+  `/restart`, and is shown as `2.1.339 (file replaced)`. Only the
+  installer's `versions/` files count: a Claude Code run through `node`
+  is not marked when an upgrade of node replaces `node`.
 - **Where it is shown:** the monitor's `VERSION` column (`*` yellow, `!`
   bold red for a deleted file); the monitor's title line, `2 outdated:
   /restart`, only while there are some (on a narrow terminal it is the
@@ -1950,8 +1954,9 @@ Edit the file by hand:
   `/rename` or `--name` or an agent's name, `generated` for Claude Code's
   title, `prompt` for the last prompt, `none` when there is nothing to
   call it by; `label` itself never carries the `~ ` mark), `cwd`, `fresh` (running, and busy or its status changed in the
-  last 15 minutes), `binary_deleted` (running, and the file of the
-  Claude Code it runs has been deleted: `/proc/PID/exe` ends in
+  last 15 minutes), `binary_deleted` (running, and the native
+  installer's file of the Claude Code it runs has been deleted or
+  replaced: `/proc/PID/exe` names a `versions/<version>` file and ends in
   ` (deleted)`) and `outdated` (running on another version than
   `installed_version`, or `binary_deleted`) always. `version` is the
   version of the file it runs when that is the native installer's,

@@ -110,10 +110,15 @@ records. None of them stores a state: it is read from what is there.
   nothing typed into a session).
   - The version a session runs is that of the file `/proc/<pid>/exe`
     names when it is the native installer's `…/versions/<version>`
-    (`sessions.VersionOf`), else the registry's `version`. A link that
-    ends in ` (deleted)` sets `BinaryDeleted` (`binary_deleted`): an
-    update removed the file. Such a session is out of date whatever the
-    versions say (`Session.OnOldVersion`).
+    (`sessions.VersionOf`), else the registry's `version`. An
+    installer's file whose link ends in ` (deleted)` sets
+    `BinaryDeleted` (`binary_deleted`): an update removed the file, or
+    the same version was installed again over it (shown as `file
+    replaced`). Any other deleted file (`/usr/bin/node (deleted)` after
+    an upgrade of node) sets nothing. Such a session is out of date
+    whatever the versions say (`Session.OnOldVersion`), and the
+    picker's count beside a profile has it before the installed version
+    is known, as the session's row does.
   - The installed version is that of the `claude` a launch would run
     (`launch.ResolveClaude`), links followed: the name of the
     installer's `versions/<version>` file, read without running
