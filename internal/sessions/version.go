@@ -31,13 +31,16 @@ func VersionOf(path string) string {
 
 // runningBinary reads /proc/<pid>/exe: the version of the file the
 // process runs, when it is one of the native installer's, and whether that
-// file has been deleted. Nothing when the link cannot be read.
+// file has been deleted. Only an installer's file can be a deleted Claude
+// Code: node replaced by an upgrade of node is not one. Nothing when the
+// link cannot be read.
 func runningBinary(procRoot string, pid int) (version string, deleted bool) {
 	target, err := os.Readlink(filepath.Join(procRoot, strconv.Itoa(pid), "exe"))
 	if err != nil {
 		return "", false
 	}
-	return VersionOf(target), strings.HasSuffix(target, deletedSuffix)
+	version = VersionOf(target)
+	return version, version != "" && strings.HasSuffix(target, deletedSuffix)
 }
 
 // OnOldVersion reports whether a running session runs another Claude Code

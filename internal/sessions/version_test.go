@@ -49,9 +49,11 @@ func TestLiveReadsTheBinaryItRuns(t *testing.T) {
 	w.process(301, 1, "9", "claude")
 	w.exe(301, filepath.Join(versions, "2.1.309")+" (deleted)")
 	w.registry("one", 301, `{"pid":301,"sessionId":"`+idB+`","procStart":"9","version":"2.1.309"}`)
-	// Run through node (an npm install): the registry's version stays.
+	// Run through node (an npm install) that an upgrade of node has
+	// since replaced: the registry's version stays, and a deleted file
+	// that is not Claude Code's is no deleted Claude Code.
 	w.process(302, 1, "9", "node")
-	w.exe(302, "/usr/bin/node")
+	w.exe(302, "/usr/bin/node (deleted)")
 	w.registry("one", 302, `{"pid":302,"sessionId":"`+idC+`","procStart":"9","version":"2.1.330"}`)
 	// No exe to read (another user's process, or a kernel that hides it).
 	w.process(303, 1, "9", "claude")
