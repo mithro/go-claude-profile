@@ -435,8 +435,39 @@ func TestPluginsUpdateStillDiffers(t *testing.T) {
 	if code := f.run("claude-profile", "plugins", "update", "work"); code != exitFail {
 		t.Fatalf("exit %d: %s%s", code, f.out, f.errb)
 	}
-	if want := "lint@mine: reinstalled, but its copy still differs from the marketplace's (removed: generated.json)"; !strings.Contains(f.errb.String(), want) {
+	if want := "lint@mine: reinstalled, but its copy still differs from the marketplace's (removed: generated.json); it is not reinstalled again until the marketplace's copy changes"; !strings.Contains(f.errb.String(), want) {
 		t.Errorf("stderr lacks %q:\n%s", want, f.errb)
+	}
+
+	// The next run leaves it, says so, and does not fail.
+	c.calls = nil
+	if code := f.run("claude-profile", "plugins", "update", "work"); code != exitOK {
+		t.Fatalf("again: exit %d: %s%s", code, f.out, f.errb)
+	}
+	if slices.ContainsFunc(c.calls, func(call string) bool { return strings.Contains(call, "lint@mine") }) {
+		t.Errorf("reinstalled again: %q", c.calls)
+	}
+	if want := "claude-profile: work: lint@mine: not reinstalled: reinstalling it failed at "; !strings.Contains(f.errb.String(), want) ||
+		!strings.Contains(f.errb.String(), "(its copy still differed from the marketplace's: removed: generated.json); it is tried again when the marketplace's copy changes\n") {
+		t.Errorf("stderr:\n%s", f.errb)
+	}
+	f.run("claude-profile", "doctor")
+	if want := "note  profile work: plugin lint@mine is not reinstalled until its marketplace's copy changes: reinstalling it failed at "; !strings.Contains(f.out.String(), want) {
+		t.Errorf("doctor lacks %q:\n%s", want, f.out)
+	}
+
+	// The marketplace's copy changes: it is tried again, and once it
+	// works, forgotten.
+	f.d.Run = c.run
+	marketPlugin(f, work, "mine", "lint", "1.0.0", "lint v1, mended again\n")
+	os.Remove(filepath.Join(work, "plugins", "cache", "mine", "lint", "1.0.0", "generated.json"))
+	c.calls = nil
+	if code := f.run("claude-profile", "plugins", "update", "work"); code != exitOK || !strings.Contains(f.out.String(), "work: lint@mine 1.0.0 reinstalled") {
+		t.Fatalf("changed: exit %d: %s%s", code, f.out, f.errb)
+	}
+	f.run("claude-profile", "doctor")
+	if strings.Contains(f.out.String(), "lint@mine") {
+		t.Errorf("doctor still notes it:\n%s", f.out)
 	}
 }
 

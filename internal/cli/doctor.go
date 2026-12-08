@@ -20,6 +20,7 @@ import (
 	"github.com/mithro/go-claude-profile/internal/sessions"
 	"github.com/mithro/go-claude-profile/internal/setup"
 	"github.com/mithro/go-claude-profile/internal/slice"
+	"github.com/mithro/go-claude-profile/internal/term"
 	"github.com/mithro/go-claude-profile/internal/usage"
 )
 
@@ -93,6 +94,7 @@ func cmdDoctor(args []string, d Deps) int {
 	check("tmpfiles rule", checkTmpfilesRule(d, w))
 	check("tmpfiles cleanup timer", checkTimer(d))
 	doctorPluginsTimer(d, w)
+	doctorFailedReinstalls(d, w)
 	for _, p := range w.profiles {
 		switch {
 		case p.Twin != "":
@@ -325,6 +327,30 @@ func doctorPluginsTimer(d Deps, w *world) {
 		word = "profiles"
 	}
 	fmt.Fprintf(d.Stdout, "note  the plugins of %s %s are not updated by the timer: %v\n", word, strings.Join(with, ", "), err)
+}
+
+// doctorFailedReinstalls notes each plugin plugins update does not
+// reinstall again because its reinstall failed, until the marketplace's
+// copy changes: a note, since a launch works, and the plugin is as it was.
+func doctorFailedReinstalls(d Deps, w *world) {
+	mem, err := loadFailedReinstalls(w)
+	if err != nil {
+		fmt.Fprintf(d.Stdout, "note  plugins update: %v\n", err)
+		return
+	}
+	for _, dir := range slices.Sorted(maps.Keys(mem.byDir)) {
+		name := dir
+		for _, p := range w.profiles {
+			if p.Dir == dir {
+				name = p.Name
+			}
+		}
+		for _, id := range slices.Sorted(maps.Keys(mem.byDir[dir])) {
+			f := mem.byDir[dir][id]
+			fmt.Fprintf(d.Stdout, "note  profile %s: plugin %s is not reinstalled until its marketplace's copy changes: reinstalling it failed at %s (%s)\n",
+				name, id, f.At, term.Printable(f.Why))
+		}
+	}
 }
 
 // claudeCommand reports what running `claude` starts: the first claude
