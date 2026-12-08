@@ -356,6 +356,12 @@ func TestVNCDisplay(t *testing.T) {
 	t.Run("a socket path too long for a Unix socket is refused before starting", func(t *testing.T) {
 		w := vncWorld(t)
 		w.h.SocketPathMax = 0 // the real limit
+		// A runtime directory too long for any Unix socket path (108 bytes
+		// on Linux), whatever length t.TempDir() happens to give.
+		w.h.Paths.Runtime = filepath.Join(w.h.Paths.Runtime, strings.Repeat("r", 120))
+		if len(w.h.VNCSocket()) <= 108 {
+			t.Fatalf("socket path %q is not too long", w.h.VNCSocket())
+		}
 		if _, err := w.h.Ensure(config.DisplayVNC, 10, 10); err == nil || !strings.Contains(err.Error(), "too long") {
 			t.Errorf("%v", err)
 		}
