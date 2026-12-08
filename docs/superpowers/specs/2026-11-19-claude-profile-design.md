@@ -88,8 +88,9 @@ Out of scope, each a later spec:
   are one profile and one config, found under either and known by the
   spelling on disk; both on disk is a `doctor` FAIL and refused by every
   command naming either (exit 2). The owner, 8 December 2026: "Make
-  me@mith.ro and me-mith-ro be the same profile and config" and, of
-  which spelling is real, "Whichever exists". The whole of it is in the
+  me@example.org and me-example-org be the same profile and config" (the
+  owner gave their own address as the example) and, of which spelling is
+  real, "Whichever exists". The whole of it is in the
   names design, "Two spellings of an address".
 - Profile names match `^[a-z0-9][a-z0-9-]*([.@][a-z0-9-]+)*$`, with one
   `@` at most and a dot only in a name that has an `@`. `default`, `tmp`

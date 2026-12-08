@@ -5,8 +5,9 @@ import (
 	"testing"
 )
 
-// The owner, 8 December 2026: "Make me@mith.ro and me-mith-ro be the same
-// profile and config." An address and its dashed spelling (@ and every .
+// The owner, 8 December 2026: "Make me@example.org and me-example-org be the same
+// profile and config" (the owner gave their own address as the example).
+// An address and its dashed spelling (@ and every .
 // turned into -) are one name.
 
 func TestDashed(t *testing.T) {

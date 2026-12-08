@@ -448,8 +448,8 @@ land first; the first of them is then mostly superseded by step 1.
 
 ## Two spellings of an address
 
-The owner, 8 December 2026: "Make me@mith.ro and me-mith-ro be the same
-profile and config." Asked which spelling is the real one, they answered
+The owner, 8 December 2026: "Make me@example.org and me-example-org be the same
+profile and config" (the owner gave their own address as the example, as in issue #68). Asked which spelling is the real one, they answered
 "Whichever exists", choosing: "Either spelling may be on disk; both names
 find it. If both directories exist, that is an error `doctor` reports and
 the launch refuses until one is removed." The rule, as the question put

@@ -199,7 +199,8 @@ func launcherLinks(w *world) (names, keep, unlinked []string) {
 			unlinked = append(unlinked, n)
 		}
 		// The other spelling of an address launches it too (the owner:
-		// "Make me@mith.ro and me-mith-ro be the same profile and config").
+		// "Make me@example.org and me-example-org be the same profile and config",
+		// with their own address as the example).
 		for _, other := range otherSpellings(w, n) {
 			add(&names, other)
 		}

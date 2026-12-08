@@ -7,11 +7,12 @@ import (
 	"strings"
 )
 
-// Two spellings of one name. The owner, 8 December 2026: "Make me@mith.ro
-// and me-mith-ro be the same profile and config." A name that is an
-// address has one other spelling, its dashed form (Dashed), and the two
-// are one name (SameName): one profile, one config, whichever spelling is
-// on disk or in config.json ("Whichever exists").
+// Two spellings of one name. The owner, 8 December 2026: "Make
+// me@example.org and me-example-org be the same profile and config" (the
+// owner gave their own address as the example, here as in issue #68). A
+// name that is an address has one other spelling, its dashed form
+// (Dashed), and the two are one name (SameName): one profile, one config,
+// whichever spelling is on disk or in config.json ("Whichever exists").
 
 // Dashed is the other spelling of a name that is an address: @ and every
 // . turned into -, as me@example.org is me-example-org. "" for a name that

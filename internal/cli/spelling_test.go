@@ -10,8 +10,9 @@ import (
 	"github.com/mithro/go-claude-profile/internal/menu"
 )
 
-// The owner, 8 December 2026: "Make me@mith.ro and me-mith-ro be the same
-// profile and config." Which spelling is the real one: "Whichever exists".
+// The owner, 8 December 2026: "Make me@example.org and me-example-org be the same
+// profile and config" (the owner gave their own address as the example).
+// Which spelling is the real one: "Whichever exists".
 // Either may be on disk; both names find it; both on disk is an error
 // doctor reports and every launch refuses.
 
