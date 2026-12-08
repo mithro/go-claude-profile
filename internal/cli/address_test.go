@@ -184,8 +184,9 @@ func TestMigrateToProfileNamedAfterAccount(t *testing.T) {
 
 // TestPickerDrawsProfileNamedAfterAccount: the picker selects such a
 // profile from its remembered row and draws it in the cell every profile
-// has (a name longer than the cell is cut, as any is): every line is
-// exactly as wide as the terminal, at either of its layouts.
+// has (a name longer than the cell is cut, as any is), marked as its
+// account's own (issue #68): every line is exactly as wide as the
+// terminal, at either of its layouts.
 func TestPickerDrawsProfileNamedAfterAccount(t *testing.T) {
 	const long = "first.last@mail.example.com"
 	sgr := regexp.MustCompile(`\x1b\[[0-9;]*m`)
@@ -204,7 +205,7 @@ func TestPickerDrawsProfileNamedAfterAccount(t *testing.T) {
 			t.Errorf("width %d: the remembered profile:%s selects %q", width, long, got)
 		}
 		lines := m.View()
-		if screen := sgr.ReplaceAllString(strings.Join(lines, "\n"), ""); !strings.Contains(screen, "2 first.last@") {
+		if screen := sgr.ReplaceAllString(strings.Join(lines, "\n"), ""); !strings.Contains(screen, "2⌂first.last@") {
 			t.Errorf("width %d: no row for %s:\n%s", width, long, screen)
 		}
 		for _, l := range lines {

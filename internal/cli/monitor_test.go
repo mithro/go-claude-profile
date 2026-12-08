@@ -491,3 +491,29 @@ func TestMonitorColumnsFile(t *testing.T) {
 		t.Errorf("left behind: %v", left)
 	}
 }
+
+// Claude Desktop's profile, with a session running, is first in the
+// table, under a heading of its own, with its account on its row; the
+// account it is logged in to has no heading for it (issue #68).
+func TestMonitorOnceDesktopFirst(t *testing.T) {
+	f := monitorWorld(t)
+	def := filepath.Join(f.home, ".claude")
+	f.process(600, 1, "4343", "claude")
+	f.write(filepath.Join(f.d.ProcRoot, "600", "cgroup"), "0::/user.slice/user-1000.slice/session-1.scope\n", 0o644)
+	f.write(filepath.Join(def, "sessions", "600.json"), `{"pid":600,"sessionId":"`+sidPast+`","cwd":"/","procStart":"4343","version":"2.1.300","status":"idle"}`, 0o644)
+	if code := f.run("claude-profile", "monitor", "--once"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	lines := strings.Split(strings.TrimRight(f.out.String(), "\n"), "\n")
+	if len(lines) != 7 {
+		t.Fatalf("the table:\n%s", f.out)
+	}
+	for i, want := range []string{"", " Claude Desktop (~/.claude)", " default  (a@example.com, no slice, 1 running)", " ◐ ", " b@example.com", " work  (slice, 1 running)", " ● "} {
+		if !strings.HasPrefix(lines[i], want) {
+			t.Errorf("line %d is %q, want it to start %q", i, lines[i], want)
+		}
+	}
+	if strings.Contains(f.out.String(), " a@example.com\n") {
+		t.Errorf("default's account has a heading:\n%s", f.out)
+	}
+}

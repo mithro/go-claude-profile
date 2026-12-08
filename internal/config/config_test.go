@@ -446,6 +446,35 @@ func TestConfigNamed(t *testing.T) {
 	}
 }
 
+// A new profile starts from the config with its name, then the config
+// with its account's address, then default (issue #68).
+func TestStartingConfig(t *testing.T) {
+	f, err := Load(writeConfig(t, `{"configs": {"work": {"from": "clean"}, "me@example.org": {"from": "clean"},
+		"work@example.com": {"from": "clean"}}}`), "/home/u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ name, account, want string }{
+		{"work", "", "work"},
+		{"work", "me@example.org", "work"},           // the profile's own comes first
+		{"side", "me@example.org", "me@example.org"}, // then the account's
+		{"side", "work@example.com", "work@example.com"},
+		{"side", "", "default"},
+		{"side", "other@example.com", "default"}, // an account with no config
+		{"side", "Me@Example.org", "default"},    // named exactly, as profiles are
+		{"clean", "me@example.org", "clean"},     // a built-in one has the name
+		{"me@example.org", "me@example.org", "me@example.org"},
+		{"me@example.com", "me@example.com", "default"},
+	} {
+		if got := f.StartingConfig(c.name, c.account); got != c.want {
+			t.Errorf("StartingConfig(%q, %q) = %q, want %q", c.name, c.account, got, c.want)
+		}
+	}
+	if got := (&File{}).StartingConfig("x", "me@example.org"); got != ConfigDefault {
+		t.Errorf("no configs: %q", got)
+	}
+}
+
 func TestConfigFromDir(t *testing.T) {
 	for from, want := range map[string]bool{"/abs": true, "~": true, "~/x": true, "clean": false, "default": false, "work": false, "~x": false, "": false, "rel/x": false} {
 		if got := (Template{From: from}).FromDir(); got != want {

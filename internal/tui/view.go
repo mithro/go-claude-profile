@@ -26,8 +26,11 @@ const (
 	// label's cell: it is not a name the session was given, and changes as
 	// the session goes on. claude-profile sessions marks them the same way.
 	symGenerated = "~"
-	symOn        = "on"
-	symOff       = "off"
+	// symOwn marks an account's own profile, named as the account: the
+	// house is where the account lives.
+	symOwn = "⌂"
+	symOn  = "on"
+	symOff = "off"
 )
 
 const (
@@ -349,6 +352,8 @@ func (m *Model) footer() string {
 			" Reserved for Claude Desktop.  ↑↓ move  p plugins  / filter  ? help  q quit",
 			" Reserved for Claude Desktop.  ↑↓ move  ? help  q quit",
 		}
+	case m.row().Kind == RowMake:
+		help = []string{" ↑↓ move  Enter create it, log it in and start a session  ? keys and symbols  q quit", " ↑↓ move  Enter create it  ? help  q quit"}
 	case m.row().Kind == RowNew:
 		help = []string{" ↑↓ move  Enter name the new profile and log it in  ? keys and symbols  q quit", " ↑↓ move  Enter name it  ? help  q quit"}
 	case m.focus == focusLeft:
@@ -400,6 +405,7 @@ func (m *Model) helpLines(w int) []string {
 	row("c", key, "choose its default Chrome")
 	row("p", key, "plugins, skills, MCP servers")
 	row("+", key, "new profile under this account")
+	row("Enter", key, "on "+symOwn+" + create: create, start (→ no)")
 	row("/", key, "filter the sessions")
 	row("Tab", key, "here / in a new tmux window")
 	row("Ctrl-R", key, "load everything again")
@@ -420,6 +426,7 @@ func (m *Model) helpLines(w int) []string {
 	head("Beside a profile")
 	row(symBusy+"3 "+symIdle+"3", plain, "3 running: one busy / all idle")
 	row(symNone, dim, "nothing running")
+	row("1"+symOwn+"name", plain, "the account's own profile (its address)")
 	row(symSuspended+"1  "+symOutdated+"1", plain, "1 suspended; 1 other version")
 	return out
 }
@@ -457,13 +464,20 @@ func (m *Model) leftPane(rows int) []string {
 		switch r.Kind {
 		case RowHeading:
 			l.add(" "+term.Fit(r.Text, leftW-1), m.xterm(r.Xterm, true))
+		case RowInfo:
+			l.add("   "+term.Fit(r.Text, leftW-3), m.xterm(r.Xterm, false))
 		case RowProfile:
 			digit := " "
 			if number <= 9 && !r.Reserved {
 				digit = fmt.Sprint(number)
 			}
 			l.add(mark, bold)
-			l.add(digit+" ", dim)
+			l.add(digit, dim)
+			if r.Own {
+				l.add(symOwn, m.xterm(r.Xterm, true))
+			} else {
+				l.add(" ", plain)
+			}
 			name := r.Profile
 			if r.Warn != "" {
 				name += " !"
@@ -484,6 +498,13 @@ func (m *Model) leftPane(rows int) []string {
 		case RowNew:
 			l.add(mark, bold)
 			l.add("  "+term.Fit("+ new profile", leftW-3), dim)
+		case RowMake:
+			// The cells of a profile's counts say it can be created: the
+			// same columns, whatever arrives.
+			l.add(mark, bold)
+			l.add(" "+symOwn, dim)
+			l.add(term.Fit(r.Profile, leftW-16)+" ", dim)
+			l.add(term.Fit("+ create", 12), dim)
 		}
 		out = append(out, render(l, leftW, selected && m.focus == focusLeft && m.mode != modeName))
 	}
@@ -523,7 +544,12 @@ func pad(lines []string, w, rows int) []string {
 
 func (m *Model) titleLine(w int, suffix string) string {
 	r := m.row()
-	p := m.Profiles[r.Profile]
+	p, ok := m.Profiles[r.Profile]
+	if !ok {
+		// A row with no profile behind it yet ("+ new profile", one not
+		// made yet): its account is the row's.
+		p = Profile{Account: r.Account, Xterm: r.Xterm}
+	}
 	var l line
 	l.add(" "+r.Profile, m.xterm(p.Xterm, true))
 	l.add(suffix, bold)
@@ -577,6 +603,9 @@ func (m *Model) actionLine(w, index int, key, label string, detail line) string 
 
 func (m *Model) rightPane(w, rows int) []string {
 	r := m.row()
+	if r.Kind == RowMake {
+		return m.makePane(r, w, rows)
+	}
 	if r.Kind == RowNew {
 		who := r.Account
 		if who == "" {
@@ -708,6 +737,29 @@ func (m *Model) rightPane(w, rows int) []string {
 	out = append(out, render(rc, w, false), strings.Repeat(" ", w))
 
 	return pad(append(out, m.sessionLines(w, rows-len(out))...), w, rows)
+}
+
+// makePane is the right pane on an account's own profile with no profile yet.
+func (m *Model) makePane(r Row, w, rows int) []string {
+	var t line
+	t.add(" "+r.Profile, m.xterm(r.Xterm, true))
+	t.add(": no profile yet", bold)
+	out := []string{render(t, w, false), strings.Repeat(" ", w)}
+	para := func(text string, style styler) {
+		for _, l := range wrap(text, w-2) {
+			out = append(out, style(term.Fit(" "+l, w)))
+		}
+		out = append(out, strings.Repeat(" ", w))
+	}
+	para(symOwn+" "+r.Profile+" is the account's own profile: the one named as the account.", plain)
+	from := ""
+	if c := m.startConfig(r.Profile, r.Account); c != "" {
+		from = ", from the config " + c
+	}
+	para("Press Enter to create it"+from+". Claude's own login then runs in it, for "+r.Account+
+		", and a session starts in it. No login, history or session is copied from other profiles.", dim)
+	para("From the command line: claude-profile new --account "+r.Account+" "+r.Profile, dim)
+	return pad(out, w, rows)
 }
 
 // cols is which columns of a session fit in the right pane, and how wide.

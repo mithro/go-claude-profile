@@ -83,9 +83,11 @@ func cmdSessions(args []string, d Deps) int {
 		return fail(d, err)
 	}
 	if *prof != "" {
-		if _, ok := profile.Find(w.profiles, *prof); !ok {
-			return fail(d, noProfile(*prof))
+		p, err := w.lookup(*prof)
+		if err != nil {
+			return fail(d, err)
 		}
+		*prof = p.Name // either spelling: the name on disk from here on
 	}
 	installed := installedVersion(d, w, d.Env)
 	snap := sessions.Scan(w.profiles, d.ProcRoot, d.panes())
@@ -214,14 +216,14 @@ func cmdShow(args []string, d Deps) int {
 	if err != nil {
 		return fail(d, err)
 	}
-	p, ok := profile.Find(w.profiles, fs.Arg(0))
-	if !ok {
-		return fail(d, noProfile(fs.Arg(0)))
+	p, err := w.lookup(fs.Arg(0))
+	if err != nil {
+		return fail(d, err)
 	}
 	installed := installedVersion(d, w, d.Env)
 	counts := sessions.Scan(w.profiles, d.ProcRoot, d.panes()).Count(p.Name, installed)
 	row := w.whichRow(p)
-	out := showOutput{Profile: p.Name, ConfigDir: p.Dir, Account: p.Account, Reserved: p.Reserved(), Config: w.cfg.Profiles[p.Name].Config, Color: row.Color, Chromes: []chromeState{},
+	out := showOutput{Profile: p.Name, ConfigDir: p.Dir, Account: p.Account, Reserved: p.Reserved(), Config: w.cfg.ProfileConf(p.Name).Config, Color: row.Color, Chromes: []chromeState{},
 		Running: counts.Running, Busy: counts.Busy, Suspended: counts.Suspended, RemoteAttached: counts.Remote,
 		Outdated: counts.Outdated, InstalledVersion: installed, Inventory: inventory.Read(p, w.home)}
 	running := runningChromes(d, w)
@@ -317,9 +319,9 @@ func cmdChrome(args []string, d Deps) int {
 	if err != nil {
 		return fail(d, err)
 	}
-	p, ok := profile.Find(w.profiles, args[0])
-	if !ok {
-		return fail(d, noProfile(args[0]))
+	p, err := w.lookup(args[0])
+	if err != nil {
+		return fail(d, err)
 	}
 	if len(args) == 2 {
 		if p.Reserved() {
@@ -375,9 +377,9 @@ func cmdSettings(args []string, d Deps) int {
 	if err != nil {
 		return fail(d, err)
 	}
-	p, ok := profile.Find(w.profiles, fs.Arg(0))
-	if !ok {
-		return fail(d, noProfile(fs.Arg(0)))
+	p, err := w.lookup(fs.Arg(0))
+	if err != nil {
+		return fail(d, err)
 	}
 	if *pathOnly {
 		fmt.Fprintln(d.Stdout, settingsPath(p))

@@ -474,22 +474,30 @@ func TestPickerRowsAndColours(t *testing.T) {
 	}
 	var got []string
 	for _, r := range pickerRows(w) {
-		got = append(got, fmt.Sprintf("%d|%s|%s|%s|%d|%s", r.Kind, r.Text, r.Account, r.Profile, r.Xterm, r.Warn))
+		got = append(got, fmt.Sprintf("%d|%s|%s|%s|%d|%s|%v|%v", r.Kind, r.Text, r.Account, r.Profile, r.Xterm, r.Warn, r.Reserved, r.Own))
 	}
 	// The colours are the ones list --json reports for each account.
+	// Claude Desktop's profile is first, in a section of its own, and each
+	// account's own profile, named as the account, is first in it: here
+	// none is made yet (issue #68).
 	xb, xp := w.xterm("b@example.com"), w.xterm("pinned@example.com")
 	want := []string{
-		fmt.Sprintf("%d|a@example.com|a@example.com||208|", tui.RowHeading),
-		fmt.Sprintf("%d||a@example.com|default|208|", tui.RowProfile),
-		fmt.Sprintf("%d||a@example.com||208|", tui.RowNew),
-		fmt.Sprintf("%d|b@example.com|b@example.com||%d|", tui.RowHeading, xb),
-		fmt.Sprintf("%d||b@example.com|work|%d|expected other@example.com", tui.RowProfile, xb),
-		fmt.Sprintf("%d||b@example.com||%d|", tui.RowNew, xb),
-		fmt.Sprintf("%d|pinned@example.com|pinned@example.com||%d|", tui.RowHeading, xp),
-		fmt.Sprintf("%d||pinned@example.com||%d|", tui.RowNew, xp),
-		fmt.Sprintf("%d|not logged in|||0|", tui.RowHeading),
-		fmt.Sprintf("%d|||out|0|", tui.RowProfile),
-		fmt.Sprintf("%d||||0|", tui.RowNew),
+		fmt.Sprintf("%d|Claude Desktop (~/.claude)|||0||false|false", tui.RowHeading),
+		fmt.Sprintf("%d||a@example.com|default|208||true|false", tui.RowProfile),
+		fmt.Sprintf("%d|as a@example.com|a@example.com||208||false|false", tui.RowInfo),
+		fmt.Sprintf("%d|a@example.com|a@example.com||208||false|false", tui.RowHeading),
+		fmt.Sprintf("%d||a@example.com|a@example.com|208||false|true", tui.RowMake),
+		fmt.Sprintf("%d||a@example.com||208||false|false", tui.RowNew),
+		fmt.Sprintf("%d|b@example.com|b@example.com||%d||false|false", tui.RowHeading, xb),
+		fmt.Sprintf("%d||b@example.com|b@example.com|%d||false|true", tui.RowMake, xb),
+		fmt.Sprintf("%d||b@example.com|work|%d|expected other@example.com|false|false", tui.RowProfile, xb),
+		fmt.Sprintf("%d||b@example.com||%d||false|false", tui.RowNew, xb),
+		fmt.Sprintf("%d|pinned@example.com|pinned@example.com||%d||false|false", tui.RowHeading, xp),
+		fmt.Sprintf("%d||pinned@example.com|pinned@example.com|%d||false|true", tui.RowMake, xp),
+		fmt.Sprintf("%d||pinned@example.com||%d||false|false", tui.RowNew, xp),
+		fmt.Sprintf("%d|not logged in|||0||false|false", tui.RowHeading),
+		fmt.Sprintf("%d|||out|0||false|false", tui.RowProfile),
+		fmt.Sprintf("%d||||0||false|false", tui.RowNew),
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("rows:\n got %q\nwant %q", got, want)

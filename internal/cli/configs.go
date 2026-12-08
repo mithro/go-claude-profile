@@ -35,6 +35,9 @@ const shortDiff = 20
 // resolveConfig works out what the config named name gives a profile now. An
 // unknown name is the caller's mistake.
 func (w *world) resolveConfig(name string) (*configs.Expected, error) {
+	if m := w.cfg.Ambiguous(name); m != nil {
+		return nil, usage.Errorf("%q could be config %s: name one of them", name, strings.Join(m, " or "))
+	}
 	if _, ok := w.cfg.ConfigNamed(name); !ok {
 		return nil, usage.Errorf("no config named %q (configs: %s)", name, strings.Join(w.cfg.ConfigNames(), ", "))
 	}
@@ -272,16 +275,18 @@ func cmdApply(args []string, d Deps) int {
 	if err != nil {
 		return fail(d, err)
 	}
-	p, ok := profile.Find(w.profiles, fs.Arg(0))
-	if !ok {
-		return fail(d, noProfile(fs.Arg(0)))
+	p, err := w.lookup(fs.Arg(0))
+	if err != nil {
+		return fail(d, err)
 	}
-	recorded := w.cfg.Profiles[p.Name].Config
-	name := cmp.Or(*configName, recorded)
+	// Either spelling of the profile's entry in config.json, and of a
+	// config's name: recorded as config.json has it.
+	recorded := w.cfg.ProfileConf(p.Name).Config
+	name := cmp.Or(w.cfg.ConfigKey(*configName), recorded)
 	// The account the profile is for, as new works it out: config.json's
 	// for the profile, else the config's.
 	tmpl, _ := w.cfg.ConfigNamed(name)
-	account := cmp.Or(w.cfg.Profiles[p.Name].Account, tmpl.Account)
+	account := cmp.Or(w.cfg.ProfileConf(p.Name).Account, tmpl.Account)
 	switch {
 	case p.Reserved():
 		return fail(d, w.reserved(p, "changes nothing"))
@@ -475,7 +480,7 @@ func doctorConfigs(d Deps, w *world, mode string) (failed bool) {
 		label = "warn"
 	}
 	for _, name := range slices.Sorted(maps.Keys(w.cfg.Profiles)) {
-		configName := w.cfg.Profiles[name].Config
+		configName := w.cfg.ProfileConf(name).Config
 		if configName == "" {
 			continue
 		}
@@ -551,7 +556,7 @@ func doctorNoConfig(d Deps, w *world) {
 		}
 	}
 	for _, p := range w.profiles {
-		if p.Reserved() || w.cfg.Profiles[p.Name].Config != "" {
+		if p.Reserved() || w.cfg.ProfileConf(p.Name).Config != "" {
 			continue
 		}
 		note := func(format string, a ...any) {

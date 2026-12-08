@@ -140,6 +140,9 @@ func profileEntry(p profile.Profile) Entry {
 	if p.Reserved() {
 		label += "  (" + profile.ReservedNote + ")"
 	}
+	if p.Twin != "" {
+		label += "  !! also on disk as " + p.Twin + ": remove or merge one"
+	}
 	return Entry{Label: label, Item: Item{Kind: KindProfile, Profile: p.Name}, Reserved: p.Reserved()}
 }
 

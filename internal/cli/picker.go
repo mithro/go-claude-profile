@@ -140,34 +140,90 @@ func pickerRows(w *world) []tui.Row {
 	warnings := map[string]string{}
 	for _, p := range w.profiles {
 		switch {
+		case p.Twin != "":
+			warnings[p.Name] = "also on disk as " + w.tilde(p.Twin) + ": remove or merge one"
 		case p.Mismatch():
 			warnings[p.Name] = "expected " + p.Expected
 		case p.Note != "":
 			warnings[p.Name] = p.Note
 		}
 	}
-	var rows []tui.Row
+	// Claude Desktop's profiles (default, and another name for its
+	// directory) are a section of their own, first, each with the account
+	// it is logged in to on the line below it (issue #68).
+	var desktop, rows []tui.Row
 	for _, g := range menu.Build(w.profiles, w.cfg) {
 		x := w.xterm(g.Account)
 		// The account alone: a pinned account with no profile yet shows
 		// only its "+ new profile" row, which says as much.
 		rows = append(rows, tui.Row{Kind: tui.RowHeading, Text: cmp.Or(g.Account, g.Heading), Account: g.Account, Xterm: x})
+		// The account's own profile, named as the account, first: made,
+		// or a row that makes it.
+		own, ownRow := ownProfile(w, g.Account), -1
+		if own != "" {
+			if _, made := profile.Find(w.profiles, own); !made {
+				rows = append(rows, tui.Row{Kind: tui.RowMake, Profile: own, Account: g.Account, Xterm: x, Own: true})
+			} else {
+				ownRow = len(rows)
+			}
+		}
 		for _, e := range g.Entries {
-			switch e.Item.Kind {
-			case menu.KindProfile:
-				rows = append(rows, tui.Row{Kind: tui.RowProfile, Profile: e.Item.Profile, Account: g.Account, Xterm: x, Warn: warnings[e.Item.Profile], Reserved: e.Reserved})
-			case menu.KindNew:
+			switch {
+			case e.Item.Kind == menu.KindProfile && e.Reserved:
+				account := cmp.Or(g.Account, "not logged in")
+				if g.Account != "" {
+					account = "as " + account
+				}
+				desktop = append(desktop,
+					tui.Row{Kind: tui.RowProfile, Profile: e.Item.Profile, Account: g.Account, Xterm: x, Warn: warnings[e.Item.Profile], Reserved: true},
+					tui.Row{Kind: tui.RowInfo, Text: account, Account: g.Account, Xterm: x})
+			case e.Item.Kind == menu.KindProfile:
+				r := tui.Row{Kind: tui.RowProfile, Profile: e.Item.Profile, Account: g.Account, Xterm: x, Warn: warnings[e.Item.Profile]}
+				if ownRow >= 0 && e.Item.Profile == own {
+					r.Own = true
+					rows = slices.Insert(rows, ownRow, r)
+				} else {
+					rows = append(rows, r)
+				}
+			case e.Item.Kind == menu.KindNew:
 				rows = append(rows, tui.Row{Kind: tui.RowNew, Account: e.Item.Account, Xterm: x})
 			}
 		}
 	}
-	return rows
+	if len(desktop) == 0 {
+		return rows
+	}
+	heading := tui.Row{Kind: tui.RowHeading, Text: profile.DesktopHeading}
+	return append(append([]tui.Row{heading}, desktop...), rows...)
+}
+
+// ownProfile is the name of the account's own profile, named as the
+// account, when the account can have one: "" for no account, an address
+// that is not a valid profile name (upper case in it, a reserved word),
+// and a name in ignore_profiles, which is never made. A profile of that
+// name logged in to another account, or to none, is that account's, or
+// not logged in's, and not this one's: "" too, since it cannot be made.
+// The name is the account's address or its dashed spelling, whichever is
+// on disk (config.SameName); the address when neither is. One on disk
+// under both spellings is no one's own until one is removed: "".
+func ownProfile(w *world, account string) string {
+	if account == "" || config.ValidProfileName(account) != nil || account == "default" || w.cfg.Ignores(account) {
+		return ""
+	}
+	if p, ok := profile.Find(w.profiles, account); ok {
+		// The monitor's rule too (profile.Profile.IsOwn).
+		if p.Account != account || !p.IsOwn(w.cfg.Ignores) {
+			return ""
+		}
+		return p.Name
+	}
+	return account
 }
 
 func pickerProfiles(w *world) map[string]tui.Profile {
 	out := map[string]tui.Profile{}
 	for _, p := range w.profiles {
-		out[p.Name] = tui.Profile{Name: p.Name, Dir: p.Dir, Account: p.Account, Xterm: w.xterm(p.Account), Chromes: w.cfg.ProfileChromes(p.Name), Config: w.cfg.Profiles[p.Name].Config}
+		out[p.Name] = tui.Profile{Name: p.Name, Dir: p.Dir, Account: p.Account, Xterm: w.xterm(p.Account), Chromes: w.cfg.ProfileChromes(p.Name), Config: w.cfg.ProfileConf(p.Name).Config}
 	}
 	return out
 }
@@ -283,6 +339,7 @@ func pick(d Deps, w *world, o launchOpts, note string, tty *os.File) (selection,
 	m := tui.New(pickerRows(w), pickerProfiles(w), st.Last)
 	m.Chromes, m.Home, m.Title = pickerChromes(w), w.home, note
 	m.Configs = pickerConfigs(w)
+	m.StartConfig = w.cfg.StartingConfig
 	m.Colour = d.Env["NO_COLOR"] == ""
 	m.LastDid = st.Did
 	m.CheckName = func(name string) string {
@@ -523,9 +580,9 @@ func editSettings(d Deps, w *world, name string, tty *os.File) error {
 // editorFor is the editor's program and its arguments for the profile's
 // settings.json.
 func editorFor(d Deps, w *world, name string) (bin string, argv []string, err error) {
-	p, ok := profile.Find(w.profiles, name)
-	if !ok {
-		return "", nil, noProfile(name)
+	p, err := w.lookup(name)
+	if err != nil {
+		return "", nil, err
 	}
 	if p.Reserved() {
 		return "", nil, w.reserved(p, "edits no settings")

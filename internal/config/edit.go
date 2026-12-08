@@ -248,7 +248,7 @@ func SetDefaultChrome(path, home, profile, chrome string) error {
 		if err != nil {
 			return err
 		}
-		prof, err := profiles.child(profile)
+		prof, err := profiles.child(f.ProfileKey(profile))
 		if err != nil {
 			return err
 		}
@@ -289,20 +289,22 @@ func RecordNewProfile(path, home, profile, name, account string) error {
 		if err != nil {
 			return err
 		}
-		prof, err := profiles.child(profile)
+		// Under the key the file has for the profile, in either spelling:
+		// both would be a file Load rejects.
+		prof, err := profiles.child(f.ProfileKey(profile))
 		if err != nil {
 			return err
 		}
 		prof.set(prof.field("config"), name)
-		if account != "" && f.Profiles[profile].Account == "" {
+		if account != "" && f.ProfileConf(profile).Account == "" {
 			prof.set(prof.field("account"), account)
 		}
 		return nil
 	}, func(after *File) error {
-		if got := after.Profiles[profile].Config; got != name {
+		if got := after.ProfileConf(profile).Config; got != name {
 			return fmt.Errorf("the config of %s would be %q, not %q", profile, got, name)
 		}
-		if account != "" && after.Profiles[profile].Account == "" {
+		if account != "" && after.ProfileConf(profile).Account == "" {
 			return fmt.Errorf("the account of %s would not be recorded", profile)
 		}
 		return nil

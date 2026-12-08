@@ -62,7 +62,7 @@ func cmdMonitor(args []string, d Deps) int {
 	extra := newMonitorInputs(d, w)
 	read := func(noTranscripts bool) monitor.Snapshot {
 		scan := sessions.Scan(w.profiles, d.ProcRoot, d.panes())
-		return m.Take(monitor.Input{Profiles: w.profiles, Live: scan.Live, Suspended: scan.Suspended,
+		return m.Take(monitor.Input{Profiles: w.profiles, Ignores: w.cfg.Ignores, Live: scan.Live, Suspended: scan.Suspended,
 			ProcRoot: d.ProcRoot, CgroupRoot: d.CgroupRoot, UID: d.UID, Now: time.Now(), NoTranscripts: noTranscripts,
 			Home: w.home, Installed: extra.installed(), Grants: extra.grants, Chromes: extra.chromes, ChromeRoots: extra.chromeRoots})
 	}

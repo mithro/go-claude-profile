@@ -84,6 +84,14 @@ Out of scope, each a later spec:
 - The tool config can add directories outside this pattern
   (`extra_profiles`: name to path) and hide discovered ones
   (`ignore_profiles`, for example `old`).
+- An address and its dashed spelling (`me@example.org`, `me-example-org`)
+  are one profile and one config, found under either and known by the
+  spelling on disk; both on disk is a `doctor` FAIL and refused by every
+  command naming either (exit 2). The owner, 8 December 2026: "Make
+  me@example.org and me-example-org be the same profile and config" (the
+  owner gave their own address as the example) and, of which spelling is
+  real, "Whichever exists". The whole of it is in the
+  names design, "Two spellings of an address".
 - Profile names match `^[a-z0-9][a-z0-9-]*([.@][a-z0-9-]+)*$`, with one
   `@` at most and a dot only in a name that has an `@`. `default`, `tmp`
   and every name that starts with `profile` are reserved
@@ -151,7 +159,9 @@ there overwrote its login and settings. So `default` is reserved:
   it has copied out and verified. That is how sessions leave the
   profile.
 - It is still discovered and reported: `list`, `sessions`, `show`,
-  `which`, `doctor` and the picker show its account and its sessions,
+  `which`, `doctor` and the picker show its account and its sessions
+  (the picker and the monitor in a section of their own, first, since
+  issue #68),
   marked as reserved (`"reserved": true` in the JSON of `list`, `which`
   and `show`). It cannot be given a config (`profiles.default.config` is
   rejected when `config.json` is loaded), and `apply` refuses it.
@@ -193,8 +203,16 @@ there overwrote its login and settings. So `default` is reserved:
 
 ### Creating a profile
 
-`claude-profile new <name> [--account <email>]`:
+`claude-profile new <name> [--account <email>] [--config <config>]`:
 
+0. Without `--config`, the config is the one named `<name>`, else the
+   one named after its account (`--account`, else
+   `profiles.<name>.account`), else `default` (`config.StartingConfig`;
+   the account's config since issue #68, the owner, 8 December 2026:
+   "Yes, account's config is the fallback"). The picker's chooser starts
+   on the same one, and its row for an account's own profile with no
+   profile yet (`+ create`) uses it. `claude-XXX` makes a missing profile only from the
+   config XXX (`2026-12-07-names-and-configs-design.md`, section 1).
 1. Refuses if the name is invalid, reserved or already exists.
 2. Creates `~/.claude-<name>` with mode 0700.
 3. Runs `claude auth login --claudeai [--email <email>]` with
@@ -533,7 +551,14 @@ removed, and that variable does nothing.
 - The groups the picker shows (`internal/menu.Build`): detected accounts,
   then pinned accounts with no profile, then "not logged in". Within a
   group: each profile, and "new profile
-  under this account". `list` prints the same groups.
+  under this account". `list` prints the same groups. The picker lays
+  them out differently (issue #68; the owner's decisions of 8 December
+  2026 are quoted in `2026-12-06-profile-picker-design.md`): Claude
+  Desktop's profile first, under a heading of its own, and not under its
+  account; each account's own profile (named as the account) first in
+  its account, marked `⌂`, or, where there is none and the address can
+  be a profile's name, a row that makes it. `list` and `list --json`
+  keep `menu.Build`'s order: their order is an interface.
 - The row used last is where the picker starts: this terminal's, else
   the machine's (stored in `$XDG_STATE_HOME/claude-profile/last.json`).
   Both are stored for every launch through `claude` or `claude-profile`
@@ -645,7 +670,9 @@ any other way do not. It is idempotent and writes only per-user files:
 - the `tmpfiles.d` rule and the temp directory;
 - the launcher symlinks in `link_dir` (`launcherLinks`, `setup.SyncLinks`):
   `claude-XXX`, pointing at this binary, for each discovered profile that
-  is not reserved and each config in `config.json`. `link_dir` is made
+  is not reserved and each config in `config.json`, under both spellings
+  of a name that is an address (`claude-me@example.org` and
+  `claude-me-example-org`). `link_dir` is made
   when there is a link to make and it is missing. Not linked: the
   reserved profile (`default`, or another name for its directory) and a
   name in `ignore_profiles`, which such a launcher would only refuse; the

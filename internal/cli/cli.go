@@ -243,6 +243,32 @@ func noProfile(name string) error {
 	return usage.Errorf("%s", msg)
 }
 
+// lookup is the profile a name the user gave names, in either spelling of
+// an address (config.SameName): the profile under its name on disk. It is
+// an error, a usage error, when there is none, when a dashed name is the
+// other spelling of two profiles' names, and when the profile is on disk
+// under both spellings (twinError).
+func (w *world) lookup(name string) (profile.Profile, error) {
+	p, ok := profile.Find(w.profiles, name)
+	if !ok {
+		if m := profile.Matches(w.profiles, name); len(m) > 1 {
+			return profile.Profile{}, usage.Errorf("%q could be profile %s or %s: name one of them", name, m[0].Name, m[1].Name)
+		}
+		return profile.Profile{}, noProfile(name)
+	}
+	if p.Twin != "" {
+		return p, w.twinError(p)
+	}
+	return p, nil
+}
+
+// twinError is the refusal of a profile that is on disk under both
+// spellings of its name: nothing can tell which is meant.
+func (w *world) twinError(p profile.Profile) error {
+	return usage.Errorf("profile %s is on disk under both spellings of its name, %s and %s: remove or merge one (%s doctor says so too)",
+		p.Name, w.tilde(p.Dir), w.tilde(p.Twin), toolName)
+}
+
 // reserved is the refusal to do what on p, the profile reserved for Claude
 // Desktop (or another name for its directory): a usage error that names
 // the profiles that can be used instead.
@@ -291,8 +317,10 @@ func writeJSON(d Deps, v any) int {
 }
 
 // usableProfiles is ps without the profile reserved for Claude Desktop.
+// usableProfiles is the profiles a session can be started in: not Claude
+// Desktop's, and not one on disk under both spellings of its name.
 func usableProfiles(ps []profile.Profile) []profile.Profile {
-	return slices.DeleteFunc(slices.Clone(ps), profile.Profile.Reserved)
+	return slices.DeleteFunc(slices.Clone(ps), func(p profile.Profile) bool { return p.Reserved() || p.Twin != "" })
 }
 
 func profileNames(ps []profile.Profile) []string {
