@@ -43,7 +43,8 @@ type sessionOut struct {
 	sessions.Session
 	// Fresh: running, and busy or changed status in the last 15 minutes.
 	Fresh bool `json:"fresh"`
-	// Outdated: running on another Claude Code version than the installed.
+	// Outdated: running on another Claude Code than the installed one, or
+	// on one whose file has been deleted (sessions.OnOldVersion).
 	Outdated   bool      `json:"outdated"`
 	LastActive time.Time `json:"last_active,omitzero"`
 }
@@ -99,7 +100,7 @@ func cmdSessions(args []string, d Deps) int {
 		}
 		sessions.Describe(&s)
 		out.Sessions = append(out.Sessions, sessionOut{Session: s, Fresh: s.Fresh(now), LastActive: s.LastActive(),
-			Outdated: s.State == sessions.Running && installed != "" && s.Version != "" && s.Version != installed})
+			Outdated: s.OnOldVersion(installed)})
 	}
 	for _, p := range w.profiles {
 		if *prof != "" && p.Name != *prof {
@@ -153,7 +154,15 @@ func cmdSessions(args []string, d Deps) int {
 			win = "pid " + strconv.Itoa(s.PID)
 		}
 		version := cmp.Or(s.Version, "-")
-		if s.Outdated {
+		switch {
+		case s.BinaryDeleted && s.Version == installed:
+			// The same version installed again over the one it runs.
+			version += " (file replaced)"
+		case s.BinaryDeleted && installed != "":
+			version += " (deleted; installed " + installed + ")"
+		case s.BinaryDeleted:
+			version += " (deleted)"
+		case s.Outdated:
 			version += " (installed " + installed + ")"
 		}
 		remote := "-"
@@ -245,7 +254,14 @@ func cmdShow(args []string, d Deps) int {
 	say("config           %s\n", cmp.Or(out.Config, "(none)"))
 	say("sessions         %d running (%d busy), %d suspended", counts.Running, counts.Busy, counts.Suspended)
 	if counts.Outdated > 0 {
-		say(", %d not on the installed Claude Code %s", counts.Outdated, installed)
+		if installed != "" {
+			say(", %d not on the installed Claude Code %s", counts.Outdated, installed)
+		} else {
+			say(", %d not on the installed Claude Code", counts.Outdated)
+		}
+		if counts.Deleted > 0 {
+			say(" (%d on a deleted one)", counts.Deleted)
+		}
 	}
 	say("\n")
 	say("remote control   %s at startup; %d of %d running sessions attached\n", out.RemoteControl, counts.Remote, counts.Running)

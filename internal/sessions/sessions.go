@@ -12,6 +12,7 @@ package sessions
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -52,12 +53,19 @@ type Session struct {
 	Cwd       string `json:"cwd"`
 
 	// Running sessions only.
-	PID        int       `json:"pid,omitempty"`
-	Status     string    `json:"status,omitempty"`  // busy, idle, …: Claude Code's own word
-	Version    string    `json:"version,omitempty"` // the Claude Code that runs it
-	StartedAt  time.Time `json:"started_at,omitzero"`
-	StatusAt   time.Time `json:"status_at,omitzero"` // when Status last changed
-	Entrypoint string    `json:"entrypoint,omitempty"`
+	PID    int    `json:"pid,omitempty"`
+	Status string `json:"status,omitempty"` // busy, idle, …: Claude Code's own word
+	// Version is the Claude Code that runs it: the version of the file
+	// /proc/<pid>/exe names when that is one of the native installer's,
+	// else the one its registry entry records.
+	Version string `json:"version,omitempty"`
+	// BinaryDeleted: that file has been deleted since the session started
+	// (an update removed its version). Always present, false when not
+	// running.
+	BinaryDeleted bool      `json:"binary_deleted"`
+	StartedAt     time.Time `json:"started_at,omitzero"`
+	StatusAt      time.Time `json:"status_at,omitzero"` // when Status last changed
+	Entrypoint    string    `json:"entrypoint,omitempty"`
 	// Remote is the remote-control session attached to it; "" for none.
 	Remote string `json:"remote_session,omitempty"`
 
@@ -189,6 +197,10 @@ func Live(profiles []profile.Profile, procRoot string, panes []tmux.Pane) []Sess
 			s := Session{Profile: p.Name, ID: e.SessionID, State: Running, Label: e.Name, Cwd: e.Cwd, PID: e.PID,
 				Status: e.Status, Version: e.Version, StartedAt: millis(e.StartedAt), Entrypoint: e.Entrypoint,
 				Remote: e.BridgeSessionID, TmuxRef: e.Tmux}
+			if v, deleted := runningBinary(procRoot, e.PID); v != "" || deleted {
+				s.Version = cmp.Or(v, s.Version)
+				s.BinaryDeleted = deleted
+			}
 			if e.Name != "" {
 				s.LabelKind = resume.KindSet
 			}
@@ -343,9 +355,10 @@ func Scan(profiles []profile.Profile, procRoot string, panes []tmux.Pane) Snapsh
 // Counts is how many sessions of one profile are in each state.
 type Counts struct {
 	Running, Busy, Suspended, Remote int
-	// Outdated counts running sessions on another version of Claude Code
-	// than the installed one; 0 until that is known.
-	Outdated int
+	// Outdated counts running sessions on another Claude Code than the
+	// installed one (Session.OnOldVersion), Deleted those of them whose
+	// file has been deleted.
+	Outdated, Deleted int
 }
 
 // Count counts a profile's sessions in snap. installed is the installed
@@ -363,8 +376,11 @@ func (snap Snapshot) Count(profileName, installed string) Counts {
 		if s.Remote != "" {
 			c.Remote++
 		}
-		if installed != "" && s.Version != "" && s.Version != installed {
+		if s.OnOldVersion(installed) {
 			c.Outdated++
+		}
+		if s.BinaryDeleted {
+			c.Deleted++
 		}
 	}
 	for _, s := range snap.Suspended {

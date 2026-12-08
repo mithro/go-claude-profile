@@ -16,6 +16,7 @@ import (
 	"github.com/mithro/go-claude-profile/internal/launch"
 	"github.com/mithro/go-claude-profile/internal/managed"
 	"github.com/mithro/go-claude-profile/internal/profile"
+	"github.com/mithro/go-claude-profile/internal/sessions"
 	"github.com/mithro/go-claude-profile/internal/setup"
 	"github.com/mithro/go-claude-profile/internal/slice"
 	"github.com/mithro/go-claude-profile/internal/usage"
@@ -117,6 +118,7 @@ func cmdDoctor(args []string, d Deps) int {
 		fmt.Fprintf(d.Stdout, "note  %s is not a profile: %v (the README's Upgrading section says how to rename it or keep it under another name)\n",
 			w.tilde(f.Dir), f.Reason)
 	}
+	noteOldVersions(d, w)
 	if doctorConfigs(d, w, *configsMode) {
 		failed = true
 	}
@@ -373,4 +375,34 @@ func knownAccount(w *world, email string) bool {
 	match := func(a string) bool { return strings.EqualFold(strings.TrimSpace(a), email) }
 	return slices.ContainsFunc(w.cfg.AccountEmails(), match) ||
 		slices.ContainsFunc(w.profiles, func(p profile.Profile) bool { return match(p.Account) })
+}
+
+// noteOldVersions lists the running sessions on another Claude Code than
+// the installed one, or on one whose file has been deleted: each keeps a
+// lock on its version, which Claude Code's updater checks one by one. They
+// are only reported (the owner: "Show them only"): /restart typed in a
+// session starts it again on the installed version and keeps it.
+func noteOldVersions(d Deps, w *world) {
+	live := sessions.Live(w.profiles, d.ProcRoot, nil)
+	if len(live) == 0 {
+		return // and claude is not asked for its version
+	}
+	installed := installedVersion(d, w, d.Env)
+	for _, s := range live {
+		if !s.OnOldVersion(installed) {
+			continue
+		}
+		runs := "Claude Code " + cmp.Or(s.Version, "of an unknown version")
+		switch {
+		case s.BinaryDeleted && s.Version == installed:
+			runs += ", whose file has since been replaced by another install of it"
+		case s.BinaryDeleted:
+			runs += ", whose file has been deleted"
+		}
+		if installed != "" && s.Version != installed {
+			runs += " (installed: " + installed + ")"
+		}
+		fmt.Fprintf(d.Stdout, "note  session %s (profile %s, pid %d) runs %s: type /restart in it to start it again on the installed one\n",
+			s.ID, s.Profile, s.PID, runs)
+	}
 }

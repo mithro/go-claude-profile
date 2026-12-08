@@ -105,8 +105,29 @@ records. None of them stores a state: it is read from what is there.
   profile, and both tools look only in `~/.claude`; here the session
   belongs to the profile whose directory holds its transcript.
 - **Past.** A transcript with neither of the above.
-- **Out of date.** Running on another Claude Code version than
-  `claude --version` reports now.
+- **Out of date.** Running on another Claude Code than the installed
+  one (issue #76; the owner: "Show them only": nothing is restarted, and
+  nothing typed into a session).
+  - The version a session runs is that of the file `/proc/<pid>/exe`
+    names when it is the native installer's `…/versions/<version>`
+    (`sessions.VersionOf`), else the registry's `version`. An
+    installer's file whose link ends in ` (deleted)` sets
+    `BinaryDeleted` (`binary_deleted`): an update removed the file, or
+    the same version was installed again over it (shown as `file
+    replaced`). Any other deleted file (`/usr/bin/node (deleted)` after
+    an upgrade of node) sets nothing. Such a session is out of date
+    whatever the versions say (`Session.OnOldVersion`), and the
+    picker's count beside a profile has it before the installed version
+    is known, as the session's row does.
+  - The installed version is that of the `claude` a launch would run
+    (`launch.ResolveClaude`), links followed: the name of the
+    installer's `versions/<version>` file, read without running
+    anything; else the first word of `claude --version`. The tests make
+    PATH's `claude` a link into a fake home's `versions/`, so no test
+    runs the real one.
+  - Each such session keeps a version lock that Claude Code's updater
+    checks one by one; `/restart` typed in the session brings it up to
+    date and keeps it. That is what every place that shows them says.
 - **Remote control.** A profile's `settings.json` says whether it is on at
   startup (`remoteControlAtStartup`); a running session with a
   `bridgeSessionId` has a remote session attached. The second is inferred
@@ -157,7 +178,9 @@ environment.
   `2026-12-07-names-and-configs-design.md` decided, a profile's presets
   had rows of their own under it.) Per profile: running sessions (a yellow `●` when any is busy,
   else a green `◐`; `○` for none), suspended (`‖`), running on another version
-  than the installed one (`▲`).
+  than the installed one or on a deleted file (`▲`). A session's row has
+  `▲` (yellow) in its outdated cell, or `!` (red) when its file has been
+  deleted, shown even before the installed version is known.
 - **Right.** The highlighted profile: four actions, the remote-control
   line, and one list of its sessions: running (busy first, then by last
   activity), suspended, past (newest first). A title Claude Code
@@ -1053,8 +1076,14 @@ its own columns file and, in tmux, its window's name.
   its limit); `internal/tui.Monitor` adds the row's own and the cursor's
   reverse, and draws again on every change of size, with the cursor's
   row kept on the screen.
-- **Versions, remote control and Chromes.** The installed version is
-  `claude --version`, asked by `internal/cli` at most once a minute.
+- **Versions, remote control and Chromes.** The installed version (see
+  "Out of date") is asked for by `internal/cli` at most once a minute.
+  `VERSION` is `<version>*` (yellow) for another version, `<version>!`
+  (bold red) for a deleted file. The title line has `N outdated:
+  /restart` while there are some, as its first part, so it is the first
+  to go on a narrow line and moves nothing when it comes or goes;
+  `--once` ends with `Snapshot.RestartNote`, and `doctor` has a note for
+  each.
   Remote control's failure is read from the profile's `.claude.json`
   (`profile.GlobalJSON`), parsed again only when its size or time
   changes: it is half a megabyte. Grants are `state.Paths.LoadGrant`,

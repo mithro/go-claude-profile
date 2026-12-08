@@ -102,6 +102,9 @@ func cmdMonitor(args []string, d Deps) int {
 	for _, row := range rows {
 		fmt.Fprintln(d.Stdout, strings.TrimRight(row.Text(v), " "))
 	}
+	if note := snap.RestartNote(); note != "" {
+		fmt.Fprintln(d.Stdout, "\n"+note+".")
+	}
 	return exitOK
 }
 

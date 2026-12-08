@@ -175,7 +175,7 @@ make build      # ./claude-profile and ./claude-chrome
 | `claude-profile new [--account EMAIL] [--config NAME] NAME` | Create `~/.claude-NAME`, give it a config (the one named NAME when there is one, in `config.json` or the built-in `clean`, else the one named after its account, `--account` or `profiles.NAME.account`, else `default`, unless `--config` names another: see [Configs](#configs)) and run Claude's own login in it, for `--account`, else for the account `config.json` already gives the profile (`profiles.NAME.account`), else for the config's `account`. If the login ends in another account than that one (compared without case), `new` logs it out again (`claude auth logout`), records nothing, adds no MCP server or plugin and exits 1, naming both accounts and how to finish the profile: see [Configs](#configs). An `--account` that is not an email address, or a config that does not exist, is a usage error. |
 | `claude-profile apply [--config NAME] [--dry-run] PROFILE` | Bring a profile to its config, or to `--config NAME`, which is then recorded for it. `--dry-run` prints what would change, with the diffs, and changes nothing (exit 1 when there is something to do). A profile with no config recorded is given one only when it is logged in to the account it is for (exit 1 otherwise). See [Configs](#configs). |
 | `claude-profile setup install \| status \| uninstall` | Per-user files: slice units, the temp-dir cleanup rule, and one `claude-XXX` launcher symlink per profile and per config in `link_dir` (see [Once per user on each host](#once-per-user-on-each-host)). |
-| `claude-profile doctor [--configs=fail\|warn\|skip]` | Check that launching will work, that each profile matches its config (see [Configs](#configs); `--configs=warn` reports a difference without failing, `skip` leaves the check out), that `config.json` loads, that `setup install`'s files are there and current ("not set up" or "out of date"), that `claude` runs claude-profile (see [above](#make-claude-run-claude-profile)), and that each Chrome matches its profiles' accounts (with a warning for a Chrome whose account is neither in `accounts` nor logged in to any profile). |
+| `claude-profile doctor [--configs=fail\|warn\|skip]` | Check that launching will work, that each profile matches its config (see [Configs](#configs); `--configs=warn` reports a difference without failing, `skip` leaves the check out), that `config.json` loads, that `setup install`'s files are there and current ("not set up" or "out of date"), that `claude` runs claude-profile (see [above](#make-claude-run-claude-profile)), and that each Chrome matches its profiles' accounts (with a warning for a Chrome whose account is neither in `accounts` nor logged in to any profile); it notes each running session on an old or deleted Claude Code (see [Sessions on an old Claude Code](#sessions-on-an-old-claude-code)). |
 
 **The name the program is run as says what it is.** The package installs
 it as `claude-profile`; the other names are symlinks to it.
@@ -332,7 +332,10 @@ a full-screen picker:
   themes use), with their profiles and "+ new profile". Beside a
   profile: sessions running (a yellow `●` when one is busy, a green `◐`
   when all are idle), `‖` suspended, `▲` running on another Claude Code
-  version than the installed one.
+  version than the installed one, or on one whose file has been deleted
+  (see [Sessions on an old Claude Code](#sessions-on-an-old-claude-code)).
+  A session's row has `▲` (yellow) after the version when it is not the
+  installed one, and `!` (red) when its file has been deleted.
 - **An account's own profile** is the profile named exactly as the
   account (`me@example.org` for the account me@example.org), or its
   [dashed spelling](#two-spellings-of-an-address) (`me-example-org`): it
@@ -668,9 +671,10 @@ and marked `⌂`), each account's Chromes after its profiles:
 - **`AGENTS`** is sub-agents at work (their transcript was written in the
   last 30 seconds) over sub-agents started.
 - **`VERSION`** is the Claude Code the session runs, with `*` (and in
-  yellow) when it is not the one installed now (`claude --version`, asked
-  again each minute, is in the title line): the session started before
-  an update, and a restart would take it.
+  yellow) when it is not the one installed now (in the title line), and
+  `!` (in bold red) when its file has been deleted: the session started
+  before an update, and a restart would take it. See
+  [Sessions on an old Claude Code](#sessions-on-an-old-claude-code).
 - **`RC`** is remote control: `●` (green) the session has a
   remote-control session; `✗` (red) it has one, and its account's
   `.claude.json` records remote control's login as failed, until the time
@@ -737,6 +741,45 @@ Keys: `r` reads now, `q` or Esc quits. Where the screen cannot open (stdin
 is not a terminal), `monitor` is a usage error that names `--once` and
 `--json`. Besides its columns file and the tmux window's name, the monitor
 changes nothing: it starts and stops nothing.
+
+#### Sessions on an old Claude Code
+
+A Claude Code session keeps running the version it started with. After an
+update it runs an old one, and when the update has removed that version's
+directory, a file that is gone (`/proc/PID/exe` reads
+`…/versions/2.1.309 (deleted)`). Each such session keeps a lock on its
+version in `~/.local/state/claude/locks/`, and Claude Code's updater checks
+those locks one by one, which can freeze every session on a busy machine
+for minutes.
+
+claude-profile shows these sessions and restarts none: typing `/restart`
+in a session starts it again on the installed Claude Code and keeps its
+conversation.
+
+- **The version a session runs** is read from `/proc/PID/exe`: the
+  native installer's `~/.local/share/claude/versions/<version>`, or, for a
+  Claude Code run otherwise (through `node`), the version its own record
+  in the profile's `sessions/` gives.
+- **The installed version** is that of the `claude` a launch would run
+  (`claude_path`, else `PATH`, else the native installer's
+  `~/.local/bin/claude`), its links followed: when that is the installer's
+  `versions/<version>`, the version is its name, and nothing is run;
+  otherwise it is the first word of `claude --version`.
+- **Outdated** is a running session on another version than the
+  installed one, or on an installer's file that has been deleted
+  (whatever the versions say). That includes the same version installed
+  again, which replaces the file: the session runs the old copy until a
+  `/restart`, and is shown as `2.1.339 (file replaced)`. Only the
+  installer's `versions/` files count: a Claude Code run through `node`
+  is not marked when an upgrade of node replaces `node`.
+- **Where it is shown:** the monitor's `VERSION` column (`*` yellow, `!`
+  bold red for a deleted file); the monitor's title line, `2 outdated:
+  /restart`, only while there are some (on a narrow terminal it is the
+  first part of the line to go); the end of `monitor --once`, a sentence
+  saying how many and what to type; the picker's sessions (`▲` yellow,
+  `!` red for a deleted file) and the count beside each profile;
+  `sessions` (`2.1.309 (deleted; installed 2.1.339)`); `show`'s sessions
+  line; and `doctor`, one `note` for each.
 
 ### Migrating a session
 
@@ -1859,7 +1902,8 @@ Edit the file by hand:
 - `claude-profile monitor --json` prints one reading:
   `{"taken_at", "installed_version", "sample_ms", "profiles", "sessions",
   "chromes"}`, all always present (`installed_version` is `""` when
-  `claude --version` cannot be asked). `sample_ms` is how long CPU rates were measured over: a
+  the installed version cannot be had: see
+  [Sessions on an old Claude Code](#sessions-on-an-old-claude-code)). `sample_ms` is how long CPU rates were measured over: a
   first reading of CPU times only, then the reading printed, that far
   apart (`--sample 0` makes one reading, and every `cpu_percent` is then
   `null`). The screen does not use `--sample`: its rates are over the
@@ -1867,7 +1911,7 @@ Edit the file by hand:
   Each of `sessions` has these keys of `sessions --json`, meaning the
   same: `profile`, `session_id`, `state` (`running` or `suspended`: the
   running ones of a profile come first), `label`,
-  `label_kind` and `cwd` always; `pid`, `status`, `version`,
+  `label_kind`, `cwd` and `binary_deleted` always; `pid`, `status`, `version`,
   `started_at`, `status_at`, `entrypoint`, `remote_session`, `tmux`,
   `tmux_ref`, `transcript`, `last_written` and `size` when known. It has
   no `fresh` or `last_active`. And always: `account`;
@@ -1885,7 +1929,8 @@ Edit the file by hand:
   transcript has one); `tokens` (`input`, `output`, `cache_read`,
   `cache_creation`, `context`); `subagents` (`count`, `active`,
   `output_tokens`); `outdated` (it runs another version than
-  `installed_version`; `false` when either is unknown);
+  `installed_version`, `false` when either is unknown; or its
+  `binary_deleted` is true);
   `remote_control` (`on`, `failed` or `off`, as `RC` above); `chrome`
   (`null`, or the Chrome it may drive: `name`, `selected`, and `granted`,
   every Chrome it may drive).
@@ -1898,8 +1943,10 @@ Edit the file by hand:
   running sessions may drive it) and `selected` (how many of them have
   selected it).
 - `claude-profile sessions --json` prints `{"installed_version",
-  "sessions"}`, both always present; `installed_version` is the first
-  word of `claude --version`, `""` when it cannot be asked. Each session
+  "sessions"}`, both always present; `installed_version` is the
+  installed Claude Code's version (see
+  [Sessions on an old Claude Code](#sessions-on-an-old-claude-code)),
+  `""` when it cannot be had. Each session
   has `profile` (`""` for a suspended session whose transcript no profile
   holds), `session_id`, `state` (`running`, `suspended` or `past`),
   `label` (its name, else Claude Code's title, else its last prompt in
@@ -1907,8 +1954,13 @@ Edit the file by hand:
   `/rename` or `--name` or an agent's name, `generated` for Claude Code's
   title, `prompt` for the last prompt, `none` when there is nothing to
   call it by; `label` itself never carries the `~ ` mark), `cwd`, `fresh` (running, and busy or its status changed in the
-  last 15 minutes) and `outdated` (running on another version than
-  `installed_version`) always. When known it also has: `pid`, `status`
+  last 15 minutes), `binary_deleted` (running, and the native
+  installer's file of the Claude Code it runs has been deleted or
+  replaced: `/proc/PID/exe` names a `versions/<version>` file and ends in
+  ` (deleted)`) and `outdated` (running on another version than
+  `installed_version`, or `binary_deleted`) always. `version` is the
+  version of the file it runs when that is the native installer's,
+  else the one its registry entry records. When known it also has: `pid`, `status`
   (Claude Code's own word: `busy`, `idle`, …), `version`, `started_at`,
   `status_at`, `entrypoint` and `remote_session` (the remote-control
   session attached to it) for a running session; `tmux` (`socket`,
@@ -1923,7 +1975,8 @@ Edit the file by hand:
   `config_dir`, `account`, `reserved`, `config` (the profile's recorded
   [config](#configs), `""` for none; this key was `setup`), `chromes` (a list of `{"name", "default",
   "running"}`), `running`, `busy`, `suspended`, `remote_attached` and
-  `outdated` (counts of its sessions), `installed_version`, `settings`,
+  `outdated` (counts of its sessions; `outdated` includes those on a
+  deleted file), `installed_version`, `settings`,
   `settings_exists`, `remote_control_at_startup` (`on`, `off` or
   `unset`), `plugins` (a list of `{"id", "state", "installed"}` and
   `version` when installed; `state` is `enabled`, `disabled`, or

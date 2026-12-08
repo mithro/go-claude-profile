@@ -98,7 +98,7 @@ var Columns = []Column{
 	{"out", "OUT", 5, true, "output tokens"},
 	{"ctx", "CTX", 5, true, "the context's size at its last reply"},
 	{"agents", "AGENTS", 7, true, "sub-agents at work now / all"},
-	{"version", "VERSION", 8, false, "the Claude Code it runs; * when not the one installed"},
+	{"version", "VERSION", 8, false, "the Claude Code it runs; * when not the one installed, ! when its file is deleted"},
 	{"rc", "RC", 2, false, "remote control: ● on, ✗ its login failed, · none"},
 	{"chrome", "CHROME", 14, false, "the Chrome it may drive; ✓ when it has selected it"},
 }
@@ -437,7 +437,11 @@ func sessionRow(s Session, account string) Row {
 	if s.Version == "" {
 		version = cell{text: "·"}
 	}
-	if s.Outdated {
+	switch {
+	case s.BinaryDeleted:
+		// More than old: its file is gone. Only /restart in it mends that.
+		version = cell{text: cmp.Or(s.Version, "?") + "!", code: "31;1"}
+	case s.Outdated:
 		version = cell{text: s.Version + "*", code: "33"}
 	}
 	rc := cell{text: "·"}

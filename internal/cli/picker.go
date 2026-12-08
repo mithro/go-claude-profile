@@ -98,12 +98,21 @@ func (d Deps) panes() []tmux.Pane {
 	return tmux.AllPanes(d.tmuxRunner(), tmux.Sockets(d.Env, d.UID))
 }
 
-// installedVersion asks the real claude for its version: the first word
-// of `claude --version`. "" when it cannot be had.
+// installedVersion is the version of the claude a launch would run
+// (claude_path, else PATH, else the native installer's ~/.local/bin):
+// when that is, links followed, one of the native installer's
+// versions/<version> files, its name, read without running anything;
+// otherwise the first word of `claude --version`. "" when it cannot be
+// had.
 func installedVersion(d Deps, w *world, env map[string]string) string {
 	claude, err := launch.ResolveClaude(w.cfg.ClaudePath, env["PATH"], w.home, d.Self)
 	if err != nil {
 		return ""
+	}
+	if real, err := filepath.EvalSymlinks(claude); err == nil {
+		if v := sessions.VersionOf(real); v != "" {
+			return v
+		}
 	}
 	out, err := d.output(env, claude, "--version")
 	if err != nil {
