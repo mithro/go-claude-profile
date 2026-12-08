@@ -157,6 +157,12 @@ func (u *pluginUpdate) failed(format string, a ...any) {
 	fmt.Fprintf(u.d.Stderr, "%s: %s: %s\n", toolName, u.p.Name, term.Printable(fmt.Sprintf(format, a...)))
 }
 
+// said prints on stderr what was left undone for a reason that is no
+// failure: nothing is wrong to mend.
+func (u *pluginUpdate) said(format string, a ...any) {
+	fmt.Fprintf(u.d.Stderr, "%s: %s: %s\n", toolName, u.p.Name, term.Printable(fmt.Sprintf(format, a...)))
+}
+
 // claudeRun runs claude with args in the profile, without the calling
 // session's variables, and gives what it said when it fails.
 func (u *pluginUpdate) claudeRun(args ...string) error {
@@ -282,6 +288,14 @@ func (u *pluginUpdate) update(in plugins.Install) {
 	}
 	switch c.Verdict {
 	case plugins.Differs:
+		// A reinstall writes settings.json back. One that is a link is
+		// another profile's too (the base's, which is only ever read):
+		// the plugin is left, and said so every run, with no failure.
+		if settings := filepath.Join(u.p.Dir, "settings.json"); isLink(settings) {
+			u.said("%s: not reinstalled, though its copy differs from the marketplace's (%s): %s is a link, which this never writes through; reinstall it by hand",
+				in.ID, c.Why, settings)
+			return
+		}
 		if u.dryRun {
 			u.changed("%s would be reinstalled (same version, new content: %s)", in.ID, c.Why)
 			return
@@ -316,6 +330,10 @@ func (u *pluginUpdate) reinstall(in plugins.Install, why string) {
 		u.failed("%s: not reinstalled: %v", in.ID, err)
 		return
 	}
+	mode := fs.FileMode(0o644)
+	if fi, err := os.Stat(settings); err == nil {
+		mode = fi.Mode()
+	}
 	if err := u.claudeRun("plugin", "uninstall", in.ID, "--scope", "user", "--keep-data"); err != nil {
 		u.failed("%s: not reinstalled (its copy differs from the marketplace's: %s): %v", in.ID, why, err)
 		return
@@ -325,7 +343,7 @@ func (u *pluginUpdate) reinstall(in plugins.Install, why string) {
 			in.ID, err, u.p.Dir, in.ID)
 		return
 	}
-	if err := restoreEnabled(settings, in.ID, before, existed); err != nil {
+	if err := restoreEnabled(settings, in.ID, before, existed, mode); err != nil {
 		u.failed("%s: reinstalled, but %v", in.ID, err)
 	}
 	now, ok, err := u.installed(in.ID)
@@ -355,7 +373,10 @@ func (u *pluginUpdate) reinstall(in plugins.Install, why string) {
 // when the plugin's enabledPlugins entry is all that differs (uninstall
 // and install leave the rest as it was). When something else changed
 // meanwhile too, the file is left, and the entry named to set by hand.
-func restoreEnabled(path, id string, before []byte, existed bool) error {
+func restoreEnabled(path, id string, before []byte, existed bool, mode fs.FileMode) error {
+	if isLink(path) {
+		return fmt.Errorf("%s is a link now, which this never writes through: set enabledPlugins %s back by hand", path, id)
+	}
 	after, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -378,7 +399,32 @@ func restoreEnabled(path, id string, before []byte, existed bool) error {
 	if !existed {
 		return os.Remove(path)
 	}
-	return os.WriteFile(path, before, 0o644)
+	return writeFileAtomic(path, before, mode)
+}
+
+// writeFileAtomic replaces path with data, in mode: a temporary file beside
+// it, renamed over it, so that a reader (a session starting) sees the one
+// before or the one after.
+func writeFileAtomic(path string, data []byte, mode fs.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".claude-profile-*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	_, err = tmp.Write(data)
+	if err == nil {
+		err = tmp.Chmod(mode.Perm())
+	}
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(name, path)
+	}
+	if err != nil {
+		os.Remove(name)
+	}
+	return err
 }
 
 // enabledEntry is the value of enabledPlugins[id] in a settings.json, and

@@ -443,23 +443,71 @@ func TestRestoreEnabled(t *testing.T) {
 	path := filepath.Join(dir, "settings.json")
 	before := []byte("{\"a\": 1,\n \"enabledPlugins\": {\"x@m\": false}}\n")
 	os.WriteFile(path, []byte(`{"a":1,"enabledPlugins":{"x@m":true}}`), 0o644)
-	if err := restoreEnabled(path, "x@m", before, true); err != nil {
+	// Its mode as it was before (Claude Code wrote it 0644).
+	if err := restoreEnabled(path, "x@m", before, true, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if now, _ := os.ReadFile(path); string(now) != string(before) {
 		t.Errorf("not restored: %s", now)
 	}
+	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v, %v", fi.Mode(), err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Errorf("left beside it: %v", entries)
+	}
+	// A link is never written through.
+	target := filepath.Join(dir, "elsewhere.json")
+	os.WriteFile(target, []byte(`{"enabledPlugins":{"x@m":true}}`), 0o644)
+	link := filepath.Join(dir, "linked.json")
+	os.Symlink(target, link)
+	if err := restoreEnabled(link, "x@m", before, true, 0o644); err == nil || !strings.Contains(err.Error(), "is a link") {
+		t.Errorf("through a link: %v", err)
+	}
+	if now, _ := os.ReadFile(target); string(now) != `{"enabledPlugins":{"x@m":true}}` {
+		t.Errorf("written through the link: %s", now)
+	}
 	// Something else changed too: left, and said.
 	os.WriteFile(path, []byte(`{"a":2,"enabledPlugins":{"x@m":true}}`), 0o644)
-	if err := restoreEnabled(path, "x@m", before, true); err == nil || !strings.Contains(err.Error(), "was false and is true") {
+	if err := restoreEnabled(path, "x@m", before, true, 0o644); err == nil || !strings.Contains(err.Error(), "was false and is true") {
 		t.Errorf("err = %v", err)
 	}
 	// No file before: none after.
 	os.WriteFile(path, []byte(`{"enabledPlugins":{"x@m":true}}`), 0o644)
-	if err := restoreEnabled(path, "x@m", nil, false); err != nil {
+	if err := restoreEnabled(path, "x@m", nil, false, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Errorf("settings.json made: %v", err)
+	}
+}
+
+// A profile whose settings.json is a link (the base's, say) gets no
+// reinstall, which would write it back: it is said, with no failure, and
+// a new version still comes through claude plugin update.
+func TestPluginsUpdateLinkedSettings(t *testing.T) {
+	f, c, work := pluginsFixture(t)
+	base := filepath.Join(f.root, "base-settings.json")
+	settings := filepath.Join(work, "settings.json")
+	data, _ := os.ReadFile(settings)
+	f.write(base, string(data), 0o644)
+	os.Remove(settings)
+	if err := os.Symlink(base, settings); err != nil {
+		t.Fatal(err)
+	}
+	if code := f.run("claude-profile", "plugins", "update", "work"); code != exitOK {
+		t.Fatalf("exit %d: %s%s", code, f.out, f.errb)
+	}
+	if want := "claude-profile: work: fixer@mine: not reinstalled, though its copy differs from the marketplace's (changed: skills/fixer/SKILL.md): " + settings + " is a link, which this never writes through; reinstall it by hand\n"; !strings.Contains(f.errb.String(), want) {
+		t.Errorf("stderr lacks %q:\n%s", want, f.errb)
+	}
+	if f.out.String() != "work: bump@mine 1.0.0 -> 1.1.0\n" {
+		t.Errorf("stdout:\n%s", f.out)
+	}
+	if slices.ContainsFunc(c.calls, func(call string) bool { return strings.Contains(call, "uninstall") }) {
+		t.Errorf("calls: %q", c.calls)
+	}
+	if now, _ := os.ReadFile(base); string(now) != string(data) {
+		t.Errorf("the base's settings changed: %s", now)
 	}
 }
