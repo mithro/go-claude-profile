@@ -498,7 +498,9 @@ func (m *Model) leftPane(rows int) []string {
 			}
 			count(&l, m.snap != nil, c.Running, sym, running, symNone)
 			count(&l, m.snap != nil, c.Suspended, symSuspended, m.fg(cyan), "")
-			count(&l, m.snap != nil && m.installedKnown, c.Outdated, symOutdated, m.fg(yellow), "")
+			// A session on a deleted file is outdated before the installed
+			// version is known, as its row says.
+			count(&l, m.snap != nil && (m.installedKnown || c.Deleted > 0), c.Outdated, symOutdated, m.fg(yellow), "")
 		case RowNew:
 			l.add(mark, bold)
 			l.add("  "+term.Fit("+ new profile", leftW-3), dim)

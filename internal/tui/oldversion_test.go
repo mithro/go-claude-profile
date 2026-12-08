@@ -64,3 +64,16 @@ func TestPickerMarksADeletedVersion(t *testing.T) {
 		t.Errorf("help:\n%s", screen(m))
 	}
 }
+
+// Before the installed version is known, a profile's count already has its
+// sessions on a deleted file, as their rows do.
+func TestPickerCountsDeletedBeforeTheInstalledVersion(t *testing.T) {
+	m := testModel("")
+	list := defaultList()
+	list[0].Version, list[0].BinaryDeleted = "2.1.309", true
+	m.Update(MsgSnapshot{sessions.Snapshot{Live: []sessions.Session{list[0], list[1]}, Suspended: []sessions.Session{list[2]}}})
+	m.Update(MsgSessions{"default", list})
+	if s := screen(m); !regexp.MustCompile(`1 default\s+` + symBusy + `2\s+` + symSuspended + `1\s+` + symOutdated + `1`).MatchString(s) {
+		t.Errorf("left pane counts:\n%s", s)
+	}
+}
