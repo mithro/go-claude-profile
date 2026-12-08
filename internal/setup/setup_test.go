@@ -28,6 +28,31 @@ func TestTmpfiles(t *testing.T) {
 	}
 }
 
+func TestPluginsUpdateUnits(t *testing.T) {
+	units := PluginsUpdateUnits("/usr/bin/claude-profile")
+	service, timer := units[PluginsUpdateService], units[PluginsUpdateTimer]
+	if len(units) != 2 || !managed.Owned([]byte(service)) || !managed.Owned([]byte(timer)) {
+		t.Fatalf("units = %q", units)
+	}
+	for _, want := range []string{"Type=oneshot\n", "ExecStart=/usr/bin/claude-profile plugins update\n", "Nice=10\n", "TimeoutStartSec=15min\n"} {
+		if !strings.Contains(service, want) {
+			t.Errorf("service lacks %q:\n%s", want, service)
+		}
+	}
+	for _, want := range []string{"OnCalendar=hourly\n", "Persistent=true\n", "RandomizedDelaySec=15min\n", "WantedBy=timers.target\n"} {
+		if !strings.Contains(timer, want) {
+			t.Errorf("timer lacks %q:\n%s", want, timer)
+		}
+	}
+	odd := PluginsUpdateUnits(`/opt/my tools/100%/claude-profile`)[PluginsUpdateService]
+	if !strings.Contains(odd, `ExecStart="/opt/my tools/100%%/claude-profile" plugins update`) {
+		t.Errorf("a path with a space and a percent sign:\n%s", odd)
+	}
+	if m, _ := filepath.Match(PluginsUpdateGlob, PluginsUpdateTimer); !m {
+		t.Error("the glob does not match the timer")
+	}
+}
+
 func TestLinks(t *testing.T) {
 	root := t.TempDir()
 	self := filepath.Join(root, "claude-profile")

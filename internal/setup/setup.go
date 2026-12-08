@@ -31,6 +31,40 @@ func TmpfilesContent(tmpDir string) string {
 	return managed.Marker + "\nd " + tmpDir + " 0700 - - 14d\n"
 }
 
+// The systemd user units that run claude-profile plugins update: a timer,
+// hourly, and the service it starts. Their names start with
+// claude-profile, which no profile's slice can have (every name that
+// starts with profile is reserved).
+const (
+	PluginsUpdateTimer   = "claude-profile-plugins-update.timer"
+	PluginsUpdateService = "claude-profile-plugins-update.service"
+	// PluginsUpdateGlob matches both.
+	PluginsUpdateGlob = "claude-profile-plugins-update.*"
+)
+
+// PluginsUpdateUnits are the timer and service, by file name, for the
+// program at self. The update runs outside every session, at low priority,
+// at most a quarter of an hour; a run missed while the machine was off
+// happens when it is next on.
+func PluginsUpdateUnits(self string) map[string]string {
+	return map[string]string{
+		PluginsUpdateService: managed.Marker + "\n[Unit]\nDescription=Update the plugins of Claude Code's profiles (claude-profile)\n\n" +
+			"[Service]\nType=oneshot\nExecStart=" + execArg(self) + " plugins update\nNice=10\nTimeoutStartSec=15min\n",
+		PluginsUpdateTimer: managed.Marker + "\n[Unit]\nDescription=Update the plugins of Claude Code's profiles hourly (claude-profile)\n\n" +
+			"[Timer]\nOnCalendar=hourly\nPersistent=true\nRandomizedDelaySec=15min\n\n[Install]\nWantedBy=timers.target\n",
+	}
+}
+
+// execArg writes a path as one word of a unit's ExecStart: % doubled, and
+// quoted when it holds a space, a quote or a backslash.
+func execArg(path string) string {
+	path = strings.ReplaceAll(path, "%", "%%")
+	if !strings.ContainsAny(path, " \t\"'\\") {
+		return path
+	}
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(path) + `"`
+}
+
 // LinkResult reports what SyncLinks or RemoveLinks did, or would do, to
 // each path. Kept are the links of its own that are named after something
 // that exists, and are neither made nor removed.

@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,7 +20,19 @@ import (
 
 const tmpfilesTimer = "systemd-tmpfiles-clean.timer"
 
-var tmpfilesTimerEnable = []string{"systemctl", "--user", "enable", "--now", tmpfilesTimer}
+var (
+	tmpfilesTimerEnable = []string{"systemctl", "--user", "enable", "--now", tmpfilesTimer}
+	pluginsTimerEnable  = []string{"systemctl", "--user", "enable", "--now", setup.PluginsUpdateTimer}
+	pluginsTimerDisable = []string{"systemctl", "--user", "disable", "--now", setup.PluginsUpdateTimer}
+)
+
+// setupUnits are the systemd user units setup install writes, by file
+// name: the slices, and the timer and service that update plugins.
+func setupUnits(d Deps, w *world) map[string]string {
+	units := slice.Desired(w.profiles, w.cfg)
+	maps.Copy(units, setup.PluginsUpdateUnits(d.Self))
+	return units
+}
 
 func init() {
 	register(command{"setup", "manage per-user files: setup install|status|uninstall", cmdSetup})
@@ -45,7 +58,8 @@ func cmdSetup(args []string, d Deps) int {
 }
 
 // setupApply installs (or, with dryRun, reports) the slice units, the
-// tmpfiles.d rule and the launcher symlinks in link_dir: one claude-XXX
+// timer and service that run plugins update (enabled with the tmpfiles
+// timer), the tmpfiles.d rule and the launcher symlinks in link_dir: one claude-XXX
 // per profile and per config (launcherLinks), without those of its own
 // that are named after nothing now. With dryRun it fails if anything
 // would change; either way it fails if a path is not ours: a file or
@@ -71,7 +85,7 @@ func setupApply(d Deps, w *world, dryRun bool) int {
 			return fail(d, err)
 		}
 	}
-	units, err := managed.Sync(slice.UnitDir(d.Env, w.home), slice.Desired(w.profiles, w.cfg), dryRun)
+	units, err := managed.Sync(slice.UnitDir(d.Env, w.home), setupUnits(d, w), dryRun)
 	if err != nil {
 		return fail(d, err)
 	}
@@ -128,6 +142,13 @@ func setupApply(d Deps, w *world, dryRun bool) int {
 			return fail(d, fmt.Errorf("%s: %w", strings.Join(tmpfilesTimerEnable, " "), err))
 		}
 		fmt.Fprintf(d.Stdout, "%-8s %s\n", "enabled", tmpfilesTimer)
+		// A timer file someone else wrote is theirs to enable.
+		if !slices.Contains(units.Foreign, filepath.Join(slice.UnitDir(d.Env, w.home), setup.PluginsUpdateTimer)) {
+			if err := d.Run(pluginsTimerEnable, launch.EnvList(d.Env), nil, d.Stderr, d.Stderr); err != nil {
+				return fail(d, fmt.Errorf("%s: %w", strings.Join(pluginsTimerEnable, " "), err))
+			}
+			fmt.Fprintf(d.Stdout, "%-8s %s\n", "enabled", setup.PluginsUpdateTimer)
+		}
 	}
 	bad := len(units.Foreign)+len(rule.Foreign)+len(links.Foreign) > 0
 	if dryRun && (units.Changed() || rule.Changed() || len(links.Created)+len(links.Removed) > 0) {
@@ -250,7 +271,8 @@ func otherSpellings(w *world, name string) []string {
 	return out
 }
 
-// setupUninstall removes the slice units, the tmpfiles.d rule and the
+// setupUninstall removes the slice units, the plugins update timer and
+// service (the timer stopped and disabled first), the tmpfiles.d rule and the
 // launcher links: the ones setup install makes and the ones it would
 // remove. A link someone else made that is named after a profile or a
 // config (launcherLinks' keep) stays. link_dir is looked at first, and one
@@ -262,7 +284,19 @@ func setupUninstall(d Deps, w *world) int {
 		warnLinksNotRead(d, w, err)
 		linksRead = false
 	}
-	units, err := managed.Remove(slice.UnitDir(d.Env, w.home), "claude*.slice")
+	unitDir := slice.UnitDir(d.Env, w.home)
+	// The timer is stopped before its file goes, when the file is its own.
+	if data, err := os.ReadFile(filepath.Join(unitDir, setup.PluginsUpdateTimer)); err == nil && managed.Owned(data) {
+		if err := d.Run(pluginsTimerDisable, launch.EnvList(d.Env), nil, d.Stderr, d.Stderr); err != nil {
+			warn(d, "%s: %v", strings.Join(pluginsTimerDisable, " "), err)
+		}
+	}
+	units, err := managed.Remove(unitDir, "claude*.slice")
+	if err != nil {
+		return fail(d, err)
+	}
+	timer, err := managed.Remove(unitDir, setup.PluginsUpdateGlob)
+	units = append(units, timer...)
 	if err != nil {
 		return fail(d, err)
 	}

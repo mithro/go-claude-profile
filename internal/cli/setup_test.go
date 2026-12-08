@@ -520,3 +520,63 @@ func TestSetupInstallLinksBothSpellings(t *testing.T) {
 		t.Errorf("links now %q, were %q", got, links)
 	}
 }
+
+// setup install writes the timer and service that run plugins update and
+// enables the timer; status reports them; uninstall stops the timer and
+// removes both.
+func TestSetupPluginsUpdateTimer(t *testing.T) {
+	f := newFixture(t)
+	f.profile("default", "me@example.com")
+	units := filepath.Join(f.home, ".config", "systemd", "user")
+	service := filepath.Join(units, "claude-profile-plugins-update.service")
+	timer := filepath.Join(units, "claude-profile-plugins-update.timer")
+	enable := []string{"systemctl", "--user", "enable", "--now", "claude-profile-plugins-update.timer"}
+	disable := []string{"systemctl", "--user", "disable", "--now", "claude-profile-plugins-update.timer"}
+	ran := func(argv []string) bool {
+		return slices.ContainsFunc(f.runs, func(a []string) bool { return slices.Equal(a, argv) })
+	}
+
+	if code := f.run("claude-profile", "setup", "status"); code != exitFail || !strings.Contains(f.out.String(), "would write  "+timer+"\n") {
+		t.Errorf("status before install: exit %d:\n%s", code, f.out)
+	}
+	if code := f.run("claude-profile", "setup", "install"); code != exitOK {
+		t.Fatalf("install: exit %d: %s%s", code, f.out, f.errb)
+	}
+	data, err := os.ReadFile(service)
+	if err != nil || !strings.Contains(string(data), "ExecStart="+f.d.Self+" plugins update\n") {
+		t.Errorf("service: %v:\n%s", err, data)
+	}
+	if _, err := os.Stat(timer); err != nil {
+		t.Errorf("timer: %v", err)
+	}
+	if !ran(enable) || !ran(reload) || !strings.Contains(f.out.String(), "enabled  claude-profile-plugins-update.timer\n") {
+		t.Errorf("install: runs %q:\n%s", f.runs, f.out)
+	}
+	if code := f.run("claude-profile", "setup", "status"); code != exitOK {
+		t.Errorf("status after install: exit %d:\n%s", code, f.out)
+	}
+	f.runs = nil
+	if code := f.run("claude-profile", "setup", "uninstall"); code != exitOK {
+		t.Fatalf("uninstall: exit %d: %s%s", code, f.out, f.errb)
+	}
+	for _, p := range []string{service, timer} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) || !strings.Contains(f.out.String(), "removed      "+p+"\n") {
+			t.Errorf("%s after uninstall: %v:\n%s", p, err, f.out)
+		}
+	}
+	if !ran(disable) || !ran(reload) {
+		t.Errorf("uninstall: runs %q", f.runs)
+	}
+
+	// A timer of the user's own is left, and not enabled or disabled.
+	f.write(timer, "[Timer]\nOnCalendar=daily\n", 0o644)
+	f.runs = nil
+	if code := f.run("claude-profile", "setup", "install"); code != exitFail || !strings.Contains(f.out.String(), "not managed  "+timer+"\n") || ran(enable) {
+		t.Errorf("install over the user's timer: exit %d, runs %q:\n%s", code, f.runs, f.out)
+	}
+	f.runs = nil
+	f.run("claude-profile", "setup", "uninstall")
+	if data, _ := os.ReadFile(timer); string(data) != "[Timer]\nOnCalendar=daily\n" || ran(disable) {
+		t.Errorf("uninstall changed the user's timer (runs %q): %q", f.runs, data)
+	}
+}
