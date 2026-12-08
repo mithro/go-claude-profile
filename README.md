@@ -1405,8 +1405,10 @@ unless profiles are named; `default` named is refused):
    - a repository of its own pinned to a commit (`sha`): that commit with
      the one the copy was made from (`gitCommitSha` in
      `plugins/installed_plugins.json`);
-   - a repository followed at its branch, or anything else: not compared,
-     since what it would get is not on disk.
+   - a repository followed at its branch, a marketplace that is not in
+     `known_marketplaces.json` (Claude Code's plugin directory,
+     `…@anthropic-plugin-directory`, which it resolves itself), or anything
+     else: not compared, since what it would get is not on disk.
 3. `claude plugin update NAME@MARKETPLACE --scope user` runs only where
    the copy could not be compared, or where the marketplace gives another
    version: it goes by the version alone.
@@ -1432,9 +1434,8 @@ marketplace offers something else.
 Not updated, and listed with `-v`: plugins synced from the claude.ai
 account (`NAME@synced`, which Claude Code syncs itself), plugins installed
 in project or local scope (they belong to a project, and are updated from
-it), and plugins whose marketplace is not in the profile's
-`known_marketplaces.json` or no longer lists them (`claude plugin update`
-can only fail on them). A profile whose `.claude.json`,
+it), and plugins whose marketplace's clone no longer lists them
+(`claude plugin update` can only fail on them). A profile whose `.claude.json`,
 `.credentials.json`, `plugins/` or an entry of `plugins/` is a link is
 left with a line on stderr, as `apply` leaves it: the plugins are another
 profile's. A profile whose `settings.json` is a link gets no reinstall

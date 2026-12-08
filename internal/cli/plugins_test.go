@@ -164,9 +164,10 @@ func marketPlugin(f *fixture, dir, market, name, version, body string) {
 //   - fixer, off, and lint, with no enabledPlugins entry: the clone's
 //     files change after install, under the same version;
 //   - bump, on, whose marketplace gives a new version after install;
-//   - follows, from a repository of its own followed at its branch, which
-//     cannot be compared, and odd, from a marketplace the profile does
-//     not know;
+//   - follows, from a repository of its own followed at its branch, and
+//     odd, from a marketplace not in known_marketplaces.json (as Claude
+//     Code's plugin directory is): neither can be compared;
+//   - gone, which its marketplace no longer lists;
 //   - a plugin synced from the account and one installed for a project.
 func pluginsFixture(t *testing.T) (*fixture, *pluginsClaude, string) {
 	t.Helper()
@@ -186,6 +187,7 @@ func pluginsFixture(t *testing.T) (*fixture, *pluginsClaude, string) {
 		object(v, "plugins")["proj@mine"] = []any{map[string]any{"scope": "project", "projectPath": "/work/repo", "installPath": "/nowhere", "version": "1"}}
 		object(v, "plugins")["follows@mine"] = []any{map[string]any{"scope": "user", "installPath": "/nowhere", "version": "2.0.0", "gitCommitSha": "cccc"}}
 		object(v, "plugins")["odd@elsewhere"] = []any{map[string]any{"scope": "user", "installPath": "/nowhere", "version": "1"}}
+		object(v, "plugins")["gone@mine"] = []any{map[string]any{"scope": "user", "installPath": "/nowhere", "version": "1"}}
 	})
 	c.edit(filepath.Join(work, "plugins", "marketplaces", "mine", ".claude-plugin", "marketplace.json"), func(v map[string]any) {
 		v["plugins"] = append(v["plugins"].([]any), map[string]any{"name": "follows", "source": map[string]any{"source": "url", "url": "https://example.com/follows.git"}})
@@ -216,8 +218,8 @@ func TestPluginsUpdate(t *testing.T) {
 	// The default profile, reserved for Claude Desktop, is not touched; the
 	// synced and project plugins are not updated. claude plugin update runs
 	// only for a new version (bump) and a copy that cannot be compared
-	// (follows); not for one the marketplace does not offer (odd), nor for
-	// one that is the marketplace's (tidy).
+	// (follows, odd); not for one the marketplace no longer lists (gone), nor
+	// for one that is the marketplace's (tidy).
 	wantCalls := []string{
 		".claude-work: plugin marketplace update",
 		".claude-work: plugin update bump@mine --scope user",
@@ -226,6 +228,7 @@ func TestPluginsUpdate(t *testing.T) {
 		".claude-work: plugin update follows@mine --scope user",
 		".claude-work: plugin uninstall lint@mine --scope user --keep-data",
 		".claude-work: plugin install lint@mine --scope user",
+		".claude-work: plugin update odd@elsewhere --scope user",
 	}
 	if !slices.Equal(c.calls, wantCalls) {
 		t.Errorf("calls:\n%s\nwant:\n%s", strings.Join(c.calls, "\n"), strings.Join(wantCalls, "\n"))
@@ -247,7 +250,7 @@ func TestPluginsUpdate(t *testing.T) {
 	if code := f.run("claude-profile", "plugins", "update"); code != exitOK || f.out.Len() != 0 {
 		t.Errorf("again: exit %d: %s%s", code, f.out, f.errb)
 	}
-	if want := []string{".claude-work: plugin marketplace update", ".claude-work: plugin update follows@mine --scope user"}; !slices.Equal(c.calls, want) {
+	if want := []string{".claude-work: plugin marketplace update", ".claude-work: plugin update follows@mine --scope user", ".claude-work: plugin update odd@elsewhere --scope user"}; !slices.Equal(c.calls, want) {
 		t.Errorf("again: %q, want %q", c.calls, want)
 	}
 }
@@ -284,7 +287,8 @@ func TestPluginsUpdateVerbose(t *testing.T) {
 		"work: bump@mine 1.0.0 -> 1.1.0\n",
 		"work: tidy@mine 1.0.0 unchanged\n",
 		"work: follows@mine 2.0.0: content not compared (its source (url) is outside the marketplace and names no commit)\n",
-		"work: odd@elsewhere skipped: its marketplace elsewhere is not in known_marketplaces.json, so claude plugin update cannot update it\n",
+		"work: odd@elsewhere 1: content not compared (its marketplace elsewhere is not in known_marketplaces.json)\n",
+		"work: gone@mine skipped: its marketplace no longer lists it, so claude plugin update cannot update it\n",
 		"work: data@synced skipped: synced from the claude.ai account, which Claude Code updates itself\n",
 		"work: proj@mine skipped: installed in project scope in /work/repo, which this does not update\n",
 		"work: fixer@mine 1.0.0 reinstalled (same version, new content)\n",

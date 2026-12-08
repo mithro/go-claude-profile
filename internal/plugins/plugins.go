@@ -106,8 +106,10 @@ const (
 	Same
 	// Differs: the marketplace's copy has changed since this one was made.
 	Differs
-	// NotOffered: its marketplace is not in known_marketplaces.json, or no
-	// longer lists it, so claude plugin update cannot update it either.
+	// NotOffered: its marketplace's clone is there and no longer lists it,
+	// so claude plugin update cannot update it either. (A marketplace not
+	// in known_marketplaces.json is Unknown: Claude Code resolves some,
+	// such as anthropic-plugin-directory, without it.)
 	NotOffered
 )
 
@@ -246,7 +248,7 @@ func marketEntry(dir string, in Install) (loc string, entry marketplaceEntry, ro
 	}
 	m, ok := known[in.Marketplace]
 	if !ok {
-		return "", entry, "", "its marketplace " + in.Marketplace + " is not in known_marketplaces.json", false
+		return "", entry, "", "its marketplace " + in.Marketplace + " is not in known_marketplaces.json", true
 	}
 	loc = m.InstallLocation
 	if loc == "" {

@@ -776,10 +776,13 @@ give `claude` its `PATH` and, for marketplaces cloned over ssh,
   `-v`: `NAME@synced` (Claude Code syncs those from the account itself),
   `project`, `local` or `managed` scope (an entry with `projectPath`:
   `claude plugin update --scope project` has to run in that project), and
-  `NotOffered` ones: a marketplace not in `known_marketplaces.json` (as
-  `…@anthropic-plugin-directory` is on this machine), or one that no
-  longer lists the plugin, where `claude plugin update` can only fail,
-  which would fail every hourly run. A profile with none runs nothing.
+  `NotOffered` ones: the marketplace's clone is there and no longer lists
+  the plugin, where `claude plugin update` can only fail, which would
+  fail every hourly run. A marketplace not in `known_marketplaces.json`
+  is not that: Claude Code resolves its plugin directory
+  (`…@anthropic-plugin-directory`, whose entries carry
+  `directoryRepositoryKey` and `gitCommitSha` and versions like
+  `0.7.0-b457032858f4`) without it, so such a plugin is `Unknown`. A profile with none runs nothing.
 - **The comparison comes first.** `claude plugin marketplace update` once
   per profile (a failure is reported and the plugins are still looked
   at). Then `plugins.Compare` compares each installed copy
@@ -794,7 +797,8 @@ give `claude` its `PATH` and, for marketplaces cloned over ssh,
   - an object source with `sha`: that commit against the copy's
     `gitCommitSha`;
   - anything else (`url`, `github` or `git-subdir` followed at a branch,
-    `npm`, `command`, an unreadable clone): `Unknown`.
+    `npm`, `command`, an unreadable clone, a marketplace not in
+    `known_marketplaces.json`): `Unknown`.
 
   `Comparison.Offered` names what the marketplace offers: `files
   <sha256 over the tree>` or `commit <sha>`.
