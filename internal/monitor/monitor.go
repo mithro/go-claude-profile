@@ -87,6 +87,9 @@ type Slice struct {
 	// in a section of its own. Not in the JSON, whose keys other tools
 	// read: its profile is the one "list --json" says is reserved.
 	Reserved bool `json:"-"`
+	// Own is the account's own profile (profile.Profile.IsOwn), first in
+	// its account and marked. Not in the JSON either.
+	Own bool `json:"-"`
 }
 
 // Snapshot is one reading.
@@ -102,7 +105,10 @@ type Snapshot struct {
 // Input is where to read, and what runs.
 type Input struct {
 	Profiles []profile.Profile
-	Live     []sessions.Session // sessions.Live's
+	// Ignores is config.json's ignore_profiles (config.File.Ignores), for
+	// which profile is an account's own; nil ignores none.
+	Ignores func(string) bool
+	Live    []sessions.Session // sessions.Live's
 	// Suspended are the sessions a claude-resume placeholder holds in a
 	// tmux pane (sessions.Scan's): shown, with no usage, under the
 	// profile that holds their transcript. One in no profile is left out.
@@ -319,7 +325,7 @@ func (m *Monitor) Take(in Input) Snapshot {
 	base := filepath.Join(in.CgroupRoot, "user.slice", "user-"+strconv.Itoa(in.UID)+".slice",
 		"user@"+strconv.Itoa(in.UID)+".service", "claude.slice")
 	for _, p := range in.Profiles {
-		sl := Slice{Profile: p.Name, Account: p.Account, Unit: slice.UnitName(p.Name), Sessions: counts[p.Name], Suspended: suspended[p.Name], Reserved: p.Reserved()}
+		sl := Slice{Profile: p.Name, Account: p.Account, Unit: slice.UnitName(p.Name), Sessions: counts[p.Name], Suspended: suspended[p.Name], Reserved: p.Reserved(), Own: p.IsOwn(in.Ignores)}
 		dir := filepath.Join(base, sl.Unit)
 		if u, l, ok := readCgroup(dir); ok {
 			sl.Present, sl.Usage, sl.Limits = true, u, l

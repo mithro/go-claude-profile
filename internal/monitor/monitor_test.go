@@ -751,7 +751,7 @@ func TestDesktopFirstAndTheAccountsOwnProfile(t *testing.T) {
 		Profiles: []Slice{
 			{Profile: "default", Account: "me@example.org", Sessions: 1, Reserved: true},
 			{Profile: "alpha", Account: "me@example.org", Present: true, Sessions: 1},
-			{Profile: "me@example.org", Account: "me@example.org", Present: true, Sessions: 1},
+			{Profile: "me@example.org", Account: "me@example.org", Present: true, Sessions: 1, Own: true},
 			{Profile: "zed", Account: "work@example.com", Sessions: 1},
 		},
 		Sessions: []Session{
@@ -821,20 +821,38 @@ func TestTakeMarksTheReservedProfile(t *testing.T) {
 	}
 }
 
-// The account's own profile may be on disk under the dashed spelling of
-// the address (config.SameName): it is first, and marked, all the same.
-func TestTheDashedOwnProfileIsFirst(t *testing.T) {
+// Take marks the account's own profile by the rule the picker uses
+// (profile.Profile.IsOwn): a twin, or an ignored account's, is not.
+func TestTakeMarksTheOwnProfile(t *testing.T) {
+	w := newWorld(t)
+	own := profile.Profile{Name: "me-example-org", Dir: "/home/u/.claude-me-example-org", Account: "me@example.org"}
+	twin := profile.Profile{Name: "a@example.org", Dir: "/home/u/.claude-a@example.org", Account: "a@example.org", Twin: "/home/u/.claude-a-example-org"}
+	ign := profile.Profile{Name: "b@example.org", Dir: "/home/u/.claude-b@example.org", Account: "b@example.org"}
+	snap := New().Take(Input{Profiles: []profile.Profile{own, twin, ign, w.work}, ProcRoot: w.proc, CgroupRoot: w.cgroup, UID: 1000, Now: t0,
+		Ignores: func(n string) bool { return n == "b@example.org" }})
+	var got []bool
+	for _, s := range snap.Profiles {
+		got = append(got, s.Own)
+	}
+	if !slices.Equal(got, []bool{true, false, false, false}) {
+		t.Errorf("own: %v", got)
+	}
+}
+
+// The account's own profile (Own, which Take sets), dashed or not, is
+// first and marked; another is not, whatever its name.
+func TestTheOwnProfileIsFirst(t *testing.T) {
 	snap := Snapshot{Profiles: []Slice{
 		{Profile: "alpha", Account: "work@example.com", Present: true},
-		{Profile: "work-example-com", Account: "work@example.com", Present: true},
-		{Profile: "work-example.com", Account: "work@example.com", Present: true}, // not its other spelling
+		{Profile: "work-example-com", Account: "work@example.com", Present: true, Own: true},
+		{Profile: "work@example.com", Account: "work@example.com", Present: true}, // a twin: Take leaves Own false
 	}}
 	all := View{Width: 200, Order: ColumnIDs()}
 	var got []string
 	for _, r := range Rows(snap) {
 		got = append(got, strings.TrimRight(r.Text(all), " "))
 	}
-	if len(got) < 4 || !strings.HasPrefix(got[1], " ⌂ work-example-com  (") || !strings.HasPrefix(got[2], " alpha  (") || !strings.HasPrefix(got[3], " work-example.com  (") {
+	if len(got) < 4 || !strings.HasPrefix(got[1], " ⌂ work-example-com  (") || !strings.HasPrefix(got[2], " alpha  (") || !strings.HasPrefix(got[3], " work@example.com  (") {
 		t.Errorf("rows:\n%q", got)
 	}
 }

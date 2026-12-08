@@ -305,3 +305,24 @@ func exists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
 }
+
+// DesktopHeading is the heading of Claude Desktop's section, in the picker
+// and in the monitor: the profile reserved for it is always ~/.claude.
+const DesktopHeading = "Claude Desktop (~/.claude)"
+
+// IsOwn reports whether p is its account's own profile (issue #68), the
+// one rule the picker and the monitor share: named as the account it is
+// logged in to, in either spelling of the address (config.SameName); not
+// Claude Desktop's; not on disk under both spellings (Twin); and the
+// account a name a profile may have, not "default", and not one ignored
+// says is ignored (ignore_profiles: config.File.Ignores; nil ignores none).
+func (p Profile) IsOwn(ignored func(string) bool) bool {
+	a := p.Account
+	if a == "" || p.Reserved() || p.Twin != "" || a == "default" || config.ValidProfileName(a) != nil {
+		return false
+	}
+	if ignored != nil && ignored(a) {
+		return false
+	}
+	return config.SameName(p.Name, a)
+}

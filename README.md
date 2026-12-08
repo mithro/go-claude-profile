@@ -635,9 +635,10 @@ and marked `⌂`), each account's Chromes after its profiles:
   everything started in it together, against the slice's limits. A profile with nothing running or suspended and no slice is left out.
   `default` (Claude Desktop's) is under the heading "Claude Desktop
   (~/.claude)", first, and its row names the account it is logged in to
-  ("not logged in" when none); with nothing running there, the heading is
-  left out too. `⌂` marks an account's own profile, the one named as the
-  account, which is first in its account.
+  ("not logged in" when none); with nothing running or suspended there,
+  the heading is left out too. `⌂` marks an account's own profile, as the
+  picker has it (named as the account, in either spelling, and not on
+  disk under both), which is first in its account.
 - **A session's row** is its own scope: CPU as a rate (100% is one whole
   CPU), memory now against `MemoryMax`, the most memory it has held
   (`PEAK`), and its threads (`TASKS`). The limits are read from the

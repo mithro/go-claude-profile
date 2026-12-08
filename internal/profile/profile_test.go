@@ -389,3 +389,32 @@ func TestCreateRefusesTheOtherSpelling(t *testing.T) {
 		t.Error("made all the same")
 	}
 }
+
+// One rule for an account's own profile, which the picker and the monitor
+// share: named as its account in either spelling, logged in to it, not
+// Claude Desktop's, not on disk twice, the account a name a profile may
+// have and not ignored.
+func TestIsOwn(t *testing.T) {
+	none := func(string) bool { return false }
+	for _, c := range []struct {
+		p       Profile
+		ignored func(string) bool
+		want    bool
+	}{
+		{Profile{Name: "me@example.org", Account: "me@example.org"}, none, true},
+		{Profile{Name: "me-example-org", Account: "me@example.org"}, none, true},
+		{Profile{Name: "me-example.org", Account: "me@example.org"}, none, false},
+		{Profile{Name: "work", Account: "me@example.org"}, none, false},
+		{Profile{Name: "me@example.org", Account: "other@example.org"}, none, false},
+		{Profile{Name: "me@example.org"}, none, false},
+		{Profile{Name: "me-example-org", Account: "me@example.org", Twin: "/h/.claude-me@example.org"}, none, false},
+		{Profile{Name: "me@example.org", Account: "me@example.org", Desktop: true}, none, false},
+		{Profile{Name: "me@example.org", Account: "Me@example.org"}, none, false},
+		{Profile{Name: "me@example.org", Account: "me@example.org"}, func(n string) bool { return config.SameName(n, "me-example-org") }, false},
+		{Profile{Name: "me@example.org", Account: "me@example.org"}, nil, true},
+	} {
+		if got := c.p.IsOwn(c.ignored); got != c.want {
+			t.Errorf("%+v: IsOwn = %v", c.p, got)
+		}
+	}
+}

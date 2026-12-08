@@ -193,7 +193,7 @@ func pickerRows(w *world) []tui.Row {
 	if len(desktop) == 0 {
 		return rows
 	}
-	heading := tui.Row{Kind: tui.RowHeading, Text: "Claude Desktop (" + w.tilde(filepath.Join(w.home, ".claude")) + ")"}
+	heading := tui.Row{Kind: tui.RowHeading, Text: profile.DesktopHeading}
 	return append(append([]tui.Row{heading}, desktop...), rows...)
 }
 
@@ -211,7 +211,8 @@ func ownProfile(w *world, account string) string {
 		return ""
 	}
 	if p, ok := profile.Find(w.profiles, account); ok {
-		if !strings.EqualFold(p.Account, account) || p.Reserved() || p.Twin != "" {
+		// The monitor's rule too (profile.Profile.IsOwn).
+		if p.Account != account || !p.IsOwn(w.cfg.Ignores) {
 			return ""
 		}
 		return p.Name

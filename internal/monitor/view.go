@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/mithro/go-claude-profile/internal/config"
+	"github.com/mithro/go-claude-profile/internal/profile"
 	"github.com/mithro/go-claude-profile/internal/sessions"
 	"github.com/mithro/go-claude-profile/internal/term"
 )
@@ -387,8 +387,9 @@ func sessionRow(s Session, account string) Row {
 	return r
 }
 
-// DesktopHeading is the heading of Claude Desktop's section.
-const DesktopHeading = "Claude Desktop (~/.claude)"
+// DesktopHeading is the heading of Claude Desktop's section, as the
+// picker has it.
+const DesktopHeading = profile.DesktopHeading
 
 // OwnMark is put before an account's own profile, named as the account.
 const OwnMark = "⌂ "
@@ -466,11 +467,10 @@ func Rows(snap Snapshot) []Row {
 	}
 	for _, account := range accounts {
 		var body []Row
-		// The account's own profile first: the one named as the account,
-		// in either spelling of the address (config.SameName).
+		// The account's own profile first (Own: the picker's rule).
 		for _, own := range []bool{true, false} {
 			for _, p := range snap.Profiles {
-				if p.Account != account || p.Reserved || (account != "" && config.SameName(p.Profile, account)) != own {
+				if p.Account != account || p.Reserved || p.Own != own {
 					continue
 				}
 				mark := ""
