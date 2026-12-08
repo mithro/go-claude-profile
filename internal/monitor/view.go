@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/mithro/go-claude-profile/internal/profile"
@@ -133,34 +134,65 @@ func CleanOrder(order []string) []string {
 	return out
 }
 
-// The frozen part of every row: a space, the mark and a space, where the
-// session is (its tmux session, and window index:name) and a space, then
-// its name. The name has whatever the columns leave of the width, between
-// minName and prefName when they do not all fit.
+// The frozen part of every row: a space, then a session's indent under
+// its account, profile and tmux session, its mark and a space, where it is
+// (the tmux window's index:name) and a space, then its name. Where is as
+// wide as the widest window's (View.Where), cut only when the terminal is
+// too narrow for it. The name has whatever the columns leave of the width,
+// between minName and prefName when they do not all fit.
 const (
-	wWhere   = 24
-	lead     = 3 + wWhere + 1
-	minName  = 12
-	prefName = 28
+	// The indents: an account's rows (its profiles and Chromes), a
+	// profile's tmux sessions, a tmux session's sessions.
+	indentProfile = 2
+	indentTmux    = 4
+	indentSession = 6
+	// beforeWhere is a session row's columns before where: the space,
+	// the indent, the mark and a space.
+	beforeWhere = 1 + indentSession + 2
+	minWhere    = 8
+	minName     = 12
+	prefName    = 28
 	// widest is the widest column: however far the table is scrolled,
 	// there is room for the column it is scrolled to.
 	widest = 14
 	// MinWidth is the frozen part and the widest column.
-	MinWidth = lead + minName + 1 + widest
+	MinWidth = beforeWhere + minWhere + 1 + minName + 1 + widest
 )
 
 // View is how the table is laid out: the terminal's width, the columns
-// shown in their order, and how far it is scrolled to the right (the
-// index in Order of the first column after the name).
+// shown in their order, how far it is scrolled to the right (the index in
+// Order of the first column after the name), and how wide where is
+// (WhereWidth of the rows; at least minWhere).
 type View struct {
 	Width int
 	Order []string
 	Left  int
+	Where int
 }
+
+// WhereWidth is how wide where must be for every row's to be whole.
+func WhereWidth(rows []Row) int {
+	w := minWhere
+	for _, r := range rows {
+		w = max(w, term.Width(r.Where))
+	}
+	return w
+}
+
+// where is how wide where is in v: as asked, less what a terminal too
+// narrow for it leaves.
+func (v View) where() int {
+	width := max(v.Width, MinWidth)
+	return max(minWhere, min(max(v.Where, minWhere), width-beforeWhere-1-minName-1-widest))
+}
+
+// lead is the frozen part before the name.
+func (v View) lead() int { return beforeWhere + v.where() + 1 }
 
 // fits is how wide the name is and which columns are shown.
 func (v View) fits() (name int, cols []Column) {
 	width := max(v.Width, MinWidth)
+	lead := v.lead()
 	var all []Column
 	total := 0
 	for _, id := range v.Order {
@@ -190,7 +222,8 @@ func (v View) fits() (name int, cols []Column) {
 // FullWidth is the width that shows every column of Order with the name
 // at its preferred width.
 func (v View) FullWidth() int {
-	w := lead + prefName
+	// Where as wide as asked: lead() would cap it by a Width not yet set.
+	w := beforeWhere + max(v.Where, minWhere) + 1 + prefName
 	for _, id := range v.Order {
 		if c, ok := ColumnByID(id); ok {
 			w += 1 + c.Width
@@ -218,7 +251,7 @@ func (v View) Hidden() (left, right int) {
 	_, cols := v.fits()
 	left = min(max(v.Left, 0), len(v.Order))
 	if left == 0 {
-		if _, all := (View{Width: v.Width, Order: v.Order}).fits(); len(all) == len(v.Order) {
+		if _, all := (View{Width: v.Width, Order: v.Order, Where: v.Where}).fits(); len(all) == len(v.Order) {
 			return 0, 0
 		}
 	}
@@ -243,7 +276,7 @@ const AlertAt = 0.9
 
 // Row is one row of the table and what it is, for whoever colours it.
 type Row struct {
-	Kind string // "account", "profile", "chrome", "session" or "note"
+	Kind string // "blank", "account", "profile", "chrome", "tmux", "session" or "note"
 	// Key names what the row is about, the same from one reading to the
 	// next: a session's ID, a profile's or a Chrome's name.
 	Key     string
@@ -264,19 +297,38 @@ type Row struct {
 // MinWidth, if that is more).
 func (r Row) Line(v View) []Seg {
 	width := max(v.Width, MinWidth)
-	if r.Kind == "account" || r.Kind == "note" {
+	switch r.Kind {
+	case "blank":
+		return []Seg{{Text: strings.Repeat(" ", width)}}
+	case "account", "note":
 		return []Seg{{Text: term.Fit(" "+r.Name, width)}}
 	}
 	name, cols := v.fits()
+	lead := v.lead()
 	var segs []Seg
+	// A heading (a profile's, a Chrome's, a tmux session's) runs on over
+	// the cells right after the frozen part that it leaves empty.
+	over := func(text string) string {
+		room := lead + name
+		for len(cols) > 0 && term.Width(text) > room && r.Cells[cols[0].ID].text == "" {
+			room += 1 + cols[0].Width
+			cols = cols[1:]
+		}
+		return term.Fit(text, room)
+	}
 	switch r.Kind {
 	case "profile", "chrome":
-		segs = append(segs, Seg{Text: term.Fit(" "+r.Mark.text+r.Name, lead+name)})
+		segs = append(segs, Seg{Text: over(" " + strings.Repeat(" ", indentProfile) + r.Mark.text + r.Name)})
+	case "tmux":
+		segs = append(segs, Seg{Text: over(" " + strings.Repeat(" ", indentTmux) + r.Name)})
 	default:
-		segs = append(segs, Seg{Text: " "}, Seg{Text: term.Fit(r.Mark.text, 1), Code: r.Mark.code}, Seg{Text: " "},
-			Seg{Text: term.Fit(r.Where, wWhere) + " "}, Seg{Text: term.Fit(r.Name, name)})
+		segs = append(segs, Seg{Text: " " + strings.Repeat(" ", indentSession)}, Seg{Text: term.Fit(r.Mark.text, 1), Code: r.Mark.code}, Seg{Text: " "},
+			Seg{Text: term.Fit(r.Where, v.where()) + " "}, Seg{Text: term.Fit(r.Name, name)})
 	}
-	used := lead + name
+	used := term.Width(segs[0].Text)
+	if r.Kind == "session" {
+		used = lead + name
+	}
 	for _, c := range cols {
 		v := r.Cells[c.ID]
 		text := term.Fit(v.text, c.Width)
@@ -310,12 +362,45 @@ func Head(v View) string {
 	return r.Text(v)
 }
 
-// where is a tmux pane as a person names it: "work 2:bash".
+// where is a session's tmux window as a person names it, "2:bash", under
+// its tmux session's row.
 func where(s Session) string {
 	if s.Tmux == nil {
 		return ""
 	}
-	return s.Tmux.Session + " " + s.Tmux.WindowIndex + ":" + s.Tmux.WindowName
+	return s.Tmux.WindowIndex + ":" + s.Tmux.WindowName
+}
+
+// noTmux is the group of a profile's sessions that run in no tmux pane.
+const noTmux = "(no tmux)"
+
+// byTmux orders one profile's sessions by tmux session, then window
+// index, the ones in no tmux pane last; else as they came.
+func byTmux(ss []Session) {
+	group := func(s Session) (bool, string, int) {
+		if s.Tmux == nil {
+			return true, "", 0
+		}
+		n, err := strconv.Atoi(s.Tmux.WindowIndex)
+		if err != nil {
+			n = 1 << 30
+		}
+		return false, s.Tmux.Session, n
+	}
+	slices.SortStableFunc(ss, func(a, b Session) int {
+		an, as, ai := group(a)
+		bn, bs, bi := group(b)
+		switch {
+		case an != bn:
+			if an {
+				return 1
+			}
+			return -1
+		case as != bs:
+			return strings.Compare(as, bs)
+		}
+		return ai - bi
+	})
 }
 
 func sessionRow(s Session, account string) Row {
@@ -425,11 +510,25 @@ func Rows(snap Snapshot) []Row {
 				"peak": {text: Bytes(p.MemoryPeakBytes)}, "tasks": {text: tasks(int64(p.Tasks))}}
 		}
 		out := []Row{r}
+		var mine []Session
 		for _, s := range snap.Sessions {
 			if s.Profile == p.Profile {
-				shown++
-				out = append(out, sessionRow(s, account))
+				mine = append(mine, s)
 			}
+		}
+		byTmux(mine)
+		group := "\x00" // none yet
+		for _, s := range mine {
+			g := noTmux
+			if s.Tmux != nil {
+				g = term.Clean(s.Tmux.Session)
+			}
+			if g != group {
+				group = g
+				out = append(out, Row{Kind: "tmux", Key: "tmux:" + p.Profile + ":" + g, Account: account, Name: g, Cells: map[string]cell{}})
+			}
+			shown++
+			out = append(out, sessionRow(s, account))
 		}
 		return out
 	}
@@ -440,7 +539,7 @@ func Rows(snap Snapshot) []Row {
 		}
 	}
 	if len(desktop) > 0 {
-		rows = append(rows, Row{Kind: "account", Key: "desktop", Name: DesktopHeading})
+		rows = append(rows, Row{Kind: "blank", Key: "blank:desktop"}, Row{Kind: "account", Key: "desktop", Name: DesktopHeading})
 		rows = append(rows, desktop...)
 	}
 	var accounts []string
@@ -505,7 +604,8 @@ func Rows(snap Snapshot) []Row {
 		if title == "" {
 			title = "not logged in"
 		}
-		rows = append(rows, Row{Kind: "account", Key: "account:" + account, Account: account, Name: title})
+		rows = append(rows, Row{Kind: "blank", Key: "blank:" + account, Account: account},
+			Row{Kind: "account", Key: "account:" + account, Account: account, Name: title})
 		rows = append(rows, body...)
 	}
 	// A session whose profile is not among the profiles (none has its

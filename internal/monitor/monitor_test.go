@@ -348,41 +348,52 @@ func TestTheTable(t *testing.T) {
 	}
 	// idle has no slice and nothing running, and spare is a Chrome that
 	// does not run and that no session may drive: both are left out.
-	if got, want := strings.Join(kinds, " "), "account profile session session chrome account profile session chrome"; got != want {
+	if got, want := strings.Join(kinds, " "), "blank account profile tmux session tmux session chrome blank account profile tmux session chrome"; got != want {
 		t.Fatalf("rows are %s, want %s", got, want)
 	}
-	all := View{Width: 400, Order: ColumnIDs()}
+	all := View{Width: 400, Order: ColumnIDs(), Where: WhereWidth(rows)}
 	text := func(i int) string { return rows[i].Text(all) }
-	// The frozen part: a space, the mark, where and the name.
-	if s := text(2); !strings.HasPrefix(s, " ● proj 2:bash") || at(s, "a ") != lead {
+	// The frozen part: a space, the indent, the mark, where (the window:
+	// its tmux session is the row above) and the name.
+	if s := text(4); !strings.HasPrefix(s, "       ● 2:bash") || at(s, "a ") != all.lead() {
 		t.Errorf("the frozen part: %q", s)
 	}
+	// The indents: an account, its profile, the tmux session and the
+	// sessions without one.
+	for i, want := range map[int]string{1: " w@example.com", 2: "   work  (slice", 3: "     proj", 5: "     (no tmux)", 7: "   ◇ Chrome work"} {
+		if !strings.HasPrefix(text(i), want) {
+			t.Errorf("row %d: %q does not start %q", i, text(i), want)
+		}
+	}
+	if strings.TrimSpace(text(0)) != "" || strings.TrimSpace(text(8)) != "" {
+		t.Errorf("no blank line above each account: %q, %q", text(0), text(8))
+	}
 	for _, want := range []string{"busy", "96%", "7.5G/8.0G", "3.0G", " 14 ", "fable-5-2", "1.2M", "88k", "2/3", "2.1.339 ", "●", "✓work"} {
-		if !strings.Contains(text(2), want) {
-			t.Errorf("%q is not in %q", want, text(2))
+		if !strings.Contains(text(4), want) {
+			t.Errorf("%q is not in %q", want, text(4))
 		}
 	}
 	for _, want := range []string{sidB, "waiting", "2.1.337*", "✗", " work"} {
-		if !strings.Contains(text(3), want) {
-			t.Errorf("%q is not in %q", want, text(3))
+		if !strings.Contains(text(6), want) {
+			t.Errorf("%q is not in %q", want, text(6))
 		}
 	}
-	if strings.Contains(text(2), "/-  ") && strings.Contains(text(2), "TASKS") {
-		t.Errorf("a task limit is shown: %q", text(2))
+	if strings.Contains(text(4), "/-  ") && strings.Contains(text(4), "TASKS") {
+		t.Errorf("a task limit is shown: %q", text(4))
 	}
-	if !strings.Contains(text(4), "Chrome work") || !strings.Contains(text(4), "running") || !strings.Contains(text(4), "300M") {
-		t.Errorf("the Chrome row: %q", text(4))
+	if !strings.Contains(text(7), "Chrome work") || !strings.Contains(text(7), "running") || !strings.Contains(text(7), "300M") {
+		t.Errorf("the Chrome row: %q", text(7))
 	}
-	if !strings.Contains(text(8), "Chrome granted") || !strings.Contains(text(8), "stopped") || !rows[8].Dim {
-		t.Errorf("a stopped Chrome a session may drive: %q", text(8))
+	if !strings.Contains(text(13), "Chrome granted") || !strings.Contains(text(13), "stopped") || !rows[13].Dim {
+		t.Errorf("a stopped Chrome a session may drive: %q", text(13))
 	}
-	if !rows[2].Busy || !rows[2].Alert || rows[3].Alert || rows[3].Busy || !strings.Contains(text(6), "no slice") {
-		t.Errorf("busy and alert: %+v, %+v", rows[2], rows[3])
+	if !rows[4].Busy || !rows[4].Alert || rows[6].Alert || rows[6].Busy || !strings.Contains(text(10), "no slice") {
+		t.Errorf("busy and alert: %+v, %+v", rows[4], rows[6])
 	}
 	// Colours are for the cells that say something: waiting is yellow, an
 	// outdated Claude Code yellow, remote control on green and failed red.
 	codes := map[string]string{}
-	for _, seg := range rows[3].Line(all) {
+	for _, seg := range rows[6].Line(all) {
 		if seg.Code != "" {
 			codes[strings.TrimSpace(seg.Text)] = seg.Code
 		}
@@ -423,12 +434,12 @@ func TestTheTableFitsAndScrolls(t *testing.T) {
 	for width := MinWidth - 3; width <= 220; width++ {
 		maxLeft := View{Width: width, Order: order}.MaxLeft()
 		for left := 0; left <= maxLeft; left++ {
-			v := View{Width: width, Order: order, Left: left}
+			v := View{Width: width, Order: order, Left: left, Where: WhereWidth(rows)}
 			head := Head(v)
 			if got := term.Width(head); got != max(width, MinWidth) {
 				t.Fatalf("width %d: the heading is %d wide", width, got)
 			}
-			if at(head, "WHERE") != 3 || at(head, "NAME") != lead {
+			if at(head, "WHERE") != beforeWhere || at(head, "NAME") != v.lead() {
 				t.Errorf("width %d: the frozen part moved: %q", width, head)
 			}
 			_, cols := v.fits()
@@ -464,10 +475,10 @@ func TestTheTableFitsAndScrolls(t *testing.T) {
 	// Wider than the whole table, the name has the rest.
 	wide := Session{Session: sessions.Session{Profile: "work", ID: sidA, Label: strings.Repeat("n", 60), Status: "idle"}}
 	wideRows := Rows(Snapshot{Profiles: tableSnap().Profiles[:1], Sessions: []Session{wide}})
-	if text := wideRows[2].Text(View{Width: 300, Order: order}); !strings.Contains(text, strings.Repeat("n", 60)) {
+	if text := wideRows[4].Text(View{Width: 300, Order: order}); !strings.Contains(text, strings.Repeat("n", 60)) {
 		t.Errorf("a wide terminal does not give the name the room: %q", text)
 	}
-	if text := wideRows[2].Text(View{Width: 120, Order: order}); strings.Contains(text, strings.Repeat("n", prefName+1)) {
+	if text := wideRows[4].Text(View{Width: 120, Order: order}); strings.Contains(text, strings.Repeat("n", prefName+1)) {
 		t.Errorf("the name is wider than its cell: %q", text)
 	}
 	// Columns come in the order given, and only those given.
@@ -486,7 +497,7 @@ func TestCellsAreNotCut(t *testing.T) {
 		Model: "claude-opus-5-5", Tokens: Tokens{Output: 999999, Context: 999999}, Subagents: Subagents{Count: 1234, Active: 12}}
 	huge := 1234567.0
 	edge.CPUPercent = &huge
-	row := Rows(Snapshot{Profiles: tableSnap().Profiles[:1], Sessions: []Session{edge}})[2]
+	row := Rows(Snapshot{Profiles: tableSnap().Profiles[:1], Sessions: []Session{edge}})[4]
 	text := row.Text(View{Width: 300, Order: ColumnIDs()})
 	for _, want := range []string{" 1.2M% ", " 1.0G/8.0G ", " 1.0G ", " 12k ", " 1.0M  1.0M ", " 12/1.2k "} {
 		if !strings.Contains(text, want) {
@@ -766,18 +777,28 @@ func TestDesktopFirstAndTheAccountsOwnProfile(t *testing.T) {
 	for _, r := range Rows(snap) {
 		got = append(got, r.Kind+"|"+r.Key+"|"+r.Account+"|"+r.Text(all))
 	}
+	// A blank line above each heading; profiles, tmux sessions and
+	// sessions indented under it.
+	const s = "       ◐          " // a session in no tmux pane: no window
 	want := []string{
+		"blank|blank:desktop||",
 		"account|desktop||" + " Claude Desktop (~/.claude)",
-		"profile|profile:default|me@example.org| default  (me@example.org, no slice, 1 running)",
-		"session|session:" + sidB + "|me@example.org| ◐                          desk",
+		"profile|profile:default|me@example.org|   default  (me@example.org, no slice, 1 running)",
+		"tmux|tmux:default:(no tmux)|me@example.org|     (no tmux)",
+		"session|session:" + sidB + "|me@example.org|" + s + "desk",
+		"blank|blank:me@example.org|me@example.org|",
 		"account|account:me@example.org|me@example.org| me@example.org",
-		"profile|profile:me@example.org|me@example.org| ⌂ me@example.org  (slice, 1 running)",
-		"session|session:" + sidA + "|me@example.org| ◐                          own",
-		"profile|profile:alpha|me@example.org| alpha  (slice, 1 running)",
-		"session|session:" + sidC + "|me@example.org| ◐                          alpha's",
+		"profile|profile:me@example.org|me@example.org|   ⌂ me@example.org  (slice, 1 running)",
+		"tmux|tmux:me@example.org:(no tmux)|me@example.org|     (no tmux)",
+		"session|session:" + sidA + "|me@example.org|" + s + "own",
+		"profile|profile:alpha|me@example.org|   alpha  (slice, 1 running)",
+		"tmux|tmux:alpha:(no tmux)|me@example.org|     (no tmux)",
+		"session|session:" + sidC + "|me@example.org|" + s + "alpha's",
+		"blank|blank:work@example.com|work@example.com|",
 		"account|account:work@example.com|work@example.com| work@example.com",
-		"profile|profile:zed|work@example.com| zed  (no slice, 1 running)",
-		"session|session:s-zed|work@example.com| ◐                          zed's",
+		"profile|profile:zed|work@example.com|   zed  (no slice, 1 running)",
+		"tmux|tmux:zed:(no tmux)|work@example.com|     (no tmux)",
+		"session|session:s-zed|work@example.com|" + s + "zed's",
 	}
 	ok := len(got) == len(want)
 	for i := range want {
@@ -791,8 +812,8 @@ func TestDesktopFirstAndTheAccountsOwnProfile(t *testing.T) {
 	// Claude Desktop's profile not logged in says so; with nothing
 	// running there, its heading is not shown.
 	snap.Profiles[0].Account, snap.Sessions[1].Account = "", ""
-	if rows := Rows(snap); !strings.HasPrefix(rows[1].Text(all), " default  (not logged in, no slice, 1 running) ") {
-		t.Errorf("not logged in: %q", rows[1].Text(all))
+	if rows := Rows(snap); !strings.HasPrefix(rows[2].Text(all), "   default  (not logged in, no slice, 1 running) ") {
+		t.Errorf("not logged in: %q", rows[2].Text(all))
 	}
 	snap.Sessions = slices.Delete(snap.Sessions, 1, 2)
 	snap.Profiles[0].Sessions = 0
@@ -852,7 +873,7 @@ func TestTheOwnProfileIsFirst(t *testing.T) {
 	for _, r := range Rows(snap) {
 		got = append(got, strings.TrimRight(r.Text(all), " "))
 	}
-	if len(got) < 4 || !strings.HasPrefix(got[1], " ⌂ work-example-com  (") || !strings.HasPrefix(got[2], " alpha  (") || !strings.HasPrefix(got[3], " work@example.com  (") {
+	if len(got) < 5 || !strings.HasPrefix(got[2], "   ⌂ work-example-com  (") || !strings.HasPrefix(got[3], "   alpha  (") || !strings.HasPrefix(got[4], "   work@example.com  (") {
 		t.Errorf("rows:\n%q", got)
 	}
 }

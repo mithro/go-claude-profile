@@ -204,7 +204,7 @@ func TestMonitorResizes(t *testing.T) {
 		// A change of size keeps the cursor's row on the screen: it is on
 		// the last row of the table, so the table's end is at the bottom.
 		m.Update(MsgResize{w, h})
-		if want := max(0, 32-max(m.room(), 1)); m.top != want || m.cur != 31 {
+		if want := max(0, 34-max(m.room(), 1)); m.top != want || m.cur != 33 {
 			t.Errorf("%dx%d: the screen starts at row %d, want %d; the cursor is at %d", w, h, m.top, want, m.cur)
 		}
 		lines := m.View()
@@ -226,13 +226,13 @@ func TestMonitorResizes(t *testing.T) {
 		// At the end, the last session is on the last row of the table,
 		// and nothing is said to be below.
 		last := lines[h-2]
-		if m.room() > 32 {
+		if m.room() > 34 {
 			last = screen // the whole table is shown, with room over
 		}
 		if !strings.Contains(last, "session-29") || strings.Contains(screen, "more below") {
 			t.Errorf("%dx%d: not at the end:\n%s", w, h, screen)
 		}
-		if !strings.Contains(lines[1], "WHERE") || !strings.Contains(lines[1], "STATE") || !strings.Contains(lines[h-1], "q quit") || !strings.Contains(lines[0], "monitor") {
+		if !strings.Contains(lines[1], "WHERE") || !strings.Contains(lines[1], "STATE") || !(strings.Contains(lines[h-1], "q quit") || strings.Contains(lines[h-1], " r q ")) || !strings.Contains(lines[0], "monitor") {
 			t.Errorf("%dx%d: heading, footer or title:\n%s", w, h, screen)
 		}
 		if w >= 34 && !strings.Contains(lines[0], "every 5s") {
@@ -266,10 +266,12 @@ func TestMonitorCursor(t *testing.T) {
 		if l := cursorLine(); !strings.Contains(l, "w@example.com") {
 			t.Errorf("colour %v: the cursor starts on %q", colour, l)
 		}
-		m.Update(term.Key{Type: term.KeyDown})
-		m.Update(term.Key{Type: term.KeyDown})
+		// The profile, its sessions in no tmux pane, the first of them.
+		for range 3 {
+			m.Update(term.Key{Type: term.KeyDown})
+		}
 		if l := cursorLine(); !strings.Contains(l, "session-00") {
-			t.Errorf("colour %v: two down is %q", colour, l)
+			t.Errorf("colour %v: three down is %q", colour, l)
 		}
 		// A screen down is the rows shown less one, so that the row the
 		// cursor was on is still on the screen.
@@ -282,13 +284,15 @@ func TestMonitorCursor(t *testing.T) {
 			t.Errorf("colour %v: End is %q", colour, l)
 		}
 		m.Update(term.Key{Type: term.KeyDown})
-		if m.cur != 31 {
+		if m.cur != 33 {
 			t.Errorf("colour %v: past the end: %d", colour, m.cur)
 		}
+		// Never on the blank line above an account, which is shown above
+		// the first.
 		m.Update(term.Key{Type: term.KeyPgUp})
 		m.Update(term.Key{Type: term.KeyHome})
 		m.Update(term.Key{Type: term.KeyUp})
-		if m.cur != 0 || m.top != 0 {
+		if m.cur != 1 || m.top != 0 {
 			t.Errorf("colour %v: before the start: %d %d", colour, m.cur, m.top)
 		}
 	}
@@ -406,7 +410,7 @@ func TestMonitorCursorFollowsItsSession(t *testing.T) {
 	m := NewMonitor()
 	m.Update(MsgResize{140, 40})
 	m.Update(MsgMonitor{Snap: monitorSnap(5), Full: true})
-	for range 5 {
+	for range 6 {
 		m.Update(term.Key{Type: term.KeyDown}) // session-03
 	}
 	snap := monitorSnap(5)
@@ -419,5 +423,63 @@ func TestMonitorCursorFollowsItsSession(t *testing.T) {
 	m.Update(MsgMonitor{Snap: snap, Full: true})
 	if r := m.rows()[m.cur]; r.Kind != "session" {
 		t.Errorf("after its session ended, the cursor is on %+v", r)
+	}
+}
+
+// A suspended session is drawn in dark grey, apart from a running one
+// that is idle (faint) or busy (plain).
+func TestMonitorSuspendedIsGrey(t *testing.T) {
+	m := NewMonitor()
+	m.Colour = true
+	m.Update(MsgResize{140, 20})
+	snap := monitorSnap(3)
+	snap.Sessions[2].State = sessions.Suspended
+	snap.Sessions[2].Status = ""
+	m.Update(MsgMonitor{Snap: snap, Full: true})
+	style := map[string]string{}
+	for _, l := range m.View() {
+		for _, name := range []string{"session-00", "session-01", "session-02"} {
+			if strings.Contains(stripSGR(l), name) {
+				i := strings.Index(l, name)
+				style[name] = l[strings.LastIndex(l[:i], "\x1b["):i]
+			}
+		}
+	}
+	if !strings.Contains(style["session-02"], "90") || strings.Contains(style["session-01"], "90") || strings.Contains(style["session-00"], "90") {
+		t.Errorf("styles before the names: %q", style)
+	}
+}
+
+// Each account has a blank line above it, which the cursor steps over in
+// either direction.
+func TestMonitorCursorStepsOverBlankLines(t *testing.T) {
+	m := NewMonitor()
+	m.Update(MsgResize{140, 40})
+	snap := monitorSnap(1)
+	snap.Profiles = append(snap.Profiles, monitor.Slice{Profile: "home", Account: "h@example.com", Present: true, Sessions: 1})
+	snap.Sessions = append(snap.Sessions, monitor.Session{Session: sessions.Session{Profile: "home", ID: "id-h", Label: "home-one", Status: "idle"}})
+	m.Update(MsgMonitor{Snap: snap, Full: true})
+	keys := func() []string {
+		var out []string
+		for _, r := range m.rows() {
+			out = append(out, r.Kind)
+		}
+		return out
+	}
+	if got := strings.Join(keys(), " "); got != "blank account profile tmux session blank account profile tmux session" {
+		t.Fatalf("rows: %s", got)
+	}
+	if m.cur != 1 {
+		t.Errorf("the cursor starts on row %d", m.cur)
+	}
+	for range 4 {
+		m.Update(term.Key{Type: term.KeyDown})
+	}
+	if r := m.rows()[m.cur]; r.Key != "account:h@example.com" {
+		t.Errorf("down past the first account's last row: on %q", r.Key)
+	}
+	m.Update(term.Key{Type: term.KeyUp})
+	if r := m.rows()[m.cur]; r.Key != "session:id-00" {
+		t.Errorf("back up: on %q", r.Key)
 	}
 }
