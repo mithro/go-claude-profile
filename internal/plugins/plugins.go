@@ -106,6 +106,9 @@ const (
 	Same
 	// Differs: the marketplace's copy has changed since this one was made.
 	Differs
+	// NotOffered: its marketplace is not in known_marketplaces.json, or no
+	// longer lists it, so claude plugin update cannot update it either.
+	NotOffered
 )
 
 // Comparison is what Compare found.
@@ -136,7 +139,10 @@ var ignored = map[string]bool{".git": true, "__pycache__": true, ".in_use": true
 //   - any other (a repository followed at its branch, a package): Unknown,
 //     since what it would get is not on disk.
 func Compare(dir string, in Install) (Comparison, error) {
-	loc, entry, root, why := marketEntry(dir, in)
+	loc, entry, root, why, offered := marketEntry(dir, in)
+	if !offered {
+		return Comparison{Verdict: NotOffered, Why: why}, nil
+	}
 	if why != "" {
 		return Comparison{Why: why}, nil
 	}
@@ -225,20 +231,22 @@ type marketplaceEntry struct {
 
 // marketEntry finds in's entry in its marketplace's clone: the clone's
 // directory, the entry, and the marketplace's pluginRoot, or why not.
-func marketEntry(dir string, in Install) (loc string, entry marketplaceEntry, root, why string) {
+// offered is false when the marketplace is not known or does not list the
+// plugin: what neither this nor Claude Code can update from.
+func marketEntry(dir string, in Install) (loc string, entry marketplaceEntry, root, why string, offered bool) {
 	data, err := os.ReadFile(filepath.Join(dir, "plugins", "known_marketplaces.json"))
 	if err != nil {
-		return "", entry, "", "known_marketplaces.json cannot be read"
+		return "", entry, "", "known_marketplaces.json cannot be read", true
 	}
 	var known map[string]struct {
 		InstallLocation string `json:"installLocation"`
 	}
 	if json.Unmarshal(data, &known) != nil {
-		return "", entry, "", "known_marketplaces.json does not parse"
+		return "", entry, "", "known_marketplaces.json does not parse", true
 	}
 	m, ok := known[in.Marketplace]
 	if !ok {
-		return "", entry, "", "its marketplace " + in.Marketplace + " is not in known_marketplaces.json"
+		return "", entry, "", "its marketplace " + in.Marketplace + " is not in known_marketplaces.json", false
 	}
 	loc = m.InstallLocation
 	if loc == "" {
@@ -246,7 +254,7 @@ func marketEntry(dir string, in Install) (loc string, entry marketplaceEntry, ro
 	}
 	data, err = os.ReadFile(filepath.Join(loc, ".claude-plugin", "marketplace.json"))
 	if err != nil {
-		return "", entry, "", "its marketplace has no .claude-plugin/marketplace.json on disk"
+		return "", entry, "", "its marketplace has no .claude-plugin/marketplace.json on disk", true
 	}
 	var manifest struct {
 		Metadata struct {
@@ -255,14 +263,14 @@ func marketEntry(dir string, in Install) (loc string, entry marketplaceEntry, ro
 		Plugins []marketplaceEntry `json:"plugins"`
 	}
 	if json.Unmarshal(data, &manifest) != nil {
-		return "", entry, "", "its marketplace's marketplace.json does not parse"
+		return "", entry, "", "its marketplace's marketplace.json does not parse", true
 	}
 	for _, e := range manifest.Plugins {
 		if e.Name == in.Name {
-			return loc, e, manifest.Metadata.PluginRoot, ""
+			return loc, e, manifest.Metadata.PluginRoot, "", true
 		}
 	}
-	return "", entry, "", "its marketplace no longer lists it"
+	return "", entry, "", "its marketplace no longer lists it", false
 }
 
 // manifestVersion is the version in a plugin's own .claude-plugin/

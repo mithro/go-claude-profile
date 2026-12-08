@@ -162,10 +162,10 @@ func TestCompareOtherSources(t *testing.T) {
 	if c := compare("escapes@mine"); c.Verdict != Unknown || !strings.Contains(c.Why, "outside the marketplace") {
 		t.Errorf("a source outside the clone: %+v", c)
 	}
-	if c := compare("gone@mine"); c.Verdict != Unknown || !strings.Contains(c.Why, "no longer lists it") {
+	if c := compare("gone@mine"); c.Verdict != NotOffered || !strings.Contains(c.Why, "no longer lists it") {
 		t.Errorf("a plugin the marketplace dropped: %+v", c)
 	}
-	if c := compare("x@elsewhere"); c.Verdict != Unknown || !strings.Contains(c.Why, "not in known_marketplaces.json") {
+	if c := compare("x@elsewhere"); c.Verdict != NotOffered || !strings.Contains(c.Why, "not in known_marketplaces.json") {
 		t.Errorf("an unknown marketplace: %+v", c)
 	}
 }
