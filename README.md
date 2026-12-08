@@ -170,7 +170,7 @@ make build      # ./claude-profile and ./claude-chrome
 | `claude-profile which [--json] <session-uuid \| session-name \| pid>` | The profile, config directory and account that own a session or a running Claude. |
 | `claude-profile migrate [--move \| --copy] [--to P] [--from P] [--dry-run] [--json] [session-uuid \| session-name]` | Move a session to another profile (never into `default`), or fork it there; with no session, choose it and whatever else was not given in a full-screen picker, or, where that cannot open, a usage error (exit 2) that says what to give (see [Migrating a session](#migrating-a-session)). |
 | `claude-profile new [--account EMAIL] [--config NAME] NAME` | Create `~/.claude-NAME`, give it a config (the one named NAME when there is one, in `config.json` or the built-in `clean`, else `default`, unless `--config` names another: see [Configs](#configs)) and run Claude's own login in it, for `--account`, else for the account `config.json` already gives the profile (`profiles.NAME.account`), else for the config's `account`. If the login ends in another account than that one (compared without case), `new` logs it out again (`claude auth logout`), records nothing, adds no MCP server or plugin and exits 1, naming both accounts and how to finish the profile: see [Configs](#configs). An `--account` that is not an email address, or a config that does not exist, is a usage error. |
-| `claude-profile apply [--config NAME] [--dry-run] PROFILE` | Bring a profile to its config, or to `--config NAME`, which is then recorded for it. `--dry-run` prints what would change, with the diffs, and changes nothing (exit 1 when there is something to do). See [Configs](#configs). |
+| `claude-profile apply [--config NAME] [--dry-run] PROFILE` | Bring a profile to its config, or to `--config NAME`, which is then recorded for it. `--dry-run` prints what would change, with the diffs, and changes nothing (exit 1 when there is something to do). A profile with no config recorded is given one only when it is logged in to the account it is for (exit 1 otherwise). See [Configs](#configs). |
 | `claude-profile setup install \| status \| uninstall` | Per-user files: slice units, the temp-dir cleanup rule, and one `claude-XXX` launcher symlink per profile and per config in `link_dir` (see [Once per user on each host](#once-per-user-on-each-host)). |
 | `claude-profile doctor [--configs=fail\|warn\|skip]` | Check that launching will work, that each profile matches its config (see [Configs](#configs); `--configs=warn` reports a difference without failing, `skip` leaves the check out), that `config.json` loads, that `setup install`'s files are there and current ("not set up" or "out of date"), that `claude` runs claude-profile (see [above](#make-claude-run-claude-profile)), and that each Chrome matches its profiles' accounts (with a warning for a Chrome whose account is neither in `accounts` nor logged in to any profile). |
 
@@ -227,7 +227,11 @@ XXX is anything a profile can be called, an address included
   stops the warning too. Only the login recorded in `.claude.json`
   (`oauthAccount`) counts, so a profile that authenticates another way
   is warned of until its config is recorded. A `.claude.json` that
-  cannot be read gets no warning (`doctor` says why). If the login was interrupted earlier still (Ctrl-C), what is
+  cannot be read gets no warning (`doctor` says why). One with no
+  config recorded that is logged in to another account than that one (a
+  logout after a wrong login that did not work) is started too, after a
+  warning that names both accounts and says how to put it right: log it
+  out, log it in with `--email`, then `apply --config XXX XXX`. If the login was interrupted earlier still (Ctrl-C), what is
   left is `~/.claude-XXX` with only the config's files: not a profile, so
   `claude-XXX` and `claude-profile new XXX` both refuse (exit 2, "already
   exists and is not a profile"). Nothing takes that directory over:
@@ -1050,10 +1054,23 @@ config wrote. For example:
 claude-profile: profile work logged in as me@example.com, not work@example.com, the account it is for: it is logged out again, nothing is recorded in config.json and its config's MCP servers and plugins are not added; ~/.claude-work is left as it is: log it in with CLAUDE_CONFIG_DIR=~/.claude-work claude auth login --claudeai --email work@example.com, then finish its config with claude-profile apply --config work work
 ```
 
-(The message gives the full path.) If the logout fails, the message says
-so instead of "it is logged out again", with the command to run by hand
-(`CLAUDE_CONFIG_DIR=… claude auth logout`). With no account to expect,
+(The message gives the full path.) If the logout fails, or exits 0 with
+the account still in `.claude.json`, the message says so instead of "it
+is logged out again", with the command to run by hand
+(`CLAUDE_CONFIG_DIR=… claude auth logout`). The logout runs without the
+calling session's `CLAUDECODE` and `CLAUDE_CODE_*` variables, as the
+`claude plugin` and `claude mcp` commands do. With no account to expect,
 whatever account the login gives is the profile's, and `new` says which.
+
+The `apply --config` that finishes such a profile checks the account
+too: on a profile with no config recorded, a login into another account
+than `profiles.<name>.account`, else the config's `account`, is refused
+(exit 1, `--dry-run` too; nothing is changed or recorded), with the
+commands that put it right: log it out, log it in with `--email`, then
+`apply` again. In the right account it records the config and, as `new`
+does, the config's account. A profile whose config is already recorded
+is not compared by `apply` (`doctor` and every launch compare it with
+`profiles.<name>.account`).
 
 **`doctor` compares** every profile that has a recorded config with what
 the config gives *now* (the base is read as it is today), and fails on any

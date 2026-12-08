@@ -303,8 +303,20 @@ this exists gets a config, and the repair for a failed `doctor`.
   only as a note.
 - Missing plugins are installed. Plugins installed but not enabled are
   left alone.
-- Refuses the `default` profile, and a profile that is not logged in.
+- Refuses the `default` profile, and a profile that is not logged in
+  (the login it suggests has `--claudeai --email ACCOUNT` when an
+  account is expected: `profiles.<name>.account`, else the config's).
   With no recorded config and no `--config`, a usage error.
+- A profile with no config recorded (what a `new` that stopped after
+  its login leaves) is finished only in the right account: logged in to
+  another than `profiles.<name>.account`, else the config's `account`
+  (compared without case), it is refused, exit 1, `--dry-run` too, with
+  nothing changed or recorded and the commands that put it right (log
+  out, log in with `--email`, `apply` again). On a match the config is
+  recorded with `RecordNewProfile`, as `new` records it: the config's
+  account too, unless the file already gives the profile one. A profile
+  whose config is recorded is not compared here (`doctor` and every
+  launch compare it with `profiles.<name>.account`).
 - A profile with running sessions is not refused (Claude Code reads
   `settings.json` as it changes).
 - A `settings.json` that is a link, or that is not a JSON object, is a
