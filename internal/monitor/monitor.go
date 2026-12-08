@@ -60,7 +60,8 @@ type Session struct {
 	Tokens    Tokens    `json:"tokens"`
 	Subagents Subagents `json:"subagents"`
 	// Outdated: it runs another Claude Code than the one installed
-	// (Snapshot.Installed); false when either is not known.
+	// (Snapshot.Installed), or one whose file has been deleted
+	// (BinaryDeleted); false when not known (sessions.OnOldVersion).
 	Outdated bool `json:"outdated"`
 	// RemoteControl is RemoteOn, RemoteFailed or RemoteOff.
 	RemoteControl string `json:"remote_control"`
@@ -266,7 +267,7 @@ func (m *Monitor) Take(in Input) Snapshot {
 	var paths []string
 	for _, live := range in.Live {
 		s := Session{Session: live, Account: byName[live.Profile].Account, UsageFrom: FromProcesses}
-		s.Outdated = in.Installed != "" && live.Version != "" && live.Version != in.Installed
+		s.Outdated = live.OnOldVersion(in.Installed)
 		s.RemoteControl = m.remoteControl(&s, byName[live.Profile], in)
 		s.Chrome = sessionChrome(in.Grants, live.ID)
 		counts[live.Profile]++
