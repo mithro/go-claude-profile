@@ -428,7 +428,15 @@ func (m *Monitor) titleLine() string {
 		if !m.full {
 			reading = term.Fit("reading transcripts…", 23)
 		}
-		parts := []string{reading, installed, fmt.Sprintf("%3d running, %3d busy   ", running, busy),
+		// Sessions on an old Claude Code, and what brings one up to date:
+		// /restart typed in it (the README says more). It takes room
+		// only when there are some, and is the first to go when the
+		// line is short of it, so it moves nothing else.
+		old := ""
+		if n, _ := m.snap.OldVersions(); n > 0 {
+			old = fmt.Sprintf("%3d outdated: /restart   ", n)
+		}
+		parts := []string{old, reading, installed, fmt.Sprintf("%3d running, %3d busy   ", running, busy),
 			m.snap.TakenAt.Format("15:04:05") + "   ", "every " + term.Fit(shortDuration(every)+" ("+seen+")", 16) + " "}
 		for len(parts) > 1 && term.Width(title)+1+term.Width(strings.Join(parts, "")) > w {
 			parts = parts[1:]

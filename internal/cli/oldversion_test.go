@@ -97,3 +97,55 @@ func TestSessionsOnTheInstalledVersion(t *testing.T) {
 		t.Errorf("running: %v", r)
 	}
 }
+
+func TestDoctorNotesOldVersions(t *testing.T) {
+	f, _ := sessionWorld(t)
+	nativeInstall(f, "2.1.339", "2.1.309", true)
+	f.run("claude-profile", "doctor", "--configs=skip")
+	want := "note  session " + sidRun + " (profile work, pid 500) runs Claude Code 2.1.309, whose file has been deleted (installed: 2.1.339): " +
+		"type /restart in it to start it again on the installed one\n"
+	if !strings.Contains(f.out.String(), want) {
+		t.Errorf("doctor:\n%s", f.out)
+	}
+
+	f, _ = sessionWorld(t)
+	nativeInstall(f, "2.1.339", "2.1.339", false)
+	f.run("claude-profile", "doctor", "--configs=skip")
+	if strings.Contains(f.out.String(), "/restart") {
+		t.Errorf("doctor with every session up to date:\n%s", f.out)
+	}
+}
+
+func TestMonitorOnADeletedVersion(t *testing.T) {
+	f, _ := sessionWorld(t)
+	nativeInstall(f, "2.1.339", "2.1.309", true)
+	if code := f.run("claude-profile", "monitor", "--once", "--sample", "0"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	text := f.out.String()
+	if !strings.Contains(text, "2.1.309!") ||
+		!strings.HasSuffix(text, "\n1 session runs an old Claude Code (1 deleted): type /restart in it to start it again on 2.1.339, keeping the conversation.\n") {
+		t.Errorf("--once:\n%s", text)
+	}
+	if code := f.run("claude-profile", "monitor", "--json", "--sample", "0"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	var out struct {
+		Installed string `json:"installed_version"`
+		Sessions  []map[string]any
+	}
+	if err := json.Unmarshal(f.out.Bytes(), &out); err != nil {
+		t.Fatalf("%v\n%s", err, f.out)
+	}
+	if out.Installed != "2.1.339" || len(out.Sessions) == 0 {
+		t.Fatalf("json: %+v", out)
+	}
+	for _, s := range out.Sessions {
+		if s["session_id"] == sidRun && (s["binary_deleted"] != true || s["outdated"] != true || s["version"] != "2.1.309") {
+			t.Errorf("the running session: %v", s)
+		}
+		if _, ok := s["binary_deleted"]; !ok {
+			t.Errorf("binary_deleted missing: %v", s)
+		}
+	}
+}
