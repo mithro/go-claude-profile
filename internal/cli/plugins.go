@@ -112,6 +112,12 @@ func lockPluginsUpdate(d Deps, w *world) (unlock func(), err error) {
 	return func() { f.Close() }, nil
 }
 
+// updatable reports whether plugins update updates in: installed in user
+// scope, and not synced from the claude.ai account.
+func updatable(in plugins.Install) bool {
+	return in.Scope == "user" && in.Marketplace != plugins.Synced
+}
+
 // pluginUpdate is one profile's update.
 type pluginUpdate struct {
 	d       Deps

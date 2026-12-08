@@ -15,6 +15,7 @@ import (
 	"github.com/mithro/go-claude-profile/internal/config"
 	"github.com/mithro/go-claude-profile/internal/launch"
 	"github.com/mithro/go-claude-profile/internal/managed"
+	"github.com/mithro/go-claude-profile/internal/plugins"
 	"github.com/mithro/go-claude-profile/internal/profile"
 	"github.com/mithro/go-claude-profile/internal/sessions"
 	"github.com/mithro/go-claude-profile/internal/setup"
@@ -91,6 +92,7 @@ func cmdDoctor(args []string, d Deps) int {
 	check("slice units", checkSlices(d, w, limits))
 	check("tmpfiles rule", checkTmpfilesRule(d, w))
 	check("tmpfiles cleanup timer", checkTimer(d))
+	doctorPluginsTimer(d, w)
 	for _, p := range w.profiles {
 		switch {
 		case p.Twin != "":
@@ -287,6 +289,42 @@ func checkTimer(d Deps) error {
 		return fmt.Errorf("not enabled; run %s setup install (or run: %s)", toolName, enable)
 	}
 	return fmt.Errorf("enabled but not active: %w (run: %s)", err, enable)
+}
+
+// doctorPluginsTimer checks the timer that runs plugins update: ok when it
+// is installed as setup install writes it and active, else a note when a
+// profile has plugins it would update (nothing else updates them while
+// Claude Code's auto-updater is off). A note, not a failure: a launch
+// works without it.
+func doctorPluginsTimer(d Deps, w *world) {
+	res, err := managed.Sync(slice.UnitDir(d.Env, w.home), setup.PluginsUpdateUnits(d.Self), true)
+	if err == nil {
+		err = setupState(res)
+	}
+	if err == nil {
+		active := []string{"systemctl", "--user", "is-active", "--quiet", setup.PluginsUpdateTimer}
+		if rerr := d.Run(active, launch.EnvList(d.Env), nil, io.Discard, io.Discard); rerr != nil {
+			err = fmt.Errorf("%s is not active (%s: %v); run %s setup install", setup.PluginsUpdateTimer, strings.Join(active, " "), rerr, toolName)
+		}
+	}
+	if err == nil {
+		fmt.Fprintf(d.Stdout, "ok    plugins update timer\n")
+		return
+	}
+	var with []string
+	for _, p := range usableProfiles(w.profiles) {
+		if ins, _ := plugins.Installed(p.Dir); slices.ContainsFunc(ins, updatable) {
+			with = append(with, p.Name)
+		}
+	}
+	if len(with) == 0 {
+		return
+	}
+	word := "profile"
+	if len(with) > 1 {
+		word = "profiles"
+	}
+	fmt.Fprintf(d.Stdout, "note  the plugins of %s %s are not updated by the timer: %v\n", word, strings.Join(with, ", "), err)
 }
 
 // claudeCommand reports what running `claude` starts: the first claude

@@ -333,3 +333,37 @@ func TestDoctorPointsAReservedKeyAtUpgrading(t *testing.T) {
 		}
 	}
 }
+
+// doctor says, as a note, when a profile has plugins and the timer that
+// updates them is not installed or not active; with no plugins it says
+// nothing about it.
+func TestDoctorPluginsTimer(t *testing.T) {
+	f := newFixture(t)
+	f.profile("default", "me@example.com")
+	work := f.profile("work", "w@example.com")
+	f.write(filepath.Join(f.root, "cgroup", "user.slice", "user-1000.slice", "user@1000.service", "cgroup.controllers"), "cpu memory pids\n", 0o644)
+	f.run("claude-profile", "doctor")
+	f.wantOut(nil, []string{"plugins update timer", "are not updated"})
+
+	f.write(filepath.Join(work, "plugins", "installed_plugins.json"),
+		`{"version": 2, "plugins": {"data@synced": [{"scope": "user"}], "proj@mine": [{"scope": "project", "projectPath": "/p"}]}}`, 0o644)
+	f.run("claude-profile", "doctor")
+	f.wantOut(nil, []string{"are not updated"})
+
+	f.write(filepath.Join(work, "plugins", "installed_plugins.json"), `{"version": 2, "plugins": {"tidy@mine": [{"scope": "user"}]}}`, 0o644)
+	f.run("claude-profile", "doctor")
+	f.wantOut([]string{"note  the plugins of profile work are not updated by the timer: not set up; run claude-profile setup install\n"}, nil)
+
+	f.run("claude-profile", "setup", "install")
+	if code := f.run("claude-profile", "doctor"); code != exitOK {
+		t.Errorf("doctor after install: exit %d:\n%s", code, f.out)
+	}
+	f.wantOut([]string{"ok    plugins update timer\n"}, []string{"are not updated"})
+
+	inactive := []string{"systemctl", "--user", "is-active", "--quiet", "claude-profile-plugins-update.timer"}
+	f.failRuns(inactive)
+	if code := f.run("claude-profile", "doctor"); code != exitOK {
+		t.Errorf("doctor with the timer stopped: exit %d:\n%s", code, f.out)
+	}
+	f.wantOut([]string{"note  the plugins of profile work are not updated by the timer: claude-profile-plugins-update.timer is not active"}, nil)
+}
