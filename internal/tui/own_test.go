@@ -230,11 +230,13 @@ func TestEnterOnTheRowToCreateCreatesIt(t *testing.T) {
 	if act != want {
 		t.Errorf("Enter: %+v\nwant %+v", act, want)
 	}
-	// → does the same as Enter there.
-	m = ownModel("")
-	press(m, term.KeyUp)
-	if act := press(m, term.KeyRight); act != want {
-		t.Errorf("→: %+v", act)
+	// → and l do nothing there: only Enter creates, as on "+ new profile".
+	for _, k := range []any{term.KeyRight, 'l'} {
+		m = ownModel("")
+		press(m, term.KeyUp)
+		if act := press(m, k); act.Kind != ActNone || m.mode != modeMain || m.row().Kind != RowMake {
+			t.Errorf("%v on the row to create: %+v, mode %d", k, act, m.mode)
+		}
 	}
 	// Without configs to choose from, the config is left to new.
 	m = ownModel("")

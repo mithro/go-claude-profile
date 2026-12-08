@@ -688,9 +688,8 @@ func (m *Model) keyMain(k term.Key) Action {
 		switch {
 		case m.focus == focusLeft && onProfile:
 			m.enterProfile()
-		case r.Kind == RowMake:
-			return m.makeOwn(r)
 		}
+		// On "+ create", as on "+ new profile", only Enter acts.
 	case term.KeyLeft:
 		m.leaveProfile()
 	case term.KeyEsc:

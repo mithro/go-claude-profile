@@ -375,7 +375,7 @@ a full-screen picker:
 |---|---|
 | ↑ ↓ (`j` `k`), PgUp PgDn, Home End | Move. |
 | Enter, → on a profile | Into the profile. ← or Esc goes back; Esc on the left quits. |
-| Enter, → on `⌂ … + create` | Create the account's own profile, log it in and start a session in it (see above). A name that cannot be used (a directory in the way) is refused there, with the reason. |
+| Enter on `⌂ … + create` | Create the account's own profile, log it in and start a session in it (see above). → does nothing there, as on "+ new profile". A name that cannot be used (a directory in the way) is refused there, with the reason. |
 | `1`-`9` | That profile (`default`, which is Claude Desktop's, has no number, and an own profile to create has none). |
 | `n` / `N` | A new session: where the Tab switch says / in a new tmux window. |
 | `r` | Onto the newest session that can be resumed. |

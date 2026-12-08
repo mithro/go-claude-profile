@@ -405,7 +405,7 @@ func (m *Model) helpLines(w int) []string {
 	row("c", key, "choose its default Chrome")
 	row("p", key, "plugins, skills, MCP servers")
 	row("+", key, "new profile under this account")
-	row("Enter", key, "on "+symOwn+" + create: create it and start")
+	row("Enter", key, "on "+symOwn+" + create: create, start (→ no)")
 	row("/", key, "filter the sessions")
 	row("Tab", key, "here / in a new tmux window")
 	row("Ctrl-R", key, "load everything again")

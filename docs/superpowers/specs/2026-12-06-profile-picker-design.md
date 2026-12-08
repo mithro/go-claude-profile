@@ -262,7 +262,7 @@ a session`).
 |---|---|
 | ↑ ↓ (j k), PgUp PgDn, Home End | move in the pane that has the cursor |
 | Enter, → (l) on a profile | into the right pane, onto what was done there last |
-| Enter, → (l) on `⌂ … + create` | create the account's own profile, log it in, launch in it |
+| Enter on `⌂ … + create` | create the account's own profile, log it in, launch in it; → (l) does nothing there, as on "+ new profile" |
 | ← (h), Esc | back to the left pane; Esc there quits |
 | 1-9 | that profile, into its right pane |
 | n / N | a new session, where the Tab switch says / in a new tmux window |
