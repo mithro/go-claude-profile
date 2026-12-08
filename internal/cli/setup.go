@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"os"
@@ -28,25 +29,66 @@ var (
 
 // setupUnits are the systemd user units setup install writes, by file
 // name: the slices, and the timer and service that update plugins. The
-// last two only when this program's file is named as the tool
-// (pluginsUnitsRefused): the service runs it by that path.
+// last two only when pluginsUnits gives them.
 func setupUnits(d Deps, w *world) map[string]string {
 	units := slice.Desired(w.profiles, w.cfg)
-	if pluginsUnitsRefused(d) == "" {
-		maps.Copy(units, setup.PluginsUpdateUnits(d.Self))
+	if pu, refused := pluginsUnits(d); refused == "" {
+		maps.Copy(units, pu)
 	}
 	return units
 }
 
-// pluginsUnitsRefused says why the plugins update units are not written,
-// "" if they are: under a name that does not start with claude-profile
-// this program is a launcher, and the service would start Claude with the
-// arguments "plugins update" instead.
-func pluginsUnitsRefused(d Deps) string {
-	if launch.IsToolName(filepath.Base(d.Self)) {
+// pluginsUnits are the plugins update timer and service, or why they are
+// not written. The service runs this program by a path whose file name
+// starts with claude-profile: under any other name the program is a
+// launcher, and would start Claude with the arguments "plugins update".
+// That is the file it is (Self, links resolved), else the path it was
+// run by, when that is a link with such a name to the same file (a
+// packaged claude-profile that links to a file named otherwise).
+func pluginsUnits(d Deps) (units map[string]string, refused string) {
+	program := ""
+	switch {
+	case launch.IsToolName(filepath.Base(d.Self)):
+		program = d.Self
+	default:
+		if p := invokedPath(d); p != "" && launch.IsToolName(filepath.Base(p)) {
+			program = p
+		}
+	}
+	if program == "" {
+		return nil, fmt.Sprintf("this program's file is %s, and it was not run through a path named %s… that leads to it (it was run as %s): the service runs it by a file name, and under any name but %s… it is a launcher; run setup install through a file or link named %s",
+			d.Self, toolName, cmp.Or(d.Argv0, "?"), toolName, toolName)
+	}
+	units, err := setup.PluginsUpdateUnits(program)
+	if err != nil {
+		return nil, err.Error()
+	}
+	return units, ""
+}
+
+// invokedPath is the absolute path the program was run by (argv[0], found
+// on PATH when it has no slash), when that leads to this program's file;
+// "" otherwise.
+func invokedPath(d Deps) string {
+	p := d.Argv0
+	switch {
+	case p == "":
+		return ""
+	case !strings.Contains(p, "/"):
+		found, err := d.LookPath(p)
+		if err != nil {
+			return ""
+		}
+		p = found
+	}
+	p, err := filepath.Abs(p)
+	if err != nil {
 		return ""
 	}
-	return fmt.Sprintf("this program is %s, which under that name is a launcher, not %s: run setup install from a file named %s", d.Self, toolName, toolName)
+	if r, err := filepath.EvalSymlinks(p); err != nil || r != d.Self {
+		return ""
+	}
+	return p
 }
 
 func init() {
@@ -134,7 +176,7 @@ func setupApply(d Deps, w *world, dryRun bool) int {
 	report("not managed", links.Foreign)
 	report("kept", links.Kept)
 	reportRemovedLinks(d, removed, links.Removed)
-	refused := pluginsUnitsRefused(d)
+	_, refused := pluginsUnits(d)
 	if refused != "" {
 		fmt.Fprintf(d.Stdout, "%-12s %s (%s)\n", "not written", filepath.Join(slice.UnitDir(d.Env, w.home), setup.PluginsUpdateTimer), refused)
 	}
@@ -161,8 +203,10 @@ func setupApply(d Deps, w *world, dryRun bool) int {
 			return fail(d, fmt.Errorf("%s: %w", strings.Join(tmpfilesTimerEnable, " "), err))
 		}
 		fmt.Fprintf(d.Stdout, "%-8s %s\n", "enabled", tmpfilesTimer)
-		// A timer file someone else wrote is theirs to enable.
-		if refused == "" && !slices.Contains(units.Foreign, filepath.Join(slice.UnitDir(d.Env, w.home), setup.PluginsUpdateTimer)) {
+		// Enabled when its file was just written (made, or changed by a
+		// new version): a timer the user disabled stays off, and one
+		// someone else wrote is theirs.
+		if refused == "" && slices.Contains(units.Written, filepath.Join(slice.UnitDir(d.Env, w.home), setup.PluginsUpdateTimer)) {
 			if err := d.Run(pluginsTimerEnable, launch.EnvList(d.Env), nil, d.Stderr, d.Stderr); err != nil {
 				return fail(d, fmt.Errorf("%s: %w", strings.Join(pluginsTimerEnable, " "), err))
 			}

@@ -1389,8 +1389,16 @@ shell's: put what `claude` needs there (`PATH` to `claude` and `node`,
 `SSH_AUTH_SOCK` for a marketplace cloned over ssh) through
 `~/.config/environment.d/*.conf` or `systemctl --user import-environment
 PATH SSH_AUTH_SOCK`. `setup install` writes the units only when it is run
-from a file named `claude-profile…` (the service runs that file, and under
-another name the program is a launcher); otherwise it says so and exits 1.
+through a path whose file name starts with `claude-profile` (the program's
+own file, or a link of that name to it, which the service then runs):
+under any other name the program is a launcher. Otherwise it says so and
+exits 1.
+
+`setup install` enables the timer when it writes the timer's file: the
+first time, and when a new version changes it. To turn the updates off,
+run `systemctl --user disable --now claude-profile-plugins-update.timer`:
+it stays off through later `setup install` runs (`doctor` keeps a note
+about it). `setup uninstall` removes it altogether.
 
 For each profile (every profile but `default`, which is Claude Desktop's,
 unless profiles are named; `default` named is refused):
@@ -1946,7 +1954,8 @@ Edit the file by hand:
 - **Plugins.** `setup install` writes
   `claude-profile-plugins-update.timer` and `.service` beside the slice
   units, with the same "Managed by claude-profile" rule, and enables the
-  timer; `setup uninstall` stops and disables it and removes both files.
+  timer when it writes the timer's file (so a timer you disabled stays
+  off); `setup uninstall` stops and disables it and removes both files.
   See [Updating plugins](#updating-plugins).
 - **Session names.** Claude Code records a session's name in its transcript
   (`custom-title` and `agent-name` records, repeated every turn). The lookup

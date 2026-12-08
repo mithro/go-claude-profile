@@ -29,7 +29,10 @@ func TestTmpfiles(t *testing.T) {
 }
 
 func TestPluginsUpdateUnits(t *testing.T) {
-	units := PluginsUpdateUnits("/usr/bin/claude-profile")
+	units, err := PluginsUpdateUnits("/usr/bin/claude-profile")
+	if err != nil {
+		t.Fatal(err)
+	}
 	service, timer := units[PluginsUpdateService], units[PluginsUpdateTimer]
 	if len(units) != 2 || !managed.Owned([]byte(service)) || !managed.Owned([]byte(timer)) {
 		t.Fatalf("units = %q", units)
@@ -44,9 +47,13 @@ func TestPluginsUpdateUnits(t *testing.T) {
 			t.Errorf("timer lacks %q:\n%s", want, timer)
 		}
 	}
-	odd := PluginsUpdateUnits(`/opt/my tools/100%/$HOME/claude-profile`)[PluginsUpdateService]
+	oddUnits, _ := PluginsUpdateUnits(`/opt/my tools/100%/$HOME/claude-profile`)
+	odd := oddUnits[PluginsUpdateService]
 	if !strings.Contains(odd, `ExecStart="/opt/my tools/100%%/$$HOME/claude-profile" plugins update`) {
 		t.Errorf("a path with a space and a percent sign:\n%s", odd)
+	}
+	if _, err := PluginsUpdateUnits("/opt/a\nExecStartPost=/bin/evil /claude-profile"); err == nil {
+		t.Error("a path with a newline was written")
 	}
 	if m, _ := filepath.Match(PluginsUpdateGlob, PluginsUpdateTimer); !m {
 		t.Error("the glob does not match the timer")

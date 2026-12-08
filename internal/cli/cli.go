@@ -48,6 +48,8 @@ type Deps struct {
 	Stderr io.Writer
 	// Self is this executable's absolute, symlink-resolved path.
 	Self string
+	// Argv0 is what it was run as: argv[0], set by RunMultiCall.
+	Argv0 string
 	// ProcRoot is /proc; CgroupRoot is /sys/fs/cgroup.
 	ProcRoot   string
 	CgroupRoot string
@@ -140,6 +142,7 @@ func envMap(environ []string) map[string]string {
 // launcher: of the profile XXX as claude-XXX, and of the profile it works
 // out under any other name (claude, cc).
 func RunMultiCall(argv0 string, args []string, d Deps) int {
+	d.Argv0 = argv0
 	if name := filepath.Base(argv0); !launch.IsToolName(name) {
 		return runLauncher(name, args, d)
 	}

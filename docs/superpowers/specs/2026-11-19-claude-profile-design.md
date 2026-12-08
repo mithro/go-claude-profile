@@ -669,13 +669,19 @@ any other way do not. It is idempotent and writes only per-user files:
 
 - `claude.slice` and one `claude-<profile>.slice` per discovered profile;
 - `claude-profile-plugins-update.timer` and `.service` in the same
-  directory (`setup.PluginsUpdateUnits`; `ExecStart` is this binary's
-  path with `%` and `$` doubled, quoted when it holds a space), under the
-  same marker rule, written only when the binary's file name starts with
-  `claude-profile` (under any other name it is a launcher, and the service
-  would start Claude: `not written`, exit 1, and doctor's note says why), the
-  timer enabled with `systemctl --user enable --now` after the
-  `daemon-reload` (not when its file is not ours); see "Plugins";
+  directory (`setup.PluginsUpdateUnits`; `ExecStart` is the program's
+  path with `%` and `$` doubled, quoted when it holds a space, refused
+  when it holds a line break), under the same marker rule. The path
+  (`pluginsUnits`) is `Self` when its file name starts with
+  `claude-profile`, else the path it was run by (`Deps.Argv0`, found on
+  `PATH` when it has no slash) when that has such a name and resolves to
+  `Self` (a packaged link to a file named otherwise); with neither the
+  units are `not written`, exit 1, and doctor's note says why (under any
+  other name the program is a launcher, and the service would start
+  Claude). The timer is enabled with `systemctl --user enable --now`
+  after the `daemon-reload` only when its file was just written (made, or
+  changed by a new version): a timer the user disabled stays off, and
+  doctor's note then gives the command that enables it; see "Plugins";
 - the `tmpfiles.d` rule and the temp directory;
 - the launcher symlinks in `link_dir` (`launcherLinks`, `setup.SyncLinks`):
   `claude-XXX`, pointing at this binary, for each discovered profile that

@@ -301,11 +301,11 @@ func checkTimer(d Deps) error {
 // works without it.
 func doctorPluginsTimer(d Deps, w *world) {
 	var err error
-	if refused := pluginsUnitsRefused(d); refused != "" {
+	if units, refused := pluginsUnits(d); refused != "" {
 		err = errors.New(refused)
 	} else {
 		var res managed.Result
-		res, err = managed.Sync(slice.UnitDir(d.Env, w.home), setup.PluginsUpdateUnits(d.Self), true)
+		res, err = managed.Sync(slice.UnitDir(d.Env, w.home), units, true)
 		if err == nil {
 			err = setupState(res)
 		}
@@ -313,7 +313,8 @@ func doctorPluginsTimer(d Deps, w *world) {
 	if err == nil {
 		active := []string{"systemctl", "--user", "is-active", "--quiet", setup.PluginsUpdateTimer}
 		if rerr := d.Run(active, launch.EnvList(d.Env), nil, io.Discard, io.Discard); rerr != nil {
-			err = fmt.Errorf("%s is not active (%s: %v); run %s setup install", setup.PluginsUpdateTimer, strings.Join(active, " "), rerr, toolName)
+			err = fmt.Errorf("%s is not active (%s: %v); if that is not your choice, run: systemctl --user enable --now %s",
+				setup.PluginsUpdateTimer, strings.Join(active, " "), rerr, setup.PluginsUpdateTimer)
 		}
 	}
 	if err == nil {

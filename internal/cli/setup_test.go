@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mithro/go-claude-profile/internal/managed"
 )
 
 var (
@@ -555,6 +557,18 @@ func TestSetupPluginsUpdateTimer(t *testing.T) {
 	if code := f.run("claude-profile", "setup", "status"); code != exitOK {
 		t.Errorf("status after install: exit %d:\n%s", code, f.out)
 	}
+	// Installed again, with the timer file as it is, the timer is not
+	// enabled again: one the user disabled stays off.
+	f.runs = nil
+	if code := f.run("claude-profile", "setup", "install"); code != exitOK || ran(enable) {
+		t.Errorf("install again: exit %d, runs %q", code, f.runs)
+	}
+	// A timer file that changes (a new version's) is enabled again.
+	os.WriteFile(timer, []byte(managed.Marker+"\n[Timer]\nOnCalendar=daily\n"), 0o644)
+	f.runs = nil
+	if code := f.run("claude-profile", "setup", "install"); code != exitOK || !ran(enable) {
+		t.Errorf("install over an old timer: exit %d, runs %q", code, f.runs)
+	}
 	f.runs = nil
 	if code := f.run("claude-profile", "setup", "uninstall"); code != exitOK {
 		t.Fatalf("uninstall: exit %d: %s%s", code, f.out, f.errb)
@@ -595,7 +609,7 @@ func TestSetupPluginsUpdateTimerNeedsTheToolsName(t *testing.T) {
 	if code := f.run("claude-profile", "setup", "install"); code != exitFail {
 		t.Errorf("install: exit %d:\n%s", code, f.out)
 	}
-	if want := "not written  " + timer + " (this program is " + f.d.Self + ", which under that name is a launcher"; !strings.Contains(f.out.String(), want) {
+	if want := "not written  " + timer + " (this program's file is " + f.d.Self + ", and it was not run through a path named claude-profile… that leads to it"; !strings.Contains(f.out.String(), want) {
 		t.Errorf("install output lacks %q:\n%s", want, f.out)
 	}
 	if _, err := os.Stat(timer); !os.IsNotExist(err) {
@@ -605,7 +619,26 @@ func TestSetupPluginsUpdateTimerNeedsTheToolsName(t *testing.T) {
 		t.Errorf("runs: %q", f.runs)
 	}
 	f.run("claude-profile", "doctor")
-	if want := "note  the plugins of profile work are not updated by the timer: this program is " + f.d.Self; !strings.Contains(f.out.String(), want) {
+	if want := "note  the plugins of profile work are not updated by the timer: this program's file is " + f.d.Self; !strings.Contains(f.out.String(), want) {
 		t.Errorf("doctor lacks %q:\n%s", want, f.out)
+	}
+
+	// Run through a link named claude-profile to that file (as a package
+	// may install it), the units are written, and the service runs the link.
+	link := filepath.Join(f.root, "linkbin", "claude-profile")
+	os.MkdirAll(filepath.Dir(link), 0o755)
+	if err := os.Symlink(f.d.Self, link); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := filepath.EvalSymlinks(f.d.Self); err == nil {
+		f.d.Self = r
+	}
+	f.runs = nil
+	if code := f.run(link, "setup", "install"); code != exitOK {
+		t.Fatalf("install through the link: exit %d:\n%s%s", code, f.out, f.errb)
+	}
+	data, err := os.ReadFile(filepath.Join(f.home, ".config", "systemd", "user", "claude-profile-plugins-update.service"))
+	if err != nil || !strings.Contains(string(data), "ExecStart="+link+" plugins update\n") {
+		t.Errorf("service: %v:\n%s", err, data)
 	}
 }
