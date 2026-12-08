@@ -433,7 +433,8 @@ func TestALauncherSaysItsProfileLooksUnfinished(t *testing.T) {
 	f, c, _ := configsFixture(t)
 	f.config(newConfigFile)
 	dir := filepath.Join(f.home, ".claude-new")
-	finish := "log it in with CLAUDE_CONFIG_DIR=" + dir + " claude auth login, then finish its config with claude-profile apply --config new new"
+	// The config new names the account the login is for.
+	finish := "log it in with CLAUDE_CONFIG_DIR=" + dir + " claude auth login --claudeai --email new@example.com, then finish its config with claude-profile apply --config new new"
 	f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		if len(argv) > 2 && argv[1] == "auth" {
 			if err := os.WriteFile(filepath.Join(envOf(env)["CLAUDE_CONFIG_DIR"], ".claude.json"), []byte("{}"), 0o600); err != nil {

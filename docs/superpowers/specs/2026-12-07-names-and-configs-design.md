@@ -169,9 +169,15 @@ make it one under another; what is said of one is in the claude-profile
 spec). A
 profile XXX that is
 not logged in and has no config recorded, with a config XXX there (what
-a failed login leaves), is launched after a warning that says how to
-finish it (log in, then `apply --config XXX XXX`) and that recording
-`profiles.XXX.config` stops it. A `.claude.json` that cannot be read
+a failed login, or one into the wrong account, leaves), is launched
+after a warning that says how to finish it (log in, for the account
+`profiles.XXX.account` or the config XXX names when one does, then
+`apply --config XXX XXX`) and that recording
+`profiles.XXX.config` stops it. Logged in to another account than
+that one, with no config recorded (a logout after a wrong login that
+did not work), it is launched after a warning that names both accounts
+and says to log out, log in with `--email`, then `apply --config XXX
+XXX`. A `.claude.json` that cannot be read
 gets no warning: it says nothing of a login. Only `oauthAccount` is
 read, so a profile that authenticates another way (an API key) cannot be
 told apart, and is warned of until its config is recorded.

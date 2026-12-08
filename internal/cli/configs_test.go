@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +25,11 @@ type fakeClaude struct {
 	// fail maps the start of a command line (after "claude ") to make it
 	// fail.
 	fail map[string]bool
+	// account is the one auth login logs in as, whatever it is asked:
+	// new@example.com when it is "".
+	account string
+	// logoutKeeps makes auth logout exit 0 and leave the login as it is.
+	logoutKeeps bool
 	// calls are the command lines, without the program; envs their
 	// environments; stdins what each was given on stdin.
 	calls  []string
@@ -85,8 +91,13 @@ func (c *fakeClaude) run(argv, env []string, stdin io.Reader, stdout, stderr io.
 	switch {
 	case strings.HasPrefix(line, "auth login"):
 		return c.edit(global, func(v map[string]any) {
-			v["oauthAccount"] = map[string]any{"emailAddress": "new@example.com"}
+			v["oauthAccount"] = map[string]any{"emailAddress": cmp.Or(c.account, "new@example.com")}
 		})
+	case line == "auth logout":
+		if c.logoutKeeps {
+			return nil
+		}
+		return c.edit(global, func(v map[string]any) { delete(v, "oauthAccount") })
 	case strings.HasPrefix(line, "mcp add-json --scope user ") && len(args) == 6 && args[5] == "-":
 		// The real one refuses stdin inside a session.
 		if e["CLAUDECODE"] != "" {
@@ -1344,6 +1355,7 @@ func TestNewLogsInWithTheConfigsAccount(t *testing.T) {
 func TestNewFromThePickersGroupLogsInWithTheGroupsAccount(t *testing.T) {
 	f, c, _ := configsFixture(t)
 	f.config(`{"configs": {"fresh": {"from": "clean", "account": "new@example.com"}}}`)
+	c.account = "group@example.com"
 	w, err := load(f.d)
 	if err != nil {
 		t.Fatal(err)
@@ -1381,20 +1393,21 @@ func TestNewUsesTheBuiltInConfigNamedAfterTheProfile(t *testing.T) {
 // The account a config names is not something a profile is compared with:
 // apply and doctor's config check find no difference in it. What doctor
 // compares is the account the profile is logged in as with the one
-// recorded for the profile, which new took from the config.
+// recorded for the profile, which new took from the config. (new itself
+// refuses a login into another account: login_test.go.)
 func TestAConfigsAccountIsNotADifference(t *testing.T) {
 	f, _, _ := configsFixture(t)
 	// The fake login logs in as new@example.com whatever it is asked.
-	f.config(`{"configs": {"fresh": {"from": "clean", "account": "else@example.com"}}}`)
+	f.config(`{"configs": {"fresh": {"from": "clean", "account": "new@example.com"}}}`)
 	if code := f.run("claude-profile", "new", "fresh"); code != exitOK {
 		t.Fatalf("exit %d: %s", code, f.errb)
 	}
-	if want := "profile fresh logged in as new@example.com, not else@example.com"; !strings.Contains(f.errb.String(), want) {
-		t.Errorf("stderr lacks %q:\n%s", want, f.errb)
-	}
-	if got := f.recordedAccount("fresh"); got != "else@example.com" {
+	if got := f.recordedAccount("fresh"); got != "new@example.com" {
 		t.Errorf("profiles.fresh.account = %q", got)
 	}
+	// Both accounts changed by hand afterwards: the config's, and the one
+	// recorded for the profile.
+	f.config(`{"configs": {"fresh": {"from": "clean", "account": "else@example.com"}}, "profiles": {"fresh": {"config": "fresh", "account": "else@example.com"}}}`)
 	if code := f.run("claude-profile", "apply", "--dry-run", "fresh"); code != exitOK || !strings.Contains(f.out.String(), "profile fresh matches config fresh: nothing to do") {
 		t.Errorf("apply --dry-run: exit %d, %s%s", code, f.out, f.errb)
 	}
