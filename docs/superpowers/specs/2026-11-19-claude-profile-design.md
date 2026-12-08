@@ -814,10 +814,11 @@ give `claude` its `PATH` and, for marketplaces cloned over ssh,
   in `installed_plugins.json` afterwards is the change reported (`work: ID
   OLD -> NEW`), and the same version is compared again. A reinstall for
   `Differs` with the same version. Nothing for `Same`. On this machine
-  (a dry run, 9 December 2026) that is 18 `claude` processes a run, 7
-  marketplace refreshes and 11 plugins that cannot be compared (all
-  `superpowers-marketplace` ones, followed at a branch), where it was
-  about 170, one per plugin; so `TimeoutStartSec` stays at 15 minutes.
+  (a dry run, 9 December 2026) that is 20 `claude` processes a run, 7
+  marketplace refreshes and 13 plugins that cannot be compared (11
+  `superpowers-marketplace` ones, followed at a branch, and 2 from the
+  plugin directory), where it was about 170, one per plugin; so
+  `TimeoutStartSec` stays at 15 minutes.
 - **The reinstall.** `claude plugin uninstall ID --scope user
   --keep-data`, `claude plugin install ID --scope user` (never `-y`: a
   plugin that needs a command confirmed fails instead). Uninstall drops
