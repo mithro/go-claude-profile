@@ -115,7 +115,12 @@ Two binaries from one module, sharing `internal/config` (one
   under any other name (`claude`, `cc`) in the profile it works out.
   `setup install` makes the `claude-XXX` links. So a test's `argv[0]`
   matters: use `claude` or `cc` for the generic launcher, never a made-up
-  `claude-something`. `tmp`, and every name that starts with `profile`, names
+  `claude-something`. The same holds for a binary built to try by hand:
+  build it as `claude-profile` (`make build` in a worktree does, and so
+  does `go build -o _tmp/claude-profile ./cmd/claude-profile`), or a name
+  that starts with it. Under any other name, a short one like `cp` included, it is the
+  launcher, and every argument you give it goes to the real Claude in a
+  real profile. `tmp`, and every name that starts with `profile`, names
   nothing, neither a profile nor a config (`config.reservedNames`, exact
   words and prefixes: add the next reserved word there).
 - **`claude-chrome`** (`cmd/claude-chrome` → `internal/chromecli`) finds,
