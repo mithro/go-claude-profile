@@ -1,0 +1,421 @@
+package cli
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// pluginsClaude stands in for Claude Code's plugin commands as plugins
+// update uses them. Each marketplace's clone is plugins/marketplaces/M,
+// with each plugin at ./plugins/NAME; the copies sessions load are
+// plugins/cache/M/NAME/VERSION, recorded in installed_plugins.json as
+// Claude Code 2.1.339 records them.
+type pluginsClaude struct {
+	t *testing.T
+	// bump makes `plugin update ID` install the marketplace's copy under
+	// this version; without it the plugin is "already at the latest
+	// version", whatever its files.
+	bump map[string]string
+	// fail makes a command line (after "claude ") that starts with it fail.
+	fail  []string
+	calls []string
+	envs  []map[string]string
+}
+
+func (c *pluginsClaude) run(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	if filepath.Base(argv[0]) != "claude" {
+		return nil
+	}
+	args := argv[1:]
+	line := strings.Join(args, " ")
+	e := envOf(env)
+	c.calls, c.envs = append(c.calls, filepath.Base(e["CLAUDE_CONFIG_DIR"])+": "+line), append(c.envs, e)
+	for _, prefix := range c.fail {
+		if strings.HasPrefix(line, prefix) {
+			io.WriteString(stderr, "some detail\nthe last line of the error\n")
+			return errors.New("exit status 1")
+		}
+	}
+	dir := e["CLAUDE_CONFIG_DIR"]
+	switch {
+	case line == "plugin marketplace update":
+		return nil
+	case len(args) == 5 && args[1] == "update" && args[3] == "--scope" && args[4] == "user":
+		if v, ok := c.bump[args[2]]; ok {
+			return c.install(dir, args[2], v)
+		}
+		io.WriteString(stdout, "already at the latest version\n")
+		return nil
+	case len(args) == 6 && args[1] == "uninstall" && args[3] == "--scope" && args[4] == "user" && args[5] == "--keep-data":
+		id := args[2]
+		var path string
+		c.edit(filepath.Join(dir, "plugins", "installed_plugins.json"), func(v map[string]any) {
+			entries := object(v, "plugins")[id].([]any)
+			path = entries[0].(map[string]any)["installPath"].(string)
+			delete(object(v, "plugins"), id)
+		})
+		os.RemoveAll(path)
+		c.edit(filepath.Join(dir, "settings.json"), func(v map[string]any) { delete(object(v, "enabledPlugins"), id) })
+		return nil
+	case len(args) == 5 && args[1] == "install" && args[3] == "--scope" && args[4] == "user":
+		id := args[2]
+		name, _, _ := strings.Cut(id, "@")
+		_, market, _ := strings.Cut(id, "@")
+		var m struct {
+			Version string `json:"version"`
+		}
+		data, _ := os.ReadFile(filepath.Join(dir, "plugins", "marketplaces", market, "plugins", name, ".claude-plugin", "plugin.json"))
+		json.Unmarshal(data, &m)
+		if err := c.install(dir, id, m.Version); err != nil {
+			return err
+		}
+		c.edit(filepath.Join(dir, "settings.json"), func(v map[string]any) { object(v, "enabledPlugins")[id] = true })
+		return nil
+	}
+	return errors.New("the fake claude does not know: " + line)
+}
+
+// edit changes a JSON file as Claude Code does: written again whole, in
+// its own layout.
+func (c *pluginsClaude) edit(path string, change func(map[string]any)) {
+	c.t.Helper()
+	v := map[string]any{}
+	if data, err := os.ReadFile(path); err == nil {
+		if err := json.Unmarshal(data, &v); err != nil {
+			c.t.Fatal(err)
+		}
+	}
+	change(v)
+	data, _ := json.Marshal(v)
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		c.t.Fatal(err)
+	}
+}
+
+// install copies the marketplace's copy of id into the cache as version,
+// and records it.
+func (c *pluginsClaude) install(dir, id, version string) error {
+	name, market, _ := strings.Cut(id, "@")
+	src := filepath.Join(dir, "plugins", "marketplaces", market, "plugins", name)
+	dst := filepath.Join(dir, "plugins", "cache", market, name, version)
+	os.RemoveAll(dst)
+	if err := os.CopyFS(dst, os.DirFS(src)); err != nil {
+		return err
+	}
+	c.edit(filepath.Join(dir, "plugins", "installed_plugins.json"), func(v map[string]any) {
+		v["version"] = 2
+		object(v, "plugins")[id] = []any{map[string]any{"scope": "user", "installPath": dst, "version": version, "gitCommitSha": "0123"}}
+	})
+	return nil
+}
+
+// marketPlugin puts a plugin into a marketplace's clone, with a skill
+// whose text is body.
+func marketPlugin(f *fixture, dir, market, name, version, body string) {
+	clone := filepath.Join(dir, "plugins", "marketplaces", market)
+	f.write(filepath.Join(clone, "plugins", name, ".claude-plugin", "plugin.json"), `{"name": "`+name+`", "version": "`+version+`"}`, 0o644)
+	f.write(filepath.Join(clone, "plugins", name, "skills", name, "SKILL.md"), body, 0o644)
+	manifest := filepath.Join(clone, ".claude-plugin", "marketplace.json")
+	m := map[string]any{"name": market}
+	if data, err := os.ReadFile(manifest); err == nil {
+		json.Unmarshal(data, &m)
+	}
+	list, _ := m["plugins"].([]any)
+	list = slices.DeleteFunc(list, func(e any) bool { return e.(map[string]any)["name"] == name })
+	m["plugins"] = append(list, map[string]any{"name": name, "source": "./plugins/" + name})
+	data, _ := json.Marshal(m)
+	f.write(manifest, string(data), 0o644)
+	known := filepath.Join(dir, "plugins", "known_marketplaces.json")
+	k := map[string]any{}
+	if data, err := os.ReadFile(known); err == nil {
+		json.Unmarshal(data, &k)
+	}
+	k[market] = map[string]any{"source": map[string]any{"source": "github", "repo": "me/" + market}, "installLocation": clone}
+	data, _ = json.Marshal(k)
+	f.write(known, string(data), 0o644)
+}
+
+// pluginsFixture has the profile work with plugins from the marketplace
+// mine, each installed from the clone as it is now:
+//   - tidy, on, which nothing changes;
+//   - fixer, off, and lint, with no enabledPlugins entry: the clone's
+//     files change after install, under the same version;
+//   - bump, on, whose update brings a new version;
+//   - a plugin synced from the account and one installed for a project.
+func pluginsFixture(t *testing.T) (*fixture, *pluginsClaude, string) {
+	t.Helper()
+	f := newFixture(t)
+	f.profile("default", "me@example.com")
+	work := f.profile("work", "w@example.com")
+	c := &pluginsClaude{t: t, bump: map[string]string{}}
+	f.d.Run = c.run
+	for _, name := range []string{"tidy", "fixer", "lint", "bump"} {
+		marketPlugin(f, work, "mine", name, "1.0.0", name+" v1\n")
+		if err := c.install(work, name+"@mine", "1.0.0"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.edit(filepath.Join(work, "plugins", "installed_plugins.json"), func(v map[string]any) {
+		object(v, "plugins")["data@synced"] = []any{map[string]any{"scope": "user", "installPath": "/nowhere", "version": "1"}}
+		object(v, "plugins")["proj@mine"] = []any{map[string]any{"scope": "project", "projectPath": "/work/repo", "installPath": "/nowhere", "version": "1"}}
+	})
+	f.write(filepath.Join(work, "settings.json"), "{\n  \"model\": \"opus\",\n  \"enabledPlugins\": {\n    \"tidy@mine\": true,\n    \"fixer@mine\": false,\n    \"bump@mine\": true\n  }\n}\n", 0o644)
+	marketPlugin(f, work, "mine", "fixer", "1.0.0", "fixer v1, mended\n")
+	marketPlugin(f, work, "mine", "lint", "1.0.0", "lint v1, mended\n")
+	c.calls = nil
+	return f, c, work
+}
+
+func TestPluginsUpdate(t *testing.T) {
+	f, c, work := pluginsFixture(t)
+	settings, _ := os.ReadFile(filepath.Join(work, "settings.json"))
+	c.bump["bump@mine"] = "1.1.0"
+	if code := f.run("claude-profile", "plugins", "update"); code != exitOK {
+		t.Fatalf("exit %d: %s%s", code, f.out, f.errb)
+	}
+	want := "work: bump@mine 1.0.0 -> 1.1.0\n" +
+		"work: fixer@mine 1.0.0 reinstalled (same version, new content)\n" +
+		"work: lint@mine 1.0.0 reinstalled (same version, new content)\n"
+	if f.out.String() != want {
+		t.Errorf("stdout:\n%s\nwant:\n%s", f.out, want)
+	}
+	if f.errb.Len() != 0 {
+		t.Errorf("stderr: %s", f.errb)
+	}
+	// The default profile, reserved for Claude Desktop, is not touched; the
+	// synced and project plugins are not updated.
+	wantCalls := []string{
+		".claude-work: plugin marketplace update",
+		".claude-work: plugin update bump@mine --scope user",
+		".claude-work: plugin update fixer@mine --scope user",
+		".claude-work: plugin uninstall fixer@mine --scope user --keep-data",
+		".claude-work: plugin install fixer@mine --scope user",
+		".claude-work: plugin update lint@mine --scope user",
+		".claude-work: plugin uninstall lint@mine --scope user --keep-data",
+		".claude-work: plugin install lint@mine --scope user",
+		".claude-work: plugin update tidy@mine --scope user",
+	}
+	if !slices.Equal(c.calls, wantCalls) {
+		t.Errorf("calls:\n%s\nwant:\n%s", strings.Join(c.calls, "\n"), strings.Join(wantCalls, "\n"))
+	}
+	// On and off as they were: fixer off, lint with no entry, and the file
+	// as it was, byte for byte.
+	if now, _ := os.ReadFile(filepath.Join(work, "settings.json")); string(now) != string(settings) {
+		t.Errorf("settings.json is now %s, was %s", now, settings)
+	}
+	// The copies are the marketplace's now.
+	for _, name := range []string{"fixer", "lint"} {
+		data, err := os.ReadFile(filepath.Join(work, "plugins", "cache", "mine", name, "1.0.0", "skills", name, "SKILL.md"))
+		if err != nil || string(data) != name+" v1, mended\n" {
+			t.Errorf("%s's copy: %q, %v", name, data, err)
+		}
+	}
+	// Again: nothing to do.
+	c.calls = nil
+	delete(c.bump, "bump@mine")
+	if code := f.run("claude-profile", "plugins", "update"); code != exitOK || f.out.Len() != 0 {
+		t.Errorf("again: exit %d: %s%s", code, f.out, f.errb)
+	}
+	if len(c.calls) != 5 {
+		t.Errorf("again: %q", c.calls)
+	}
+}
+
+// Each claude runs in the profile, without the calling session's
+// variables.
+func TestPluginsUpdateEnvironment(t *testing.T) {
+	f, c, work := pluginsFixture(t)
+	f.d.Env["CLAUDECODE"] = "1"
+	f.d.Env["CLAUDE_CODE_ENTRYPOINT"] = "cli"
+	f.d.Env["CLAUDE_CONFIG_DIR"] = "/elsewhere"
+	if code := f.run("claude-profile", "plugins", "update", "work"); code != exitOK {
+		t.Fatalf("exit %d: %s%s", code, f.out, f.errb)
+	}
+	for i, e := range c.envs {
+		if e["CLAUDE_CONFIG_DIR"] != work || e["CLAUDECODE"] != "" || e["CLAUDE_CODE_ENTRYPOINT"] != "" || e["HOME"] != f.home {
+			t.Errorf("%s: environment %v", c.calls[i], e)
+		}
+	}
+}
+
+func TestPluginsUpdateVerbose(t *testing.T) {
+	f, _, _ := pluginsFixture(t)
+	if code := f.run("claude-profile", "plugins", "update", "-v"); code != exitOK {
+		t.Fatalf("exit %d: %s%s", code, f.out, f.errb)
+	}
+	for _, want := range []string{
+		"work: bump@mine 1.0.0 unchanged\n",
+		"work: tidy@mine 1.0.0 unchanged\n",
+		"work: data@synced skipped: synced from the claude.ai account, which Claude Code updates itself\n",
+		"work: proj@mine skipped: installed in project scope in /work/repo, which this does not update\n",
+		"work: fixer@mine 1.0.0 reinstalled (same version, new content)\n",
+	} {
+		if !strings.Contains(f.out.String(), want) {
+			t.Errorf("stdout lacks %q:\n%s", want, f.out)
+		}
+	}
+}
+
+// --dry-run runs no claude and changes nothing: it compares with the
+// marketplaces as they were last fetched.
+func TestPluginsUpdateDryRun(t *testing.T) {
+	f, c, work := pluginsFixture(t)
+	marketPlugin(f, work, "mine", "bump", "1.2.0", "bump v1.2\n")
+	before := snapshot(t, work)
+	if code := f.run("claude-profile", "plugins", "update", "--dry-run"); code != exitOK {
+		t.Fatalf("exit %d: %s%s", code, f.out, f.errb)
+	}
+	if len(c.calls) != 0 {
+		t.Errorf("dry run ran %q", c.calls)
+	}
+	for _, want := range []string{
+		"work: bump@mine 1.0.0 -> 1.2.0 (would be updated)\n",
+		"work: fixer@mine would be reinstalled (same version, new content: changed: skills/fixer/SKILL.md)\n",
+		"work: lint@mine would be reinstalled",
+	} {
+		if !strings.Contains(f.out.String(), want) {
+			t.Errorf("stdout lacks %q:\n%s", want, f.out)
+		}
+	}
+	if strings.Contains(f.out.String(), "tidy") {
+		t.Errorf("an unchanged plugin is listed:\n%s", f.out)
+	}
+	if after := snapshot(t, work); !slices.Equal(before, after) {
+		t.Errorf("dry run changed the profile")
+	}
+	if _, err := os.Stat(filepath.Join(f.home, ".local", "state", "claude-profile", "plugins-update.lock")); err == nil {
+		t.Errorf("dry run made the lock file")
+	}
+}
+
+func snapshot(t *testing.T, dir string) []string {
+	t.Helper()
+	var out []string
+	filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
+		if err == nil && !e.IsDir() {
+			data, _ := os.ReadFile(path)
+			out = append(out, path+"="+string(data))
+		}
+		return nil
+	})
+	return out
+}
+
+// One profile's failure is said, the rest go on, and the status is 1.
+func TestPluginsUpdateFailures(t *testing.T) {
+	f, c, _ := pluginsFixture(t)
+	other := f.profile("other", "o@example.com")
+	marketPlugin(f, other, "mine", "tidy", "1.0.0", "tidy v1\n")
+	c.install(other, "tidy@mine", "1.0.0")
+	marketPlugin(f, other, "mine", "tidy", "1.0.0", "tidy v1, mended\n")
+	c.calls = nil
+	c.fail = []string{"plugin marketplace update", "plugin update bump@mine"}
+	if code := f.run("claude-profile", "plugins", "update"); code != exitFail {
+		t.Fatalf("exit %d, want %d: %s%s", code, exitFail, f.out, f.errb)
+	}
+	for _, want := range []string{
+		"claude-profile: other: marketplaces not all refreshed: claude plugin marketplace update: exit status 1: the last line of the error\n",
+		"claude-profile: work: bump@mine: claude plugin update bump@mine --scope user: exit status 1: the last line of the error\n",
+	} {
+		if !strings.Contains(f.errb.String(), want) {
+			t.Errorf("stderr lacks %q:\n%s", want, f.errb)
+		}
+	}
+	for _, want := range []string{"other: tidy@mine 1.0.0 reinstalled", "work: fixer@mine 1.0.0 reinstalled"} {
+		if !strings.Contains(f.out.String(), want) {
+			t.Errorf("stdout lacks %q:\n%s", want, f.out)
+		}
+	}
+}
+
+// A plugin uninstalled and then not installed again is said loudly, with
+// the command that installs it.
+func TestPluginsUpdateInstallFails(t *testing.T) {
+	f, c, work := pluginsFixture(t)
+	c.fail = []string{"plugin install fixer@mine"}
+	if code := f.run("claude-profile", "plugins", "update", "work"); code != exitFail {
+		t.Fatalf("exit %d: %s%s", code, f.out, f.errb)
+	}
+	want := "fixer@mine: UNINSTALLED and not installed again: claude plugin install fixer@mine --scope user: exit status 1: the last line of the error; install it with: CLAUDE_CONFIG_DIR=" + work + " claude plugin install fixer@mine --scope user"
+	if !strings.Contains(f.errb.String(), want) {
+		t.Errorf("stderr lacks %q:\n%s", want, f.errb)
+	}
+}
+
+// The profile reserved for Claude Desktop is refused by name, as apply
+// refuses it; a profile whose plugins are another's is left.
+func TestPluginsUpdateRefusals(t *testing.T) {
+	f, c, work := pluginsFixture(t)
+	if code := f.run("claude-profile", "plugins", "update", "default"); code != exitUsage || !strings.Contains(f.errb.String(), "reserved for Claude Desktop") {
+		t.Errorf("default: exit %d: %s", code, f.errb)
+	}
+	if code := f.run("claude-profile", "plugins"); code != exitUsage {
+		t.Errorf("no subcommand: exit %d", code)
+	}
+	if code := f.run("claude-profile", "plugins", "update", "nosuch"); code != exitUsage {
+		t.Errorf("no such profile: exit %d", code)
+	}
+	linked := f.profile("linked", "l@example.com")
+	if err := os.Symlink(filepath.Join(work, "plugins"), filepath.Join(linked, "plugins")); err != nil {
+		t.Fatal(err)
+	}
+	c.calls = nil
+	if code := f.run("claude-profile", "plugins", "update", "linked"); code != exitOK {
+		t.Errorf("linked: exit %d: %s", code, f.errb)
+	}
+	if len(c.calls) != 0 || !strings.Contains(f.errb.String(), "plugins not updated: "+filepath.Join(linked, "plugins")+" is a link") {
+		t.Errorf("linked: calls %q, stderr %s", c.calls, f.errb)
+	}
+}
+
+// A copy that still differs after the reinstall is a failure, not a
+// reinstall every hour without a word.
+func TestPluginsUpdateStillDiffers(t *testing.T) {
+	f, c, work := pluginsFixture(t)
+	f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
+		err := c.run(argv, env, stdin, stdout, stderr)
+		if len(argv) > 2 && argv[2] == "install" {
+			f.write(filepath.Join(work, "plugins", "cache", "mine", "lint", "1.0.0", "generated.json"), "{}", 0o644)
+		}
+		return err
+	}
+	if code := f.run("claude-profile", "plugins", "update", "work"); code != exitFail {
+		t.Fatalf("exit %d: %s%s", code, f.out, f.errb)
+	}
+	if want := "lint@mine: reinstalled, but its copy still differs from the marketplace's (removed: generated.json)"; !strings.Contains(f.errb.String(), want) {
+		t.Errorf("stderr lacks %q:\n%s", want, f.errb)
+	}
+}
+
+func TestRestoreEnabled(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	before := []byte("{\"a\": 1,\n \"enabledPlugins\": {\"x@m\": false}}\n")
+	os.WriteFile(path, []byte(`{"a":1,"enabledPlugins":{"x@m":true}}`), 0o644)
+	if err := restoreEnabled(path, "x@m", before, true); err != nil {
+		t.Fatal(err)
+	}
+	if now, _ := os.ReadFile(path); string(now) != string(before) {
+		t.Errorf("not restored: %s", now)
+	}
+	// Something else changed too: left, and said.
+	os.WriteFile(path, []byte(`{"a":2,"enabledPlugins":{"x@m":true}}`), 0o644)
+	if err := restoreEnabled(path, "x@m", before, true); err == nil || !strings.Contains(err.Error(), "was false and is true") {
+		t.Errorf("err = %v", err)
+	}
+	// No file before: none after.
+	os.WriteFile(path, []byte(`{"enabledPlugins":{"x@m":true}}`), 0o644)
+	if err := restoreEnabled(path, "x@m", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("settings.json made: %v", err)
+	}
+}
