@@ -306,6 +306,11 @@ func (m *Monitor) line(r monitor.Row, v monitor.View, cursor bool) string {
 		switch {
 		case r.Alert:
 			base = "31;1"
+		case r.Dim:
+			// Suspended: dark grey, apart from the faint of a session
+			// that runs and is not busy (which some terminals barely
+			// draw differently from plain text).
+			base = "90"
 		case !r.Busy:
 			base = "2"
 		}

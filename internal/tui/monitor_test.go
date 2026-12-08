@@ -421,3 +421,27 @@ func TestMonitorCursorFollowsItsSession(t *testing.T) {
 		t.Errorf("after its session ended, the cursor is on %+v", r)
 	}
 }
+
+// A suspended session is drawn in dark grey, apart from a running one
+// that is idle (faint) or busy (plain).
+func TestMonitorSuspendedIsGrey(t *testing.T) {
+	m := NewMonitor()
+	m.Colour = true
+	m.Update(MsgResize{140, 20})
+	snap := monitorSnap(3)
+	snap.Sessions[2].State = sessions.Suspended
+	snap.Sessions[2].Status = ""
+	m.Update(MsgMonitor{Snap: snap, Full: true})
+	style := map[string]string{}
+	for _, l := range m.View() {
+		for _, name := range []string{"session-00", "session-01", "session-02"} {
+			if strings.Contains(stripSGR(l), name) {
+				i := strings.Index(l, name)
+				style[name] = l[strings.LastIndex(l[:i], "\x1b["):i]
+			}
+		}
+	}
+	if !strings.Contains(style["session-02"], "90") || strings.Contains(style["session-01"], "90") || strings.Contains(style["session-00"], "90") {
+		t.Errorf("styles before the names: %q", style)
+	}
+}
