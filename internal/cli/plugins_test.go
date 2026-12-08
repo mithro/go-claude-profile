@@ -19,10 +19,6 @@ import (
 // Claude Code 2.1.339 records them.
 type pluginsClaude struct {
 	t *testing.T
-	// bump makes `plugin update ID` install the marketplace's copy under
-	// this version; without it the plugin is "already at the latest
-	// version", whatever its files.
-	bump map[string]string
 	// fail makes a command line (after "claude ") that starts with it fail.
 	fail  []string
 	calls []string
@@ -48,8 +44,18 @@ func (c *pluginsClaude) run(argv, env []string, stdin io.Reader, stdout, stderr 
 	case line == "plugin marketplace update":
 		return nil
 	case len(args) == 5 && args[1] == "update" && args[3] == "--scope" && args[4] == "user":
-		if v, ok := c.bump[args[2]]; ok {
-			return c.install(dir, args[2], v)
+		// Another version in the marketplace's clone is installed;
+		// the same one is "already at the latest version", whatever its
+		// files.
+		id := args[2]
+		installed := readJSONFile(filepath.Join(dir, "plugins", "installed_plugins.json"))
+		entries, _ := object(installed, "plugins")[id].([]any)
+		have := ""
+		if len(entries) > 0 {
+			have, _ = entries[0].(map[string]any)["version"].(string)
+		}
+		if v := marketVersion(dir, id); v != "" && v != have {
+			return c.install(dir, id, v)
 		}
 		io.WriteString(stdout, "already at the latest version\n")
 		return nil
@@ -66,20 +72,28 @@ func (c *pluginsClaude) run(argv, env []string, stdin io.Reader, stdout, stderr 
 		return nil
 	case len(args) == 5 && args[1] == "install" && args[3] == "--scope" && args[4] == "user":
 		id := args[2]
-		name, _, _ := strings.Cut(id, "@")
-		_, market, _ := strings.Cut(id, "@")
-		var m struct {
-			Version string `json:"version"`
-		}
-		data, _ := os.ReadFile(filepath.Join(dir, "plugins", "marketplaces", market, "plugins", name, ".claude-plugin", "plugin.json"))
-		json.Unmarshal(data, &m)
-		if err := c.install(dir, id, m.Version); err != nil {
+		if err := c.install(dir, id, marketVersion(dir, id)); err != nil {
 			return err
 		}
 		c.edit(filepath.Join(dir, "settings.json"), func(v map[string]any) { object(v, "enabledPlugins")[id] = true })
 		return nil
 	}
 	return errors.New("the fake claude does not know: " + line)
+}
+
+// marketVersion is the version of id's copy in its marketplace's clone.
+func marketVersion(dir, id string) string {
+	name, market, _ := strings.Cut(id, "@")
+	m, _ := readJSONFile(filepath.Join(dir, "plugins", "marketplaces", market, "plugins", name, ".claude-plugin", "plugin.json"))["version"].(string)
+	return m
+}
+
+func readJSONFile(path string) map[string]any {
+	v := map[string]any{}
+	if data, err := os.ReadFile(path); err == nil {
+		json.Unmarshal(data, &v)
+	}
+	return v
 }
 
 // edit changes a JSON file as Claude Code does: written again whole, in
@@ -147,14 +161,17 @@ func marketPlugin(f *fixture, dir, market, name, version, body string) {
 //   - tidy, on, which nothing changes;
 //   - fixer, off, and lint, with no enabledPlugins entry: the clone's
 //     files change after install, under the same version;
-//   - bump, on, whose update brings a new version;
+//   - bump, on, whose marketplace gives a new version after install;
+//   - follows, from a repository of its own followed at its branch, which
+//     cannot be compared, and odd, from a marketplace the profile does
+//     not know;
 //   - a plugin synced from the account and one installed for a project.
 func pluginsFixture(t *testing.T) (*fixture, *pluginsClaude, string) {
 	t.Helper()
 	f := newFixture(t)
 	f.profile("default", "me@example.com")
 	work := f.profile("work", "w@example.com")
-	c := &pluginsClaude{t: t, bump: map[string]string{}}
+	c := &pluginsClaude{t: t}
 	f.d.Run = c.run
 	for _, name := range []string{"tidy", "fixer", "lint", "bump"} {
 		marketPlugin(f, work, "mine", name, "1.0.0", name+" v1\n")
@@ -165,10 +182,16 @@ func pluginsFixture(t *testing.T) (*fixture, *pluginsClaude, string) {
 	c.edit(filepath.Join(work, "plugins", "installed_plugins.json"), func(v map[string]any) {
 		object(v, "plugins")["data@synced"] = []any{map[string]any{"scope": "user", "installPath": "/nowhere", "version": "1"}}
 		object(v, "plugins")["proj@mine"] = []any{map[string]any{"scope": "project", "projectPath": "/work/repo", "installPath": "/nowhere", "version": "1"}}
+		object(v, "plugins")["follows@mine"] = []any{map[string]any{"scope": "user", "installPath": "/nowhere", "version": "2.0.0", "gitCommitSha": "cccc"}}
+		object(v, "plugins")["odd@elsewhere"] = []any{map[string]any{"scope": "user", "installPath": "/nowhere", "version": "1"}}
+	})
+	c.edit(filepath.Join(work, "plugins", "marketplaces", "mine", ".claude-plugin", "marketplace.json"), func(v map[string]any) {
+		v["plugins"] = append(v["plugins"].([]any), map[string]any{"name": "follows", "source": map[string]any{"source": "url", "url": "https://example.com/follows.git"}})
 	})
 	f.write(filepath.Join(work, "settings.json"), "{\n  \"model\": \"opus\",\n  \"enabledPlugins\": {\n    \"tidy@mine\": true,\n    \"fixer@mine\": false,\n    \"bump@mine\": true\n  }\n}\n", 0o644)
 	marketPlugin(f, work, "mine", "fixer", "1.0.0", "fixer v1, mended\n")
 	marketPlugin(f, work, "mine", "lint", "1.0.0", "lint v1, mended\n")
+	marketPlugin(f, work, "mine", "bump", "1.1.0", "bump v1.1\n")
 	c.calls = nil
 	return f, c, work
 }
@@ -176,7 +199,6 @@ func pluginsFixture(t *testing.T) (*fixture, *pluginsClaude, string) {
 func TestPluginsUpdate(t *testing.T) {
 	f, c, work := pluginsFixture(t)
 	settings, _ := os.ReadFile(filepath.Join(work, "settings.json"))
-	c.bump["bump@mine"] = "1.1.0"
 	if code := f.run("claude-profile", "plugins", "update"); code != exitOK {
 		t.Fatalf("exit %d: %s%s", code, f.out, f.errb)
 	}
@@ -190,17 +212,18 @@ func TestPluginsUpdate(t *testing.T) {
 		t.Errorf("stderr: %s", f.errb)
 	}
 	// The default profile, reserved for Claude Desktop, is not touched; the
-	// synced and project plugins are not updated.
+	// synced and project plugins are not updated. claude plugin update runs
+	// only for a new version (bump) and a copy that cannot be compared
+	// (follows); not for one the marketplace does not offer (odd), nor for
+	// one that is the marketplace's (tidy).
 	wantCalls := []string{
 		".claude-work: plugin marketplace update",
 		".claude-work: plugin update bump@mine --scope user",
-		".claude-work: plugin update fixer@mine --scope user",
 		".claude-work: plugin uninstall fixer@mine --scope user --keep-data",
 		".claude-work: plugin install fixer@mine --scope user",
-		".claude-work: plugin update lint@mine --scope user",
+		".claude-work: plugin update follows@mine --scope user",
 		".claude-work: plugin uninstall lint@mine --scope user --keep-data",
 		".claude-work: plugin install lint@mine --scope user",
-		".claude-work: plugin update tidy@mine --scope user",
 	}
 	if !slices.Equal(c.calls, wantCalls) {
 		t.Errorf("calls:\n%s\nwant:\n%s", strings.Join(c.calls, "\n"), strings.Join(wantCalls, "\n"))
@@ -219,12 +242,11 @@ func TestPluginsUpdate(t *testing.T) {
 	}
 	// Again: nothing to do.
 	c.calls = nil
-	delete(c.bump, "bump@mine")
 	if code := f.run("claude-profile", "plugins", "update"); code != exitOK || f.out.Len() != 0 {
 		t.Errorf("again: exit %d: %s%s", code, f.out, f.errb)
 	}
-	if len(c.calls) != 5 {
-		t.Errorf("again: %q", c.calls)
+	if want := []string{".claude-work: plugin marketplace update", ".claude-work: plugin update follows@mine --scope user"}; !slices.Equal(c.calls, want) {
+		t.Errorf("again: %q, want %q", c.calls, want)
 	}
 }
 
@@ -235,8 +257,14 @@ func TestPluginsUpdateEnvironment(t *testing.T) {
 	f.d.Env["CLAUDECODE"] = "1"
 	f.d.Env["CLAUDE_CODE_ENTRYPOINT"] = "cli"
 	f.d.Env["CLAUDE_CONFIG_DIR"] = "/elsewhere"
+	f.d.Env["XDG_STATE_HOME"] = filepath.Join(f.root, "state")
 	if code := f.run("claude-profile", "plugins", "update", "work"); code != exitOK {
 		t.Fatalf("exit %d: %s%s", code, f.out, f.errb)
+	}
+	// The lock is under HOME whatever XDG_STATE_HOME says: the timer's
+	// environment and a shell's may differ in it.
+	if _, err := os.Stat(filepath.Join(f.home, ".local", "state", "claude-profile", "plugins-update.lock")); err != nil {
+		t.Errorf("lock: %v", err)
 	}
 	for i, e := range c.envs {
 		if e["CLAUDE_CONFIG_DIR"] != work || e["CLAUDECODE"] != "" || e["CLAUDE_CODE_ENTRYPOINT"] != "" || e["HOME"] != f.home {
@@ -251,8 +279,10 @@ func TestPluginsUpdateVerbose(t *testing.T) {
 		t.Fatalf("exit %d: %s%s", code, f.out, f.errb)
 	}
 	for _, want := range []string{
-		"work: bump@mine 1.0.0 unchanged\n",
+		"work: bump@mine 1.0.0 -> 1.1.0\n",
 		"work: tidy@mine 1.0.0 unchanged\n",
+		"work: follows@mine 2.0.0: content not compared (its source (url) is outside the marketplace and names no commit)\n",
+		"work: odd@elsewhere skipped: its marketplace elsewhere is not in known_marketplaces.json, so claude plugin update cannot update it\n",
 		"work: data@synced skipped: synced from the claude.ai account, which Claude Code updates itself\n",
 		"work: proj@mine skipped: installed in project scope in /work/repo, which this does not update\n",
 		"work: fixer@mine 1.0.0 reinstalled (same version, new content)\n",
@@ -292,6 +322,20 @@ func TestPluginsUpdateDryRun(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(f.home, ".local", "state", "claude-profile", "plugins-update.lock")); err == nil {
 		t.Errorf("dry run made the lock file")
+	}
+
+	// It runs no claude, so it needs none; a copy that cannot be compared
+	// is one claude plugin update would check, with no version guessed.
+	os.Remove(filepath.Join(f.bin, "claude"))
+	if code := f.run("claude-profile", "plugins", "update", "--dry-run", "-v"); code != exitOK {
+		t.Fatalf("without claude: exit %d: %s%s", code, f.out, f.errb)
+	}
+	if want := "work: follows@mine 2.0.0 would be checked by claude plugin update (content not compared: its source (url) is outside the marketplace and names no commit)\n"; !strings.Contains(f.out.String(), want) {
+		t.Errorf("stdout lacks %q:\n%s", want, f.out)
+	}
+	// A real run does need it.
+	if code := f.run("claude-profile", "plugins", "update"); code == exitOK {
+		t.Errorf("without claude: exit %d", code)
 	}
 }
 

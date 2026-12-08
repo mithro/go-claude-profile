@@ -19,7 +19,6 @@ import (
 	"github.com/mithro/go-claude-profile/internal/profile"
 	"github.com/mithro/go-claude-profile/internal/term"
 	"github.com/mithro/go-claude-profile/internal/usage"
-	"github.com/mithro/go-claude-profile/internal/xdg"
 )
 
 func init() {
@@ -65,13 +64,14 @@ func cmdPlugins(args []string, d Deps) int {
 			ps = append(ps, p)
 		}
 	}
-	claude, err := launch.ResolveClaude(w.cfg.ClaudePath, d.Env["PATH"], w.home, d.Self)
-	if err != nil {
-		return fail(d, err)
-	}
+	// A dry run runs no claude, so needs none.
+	claude := ""
 	if *dryRun {
 		fmt.Fprintf(d.Stderr, "Compared with each marketplace as last fetched; nothing is fetched or changed.\n")
 	} else {
+		if claude, err = launch.ResolveClaude(w.cfg.ClaudePath, d.Env["PATH"], w.home, d.Self); err != nil {
+			return fail(d, err)
+		}
 		unlock, err := lockPluginsUpdate(d, w)
 		if err != nil {
 			return fail(d, err)
@@ -91,10 +91,20 @@ func cmdPlugins(args []string, d Deps) int {
 	return exitOK
 }
 
+// pluginsStateDir is where plugins update keeps its lock and its records:
+// ~/.local/state/claude-profile, from HOME alone. The timer runs in the
+// systemd user manager's environment, and a run typed by hand in a
+// shell's, and XDG_STATE_HOME may be set in one and not the other: both
+// must find the same files.
+func pluginsStateDir(w *world) string {
+	return filepath.Join(w.home, ".local", "state", "claude-profile")
+}
+
 // lockPluginsUpdate makes runs one at a time (the timer's and one typed by
-// hand): two would run Claude Code's plugin commands on the same files.
+// hand, which waits for the timer's to end): two would run Claude Code's
+// plugin commands on the same files.
 func lockPluginsUpdate(d Deps, w *world) (unlock func(), err error) {
-	dir := filepath.Join(xdg.Dir(d.Env, "XDG_STATE_HOME", filepath.Join(w.home, ".local", "state")), "claude-profile")
+	dir := pluginsStateDir(w)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
@@ -199,16 +209,12 @@ func (u *pluginUpdate) run() bool {
 			toolName, u.p.Name, link)
 		return u.ok
 	}
-	if u.dryRun {
-		for _, in := range mine {
-			u.compareOnly(in)
-		}
-		return u.ok
-	}
 	// Every marketplace's listing, then each plugin from it. One that
 	// cannot be fetched fails the run, and the rest still go on.
-	if err := u.claudeRun("plugin", "marketplace", "update"); err != nil {
-		u.failed("marketplaces not all refreshed: %v", err)
+	if !u.dryRun {
+		if err := u.claudeRun("plugin", "marketplace", "update"); err != nil {
+			u.failed("marketplaces not all refreshed: %v", err)
+		}
 	}
 	for _, in := range mine {
 		u.update(in)
@@ -216,54 +222,75 @@ func (u *pluginUpdate) run() bool {
 	return u.ok
 }
 
-// compareOnly says, for --dry-run, what an update would do to in, as far
-// as the marketplace's clone on disk tells.
-func (u *pluginUpdate) compareOnly(in plugins.Install) {
-	c, err := plugins.Compare(u.p.Dir, in)
-	switch {
-	case err != nil:
-		u.failed("%s: %v", in.ID, err)
-	case c.Version != "" && c.Version != in.Version:
-		u.changed("%s %s -> %s (would be updated)", in.ID, in.Version, c.Version)
-	case c.Verdict == plugins.Differs:
-		u.changed("%s would be reinstalled (same version, new content: %s)", in.ID, c.Why)
-	case c.Verdict == plugins.Unknown:
-		u.note("%s %s: content not compared (%s)", in.ID, in.Version, c.Why)
-	default:
-		u.note("%s %s unchanged", in.ID, in.Version)
-	}
-}
-
-// update updates one plugin: claude plugin update, which goes by the
-// version alone, and then, where the version is the same and the copy
-// differs from the marketplace's, a reinstall that fetches the change.
+// update brings one plugin up to date. It compares the installed copy with
+// the marketplace's first, so that claude runs only where there is
+// something to do:
+//   - claude plugin update where the copy cannot be compared, or where the
+//     marketplace gives another version (it goes by the version alone);
+//   - a reinstall, which fetches the change, where the version is the
+//     same and the copy differs;
+//   - nothing where the copy is the marketplace's, and nothing for a
+//     plugin the marketplace does not offer (claude plugin update would
+//     only fail on it, every hour).
+//
+// With --dry-run it says which of these it would do.
 func (u *pluginUpdate) update(in plugins.Install) {
-	if err := u.claudeRun("plugin", "update", in.ID, "--scope", "user"); err != nil {
+	c, err := plugins.Compare(u.p.Dir, in)
+	if err != nil {
 		u.failed("%s: %v", in.ID, err)
 		return
 	}
-	now, ok, err := u.installed(in.ID)
-	switch {
-	case err != nil:
-		u.failed("%s: %v", in.ID, err)
-		return
-	case !ok:
-		u.failed("%s: not installed after claude plugin update", in.ID)
-		return
-	case now.Version != in.Version:
-		u.changed("%s %s -> %s", in.ID, in.Version, now.Version)
+	if c.Verdict == plugins.NotOffered {
+		u.note("%s skipped: %s, so claude plugin update cannot update it", in.ID, c.Why)
 		return
 	}
-	c, err := plugins.Compare(u.p.Dir, now)
-	switch {
-	case err != nil:
-		u.failed("%s: %v", in.ID, err)
-	case c.Verdict == plugins.Differs:
-		u.reinstall(now, c.Why)
-	case c.Verdict == plugins.Unknown:
-		u.note("%s %s: content not compared (%s)", in.ID, in.Version, c.Why)
-	default:
+	if c.Verdict == plugins.Unknown || c.Version != "" && c.Version != in.Version {
+		if u.dryRun {
+			if c.Verdict == plugins.Unknown {
+				u.note("%s %s would be checked by claude plugin update (content not compared: %s)", in.ID, in.Version, c.Why)
+			} else {
+				u.changed("%s %s -> %s (would be updated)", in.ID, in.Version, c.Version)
+			}
+			return
+		}
+		if err := u.claudeRun("plugin", "update", in.ID, "--scope", "user"); err != nil {
+			u.failed("%s: %v", in.ID, err)
+			return
+		}
+		now, ok, err := u.installed(in.ID)
+		switch {
+		case err != nil:
+			u.failed("%s: %v", in.ID, err)
+			return
+		case !ok:
+			u.failed("%s: not installed after claude plugin update", in.ID)
+			return
+		case now.Version != in.Version:
+			u.changed("%s %s -> %s", in.ID, in.Version, now.Version)
+			return
+		case c.Verdict == plugins.Unknown:
+			u.note("%s %s: content not compared (%s)", in.ID, in.Version, c.Why)
+			return
+		}
+		// The marketplace gives another version and the update changed
+		// nothing: the copy is compared again, as for the same version.
+		in = now
+		if c, err = plugins.Compare(u.p.Dir, in); err != nil {
+			u.failed("%s: %v", in.ID, err)
+			return
+		}
+	}
+	switch c.Verdict {
+	case plugins.Differs:
+		if u.dryRun {
+			u.changed("%s would be reinstalled (same version, new content: %s)", in.ID, c.Why)
+			return
+		}
+		u.reinstall(in, c.Why)
+	case plugins.Same:
 		u.note("%s %s unchanged", in.ID, in.Version)
+	default:
+		u.note("%s %s: content not compared (%s)", in.ID, in.Version, c.Why)
 	}
 }
 
