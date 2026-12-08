@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -32,6 +33,7 @@ type fakeClaude struct {
 	logoutKeeps bool
 	// calls are the command lines, without the program; envs their
 	// environments; stdins what each was given on stdin.
+	mu     sync.Mutex
 	calls  []string
 	envs   []map[string]string
 	stdins []string
@@ -81,7 +83,10 @@ func (c *fakeClaude) run(argv, env []string, stdin io.Reader, stdout, stderr io.
 		data, _ := io.ReadAll(stdin)
 		in = string(data)
 	}
+	// The picker's loaders run programs too, from goroutines of their own.
+	c.mu.Lock()
 	c.calls, c.envs, c.stdins = append(c.calls, line), append(c.envs, e), append(c.stdins, in)
+	c.mu.Unlock()
 	for prefix := range c.fail {
 		if strings.HasPrefix(line, prefix) {
 			io.WriteString(stderr, "some detail\nthe last line of the error\n")
