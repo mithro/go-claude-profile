@@ -1,5 +1,6 @@
 // Package tui is the full-screen profile picker: profiles on the left,
-// grouped by account, and on the right the highlighted profile's actions
+// Claude Desktop's in a section of their own and the rest grouped by
+// account, each account's own profile first, and on the right the highlighted profile's actions
 // and sessions. Model holds the state and is all logic (Update for a key or
 // for data that arrived, View for the lines to draw); Run connects one to a
 // terminal.
@@ -25,15 +26,22 @@ import (
 type RowKind int
 
 const (
-	RowHeading RowKind = iota // an account; not selectable
+	RowHeading RowKind = iota // an account, or Claude Desktop's section; not selectable
 	RowProfile
 	RowNew // "+ new profile" for the account
+	// RowInfo is a line that says something of the row above it (the
+	// account Claude Desktop's profile is logged in to); not selectable.
+	RowInfo
+	// RowMake is an account's own profile (Profile, named as the
+	// account) that has no profile yet ("+ create"): Enter creates it, logs it in to the
+	// account and starts a session in it.
+	RowMake
 )
 
 // Row is one row of the left pane.
 type Row struct {
 	Kind    RowKind
-	Text    string // RowHeading: the heading
+	Text    string // RowHeading: the heading; RowInfo: what it says
 	Account string // the account the row is under; "" for "not logged in"
 	Profile string // RowProfile
 	Xterm   int    // the account's xterm-256 colour; 0 for none
@@ -42,6 +50,14 @@ type Row struct {
 	// (its sessions, its plugins) and going to a running session's window
 	// works; nothing is started, resumed or changed in it.
 	Reserved bool
+	// Own: the profile is its account's own, named as the account
+	// (RowProfile; a RowMake is one too).
+	Own bool
+}
+
+// selectable reports whether the cursor can be on the row.
+func (r Row) selectable() bool {
+	return r.Kind == RowProfile || r.Kind == RowNew || r.Kind == RowMake
 }
 
 // ReservedNote is what a key that would start or change something says on
@@ -55,6 +71,8 @@ func (r Row) Key() string {
 		return "profile:" + r.Profile
 	case RowNew:
 		return "new:" + r.Account
+	case RowMake:
+		return "make:" + r.Profile
 	}
 	return ""
 }
@@ -231,6 +249,12 @@ type Model struct {
 	// CheckName says what is wrong with a name for a new profile; "" for
 	// nothing. A name it refuses is not handed back as an action.
 	CheckName func(name string) string
+	// StartConfig is the config a new profile called name, for account
+	// ("" for none), starts with when none is chosen: where the chooser
+	// starts, and what the row of an account's own profile with no profile yet
+	// says it will use. nil: the config with the profile's name, else the
+	// first.
+	StartConfig func(name, account string) string
 
 	W, H int
 
@@ -270,29 +294,36 @@ func New(rows []Row, profiles map[string]Profile, last string) *Model {
 	m.lsel = -1
 	for i, r := range rows {
 		// A reserved profile remembered from before it was reserved is
-		// not where to start.
-		if r.Kind != RowHeading && r.Key() == last && !r.Reserved {
+		// not where to start, nor is a row that would make a profile.
+		if r.selectable() && r.Key() == last && !r.Reserved && r.Kind != RowMake {
 			m.lsel = i
 		}
 	}
 	if m.lsel < 0 {
-		m.lsel = m.nextSelectable(-1, 1)
-		// Not on the reserved profile, when there is another to start in.
-		for i, r := range rows {
-			if !m.row().Reserved {
-				break
-			}
-			if r.Kind == RowProfile && !r.Reserved {
-				m.lsel = i
-			}
-		}
+		m.lsel = m.firstStart()
 	}
 	return m
 }
 
+// firstStart is where the cursor starts with nothing remembered: the
+// first profile that can be started in, else the first row it can be on
+// that does not make a profile (Claude Desktop's profile alone is still
+// looked at), else the first row it can be on.
+func (m *Model) firstStart() int {
+	for _, ok := range []func(Row) bool{
+		func(r Row) bool { return r.Kind == RowProfile && !r.Reserved },
+		func(r Row) bool { return r.selectable() && r.Kind != RowMake },
+	} {
+		if i := slices.IndexFunc(m.Rows, ok); i >= 0 {
+			return i
+		}
+	}
+	return m.nextSelectable(-1, 1)
+}
+
 func (m *Model) nextSelectable(from, step int) int {
 	for i := from + step; i >= 0 && i < len(m.Rows); i += step {
-		if m.Rows[i].Kind != RowHeading {
+		if m.Rows[i].selectable() {
 			return i
 		}
 	}
@@ -654,9 +685,11 @@ func (m *Model) keyMain(k term.Key) Action {
 			m.moveLeft(-1)
 		}
 	case term.KeyRight:
-		if m.focus == focusLeft && onProfile {
+		switch {
+		case m.focus == focusLeft && onProfile:
 			m.enterProfile()
 		}
+		// On "+ create", as on "+ new profile", only Enter acts.
 	case term.KeyLeft:
 		m.leaveProfile()
 	case term.KeyEsc:
@@ -681,6 +714,8 @@ func (m *Model) keyMain(k term.Key) Action {
 		switch {
 		case r.Kind == RowNew:
 			m.mode, m.input = modeName, ""
+		case r.Kind == RowMake:
+			return m.makeOwn(r)
 		case m.focus == focusLeft && onProfile:
 			m.enterProfile()
 		case m.focus == focusRight && m.pendingResume:
@@ -692,6 +727,35 @@ func (m *Model) keyMain(k term.Key) Action {
 		return m.shortcut(k.Rune, r, onProfile)
 	}
 	return Action{}
+}
+
+// makeOwn is Enter on an account's own profile with no profile yet: create it,
+// named as the account, for the account, with the config it starts with
+// when none is chosen, and launch in it. No name is asked, and no config:
+// as claude-NAME does at a terminal.
+func (m *Model) makeOwn(r Row) Action {
+	if m.CheckName != nil {
+		if wrong := m.CheckName(r.Profile); wrong != "" {
+			m.note = wrong
+			return Action{}
+		}
+	}
+	return Action{Kind: ActNewProfile, Account: r.Account, Name: r.Profile, Config: m.startConfig(r.Profile, r.Account),
+		Window: m.Window, WindowChoice: m.Window}
+}
+
+// startConfig is the config a new profile starts with when none is chosen
+// (StartConfig); "" when there are no configs to choose from.
+func (m *Model) startConfig(name, account string) string {
+	switch {
+	case len(m.Configs) == 0:
+		return ""
+	case m.StartConfig != nil:
+		return m.StartConfig(name, account)
+	case slices.ContainsFunc(m.Configs, func(c Config) bool { return c.Name == name }):
+		return name
+	}
+	return m.Configs[0].Name
 }
 
 func (m *Model) shortcut(c rune, r Row, onProfile bool) Action {
@@ -816,10 +880,11 @@ func (m *Model) keyName(k term.Key) Action {
 			return Action{Kind: ActNewProfile, Account: m.row().Account, Name: name, Window: m.Window, WindowChoice: m.Window}
 		}
 		// The name stays in the input: Esc in the chooser goes back to it.
-		// The chooser starts on the config that has the profile's name:
-		// the one new gives it without being told.
+		// The chooser starts on the config new gives the profile without
+		// being told (StartConfig), else on the one with its name.
 		m.newName, m.mode = name, modeConfig
-		m.ssel = max(0, slices.IndexFunc(m.Configs, func(c Config) bool { return c.Name == name }))
+		start := m.startConfig(name, m.row().Account)
+		m.ssel = max(0, slices.IndexFunc(m.Configs, func(c Config) bool { return c.Name == start }))
 	}
 	return Action{}
 }

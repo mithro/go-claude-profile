@@ -301,6 +301,12 @@ func (f *File) validate() error {
 			return err
 		}
 	}
+	for where, keys := range map[string][]string{"profiles": slices.Collect(maps.Keys(f.Profiles)),
+		"configs": slices.Collect(maps.Keys(f.Configs)), "extra_profiles": slices.Collect(maps.Keys(f.ExtraProfiles))} {
+		if err := twoSpellings(where, keys); err != nil {
+			return err
+		}
+	}
 	for name := range f.ExtraProfiles {
 		if name == "default" {
 			return fmt.Errorf("extra_profiles: %q is ~/.claude and cannot be redefined", name)
@@ -403,8 +409,28 @@ func (f *File) ConfigNamed(name string) (Template, bool) {
 	case ConfigClean:
 		return Template{From: ConfigClean}, true
 	}
-	s, ok := f.Configs[name]
-	return s, ok
+	// Either spelling of an address (spelling.go).
+	key, ok, _ := Lookup(slices.Collect(maps.Keys(f.Configs)), name)
+	if !ok {
+		return Template{}, false
+	}
+	return f.Configs[key], true
+}
+
+// StartingConfig is the config a new profile called name starts with when
+// none is chosen: the config with the profile's name (a built-in one too),
+// else the config with its account's address (account, "" for none: the
+// one it is to log in as), else default. Every place that picks a config
+// for a new profile on its own asks this: new without --config, the
+// picker's chooser, which starts on it, and the picker's row for an
+// account's own profile with no profile yet ("+ create").
+func (f *File) StartingConfig(name, account string) string {
+	for _, n := range []string{name, account} {
+		if _, ok := f.ConfigNamed(n); ok && n != "" {
+			return f.ConfigKey(n) // as config.json spells it
+		}
+	}
+	return ConfigDefault
 }
 
 // ConfigNames lists the configs: default, clean, then the file's by name.
@@ -473,6 +499,6 @@ func Expand(home, p string) string {
 func (f *File) SessionLimitsFor(profileName string) Limits {
 	out := Limits{}
 	maps.Copy(out, f.SessionLimits)
-	maps.Copy(out, f.Profiles[profileName].SessionLimits)
+	maps.Copy(out, f.ProfileConf(profileName).SessionLimits)
 	return out
 }

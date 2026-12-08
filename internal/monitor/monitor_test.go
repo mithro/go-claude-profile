@@ -1,9 +1,11 @@
 package monitor
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -749,5 +751,129 @@ func TestSessionChromeSelected(t *testing.T) {
 	}
 	if c := sessionChrome(&grants, sidC); c != nil {
 		t.Errorf("no grant: %+v", c)
+	}
+}
+
+// Issue #68: Claude Desktop's profile is first, under a heading of its
+// own, with its account on its row; an account's own profile, named as
+// the account, is first in its account, marked.
+func TestDesktopFirstAndTheAccountsOwnProfile(t *testing.T) {
+	snap := Snapshot{
+		Profiles: []Slice{
+			{Profile: "default", Account: "me@example.org", Sessions: 1, Reserved: true},
+			{Profile: "alpha", Account: "me@example.org", Present: true, Sessions: 1},
+			{Profile: "me@example.org", Account: "me@example.org", Present: true, Sessions: 1, Own: true},
+			{Profile: "zed", Account: "work@example.com", Sessions: 1},
+		},
+		Sessions: []Session{
+			{Session: sessions.Session{Profile: "me@example.org", ID: sidA, Label: "own", Status: "idle"}, Account: "me@example.org"},
+			{Session: sessions.Session{Profile: "default", ID: sidB, Label: "desk", Status: "idle"}, Account: "me@example.org"},
+			{Session: sessions.Session{Profile: "alpha", ID: sidC, Label: "alpha's", Status: "idle"}, Account: "me@example.org"},
+			{Session: sessions.Session{Profile: "zed", ID: "s-zed", Label: "zed's", Status: "idle"}, Account: "work@example.com"},
+		},
+	}
+	all := View{Width: 200, Order: ColumnIDs()}
+	var got []string
+	for _, r := range Rows(snap) {
+		got = append(got, r.Kind+"|"+r.Key+"|"+r.Account+"|"+r.Text(all))
+	}
+	// A blank line above each heading; profiles, tmux sessions and
+	// sessions indented under it.
+	const s = "       ◐          " // a session in no tmux pane: no window
+	want := []string{
+		"blank|blank:desktop||",
+		"account|desktop||" + " Claude Desktop (~/.claude)",
+		"profile|profile:default|me@example.org|   default  (me@example.org, no slice, 1 running)",
+		"tmux|tmux:default:(no tmux)|me@example.org|     (no tmux)",
+		"session|session:" + sidB + "|me@example.org|" + s + "desk",
+		"blank|blank:me@example.org|me@example.org|",
+		"account|account:me@example.org|me@example.org| me@example.org",
+		"profile|profile:me@example.org|me@example.org|   ⌂ me@example.org  (slice, 1 running)",
+		"tmux|tmux:me@example.org:(no tmux)|me@example.org|     (no tmux)",
+		"session|session:" + sidA + "|me@example.org|" + s + "own",
+		"profile|profile:alpha|me@example.org|   alpha  (slice, 1 running)",
+		"tmux|tmux:alpha:(no tmux)|me@example.org|     (no tmux)",
+		"session|session:" + sidC + "|me@example.org|" + s + "alpha's",
+		"blank|blank:work@example.com|work@example.com|",
+		"account|account:work@example.com|work@example.com| work@example.com",
+		"profile|profile:zed|work@example.com|   zed  (no slice, 1 running)",
+		"tmux|tmux:zed:(no tmux)|work@example.com|     (no tmux)",
+		"session|session:s-zed|work@example.com|" + s + "zed's",
+	}
+	ok := len(got) == len(want)
+	for i := range want {
+		if ok && !strings.HasPrefix(got[i], want[i]+" ") {
+			ok = false
+		}
+	}
+	if !ok {
+		t.Errorf("rows:\n got %q\nwant %q (and then spaces or cells)", got, want)
+	}
+	// Claude Desktop's profile not logged in says so; with nothing
+	// running there, its heading is not shown.
+	snap.Profiles[0].Account, snap.Sessions[1].Account = "", ""
+	if rows := Rows(snap); !strings.HasPrefix(rows[2].Text(all), "   default  (not logged in, no slice, 1 running) ") {
+		t.Errorf("not logged in: %q", rows[2].Text(all))
+	}
+	snap.Sessions = slices.Delete(snap.Sessions, 1, 2)
+	snap.Profiles[0].Sessions = 0
+	for _, r := range Rows(snap) {
+		if r.Key == "desktop" || r.Key == "profile:default" {
+			t.Errorf("Claude Desktop's section with nothing in it: %+v", r)
+		}
+	}
+	// Reserved is not in the JSON: monitor --json keeps its keys.
+	data, err := json.Marshal(snap.Profiles[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "eserved") {
+		t.Errorf("a slice's JSON: %s", data)
+	}
+}
+
+// Take marks Claude Desktop's profiles' slices.
+func TestTakeMarksTheReservedProfile(t *testing.T) {
+	w := newWorld(t)
+	def := profile.Profile{Name: "default", Dir: "/home/u/.claude", Default: true}
+	snap := New().Take(Input{Profiles: []profile.Profile{def, w.work}, ProcRoot: w.proc, CgroupRoot: w.cgroup, UID: 1000, Now: t0})
+	if len(snap.Profiles) != 2 || !snap.Profiles[0].Reserved || snap.Profiles[1].Reserved {
+		t.Errorf("slices: %+v", snap.Profiles)
+	}
+}
+
+// Take marks the account's own profile by the rule the picker uses
+// (profile.Profile.IsOwn): a twin, or an ignored account's, is not.
+func TestTakeMarksTheOwnProfile(t *testing.T) {
+	w := newWorld(t)
+	own := profile.Profile{Name: "me-example-org", Dir: "/home/u/.claude-me-example-org", Account: "me@example.org"}
+	twin := profile.Profile{Name: "a@example.org", Dir: "/home/u/.claude-a@example.org", Account: "a@example.org", Twin: "/home/u/.claude-a-example-org"}
+	ign := profile.Profile{Name: "b@example.org", Dir: "/home/u/.claude-b@example.org", Account: "b@example.org"}
+	snap := New().Take(Input{Profiles: []profile.Profile{own, twin, ign, w.work}, ProcRoot: w.proc, CgroupRoot: w.cgroup, UID: 1000, Now: t0,
+		Ignores: func(n string) bool { return n == "b@example.org" }})
+	var got []bool
+	for _, s := range snap.Profiles {
+		got = append(got, s.Own)
+	}
+	if !slices.Equal(got, []bool{true, false, false, false}) {
+		t.Errorf("own: %v", got)
+	}
+}
+
+// The account's own profile (Own, which Take sets), dashed or not, is
+// first and marked; another is not, whatever its name.
+func TestTheOwnProfileIsFirst(t *testing.T) {
+	snap := Snapshot{Profiles: []Slice{
+		{Profile: "alpha", Account: "work@example.com", Present: true},
+		{Profile: "work-example-com", Account: "work@example.com", Present: true, Own: true},
+		{Profile: "work@example.com", Account: "work@example.com", Present: true}, // a twin: Take leaves Own false
+	}}
+	all := View{Width: 200, Order: ColumnIDs()}
+	var got []string
+	for _, r := range Rows(snap) {
+		got = append(got, strings.TrimRight(r.Text(all), " "))
+	}
+	if len(got) < 5 || !strings.HasPrefix(got[2], "   ⌂ work-example-com  (") || !strings.HasPrefix(got[3], "   alpha  (") || !strings.HasPrefix(got[4], "   work@example.com  (") {
+		t.Errorf("rows:\n%q", got)
 	}
 }

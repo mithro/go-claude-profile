@@ -95,6 +95,52 @@ func TestConfigChooserStartsOnTheProfilesOwn(t *testing.T) {
 	}
 }
 
+// With StartConfig given, the chooser starts where it says for the name
+// and the account the "+" was pressed under: the account's own config
+// comes after the profile's (issue #68).
+func TestConfigChooserStartsOnTheAccountsConfig(t *testing.T) {
+	var asked []string
+	start := func(name, account string) string {
+		asked = append(asked, name+"|"+account)
+		switch {
+		case name == "work":
+			return "work"
+		case account == "b@example.com":
+			return "b@example.com"
+		}
+		return "default"
+	}
+	for _, tc := range []struct {
+		keys        []any
+		name, want  string
+		wantAccount string
+	}{
+		{[]any{'+'}, "fresh", "default", "a@example.com"},
+		{[]any{term.KeyDown, term.KeyDown, term.KeyDown, '+'}, "fresh", "b@example.com", "b@example.com"},
+		{[]any{term.KeyDown, term.KeyDown, term.KeyDown, '+'}, "work", "work", "b@example.com"},
+		{[]any{term.KeyEnd}, "fresh", "default", ""},
+	} {
+		m := configModel()
+		m.Configs = append(m.Configs, Config{Name: "b@example.com", About: "from clean"})
+		m.StartConfig = start
+		asked = nil
+		press(m, tc.keys...)
+		if m.mode != modeName {
+			press(m, term.KeyEnter) // Enter on "+ new profile" asks for the name
+		}
+		press(m, tc.name, term.KeyEnter)
+		if want := tc.name + "|" + tc.wantAccount; len(asked) != 1 || asked[0] != want {
+			t.Errorf("%v %s: asked %q, want %q", tc.keys, tc.name, asked, want)
+		}
+		if s := screen(m); !strings.Contains(s, symCursor+" "+tc.want) {
+			t.Errorf("%v %s: the cursor is not on %s:\n%s", tc.keys, tc.name, tc.want, s)
+		}
+		if act := press(m, term.KeyEnter); act.Kind != ActNewProfile || act.Config != tc.want {
+			t.Errorf("%v %s: Enter: %+v, want config %s", tc.keys, tc.name, act, tc.want)
+		}
+	}
+}
+
 // Without configs the name alone makes the profile, as before.
 func TestNewProfileWithoutConfigs(t *testing.T) {
 	m := testModel("")

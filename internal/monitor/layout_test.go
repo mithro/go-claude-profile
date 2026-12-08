@@ -83,3 +83,37 @@ func TestWhereIsWhole(t *testing.T) {
 		}
 	}
 }
+
+// A profile's row runs on over the empty cells after the frozen part
+// (it has no STATE), never over one with something in it, and is as wide
+// as the terminal either way.
+func TestHeadingRunsOverEmptyCells(t *testing.T) {
+	long := "a-profile-with-a-long-name-indeed"
+	snap := Snapshot{Profiles: []Slice{{Profile: long, Account: "w@example.com", Present: true, Sessions: 1}},
+		Sessions: []Session{inPane("a", "", "", "")}}
+	rows := Rows(snap)
+	var row Row
+	for _, r := range rows {
+		if r.Kind == "profile" {
+			row = r
+		}
+	}
+	for _, tc := range []struct {
+		order []string
+		whole bool
+	}{{[]string{"state", "cpu", "mem"}, true}, {[]string{"cpu", "mem"}, false}} {
+		// The same room for the name either way: STATE is 1+9 wide.
+		width := 66 + 10*(len(tc.order)-2)
+		v := View{Width: width, Order: tc.order, Where: WhereWidth(rows)}
+		text := row.Text(v)
+		if term.Width(text) != width {
+			t.Errorf("%v: %d wide: %q", tc.order, term.Width(text), text)
+		}
+		if whole := strings.Contains(text, long+"  (slice, 1 running)"); whole != tc.whole {
+			t.Errorf("%v: whole %v: %q", tc.order, whole, text)
+		}
+		if head := Head(v); at(text, "0B/-")+len("0B/-") != at(head, "MEM/MAX")+len("MEM/MAX") {
+			t.Errorf("%v: memory is not under its heading:\n%q\n%q", tc.order, text, head)
+		}
+	}
+}

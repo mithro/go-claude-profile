@@ -92,6 +92,10 @@ func cmdDoctor(args []string, d Deps) int {
 	check("tmpfiles cleanup timer", checkTimer(d))
 	for _, p := range w.profiles {
 		switch {
+		case p.Twin != "":
+			// "If both directories exist, that is an error doctor reports"
+			// (the owner): nothing is launched in either until one goes.
+			check("profile "+p.Name, fmt.Errorf("%s and %s are the same profile under the two spellings of its name: remove or merge one", w.tilde(p.Dir), w.tilde(p.Twin)))
 		case p.Reserved():
 			// Its login is Claude Desktop's business; it is only reported.
 			fmt.Fprintf(d.Stdout, "note  profile %s (%s) is %s: nothing is started or changed in it\n", p.Name, cmp.Or(p.Account, "not logged in"), profile.ReservedNote)
@@ -135,7 +139,7 @@ func cmdDoctor(args []string, d Deps) int {
 func checkChromeAccount(w *world, name string, c config.Chrome) error {
 	var bad []string
 	for _, pn := range slices.Sorted(maps.Keys(w.cfg.Profiles)) {
-		pc := w.cfg.Profiles[pn]
+		pc := w.cfg.ProfileConf(pn)
 		if !slices.Contains(pc.Chromes, name) {
 			continue
 		}

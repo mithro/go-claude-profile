@@ -77,10 +77,17 @@ func cmdMigrate(args []string, d Deps) int {
 	if err != nil {
 		return fail(d, err)
 	}
-	for _, name := range []string{*to, *from} {
-		if _, ok := profile.Find(w.profiles, name); name != "" && !ok {
-			return fail(d, noProfile(name))
+	// Either spelling of an address names the profile; it is known by its
+	// name on disk from here on.
+	for _, name := range []*string{to, from} {
+		if *name == "" {
+			continue
 		}
+		p, err := w.lookup(*name)
+		if err != nil {
+			return fail(d, err)
+		}
+		*name = p.Name
 	}
 	// A session may be moved or copied out of the profile reserved for
 	// Claude Desktop, never into it.

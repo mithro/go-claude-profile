@@ -1,11 +1,13 @@
 package monitor
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/mithro/go-claude-profile/internal/profile"
 	"github.com/mithro/go-claude-profile/internal/sessions"
 	"github.com/mithro/go-claude-profile/internal/term"
 )
@@ -304,16 +306,29 @@ func (r Row) Line(v View) []Seg {
 	name, cols := v.fits()
 	lead := v.lead()
 	var segs []Seg
+	// A heading (a profile's, a Chrome's, a tmux session's) runs on over
+	// the cells right after the frozen part that it leaves empty.
+	over := func(text string) string {
+		room := lead + name
+		for len(cols) > 0 && term.Width(text) > room && r.Cells[cols[0].ID].text == "" {
+			room += 1 + cols[0].Width
+			cols = cols[1:]
+		}
+		return term.Fit(text, room)
+	}
 	switch r.Kind {
 	case "profile", "chrome":
-		segs = append(segs, Seg{Text: term.Fit(" "+strings.Repeat(" ", indentProfile)+r.Mark.text+r.Name, lead+name)})
+		segs = append(segs, Seg{Text: over(" " + strings.Repeat(" ", indentProfile) + r.Mark.text + r.Name)})
 	case "tmux":
-		segs = append(segs, Seg{Text: term.Fit(" "+strings.Repeat(" ", indentTmux)+r.Name, lead+name)})
+		segs = append(segs, Seg{Text: over(" " + strings.Repeat(" ", indentTmux) + r.Name)})
 	default:
 		segs = append(segs, Seg{Text: " " + strings.Repeat(" ", indentSession)}, Seg{Text: term.Fit(r.Mark.text, 1), Code: r.Mark.code}, Seg{Text: " "},
 			Seg{Text: term.Fit(r.Where, v.where()) + " "}, Seg{Text: term.Fit(r.Name, name)})
 	}
-	used := lead + name
+	used := term.Width(segs[0].Text)
+	if r.Kind == "session" {
+		used = lead + name
+	}
 	for _, c := range cols {
 		v := r.Cells[c.ID]
 		text := term.Fit(v.text, c.Width)
@@ -457,12 +472,76 @@ func sessionRow(s Session, account string) Row {
 	return r
 }
 
-// Rows lays a snapshot out: accounts, each one's profiles with their
-// slices, each profile's sessions, then the account's Chromes. Profiles
-// with nothing running and no slice are left out, and so are Chromes that
-// are not running and that no session may drive.
+// DesktopHeading is the heading of Claude Desktop's section, as the
+// picker has it.
+const DesktopHeading = profile.DesktopHeading
+
+// OwnMark is put before an account's own profile, named as the account.
+const OwnMark = "⌂ "
+
+// Rows lays a snapshot out: Claude Desktop's profile first, under a
+// heading of its own, with the account it is logged in to on its row;
+// then accounts, each one's profiles with their slices (its own profile,
+// named as the account, first), each profile's sessions, then the
+// account's Chromes. Profiles with nothing running and no slice are left
+// out, and so are Chromes that are not running and that no session may
+// drive.
 func Rows(snap Snapshot) []Row {
 	var rows []Row
+	shown := 0
+	// profileRows is a profile's row and its sessions' rows, or nothing
+	// for a profile with nothing running or suspended and no slice.
+	profileRows := func(p Slice, account, mark, also string) []Row {
+		if !p.Present && p.Sessions == 0 && p.Suspended == 0 {
+			return nil
+		}
+		what := "slice"
+		if !p.Present {
+			what = "no slice"
+		}
+		name := fmt.Sprintf("%s  (%s%s, %d running)", p.Profile, also, what, p.Sessions)
+		if p.Suspended > 0 {
+			name = fmt.Sprintf("%s  (%s%s, %d running, %d suspended)", p.Profile, also, what, p.Sessions, p.Suspended)
+		}
+		r := Row{Kind: "profile", Key: "profile:" + p.Profile, Account: account, Mark: cell{text: mark},
+			Name: name, Cells: map[string]cell{}}
+		if p.Present {
+			r.Cells = map[string]cell{"cpu": {text: percent(p.CPUPercent)}, "mem": {text: of(Bytes(p.MemoryBytes), p.Limits.MemoryMaxBytes, Bytes)},
+				"peak": {text: Bytes(p.MemoryPeakBytes)}, "tasks": {text: tasks(int64(p.Tasks))}}
+		}
+		out := []Row{r}
+		var mine []Session
+		for _, s := range snap.Sessions {
+			if s.Profile == p.Profile {
+				mine = append(mine, s)
+			}
+		}
+		byTmux(mine)
+		group := "\x00" // none yet
+		for _, s := range mine {
+			g := noTmux
+			if s.Tmux != nil {
+				g = term.Clean(s.Tmux.Session)
+			}
+			if g != group {
+				group = g
+				out = append(out, Row{Kind: "tmux", Key: "tmux:" + p.Profile + ":" + g, Account: account, Name: g, Cells: map[string]cell{}})
+			}
+			shown++
+			out = append(out, sessionRow(s, account))
+		}
+		return out
+	}
+	var desktop []Row
+	for _, p := range snap.Profiles {
+		if p.Reserved {
+			desktop = append(desktop, profileRows(p, p.Account, "", cmp.Or(p.Account, "not logged in")+", ")...)
+		}
+	}
+	if len(desktop) > 0 {
+		rows = append(rows, Row{Kind: "blank", Key: "blank:desktop"}, Row{Kind: "account", Key: "desktop", Name: DesktopHeading})
+		rows = append(rows, desktop...)
+	}
 	var accounts []string
 	seen := map[string]bool{}
 	for _, p := range snap.Profiles {
@@ -485,46 +564,19 @@ func Rows(snap Snapshot) []Row {
 			accounts = append(accounts, chromes[i].Account)
 		}
 	}
-	shown := 0
 	for _, account := range accounts {
 		var body []Row
-		for _, p := range snap.Profiles {
-			if p.Account != account || (!p.Present && p.Sessions == 0 && p.Suspended == 0) {
-				continue
-			}
-			what := "slice"
-			if !p.Present {
-				what = "no slice"
-			}
-			name := fmt.Sprintf("%s  (%s, %d running)", p.Profile, what, p.Sessions)
-			if p.Suspended > 0 {
-				name = fmt.Sprintf("%s  (%s, %d running, %d suspended)", p.Profile, what, p.Sessions, p.Suspended)
-			}
-			r := Row{Kind: "profile", Key: "profile:" + p.Profile, Account: account, Name: name, Cells: map[string]cell{}}
-			if p.Present {
-				r.Cells = map[string]cell{"cpu": {text: percent(p.CPUPercent)}, "mem": {text: of(Bytes(p.MemoryBytes), p.Limits.MemoryMaxBytes, Bytes)},
-					"peak": {text: Bytes(p.MemoryPeakBytes)}, "tasks": {text: tasks(int64(p.Tasks))}}
-			}
-			body = append(body, r)
-			var mine []Session
-			for _, s := range snap.Sessions {
-				if s.Profile == p.Profile {
-					mine = append(mine, s)
+		// The account's own profile first (Own: the picker's rule).
+		for _, own := range []bool{true, false} {
+			for _, p := range snap.Profiles {
+				if p.Account != account || p.Reserved || p.Own != own {
+					continue
 				}
-			}
-			byTmux(mine)
-			group := "\x00" // none yet
-			for _, s := range mine {
-				g := noTmux
-				if s.Tmux != nil {
-					g = term.Clean(s.Tmux.Session)
+				mark := ""
+				if own {
+					mark = OwnMark
 				}
-				if g != group {
-					group = g
-					body = append(body, Row{Kind: "tmux", Key: "tmux:" + p.Profile + ":" + g, Account: account, Name: g, Cells: map[string]cell{}})
-				}
-				shown++
-				body = append(body, sessionRow(s, account))
+				body = append(body, profileRows(p, account, mark, "")...)
 			}
 		}
 		for _, c := range chromes {

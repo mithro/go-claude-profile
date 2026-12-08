@@ -82,8 +82,11 @@ an account.
 config named after a profile is that profile's config**: `new NAME`
 without `--config` uses the config NAME when there is one, in
 `config.json` or built in (so `new clean` uses `clean`; `default` cannot
-be a profile's name), and `default` when there is none. `--config` names
-another. A profile and a
+be a profile's name), else the config named after the account it is
+made for (`--account`, else `profiles.<name>.account`; issue #68, the
+owner, 8 December 2026: "Yes, account's config is the fallback"), and
+`default` when there is neither (`config.StartingConfig`). `--config`
+names another. A profile and a
 config sharing a name is the normal case, and nothing refuses it (this
 settles issue #22, which was about a profile and a launch preset). The
 picker's chooser starts on the config named after the new profile, by
@@ -255,7 +258,16 @@ Order, so that a failure leaves the least behind:
    and give the two commands that finish the job.
    A login that ends without the profile being logged in stops here
    too, with the directory left, and the message gives the login
-   command and the `apply --config` that finish it.
+   command and the `apply --config` that finish it. So does a login
+   into another account than the one from step 1 (compared without
+   case; the owner, 8 December 2026: "After completing a login for a
+   profile, the tool should validate it actually logged into the right
+   account."): it is logged out again with `claude auth logout` in the
+   same directory, steps 4 and 5 are not done (nothing in
+   `config.json`), and `new` exits 1. The login command it gives has
+   `--claudeai --email` with the account expected. A logout that fails
+   is said, with the command to run by hand. See the claude-profile
+   spec, "Creating a profile".
 4. Add MCP servers, then marketplaces and plugins. Progress goes to
    stderr, one line per item.
 5. Record `profiles.<name>.config` in `config.json`, and with it
@@ -294,8 +306,20 @@ this exists gets a config, and the repair for a failed `doctor`.
   only as a note.
 - Missing plugins are installed. Plugins installed but not enabled are
   left alone.
-- Refuses the `default` profile, and a profile that is not logged in.
+- Refuses the `default` profile, and a profile that is not logged in
+  (the login it suggests has `--claudeai --email ACCOUNT` when an
+  account is expected: `profiles.<name>.account`, else the config's).
   With no recorded config and no `--config`, a usage error.
+- A profile with no config recorded (what a `new` that stopped after
+  its login leaves) is finished only in the right account: logged in to
+  another than `profiles.<name>.account`, else the config's `account`
+  (compared without case), it is refused, exit 1, `--dry-run` too, with
+  nothing changed or recorded and the commands that put it right (log
+  out, log in with `--email`, `apply` again). On a match the config is
+  recorded with `RecordNewProfile`, as `new` records it: the config's
+  account too, unless the file already gives the profile one. A profile
+  whose config is recorded is not compared here (`doctor` and every
+  launch compare it with `profiles.<name>.account`).
 - A profile with running sessions is not refused (Claude Code reads
   `settings.json` as it changes).
 - A `settings.json` that is a link, or that is not a JSON object, is a

@@ -232,7 +232,7 @@ func (f *File) ChromeNames() []string { return slices.Sorted(maps.Keys(f.Chromes
 
 // ProfileChromes is the Chromes a profile may use, default first; never nil.
 func (f *File) ProfileChromes(profile string) []string {
-	out := slices.Clone(f.Profiles[profile].Chromes)
+	out := slices.Clone(f.ProfileConf(profile).Chromes)
 	if out == nil {
 		out = []string{}
 	}

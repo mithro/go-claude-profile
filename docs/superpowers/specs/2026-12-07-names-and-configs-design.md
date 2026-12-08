@@ -169,9 +169,15 @@ make it one under another; what is said of one is in the claude-profile
 spec). A
 profile XXX that is
 not logged in and has no config recorded, with a config XXX there (what
-a failed login leaves), is launched after a warning that says how to
-finish it (log in, then `apply --config XXX XXX`) and that recording
-`profiles.XXX.config` stops it. A `.claude.json` that cannot be read
+a failed login, or one into the wrong account, leaves), is launched
+after a warning that says how to finish it (log in, for the account
+`profiles.XXX.account` or the config XXX names when one does, then
+`apply --config XXX XXX`) and that recording
+`profiles.XXX.config` stops it. Logged in to another account than
+that one, with no config recorded (a logout after a wrong login that
+did not work), it is launched after a warning that names both accounts
+and says to log out, log in with `--email`, then `apply --config XXX
+XXX`. A `.claude.json` that cannot be read
 gets no warning: it says nothing of a login. Only `oauthAccount` is
 read, so a profile that authenticates another way (an API key) cannot be
 told apart, and is warned of until its config is recorded.
@@ -245,6 +251,28 @@ decision 2)*:
   chooser starts on the same one. This is what `claude-XXX` relies on, and it settles #22: a
   profile and a config sharing a name is the normal case, and nothing is
   refused.
+
+  *(changed by issue #68)* The owner, 8 December 2026, asked whether an
+  account's own config should come between: "Yes, account's config is
+  the fallback". So the order is the config XXX, then the config named
+  after the profile's account, then `default`. The account is the one
+  the profile is made for, as it is known before any config is read:
+  `--account`, else `profiles.XXX.account`; in the picker, the account
+  whose "+ new profile" it is, or whose own profile (`+ create`) is
+  being created. The name is compared exactly (a config's name is a
+  profile's, so an address in upper case has none). One function says
+  it (`config.StartingConfig`), and `createProfile` and the picker's
+  chooser ask it.
+
+  *(the builder's call)* `claude-XXX` does not take the account's config:
+  a missing profile XXX with no config XXX is still the usage error of
+  section 1, even when `profiles.XXX.account` names an account that has
+  a config. Section 1 and decision 2 say the profile is made "using the
+  config with the same name", and `setup install` makes a `claude-XXX`
+  link for a config XXX, not for an account's, so the stricter rule is
+  kept; `new XXX` makes it from the account's config. For an account's
+  own profile the two agree: its name is the account's, so the config
+  XXX is the account's config.
 
 **Links.** `setup install` makes one `claude-XXX` link per profile and
 per config in `link_dir` (a config's link is how a profile that does not
@@ -417,3 +445,46 @@ land first; the first of them is then mostly superseded by step 1.
   (`--append-system-prompt -h`) is worth telling apart (it is treated as
   a help request here: such a launch is simply not remembered).
 - Messages, and the tests, which go through the launcher as today.
+
+## Two spellings of an address
+
+The owner, 8 December 2026: "Make me@example.org and me-example-org be the same
+profile and config" (the owner gave their own address as the example,
+as in issue #68). Asked which spelling is the real one, they answered
+"Whichever exists", choosing: "Either spelling may be on disk; both names
+find it. If both directories exist, that is an error `doctor` reports and
+the launch refuses until one is removed." The rule, as the question put
+it: for any account address, the dashed spelling (`@` and `.` turned into
+`-`) names the same profile and the same config, so `claude-me-example-org`
+and `claude-me@example.org` both launch it, and `new`/`apply`/`--config`
+accept either. (The examples here use example addresses.)
+
+- **One rule, in one place**: `internal/config` (`Dashed`, `SameName`,
+  `Lookup`), beside `ValidProfileName`. Two names are the same when equal,
+  or when one is the other's dashed form; nothing else. The dashed form
+  must itself be a valid name (a dash costs more than a dot in a slice's
+  name), and reserved prefixes hold for both spellings.
+- **Profiles**: `profile.Find` takes either spelling; the commands go
+  through one lookup (`world.lookup` in `internal/cli`) that also refuses
+  an ambiguous dashed name and a profile on disk twice. Everything shown
+  or recorded uses the name on disk; what `last.json` remembers under the
+  other spelling is read as the name on disk.
+- **Both on disk** (`profile.Profile.Twin`): `doctor` FAIL for each, exit 2
+  for every command naming either, both listed with a warning. *(My
+  call: `list` and the picker show both, each saying "also on disk as …:
+  remove or merge one"; no JSON key is added; neither is an account's own
+  profile while both are there.)*
+- **Configs**: `ConfigNamed` takes either spelling, and `ConfigKey` gives
+  the spelling `config.json` has, which is what is recorded.
+  `config.json` holding one name under both spellings among the keys of
+  `profiles`, `configs` or `extra_profiles` is a load error naming both.
+- **`new`** makes the spelling typed and refuses a name whose other
+  spelling is on disk ("already exists as …"). *(My call: the picker's
+  row that creates an account's own profile creates the address, as the
+  row shows it.)*
+- **`setup install`** links both spellings of a profile or config named as
+  an address. *(My call: a dashed name is linked under its address only
+  when exactly one address known here, from a profile's account, the
+  accounts, or the keys of `profiles` and `configs`, has it as its dashed
+  form.)*
+
