@@ -1,0 +1,246 @@
+package configs
+
+import (
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestParseMCPList(t *testing.T) {
+	out := "Checking MCP server health…\n\n" +
+		"claude.ai Claude Docs: https://api.example.com/v1/pages/mcp - ✔ Connected\n" +
+		"claude.ai Gmail: https://gmail.example.com/mcp/v1 - ✔ Connected\r\n" +
+		"claude.ai lastminute.com: https://lm.example.com/mcp - ! Needs authentication\n" +
+		"plugin:x:y: node /p/server.js - - Not checked (folder not trusted; run `claude` here)\n" +
+		"playwright: http://127.0.0.1:1/mcp (HTTP) - ✔ Connected\n" +
+		"claude.ai Gmail: https://gmail.example.com/mcp/v1 - ✔ Connected\n" +
+		"claude.ai : nothing\n"
+	if got, want := ParseMCPList(out), []string{"Claude Docs", "Gmail", "lastminute.com"}; !slices.Equal(got, want) {
+		t.Errorf("ParseMCPList = %q, want %q", got, want)
+	}
+	if got := ParseMCPList("No MCP servers configured.\n"); got != nil {
+		t.Errorf("no servers: %q", got)
+	}
+}
+
+func TestSeenAndDeniedConnectors(t *testing.T) {
+	home := newHome(t)
+	path := filepath.Join(home, ".claude.json")
+	write(t, path, `{"claudeAiMcpEverConnected": ["claude.ai Gmail", "claude.ai Claude Docs", "other", 5, "claude.ai Gmail"]}`)
+	seen, err := SeenConnectors(path)
+	if err != nil || !slices.Equal(seen, []string{"Claude Docs", "Gmail"}) {
+		t.Errorf("SeenConnectors = %q, %v", seen, err)
+	}
+	if seen, err := SeenConnectors(filepath.Join(home, "absent.json")); err != nil || seen != nil {
+		t.Errorf("no file: %q, %v", seen, err)
+	}
+	write(t, path, `[1]`)
+	if _, err := SeenConnectors(path); err == nil {
+		t.Error("a .claude.json that is not an object: no error")
+	}
+	settings := object(t, `{"deniedMcpServers": [{"serverName": "claude.ai Gmail"}, {"serverName": "web"}, {"serverUrl": "https://x"}, "x"]}`)
+	if got := DeniedConnectors(settings); !slices.Equal(got, []string{"Gmail"}) {
+		t.Errorf("DeniedConnectors = %q", got)
+	}
+}
+
+// claudeAIProfile is a config with the given claude_ai, resolved, and a
+// profile directory with the given settings.json and .claude.json ("" for
+// none).
+func claudeAIProfile(t *testing.T, claudeAI, configSettings, settings, global string) (*Expected, Dir) {
+	t.Helper()
+	home := newHome(t)
+	body := `{"configs": {"w": {"from": "clean", "claude_ai": ` + claudeAI
+	if configSettings != "" {
+		body += `, "settings": ` + configSettings
+	}
+	cfg := loadConfig(t, home, body+`}}}`)
+	e, err := Resolve(cfg, home, noProfiles, "w")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := Dir{Path: filepath.Join(home, ".claude-w"), GlobalJSON: filepath.Join(home, ".claude-w", ".claude.json")}
+	mkdir(t, dir.Path)
+	if settings != "" {
+		write(t, filepath.Join(dir.Path, "settings.json"), settings)
+	}
+	if global != "" {
+		write(t, dir.GlobalJSON, global)
+	}
+	return e, dir
+}
+
+func deniedOf(t *testing.T, e *Expected) string {
+	t.Helper()
+	return strings.TrimSpace(string(pretty(e.Settings[keyDenied])))
+}
+
+func TestResolveSyncedPlugins(t *testing.T) {
+	for claudeAI, want := range map[string]any{
+		`{"synced_plugins": false}`: false,
+		`{"synced_plugins": true}`:  true,
+		`{}`:                        nil,
+		`{"connectors": []}`:        nil,
+	} {
+		e, _ := claudeAIProfile(t, claudeAI, "", "", "")
+		if got, ok := e.Settings[keySyncedPlugins]; got != want || (want == nil && ok) {
+			t.Errorf("%s: syncClaudeAiPlugins = %v (set: %v), want %v", claudeAI, got, ok, want)
+		}
+	}
+	// claude_ai comes after the config's settings.
+	e, _ := claudeAIProfile(t, `{"synced_plugins": false}`, `{"syncClaudeAiPlugins": true}`, "", "")
+	if e.Settings[keySyncedPlugins] != false {
+		t.Errorf("claude_ai over settings: %v", e.Settings[keySyncedPlugins])
+	}
+}
+
+func TestForProfileDeniesWhatIsNotAllowed(t *testing.T) {
+	// Reported: Gmail, Claude Docs. Connected to before: Google Drive.
+	// Denied already: Old (no longer reported, as a denied one never is).
+	e, dir := claudeAIProfile(t, `{"connectors": ["claude.ai Claude Docs"]}`,
+		`{"deniedMcpServers": [{"serverName": "web"}, {"serverName": "claude.ai Gmail"}]}`,
+		`{"deniedMcpServers": [{"serverName": "claude.ai Old"}]}`,
+		`{"claudeAiMcpEverConnected": ["claude.ai Google Drive"]}`)
+	if !e.LimitsConnectors || !slices.Equal(e.ConnectorsAllowed, []string{"Claude Docs"}) {
+		t.Fatalf("allowed: %v %q", e.LimitsConnectors, e.ConnectorsAllowed)
+	}
+	before := deniedOf(t, e)
+	got, err := e.ForProfile(dir, []string{"Gmail", "Claude Docs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `[
+  {
+    "serverName": "web"
+  },
+  {
+    "serverName": "claude.ai Gmail"
+  },
+  {
+    "serverName": "claude.ai Google Drive"
+  },
+  {
+    "serverName": "claude.ai Old"
+  }
+]`
+	if d := deniedOf(t, got); d != want {
+		t.Errorf("deniedMcpServers =\n%s\nwant\n%s", d, want)
+	}
+	if !slices.Equal(got.AccountConnectors, []string{"Claude Docs", "Gmail", "Google Drive"}) || !got.ReportedConnectors {
+		t.Errorf("account: %q %v", got.AccountConnectors, got.ReportedConnectors)
+	}
+	if deniedOf(t, e) != before {
+		t.Error("ForProfile changed the Expected it was given")
+	}
+}
+
+func TestForProfileWithoutALimit(t *testing.T) {
+	e, dir := claudeAIProfile(t, `{"synced_plugins": false}`, "", `{"deniedMcpServers": [{"serverName": "claude.ai Gmail"}]}`, "")
+	got, err := e.ForProfile(dir, []string{"Gmail"})
+	if err != nil || got != e {
+		t.Errorf("ForProfile = %p, %v; want the same Expected", got, err)
+	}
+}
+
+func TestForProfileNoConnectors(t *testing.T) {
+	// connectors: [] allows none; one an earlier list allowed and the
+	// profile has no denial for is denied once it is known.
+	e, dir := claudeAIProfile(t, `{"connectors": []}`, "", "", "")
+	got, err := e.ForProfile(dir, []string{"Gmail"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := deniedOf(t, got); !strings.Contains(d, `"claude.ai Gmail"`) {
+		t.Errorf("deniedMcpServers = %s", d)
+	}
+	// Nothing known: nothing to deny, and no key.
+	got, err = e.ForProfile(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got.Settings[keyDenied]; ok || got.ReportedConnectors {
+		t.Errorf("nothing known: %v, reported %v", got.Settings[keyDenied], got.ReportedConnectors)
+	}
+}
+
+func TestForProfileAllowsADeniedOneAgain(t *testing.T) {
+	e, dir := claudeAIProfile(t, `{"connectors": ["Gmail"]}`, "",
+		`{"deniedMcpServers": [{"serverName": "claude.ai Gmail"}, {"serverName": "claude.ai Drive"}]}`, "")
+	got, err := e.ForProfile(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := deniedOf(t, got); strings.Contains(d, "Gmail") || !strings.Contains(d, "claude.ai Drive") {
+		t.Errorf("deniedMcpServers = %s", d)
+	}
+}
+
+func TestApplyAndDiffConnectors(t *testing.T) {
+	const gmail = "[\n  {\n    \"serverName\": \"claude.ai Gmail\"\n  }\n]"
+	e, dir := claudeAIProfile(t, `{"connectors": ["Claude Docs"], "synced_plugins": false}`, "", `{}`, "")
+	got, err := e.ForProfile(dir, []string{"Claude Docs", "Gmail"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	diffs, err := Diff(got, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, diffs,
+		Difference{Kind: KindSettings, Key: keyDenied, What: "missing", Want: []byte(gmail + "\n")},
+		Difference{Kind: KindSettings, Key: keySyncedPlugins, What: "missing", Want: []byte("false\n")},
+		Difference{Kind: KindConnector, Key: "Gmail", What: "not allowed by the config, and not denied: a session gets it (new on claude.ai since the last apply?)"})
+	if !diffs[2].Mismatch() || diffs[2].Name() != "claude.ai connector Gmail" {
+		t.Errorf("connector difference: mismatch %v, name %q", diffs[2].Mismatch(), diffs[2].Name())
+	}
+	if _, err := ApplyFiles(got, dir.Path, false); err != nil {
+		t.Fatal(err)
+	}
+	settings := read(t, filepath.Join(dir.Path, "settings.json"))
+	if !strings.Contains(settings, `"serverName": "claude.ai Gmail"`) || !strings.Contains(settings, `"syncClaudeAiPlugins": false`) {
+		t.Errorf("settings.json:\n%s", settings)
+	}
+	// Claude Code no longer reports the denied one: it stays denied.
+	again, err := e.ForProfile(dir, []string{"Claude Docs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diffs, err := Diff(again, dir); err != nil || len(diffs) != 0 {
+		t.Errorf("after apply: %s, %v", show(diffs), err)
+	}
+	// A connector added on claude.ai since.
+	again, err = e.ForProfile(dir, []string{"Claude Docs", "Google Drive"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	diffs, err = Diff(again, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, diffs,
+		Difference{Kind: KindSettings, Key: keyDenied, What: "differs", Have: []byte(gmail + "\n"),
+			Want: []byte("[\n  {\n    \"serverName\": \"claude.ai Gmail\"\n  },\n  {\n    \"serverName\": \"claude.ai Google Drive\"\n  }\n]\n")},
+		Difference{Kind: KindConnector, Key: "Google Drive", What: "not allowed by the config, and not denied: a session gets it (new on claude.ai since the last apply?)"})
+}
+
+func TestDiffAllowedConnectorTheAccountLacks(t *testing.T) {
+	e, dir := claudeAIProfile(t, `{"connectors": ["Claude Docs", "Gmial"]}`, "", "", "")
+	got, err := e.ForProfile(dir, []string{"Claude Docs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	diffs, err := Diff(got, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, diffs, Difference{Kind: KindUnknownConnector, Key: "Gmial", What: "allowed by the config, and the account has no connector by that name"})
+	if diffs[0].Mismatch() {
+		t.Error("an allowed connector the account lacks is a mismatch")
+	}
+	// Not said when Claude Code could not be asked.
+	got, _ = e.ForProfile(dir, nil)
+	if diffs, _ := Diff(got, dir); len(diffs) != 0 {
+		t.Errorf("not reported: %s", show(diffs))
+	}
+}
