@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -13,12 +14,14 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/mithro/go-claude-profile/internal/config"
 	"github.com/mithro/go-claude-profile/internal/configs"
 	"github.com/mithro/go-claude-profile/internal/launch"
 	"github.com/mithro/go-claude-profile/internal/profile"
 	"github.com/mithro/go-claude-profile/internal/term"
+	"github.com/mithro/go-claude-profile/internal/tmpdir"
 	"github.com/mithro/go-claude-profile/internal/tui"
 	"github.com/mithro/go-claude-profile/internal/usage"
 )
@@ -67,6 +70,86 @@ func toolEnv(env map[string]string, dir string) []string {
 	return launch.EnvList(env)
 }
 
+// connectorsEnv is toolEnv without the API key and token too: with either
+// set, Claude Code fetches no claude.ai connectors, and the ones to deny
+// are those of the profile's claude.ai login.
+func connectorsEnv(env map[string]string, dir string) []string {
+	env = maps.Clone(env)
+	delete(env, "ANTHROPIC_API_KEY")
+	delete(env, "ANTHROPIC_AUTH_TOKEN")
+	return toolEnv(env, dir)
+}
+
+// connectorsTimeout is how long `claude mcp list` may take: a server that
+// does not answer must not hold up apply or doctor.
+var connectorsTimeout = 60 * time.Second
+
+// accountConnectors asks Claude Code which claude.ai connectors the account
+// of the profile in dir has: `claude mcp list`, which makes no model
+// request but does connect to the servers it lists. It is run in an empty
+// directory of its own, so that no project's servers or choices come into
+// it, and Claude Code (2.1.339) starts none of the profile's stdio servers
+// in a folder that is not trusted. It is stopped after connectorsTimeout.
+// A connector settings.json denies is not reported. An answer that cannot
+// be read is an error (configs.ParseMCPList). It is not asked when the
+// profile's .claude.json or .credentials.json is a link: Claude Code
+// could write through it to another profile's file.
+func accountConnectors(d Deps, w *world, dir configs.Dir) ([]string, error) {
+	for _, path := range []string{dir.GlobalJSON, filepath.Join(dir.Path, ".credentials.json")} {
+		if isLink(path) {
+			return nil, fmt.Errorf("not asked: %s is a link to a file other profiles use, which Claude Code could write to", path)
+		}
+	}
+	claude, err := launch.ResolveClaude(w.cfg.ClaudePath, d.Env["PATH"], w.home, d.Self)
+	if err != nil {
+		return nil, err
+	}
+	if err := tmpdir.Ensure(w.cfg.TmpDir); err != nil {
+		return nil, err
+	}
+	empty, err := os.MkdirTemp(w.cfg.TmpDir, "connectors-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(empty)
+	var out, errOut bytes.Buffer
+	ctx, cancel := context.WithTimeout(context.Background(), connectorsTimeout)
+	defer cancel()
+	err = d.RunIn(ctx, empty, []string{claude, "mcp", "list"}, connectorsEnv(d.Env, dir.Path), &out, &errOut)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return nil, fmt.Errorf("claude mcp list did not finish within %v", connectorsTimeout)
+	}
+	if err != nil {
+		msg := strings.TrimSpace(errOut.String())
+		if i := strings.LastIndexByte(msg, '\n'); i >= 0 {
+			msg = msg[i+1:]
+		}
+		if msg != "" {
+			return nil, fmt.Errorf("claude mcp list: %v: %s", err, msg)
+		}
+		return nil, fmt.Errorf("claude mcp list: %v", err)
+	}
+	return configs.ParseMCPList(out.String())
+}
+
+// forProfile is e for the profile in dir: with the claude.ai connectors its
+// config does not allow denied, when it names them (configs.ForProfile).
+// When Claude Code cannot be asked which the account has, only those the
+// profile has connected to before or denies already are known, and why is
+// the second value.
+func forProfile(d Deps, w *world, dir configs.Dir, e *configs.Expected) (*configs.Expected, string, error) {
+	if !e.LimitsConnectors {
+		return e, "", nil
+	}
+	reported, err := accountConnectors(d, w, dir)
+	why := ""
+	if err != nil {
+		why = fmt.Sprintf("claude.ai connectors: Claude Code could not be asked which the account has (%v), so only those connected to before or denied already are known", err)
+	}
+	e, err = e.ForProfile(dir, reported)
+	return e, why, err
+}
+
 // applied is what bringing a profile to a config did.
 type applied struct {
 	// changes counts what was changed, or with dryRun would be.
@@ -86,6 +169,13 @@ func applyConfig(d Deps, w *world, dir configs.Dir, e *configs.Expected, dryRun 
 	}
 	for _, note := range e.Notes {
 		say("note: %s", note)
+	}
+	e, unknown, err := forProfile(d, w, dir, e)
+	if err != nil {
+		return res, err
+	}
+	if unknown != "" {
+		res.failures = append(res.failures, unknown)
 	}
 	changes, err := configs.ApplyFiles(e, dir.Path, dryRun)
 	for _, c := range changes {
@@ -507,6 +597,14 @@ func doctorConfigs(d Deps, w *world, mode string) (failed bool) {
 			bad("the config is made from this profile itself; give it another with %s apply --config NAME %s", toolName, name)
 			continue
 		}
+		e, unknown, err := forProfile(d, w, dirOf(w, p), e)
+		if err != nil {
+			bad("%v", err)
+			continue
+		}
+		if unknown != "" {
+			fmt.Fprintf(d.Stdout, "note  profile %s: %s\n", name, term.Printable(unknown))
+		}
 		diffs, err := configs.Diff(e, dirOf(w, p))
 		if err != nil {
 			bad("%v", err)
@@ -575,7 +673,14 @@ func doctorNoConfig(d Deps, w *world) {
 			if ownBase(s.e, p) {
 				continue
 			}
-			diffs, err := configs.Diff(s.e, dirOf(w, p))
+			// Claude Code is not asked here: only the connectors the
+			// profile has connected to before or denies are known.
+			e, err := s.e.ForProfile(dirOf(w, p), nil)
+			if err != nil {
+				failed = err
+				continue
+			}
+			diffs, err := configs.Diff(e, dirOf(w, p))
 			if err != nil {
 				failed = err
 				continue
@@ -640,6 +745,16 @@ func pickerConfigs(w *world) []tui.Config {
 		}
 		if n := len(s.Links); n > 0 {
 			with = append(with, countOf(n, "link"))
+		}
+		if c := s.ClaudeAI; c != nil && c.Connectors != nil {
+			if n := len(*c.Connectors); n > 0 {
+				with = append(with, countOf(n, "claude.ai connector"))
+			} else {
+				with = append(with, "no claude.ai connectors")
+			}
+		}
+		if c := s.ClaudeAI; c != nil && c.SyncedPlugins != nil && !*c.SyncedPlugins {
+			with = append(with, "no synced plugins")
 		}
 		if len(with) > 0 {
 			about += ", with " + strings.Join(with, ", ")

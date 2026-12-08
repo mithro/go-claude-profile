@@ -2,6 +2,7 @@ package cli
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -32,9 +34,19 @@ type fakeClaude struct {
 	logoutKeeps bool
 	// calls are the command lines, without the program; envs their
 	// environments; stdins what each was given on stdin.
+	mu     sync.Mutex
 	calls  []string
 	envs   []map[string]string
 	stdins []string
+	// connectors are the claude.ai connectors of the account: mcp list
+	// prints those settings.json does not deny, as the real one does.
+	// listDirs are the directories it was run in.
+	connectors []string
+	listDirs   []string
+	// hang makes mcp list wait until it is stopped; listOut, when set, is
+	// what it prints instead.
+	hang    bool
+	listOut *string
 }
 
 func (c *fakeClaude) edit(path string, change func(map[string]any)) error {
@@ -76,7 +88,10 @@ func (c *fakeClaude) run(argv, env []string, stdin io.Reader, stdout, stderr io.
 		data, _ := io.ReadAll(stdin)
 		in = string(data)
 	}
+	// The picker's loaders run programs too, from goroutines of their own.
+	c.mu.Lock()
 	c.calls, c.envs, c.stdins = append(c.calls, line), append(c.envs, e), append(c.stdins, in)
+	c.mu.Unlock()
 	for prefix := range c.fail {
 		if strings.HasPrefix(line, prefix) {
 			io.WriteString(stderr, "some detail\nthe last line of the error\n")
@@ -108,6 +123,27 @@ func (c *fakeClaude) run(argv, env []string, stdin io.Reader, stdout, stderr io.
 			return err
 		}
 		return c.edit(global, func(v map[string]any) { object(v, "mcpServers")[args[4]] = def })
+	case line == "mcp list":
+		var s struct {
+			Denied []struct {
+				ServerName string `json:"serverName"`
+			} `json:"deniedMcpServers"`
+		}
+		if data, err := os.ReadFile(settings); err == nil {
+			json.Unmarshal(data, &s)
+		}
+		io.WriteString(stdout, "Checking MCP server health…\n\n")
+		for _, name := range c.connectors {
+			if !slices.ContainsFunc(s.Denied, func(d struct {
+				ServerName string `json:"serverName"`
+			}) bool {
+				return d.ServerName == "claude.ai "+name
+			}) {
+				fmt.Fprintf(stdout, "claude.ai %s: https://mcp.example.com/%d - ✔ Connected\n", name, len(name))
+			}
+		}
+		io.WriteString(stdout, "local: srv --port 1 - ✔ Connected\n")
+		return nil
 	case strings.HasPrefix(line, "mcp remove --scope user ") && len(args) == 5:
 		return c.edit(global, func(v map[string]any) { delete(object(v, "mcpServers"), args[4]) })
 	case strings.HasPrefix(line, "plugin marketplace add ") && len(args) == 4:
@@ -175,6 +211,21 @@ func configsFixture(t *testing.T) (*fixture, *fakeClaude, string) {
 		`{"oauthAccount": {"emailAddress": "me@example.com"}, "mcpServers": {"tracker": {"type": "http", "url": "https://example.com/mcp", "headers": {"Authorization": "Bearer sekrit-token"}}, "local": {"command": "srv", "args": ["--port", 1]}}}`, 0o644)
 	c := &fakeClaude{f: f, markets: map[string]string{"anthropics/official": "official", "me/plugins": "mine"}, fail: map[string]bool{}}
 	f.d.Run = c.run
+	f.d.RunIn = func(ctx context.Context, dir string, argv, env []string, stdout, stderr io.Writer) error {
+		c.listDirs = append(c.listDirs, dir)
+		if c.hang {
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		if c.listOut != nil {
+			_, err := io.WriteString(stdout, *c.listOut)
+			return err
+		}
+		if entries, err := os.ReadDir(dir); err != nil || len(entries) > 0 {
+			return fmt.Errorf("not run in an empty directory: %v %v", entries, err)
+		}
+		return c.run(argv, env, nil, stdout, stderr)
+	}
 	return f, c, def
 }
 
@@ -687,7 +738,8 @@ func TestApplyDoesNotReplaceAFileWhereALinkBelongs(t *testing.T) {
 // The picker offers default, clean, then the config's configs by name.
 func TestPickerConfigs(t *testing.T) {
 	f, _, _ := configsFixture(t)
-	f.config(`{"configs": {"zeta": {"from": "~/base"}, "alpha": {"from": "default", "settings": {"model": "x", "theme": "y"}, "plugins": ["a@b"]}}}`)
+	f.config(`{"configs": {"zeta": {"from": "~/base"}, "alpha": {"from": "default", "settings": {"model": "x", "theme": "y"}, "plugins": ["a@b"]},
+		"beta": {"from": "clean", "claude_ai": {"connectors": ["Gmail"], "synced_plugins": false}}, "gamma": {"from": "clean", "claude_ai": {"connectors": []}}}}`)
 	w, err := load(f.d)
 	if err != nil {
 		t.Fatal(err)
@@ -700,6 +752,8 @@ func TestPickerConfigs(t *testing.T) {
 		"default: your usual: what ~/.claude has",
 		"clean: nothing but the status line",
 		"alpha: from default, with 2 settings, 1 plugin",
+		"beta: from clean, with 1 claude.ai connector, no synced plugins",
+		"gamma: from clean, with no claude.ai connectors",
 		"zeta: from ~/base",
 	}
 	if !slices.Equal(got, want) {

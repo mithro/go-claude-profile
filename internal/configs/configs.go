@@ -78,6 +78,17 @@ type Expected struct {
 	Notes []string
 	// Base is the directory the config is made from; "" for a clean one.
 	Base string
+	// LimitsConnectors is set when the config names the claude.ai
+	// connectors its profiles get: ConnectorsAllowed, by name without
+	// "claude.ai ", sorted. Every other one is denied in settings.json,
+	// once ForProfile has worked out which the profile's account has.
+	LimitsConnectors  bool
+	ConnectorsAllowed []string
+	// AccountConnectors are the connectors ForProfile found the profile's
+	// account has (reported by Claude Code, or connected to before);
+	// ReportedConnectors is set when Claude Code reported them.
+	AccountConnectors  []string
+	ReportedConnectors bool
 }
 
 // Resolve works out what the config named name gives a profile now: bases
@@ -236,6 +247,7 @@ func (e *Expected) finish(s config.Template, known string) error {
 		}
 		e.ClaudeMD, e.HasClaudeMD = data, true
 	}
+	e.claudeAI(s.ClaudeAI)
 	for link, target := range s.Links {
 		e.Links[link] = target
 	}
@@ -496,6 +508,12 @@ const (
 	// KindExtraMCP is an MCP server the profile has and the config does
 	// not: reported, and not a mismatch.
 	KindExtraMCP = "extra-mcp"
+	// KindConnector is a claude.ai connector of the profile's account
+	// that the config does not allow and settings.json does not deny.
+	KindConnector = "connector"
+	// KindUnknownConnector is a connector the config allows that Claude
+	// Code does not report for the account: reported, and not a mismatch.
+	KindUnknownConnector = "unknown-connector"
 )
 
 // Difference is one way a profile differs from its config.
@@ -514,7 +532,7 @@ type Difference struct {
 
 // Mismatch reports whether the difference means the profile does not match
 // its config.
-func (d Difference) Mismatch() bool { return d.Kind != KindExtraMCP }
+func (d Difference) Mismatch() bool { return d.Kind != KindExtraMCP && d.Kind != KindUnknownConnector }
 
 // Name is what the difference is about, for a line of output.
 func (d Difference) Name() string {
@@ -530,6 +548,8 @@ func (d Difference) Name() string {
 		return d.Key
 	case KindPlugin:
 		return "plugin " + d.Key
+	case KindConnector, KindUnknownConnector:
+		return "claude.ai connector " + d.Key
 	}
 	return "MCP server " + d.Key
 }
@@ -590,6 +610,7 @@ func Diff(e *Expected, dir Dir) ([]Difference, error) {
 			out = append(out, d)
 		}
 	}
+	out = append(out, connectorDiffs(e, have)...)
 
 	path := filepath.Join(dir.Path, "CLAUDE.md")
 	fi, lerr := os.Lstat(path)

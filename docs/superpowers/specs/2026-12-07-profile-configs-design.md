@@ -71,6 +71,7 @@ A config is a base plus changes:
 | `plugins` | `name@marketplace` entries set to `true` in `enabledPlugins`, after `settings`. |
 | `claude_md` | A file whose content becomes the profile's `CLAUDE.md`, instead of the base's (absolute, or starting `~/`). |
 | `links` | Map of a path inside the profile to the path it links to. Added to the links the base gives; an entry replaces the base's for the same path. |
+| `claude_ai` | What the claude.ai account brings: `connectors` (the connectors the profiles get, an allow list) and `synced_plugins` (`syncClaudeAiPlugins`). See [claude.ai connectors and synced plugins](#claudeai-connectors-and-synced-plugins). |
 | `account` | The address `new` asks the login for when `--account` is not given. An address as `--account` takes it (one word, one `@` between two parts, no leading dash: it becomes an argument of `claude auth login`). |
 
 Two configs are built in and cannot be redefined: `default`
@@ -232,6 +233,113 @@ Added after the login with `claude mcp add-json --scope user <name>
 <json>` (the JSON on stdin with `-`, never on the command line: a server
 definition can hold a token in `env` or `headers`).
 
+### claude.ai connectors and synced plugins
+
+Issue #76 (c) and (d), the owner, 8 December 2026: "It would be good
+that only certain profiles get access to the more sensitive claude MCP
+connectors for gmail, google drive, etc." and "we don't want the web
+claude.ai interferring with that". Answers (issue #76, 8 and 9
+December 2026): connectors "One by one, per profile", named as an "Allow
+list: only these", and a config that says nothing about claude.ai gets
+"Everything, as today".
+
+```json
+"claude_ai": { "connectors": ["Claude Docs", "Gmail"], "synced_plugins": false }
+```
+
+- **`connectors`**: names as `claude mcp list` shows them after
+  `claude.ai `. A name given with that prefix is taken without it
+  (`config.ConnectorPrefix`; `finish` strips it), and the same name twice
+  is an error. `[]` allows none. Left out (or `null`): no limit, and
+  nothing about connectors is written or checked.
+- **`synced_plugins`**: written as `syncClaudeAiPlugins` (`true` or
+  `false`), after the config's `settings`, so it wins over a
+  `settings.syncClaudeAiPlugins`. Left out: not written.
+- Unknown keys in `claude_ai` are an error (the decoder's
+  `DisallowUnknownFields` reaches nested objects).
+
+**How a connector is turned off.** Checked against Claude Code 2.1.339
+(issue #76, 8 December 2026): `deniedMcpServers` in the profile's own
+`settings.json`, entries `{"serverName": "claude.ai Gmail"}`, removes the
+connector from the profile. `allowedMcpServers` was rejected: it would
+block every server not listed, user, project and plugin servers too.
+The documented per-connector switch (`disabledMcpServers`, the `/mcp`
+toggle) is per project, not per profile.
+
+**The account's connectors are an input.** The list lives on claude.ai,
+so the allow list is turned into denials per profile, at `apply` time:
+
+- `internal/configs` runs no program. `Resolve` records the allow list
+  (`Expected.LimitsConnectors`, `ConnectorsAllowed`);
+  `Expected.ForProfile(dir, reported)` gives a copy whose
+  `deniedMcpServers` is the config's (base and `settings`) entries, as
+  they are; then the profile's own entries that are not a claude.ai
+  connector's (another server's, a URL's, anything else), which are not
+  lost; then one entry for each connector known for the profile that
+  the list does not allow (compared without case: `gmail` allows
+  `Gmail`) and the config's entries do not already deny, named as Claude
+  Code names it. `reported` nil means Claude Code was not asked; a
+  successful answer is never nil.
+  Known: those `reported` by Claude Code, those in the profile's
+  `.claude.json` `claudeAiMcpEverConnected` (`SeenConnectors`), and
+  those the profile's `settings.json` or the config's settings deny
+  already (`DeniedConnectors`). Claude Code does not list a denied
+  connector, so without the last a denial would be dropped at the next
+  `apply`. A denial of a connector taken off on claude.ai therefore
+  stays; it does nothing.
+- `internal/cli` asks: `claude mcp list` (`accountConnectors`), with
+  `connectorsEnv` (the profile's `CLAUDE_CONFIG_DIR`; the session's
+  `CLAUDECODE`/`CLAUDE_CODE_*` removed, and `ANTHROPIC_API_KEY` and
+  `ANTHROPIC_AUTH_TOKEN`, with either of which Claude Code fetches no
+  connectors), run through `Deps.RunIn` in an empty directory made under
+  the temp directory and removed after, and stopped after 60 seconds
+  (`connectorsTimeout`; `RunIn` takes a context). It is not run when the
+  profile's `.claude.json` or `.credentials.json` is a link, as
+  `applyConfig` does not run Claude Code's commands through one.
+  There no project's `.mcp.json` or per-project choices apply, and
+  Claude Code starts no stdio server in a folder that is not trusted
+  ("Not checked"); it still connects to the HTTP servers and the
+  connectors. Its lines `claude.ai NAME: URL - STATUS` are parsed
+  (`configs.ParseMCPList`), after terminal escapes and carriage returns
+  are taken off; the name is everything before the `: ` in front of the
+  URL, so it may hold `: ` itself. An answer that cannot be read is an
+  error, never "no connectors": no line about any server and no "No MCP
+  servers configured" (empty, or the heading only), a `claude.ai` line
+  of another shape, or "claude.ai connectors are disabled because
+  ANTHROPIC_API_KEY or another auth source is set". Only a config that names its connectors
+  runs it.
+- **Cheaper ways looked at (2.1.339).** `claude mcp list` has no JSON
+  form (`--help` shows no option). `claudeAiMcpEverConnected` in the
+  profile's `.claude.json` is, as its name says, a record of the
+  connectors ever connected to in that profile, not the account's list:
+  nothing says one taken off on claude.ai leaves it, profiles of the same
+  account here hold different lists, and a profile in which no session
+  has run has none. So it is used only to add to what Claude Code
+  reports, never instead of it, and by `show` and the picker, which run
+  no program.
+- When `claude mcp list` fails, takes too long, is not run or gives an
+  answer that cannot be read, `apply` and `new` deny what they know
+  and fail that step ("Claude Code could not be asked…"); `doctor` says
+  so in a `note` and checks against what it knows.
+
+**`doctor`.** The expected `settings.json` holds the denials, so
+denials that differ fail the settings comparison with a diff. Beside it,
+`Diff` gives `KindConnector` for a connector of the account (reported or
+connected to before) that the list does not allow and the profile's
+`settings.json` does not deny: a failure, not a note, because a session
+started there gets the connector, which is what the list is there to
+prevent; `apply` mends it. A connector the list allows that Claude Code
+does not report (and the profile does not deny) is `KindUnknownConnector`,
+a note: a typing mistake, or one taken off on claude.ai. `doctor`'s
+comparison of a profile with no config recorded asks Claude Code
+nothing, and uses only what the profile's files say.
+
+**`show` and the picker** (`inventory.ClaudeAI`) list the connectors in
+`claudeAiMcpEverConnected` and those `deniedMcpServers` names, each
+`on`, `denied`, or `off` when `disableClaudeAiConnectors` is true, and
+`syncClaudeAiPlugins` as `on`, `off` or `unset`. They read files only.
+`show --json` has them under `claude_ai`.
+
 ## Commands
 
 ```
@@ -268,8 +376,10 @@ Order, so that a failure leaves the least behind:
    `--claudeai --email` with the account expected. A logout that fails
    is said, with the command to run by hand. See the claude-profile
    spec, "Creating a profile".
-4. Add MCP servers, then marketplaces and plugins. Progress goes to
-   stderr, one line per item.
+4. For a config that names its claude.ai connectors, ask Claude Code
+   which the account has and deny the others (connectors are known only
+   once logged in), then add MCP servers, then marketplaces and plugins.
+   Progress goes to stderr, one line per item.
 5. Record `profiles.<name>.config` in `config.json`, and with it
    `profiles.<name>.account` when the account was the config's. In the code this
    comes before step 4, so that `doctor` reports whatever of step 4
@@ -288,6 +398,10 @@ this exists gets a config, and the repair for a failed `doctor`.
 
 - Prints each change it makes. `--dry-run` prints them and changes
   nothing (exit 0 when there is nothing to do, 1 otherwise).
+- For a config that names its claude.ai connectors, asks Claude Code
+  which the account has first (`--dry-run` too: `claude mcp list` writes
+  none of the files `apply` manages), and writes the denials with the
+  rest of `settings.json`.
 - `settings.json` and `CLAUDE.md` are each replaced by the expected
   content (temp file and rename); the old file is kept beside it as
   `<name>.before-apply` (one generation, overwritten next time). A
@@ -375,6 +489,10 @@ For each profile with a recorded config, one check `profile NAME config
 - plugins: enabled in the expected settings and installable, but not
   installed.
 - MCP servers: missing or different. Extra servers are a `note`.
+- claude.ai connectors, for a config that names them: one the account
+  has that the config does not allow and the profile does not deny; one
+  the config allows that the account lacks is a `note` (see [claude.ai
+  connectors and synced plugins](#claudeai-connectors-and-synced-plugins)).
 - the config's base no longer exists, or the config is made from the
   profile itself. (A recorded config that `config.json` no longer defines
   is a config error: the file does not load.)
@@ -421,7 +539,8 @@ line; `show --json` gains `"config"` (always present, `""` when none).
 
 ## Compatibility
 
-`configs` (in this meaning), `configs.<name>.account` and
+`configs` (in this meaning), `configs.<name>.account`,
+`configs.<name>.claude_ai` and
 `profiles.<name>.config` are keys an older binary does not know: it
 rejects a `config.json` that holds any of them, and `new` always writes
 the last. Both binaries come from one package, so they move together; a

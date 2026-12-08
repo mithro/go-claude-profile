@@ -357,6 +357,16 @@ func TestLoadRejectsConfigs(t *testing.T) {
 		"unknown key in a config 2":    {entry(`{"frm": "clean"}`), `unknown field "frm"`},
 		"configs not an object":        {`{"configs": ["work"]}`, "cannot unmarshal"},
 		"second config is the bad one": {`{"configs": {"ok": {"from": "clean"}, "bad": {}}}`, "configs.bad: from is required"},
+		"claude_ai unknown key":        {entry(`{"from": "clean", "claude_ai": {"connector": ["Gmail"]}}`), `unknown field "connector"`},
+		"claude_ai not an object":      {entry(`{"from": "clean", "claude_ai": ["Gmail"]}`), "cannot unmarshal"},
+		"connectors not a list":        {entry(`{"from": "clean", "claude_ai": {"connectors": "Gmail"}}`), "cannot unmarshal"},
+		"synced_plugins not a bool":    {entry(`{"from": "clean", "claude_ai": {"synced_plugins": "off"}}`), "cannot unmarshal"},
+		"connector empty":              {entry(`{"from": "clean", "claude_ai": {"connectors": [""]}}`), `configs.w.claude_ai.connectors: "" is not a connector's name`},
+		"connector only the prefix":    {entry(`{"from": "clean", "claude_ai": {"connectors": ["claude.ai "]}}`), `configs.w.claude_ai.connectors: "claude.ai " is not a connector's name`},
+		"connector with a newline":     {entry(`{"from": "clean", "claude_ai": {"connectors": ["Gm\nail"]}}`), `is not a connector's name`},
+		"connector padded":             {entry(`{"from": "clean", "claude_ai": {"connectors": [" Gmail"]}}`), `is not a connector's name`},
+		"connector twice":              {entry(`{"from": "clean", "claude_ai": {"connectors": ["Gmail", "claude.ai Gmail"]}}`), `configs.w.claude_ai.connectors: "Gmail" is named twice`},
+		"denied servers not a list":    {entry(`{"from": "clean", "settings": {"deniedMcpServers": {}}, "claude_ai": {"connectors": []}}`), "configs.w.settings.deniedMcpServers: must be a list"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -380,6 +390,11 @@ func TestLoadAcceptsConfigs(t *testing.T) {
 		"from a profile not there": `{"from": "not-made-yet"}`,
 		"from the default profile": `{"from": "default"}`,
 		"plugin with dots":         `{"from": "clean", "plugins": ["a.b_c-d@claude-plugins.official"]}`,
+		"claude_ai empty":          `{"from": "clean", "claude_ai": {}}`,
+		"claude_ai null":           `{"from": "clean", "claude_ai": null}`,
+		"no connectors":            `{"from": "clean", "claude_ai": {"connectors": [], "synced_plugins": false}}`,
+		"connectors with a prefix": `{"from": "clean", "claude_ai": {"connectors": ["claude.ai Gmail", "Google Drive", "lastminute.com"]}}`,
+		"synced plugins on":        `{"from": "clean", "claude_ai": {"synced_plugins": true}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := Load(writeConfig(t, `{"configs": {"w": `+body+`}}`), "/home/u"); err != nil {
@@ -773,5 +788,27 @@ func TestReservedError(t *testing.T) {
 	}
 	if _, err := Load(writeConfig(t, `{"profiles": {"Work": {}}}`), "/home/u"); errors.As(err, new(*ReservedError)) {
 		t.Errorf("an invalid name is a ReservedError: %v", err)
+	}
+}
+
+// A connector's name is kept as Claude Code shows it without "claude.ai ":
+// the prefix is taken off one that has it.
+func TestConfigClaudeAI(t *testing.T) {
+	f, err := Load(writeConfig(t, `{"configs": {
+		"w": {"from": "clean", "claude_ai": {"connectors": ["claude.ai Gmail", "Claude Docs"], "synced_plugins": false}},
+		"none": {"from": "clean", "claude_ai": {"connectors": []}},
+		"plain": {"from": "clean"}}}`), "/home/u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := f.Configs["w"].ClaudeAI
+	if w == nil || w.Connectors == nil || !slices.Equal(*w.Connectors, []string{"Gmail", "Claude Docs"}) || w.SyncedPlugins == nil || *w.SyncedPlugins {
+		t.Errorf("w: %+v", w)
+	}
+	if n := f.Configs["none"].ClaudeAI; n == nil || n.Connectors == nil || len(*n.Connectors) != 0 || n.SyncedPlugins != nil {
+		t.Errorf("none: %+v", n)
+	}
+	if p := f.Configs["plain"].ClaudeAI; p != nil {
+		t.Errorf("plain: %+v", p)
 	}
 }

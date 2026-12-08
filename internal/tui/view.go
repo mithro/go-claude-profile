@@ -1014,6 +1014,28 @@ func (m *Model) inventoryLines(w int, inv *inventory.Inventory) []string {
 	for _, s := range inv.Marketplaces {
 		item(" ", plain, s, "")
 	}
+	head(fmt.Sprintf("claude.ai connectors (%d)", len(inv.ClaudeAI.Connectors)))
+	for _, c := range inv.ClaudeAI.Connectors {
+		switch c.State {
+		case inventory.ConnectorOn:
+			item(symOn, m.fg(green), c.Name, "")
+		case inventory.ConnectorDenied:
+			item(symOff, m.fg(red), c.Name, "denied in settings.json")
+		default:
+			item(symOff, m.fg(red), c.Name, "settings.json turns every connector off")
+		}
+	}
+	if len(inv.ClaudeAI.Connectors) == 0 {
+		item(" ", plain, "none yet", "")
+	}
+	switch inv.ClaudeAI.SyncedPlugins {
+	case "off":
+		item(symOff, m.fg(red), "Plugins synced from claude.ai: off", "")
+	case "on":
+		item(symOn, m.fg(green), "Plugins synced from claude.ai: on", "")
+	default:
+		item(symOn, m.fg(green), "Plugins synced from claude.ai: on", "Claude Code's default")
+	}
 	for _, n := range inv.Notes {
 		head("Could not read")
 		item("!", m.fg(red), n, "")

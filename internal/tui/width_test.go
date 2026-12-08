@@ -77,7 +77,9 @@ func wideModel() *Model {
 		Plugins: []inventory.Plugin{{ID: all + "@" + cjk, State: inventory.Enabled, Installed: true, Version: "1." + emoji},
 			{ID: "x" + all + "@" + cjk, State: inventory.Disabled}, {ID: accents, State: inventory.Installed, Installed: true}},
 		Skills: []string{all, "x" + all, accents}, MCP: []inventory.MCP{{Name: all, Type: emoji}, {Name: "x" + jamo, Type: cjk}},
-		Marketplaces: []string{all, "x" + all}, Notes: []string{all + " " + all, "x" + all}}
+		Marketplaces: []string{all, "x" + all}, Notes: []string{all + " " + all, "x" + all},
+		ClaudeAI: inventory.ClaudeAI{SyncedPlugins: "off", Connectors: []inventory.Connector{{Name: all, State: inventory.ConnectorOn},
+			{Name: "x" + all, State: inventory.ConnectorDenied}, {Name: cjk, State: inventory.ConnectorOff}}}}
 	m.Update(MsgInventory{cjk, inv})
 	m.Update(MsgInventory{accents + emoji, inv})
 	m.Update(MsgChromes{map[string]bool{emoji + cjk: true}})

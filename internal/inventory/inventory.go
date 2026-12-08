@@ -66,9 +66,43 @@ type Inventory struct {
 	Skills        []string `json:"skills"`
 	MCP           []MCP    `json:"mcp_servers"`
 	Marketplaces  []string `json:"marketplaces"`
+	ClaudeAI      ClaudeAI `json:"claude_ai"`
 	// Notes say what could not be read.
 	Notes []string `json:"notes,omitempty"`
 }
+
+// ClaudeAI is what the profile's claude.ai account brings into it, as far
+// as the profile's files say.
+type ClaudeAI struct {
+	// SyncedPlugins is settings.json's syncClaudeAiPlugins: "on", "off",
+	// or "unset" (Claude Code syncs them).
+	SyncedPlugins string `json:"synced_plugins"`
+	// Connectors are the account's connectors Claude Code has connected
+	// to in the profile (.claude.json's claudeAiMcpEverConnected) and
+	// those settings.json denies, by name without "claude.ai ". It is a
+	// record: one taken off on claude.ai stays, one never connected to
+	// yet is not there.
+	Connectors []Connector `json:"connectors"`
+}
+
+// Connector is one claude.ai connector.
+type Connector struct {
+	Name string `json:"name"`
+	// State is "on", "denied" (settings.json's deniedMcpServers names
+	// it) or "off" (settings.json's disableClaudeAiConnectors).
+	State string `json:"state"`
+}
+
+// Connector states.
+const (
+	ConnectorOn     = "on"
+	ConnectorDenied = "denied"
+	ConnectorOff    = "off"
+)
+
+// connectorPrefix is what Claude Code puts before a connector's name to
+// make its MCP server's name.
+const connectorPrefix = "claude.ai "
 
 // Counts is the numbers the picker puts on one line.
 func (inv Inventory) Counts() (enabled, disabled int) {
@@ -115,7 +149,8 @@ func missingTarget(link string) string {
 // profile's .claude.json is there, not in the profile's directory).
 func Read(p profile.Profile, home string) Inventory {
 	inv := Inventory{Settings: filepath.Join(p.Dir, "settings.json"), RemoteControl: "unset",
-		Plugins: []Plugin{}, Skills: []string{}, MCP: []MCP{}, Marketplaces: []string{}}
+		Plugins: []Plugin{}, Skills: []string{}, MCP: []MCP{}, Marketplaces: []string{},
+		ClaudeAI: ClaudeAI{SyncedPlugins: "unset", Connectors: []Connector{}}}
 	if target, err := filepath.EvalSymlinks(inv.Settings); err == nil && target != inv.Settings {
 		if fi, err := os.Lstat(inv.Settings); err == nil && fi.Mode()&os.ModeSymlink != 0 {
 			inv.SettingsTarget = target
@@ -130,6 +165,10 @@ func Read(p profile.Profile, home string) Inventory {
 		RemoteControl         *bool                      `json:"remoteControlAtStartup"`
 		Model                 string                     `json:"model"`
 		ExtraKnownMarketplace map[string]json.RawMessage `json:"extraKnownMarketplaces"`
+		// Read on their own, so that one of an odd type loses no more.
+		Denied        json.RawMessage `json:"deniedMcpServers"`
+		SyncedPlugins json.RawMessage `json:"syncClaudeAiPlugins"`
+		NoConnectors  json.RawMessage `json:"disableClaudeAiConnectors"`
 	}
 	switch err := readJSON(inv.Settings, &settings); {
 	case err == nil:
@@ -201,6 +240,7 @@ func Read(p profile.Profile, home string) Inventory {
 		MCPServers map[string]struct {
 			Type string `json:"type"`
 		} `json:"mcpServers"`
+		Seen json.RawMessage `json:"claudeAiMcpEverConnected"`
 	}
 	if err := readJSON(p.GlobalJSON(home), &global); err != nil && !os.IsNotExist(err) {
 		inv.Notes = append(inv.Notes, filepath.Base(p.GlobalJSON(home))+": "+err.Error())
@@ -212,7 +252,47 @@ func Read(p profile.Profile, home string) Inventory {
 		}
 		inv.MCP = append(inv.MCP, MCP{Name: name, Type: t})
 	}
+	inv.ClaudeAI = claudeAI(settings.Denied, settings.SyncedPlugins, settings.NoConnectors, global.Seen)
 	return inv
+}
+
+// claudeAI works out the profile's claude.ai connectors and synced plugins
+// from settings.json's deniedMcpServers, syncClaudeAiPlugins and
+// disableClaudeAiConnectors, and .claude.json's claudeAiMcpEverConnected.
+// A value of another type than Claude Code's says nothing.
+func claudeAI(denied, synced, noConnectors, seen json.RawMessage) ClaudeAI {
+	out := ClaudeAI{SyncedPlugins: "unset", Connectors: []Connector{}}
+	var on bool
+	if json.Unmarshal(synced, &on) == nil && string(synced) != "null" {
+		out.SyncedPlugins = map[bool]string{true: "on", false: "off"}[on]
+	}
+	var off bool
+	_ = json.Unmarshal(noConnectors, &off)
+	var entries []struct {
+		ServerName string `json:"serverName"`
+	}
+	_ = json.Unmarshal(denied, &entries)
+	var names []string
+	_ = json.Unmarshal(seen, &names)
+	states := map[string]string{}
+	for _, n := range names {
+		if name, ok := strings.CutPrefix(n, connectorPrefix); ok && name != "" {
+			states[name] = ConnectorOn
+		}
+	}
+	for _, e := range entries {
+		if name, ok := strings.CutPrefix(e.ServerName, connectorPrefix); ok && name != "" {
+			states[name] = ConnectorDenied
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(states)) {
+		state := states[name]
+		if off {
+			state = ConnectorOff
+		}
+		out.Connectors = append(out.Connectors, Connector{Name: name, State: state})
+	}
+	return out
 }
 
 func readJSON(path string, v any) error {

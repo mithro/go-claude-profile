@@ -163,7 +163,7 @@ make build      # ./claude-profile and ./claude-chrome
 | `claude-profile run [--profile P] [--window here \| new] [--] [claude args]` | Launch Claude; with `--window new`, in a new tmux window. When the picker is shown, `--window` is where it starts sessions until Tab says otherwise. |
 | `claude-profile sessions [--profile P] [--state S] [--limit N] [--json]` | The sessions of every profile (or one): running, suspended and past. `--state` is `active` (running and suspended, the default), `running`, `suspended`, `past` or `all`; `--limit` is how many past ones per profile (10; 0 for all). In the last column, `~` is before a title Claude Code generated: the session has no name of its own. |
 | `claude-profile monitor [--once \| --json] [--sample DURATION]` | What every running session and Chrome uses, against its limits, with its Claude Code version, remote control, Chrome and tmux window: see [The monitor](#the-monitor). Bare, a screen that is read again every 5 s while its terminal has the focus and every 15 minutes while it has not; `--once` prints one reading as a table and `--json` as JSON, with CPU rates measured over `--sample` (1 s; 0 for none). |
-| `claude-profile show [--json] PROFILE` | One profile: its account, sessions, Chromes, remote control, settings file, plugins, skills and MCP servers. |
+| `claude-profile show [--json] PROFILE` | One profile: its account, sessions, Chromes, remote control, settings file, plugins, skills, MCP servers, and its claude.ai connectors (`on` or `denied`) and synced plugins (see [claude.ai connectors and synced plugins](#claudeai-connectors-and-synced-plugins)). |
 | `claude-profile resume [--window here \| new] <session-uuid \| session-name \| generated-title>` | Resume a session in the profile that owns it, from the directory it was started in. A session that is running is refused, with where it runs. A name is one given with `/rename` or `--name`; when no session has that name, it is tried against the titles Claude Code generated (see [below](#names-and-generated-titles)). |
 | `claude-profile goto <session-uuid \| session-name \| generated-title \| pid>` | Go to the tmux window a running or suspended session is in. A name is one given with `/rename` or `--name`, else a generated title, as for `resume`; only the running and suspended sessions' titles are tried. |
 | `claude-profile chrome PROFILE [CHROME]` | Show a profile's Chromes, or make CHROME its default (edits `config.json`). |
@@ -382,7 +382,7 @@ a full-screen picker:
 | Enter on a session | Running or suspended: go to its tmux window. Past: resume it, from the directory it was started in. |
 | `s` | Open the profile's `settings.json` in `$VISUAL` or `$EDITOR`; the picker comes back when the editor closes. |
 | `c` | Choose the profile's default Chrome. One logged in as another account than the profile is shown in yellow, and choosing it says so. |
-| `p` | The profile's plugins (on, off, installed), skills, MCP servers and marketplaces. |
+| `p` | The profile's plugins (on, off, installed), skills, MCP servers, marketplaces, claude.ai connectors (on or denied) and whether plugins synced from claude.ai are on. |
 | `+` | A new profile under the account the cursor is in: type its name, choose its [config](#configs) (the cursor starts on the config named after the profile when there is one, the built-in `clean` included, else on the one named after the account, else on `default`, the first: where `new --account ACCOUNT NAME` without `--config` lands; Esc goes back to the name), and Claude's login runs, for the account. A name that cannot be used is refused there, with the reason. When part of the config fails, the failures are printed and no session is started. A login into another account than the one the profile is for is refused as `new` refuses it (logged out again, nothing recorded or added, no session, exit 1). |
 | `?` | Every key, and what each symbol means. |
 | `/` | Filter the sessions. |
@@ -1084,6 +1084,7 @@ Others are written in `config.json`, each a base plus changes:
 | `plugins` | `name@marketplace` entries switched on, after `settings`. |
 | `claude_md` | A file whose content becomes the profile's `CLAUDE.md` instead of the base's. |
 | `links` | A path inside the profile → the path it links to, added to the links the base gives. |
+| `claude_ai` | What the profile's claude.ai account brings into it: see [claude.ai connectors and synced plugins](#claudeai-connectors-and-synced-plugins). Left out, all of it, as Claude Code has it. |
 | `account` | The address `new` asks Claude's login for when `--account` is not given and `config.json` does not already give the new profile an account (`profiles.<name>.account`, which then is the one asked for); it is recorded as `profiles.<name>.account` for the new profile. It is not part of what a profile is compared with: `apply` and `doctor`'s config check ignore it. `doctor`'s account check compares the account a profile is logged in as with `profiles.<name>.account`, as for any profile. |
 
 A config's name is one a profile can have (`work`, `me@example.com`, and
@@ -1173,7 +1174,8 @@ is not compared by `apply` (`doctor` and every launch compare it with
 the config gives *now* (the base is read as it is today), and fails on any
 difference: a `settings.json` key (compared as JSON, key order ignored),
 `CLAUDE.md`, a link, a plugin switched on and not installed, an MCP
-server. A difference of at most 20 lines is shown as a diff (`-` the
+server, a claude.ai connector the config does not allow and the profile
+does not deny. A difference of at most 20 lines is shown as a diff (`-` the
 profile's, `+` the config's); a longer one as its counts:
 
 ```
@@ -1214,6 +1216,105 @@ a regular file or directory where a link belongs (it says so and exits
 servers are left alone. A plugin the config does not switch on loses its
 `enabledPlugins` entry with the rest of `settings.json`; its installed
 files stay. A `settings.json` keeps its mode.
+
+### claude.ai connectors and synced plugins
+
+A profile logged in with a claude.ai account gets that account's
+connectors (Gmail, Google Drive, Claude Docs, …) as MCP servers named
+`claude.ai <name>`, and the plugins synced from it (`NAME@synced`). A
+config's `claude_ai` limits that for its profiles:
+
+```json
+"configs": {
+  "writing": { "from": "default",
+               "claude_ai": { "connectors": ["Claude Docs", "Google Drive"],
+                              "synced_plugins": false } }
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `connectors` | The connectors the profiles get, by the name Claude Code shows after `claude.ai ` (`"Gmail"`; `"claude.ai Gmail"` is taken as the same). Every other connector of the account is denied. `[]`: none. Left out: every connector, as today. |
+| `synced_plugins` | Written to the profile's `settings.json` as `syncClaudeAiPlugins`. `false` stops Claude Code syncing the account's plugins into the profile. Left out: not written (Claude Code syncs them). |
+
+Any other key in `claude_ai` is an error, as elsewhere in `config.json`.
+A config that has no `claude_ai` (the built-in `default` and `clean`
+included) changes nothing about either.
+
+**How a connector is denied.** The account's list of connectors is kept
+on claude.ai, not in `config.json`, so the allow list is turned into
+denials when `apply` (and `new`, after the login) runs. It asks Claude
+Code which connectors the account has, with `claude mcp list`:
+
+- with the profile's `CLAUDE_CONFIG_DIR`, and without the calling
+  session's `CLAUDECODE` and `CLAUDE_CODE_*` variables or
+  `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` (with either set, Claude
+  Code fetches no claude.ai connectors; the denials are worked out for the
+  profile's claude.ai login);
+- in an empty directory of its own under the temp directory, so that no
+  project's servers or choices come into it. From a directory it does
+  not trust, Claude Code 2.1.339 was seen to start none of the profile's
+  stdio servers (they are listed as "Not checked"); it does connect to
+  the HTTP servers and to each connector, over the network, so it takes
+  a few seconds;
+- stopped after 60 seconds;
+- not at all when the profile's `.claude.json` or `.credentials.json` is
+  a link (to another profile's file, which Claude Code could write to).
+
+Claude Code may update the profile's own `.claude.json` while it runs
+(as any `claude` command does). Only a config that names its connectors
+runs it. Then `apply` writes a `deniedMcpServers` entry
+`{"serverName": "claude.ai Gmail"}` into the profile's `settings.json`
+for every connector the list does not name. Names are compared without
+case (`gmail` allows `Gmail`), and a denial names the connector as
+Claude Code does. A connector denied once stays denied: Claude Code does
+not list a denied one, so the denials already in the profile's
+`settings.json` count as connectors of the account, and so do those
+Claude Code has connected to in the profile before
+(`claudeAiMcpEverConnected` in its `.claude.json`). The list is, in
+order: the entries the base and the config's `settings.deniedMcpServers`
+give (it must then be a list), as they are; the profile's own entries
+that are not a claude.ai connector's (another server's, a URL's), which
+are kept; then the connectors' denials.
+
+If Claude Code cannot be asked, or its answer cannot be read (it lists
+no server and does not say there is none, a `claude.ai` line is not
+`claude.ai NAME: URL - STATUS`, or it says claude.ai connectors are
+disabled because another auth source is set), nothing is taken for "no
+connectors": `apply` denies what it knows, says why, and exits 1.
+
+**What `doctor` says.** For each profile whose config names its
+connectors, `doctor` runs `claude mcp list` the same way as `apply`
+(network, a few seconds per such profile, at most 60). The denials are
+part of `settings.json`, so a profile whose denials are not what the
+config gives now fails the check like any other key, with the diff. A
+connector of the account that the config does not allow and the profile
+does not deny yet, one added on claude.ai since the last `apply`, is a
+failure of its own: a session started in the profile gets it, which is
+what the list is there to stop. `apply` mends it.
+
+```
+FAIL  profile writing config (writing): 2 differences; to mend, run claude-profile apply writing (…)
+      settings.json deniedMcpServers: differs
+      …
+      claude.ai connector Gmail: not allowed by the config, and not denied: a session gets it (new on claude.ai since the last apply?)
+```
+
+A connector the config allows that the account does not have (a name
+mistyped, or one taken off on claude.ai) is a `note`. If Claude Code
+cannot be asked, or its answer cannot be read, `doctor` says why in a
+`note` and checks against the connectors it knows.
+
+**What `show` and the picker say.** `show` and the picker's `p` pane list
+the connectors Claude Code has connected to in the profile and those its
+`settings.json` denies, each `on`, `denied`, or `off` (when
+`disableClaudeAiConnectors` turns them all off), and whether synced
+plugins are on. They read the profile's files and run no program, so a
+connector the account has and no session has connected to yet is not
+listed, and one taken off on claude.ai stays listed until it is denied.
+
+`configs.<name>.claude_ai` is a new key: a claude-profile older than this
+rejects a `config.json` that holds it.
 
 `configs` in this meaning, `configs.<name>.account` and
 `profiles.<name>.config` are new keys: a claude-profile older than this
@@ -1295,7 +1396,7 @@ the command wrote.
 | `session_limits` | Limits for every session's scope. | `MemoryHigh=6G`, `MemoryMax=8G`, `MemorySwapMax=2G`, `TasksMax=4096` |
 | `profiles.<name>.account` | The account this profile should be logged into; a mismatch is a warning (a launch) or a failure (`doctor`), and `new` refuses a login into another. | none |
 | `profiles.<name>.config` | The [config](#configs) the profile was made from; `doctor` compares the profile with it. Written by `new` and `apply`. Not for `default`. | none (not checked) |
-| `configs.<name>` | A [config](#configs): `from` (required), `settings`, `plugins`, `claude_md`, `links`, `account`. The name is one a profile can have. | `default` and `clean` are built in |
+| `configs.<name>` | A [config](#configs): `from` (required), `settings`, `plugins`, `claude_md`, `links`, `claude_ai` (`connectors`, `synced_plugins`), `account`. The name is one a profile can have. | `default` and `clean` are built in |
 | `profiles.<name>.slice_limits` | Limits for all of the profile's sessions together. | none |
 | `profiles.<name>.session_limits` | Per-session overrides for this profile. | none |
 | `profiles.<name>.chromes` | The Chromes this profile's sessions may use, by name; the first is the default. Each must exist in `chromes`; a Chrome may be listed by several profiles. `claude-profile chrome` and the picker's `c` write this key. | none |
@@ -1835,7 +1936,13 @@ Edit the file by hand:
   picker), `skills` (the
   skills in the profile's own `skills`
   directory), `mcp_servers` (`{"name", "type"}`, the ones set for every
-  project) and `marketplaces`, all always present; and `color`,
+  project), `marketplaces` and `claude_ai` (`{"synced_plugins",
+  "connectors"}`: `synced_plugins` is `on`, `off` or `unset`, from
+  `syncClaudeAiPlugins`; `connectors` is a list of `{"name", "state"}`,
+  the claude.ai connectors Claude Code has connected to in the profile
+  and those its settings deny, by name without `claude.ai `, `state`
+  being `on`, `denied` or `off`: see [claude.ai connectors and synced
+  plugins](#claudeai-connectors-and-synced-plugins)), all always present; and `color`,
   `settings_target` (when `settings.json` is a symlink: settings shared
   with another profile; with `settings_exists` false, a link to a file
   that is not there, and the path is the one that is missing, also at
