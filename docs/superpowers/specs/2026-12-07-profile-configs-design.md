@@ -72,6 +72,7 @@ A config is a base plus changes:
 | `claude_md` | A file whose content becomes the profile's `CLAUDE.md`, instead of the base's (absolute, or starting `~/`). |
 | `links` | Map of a path inside the profile to the path it links to. Added to the links the base gives; an entry replaces the base's for the same path. |
 | `claude_ai` | What the claude.ai account brings: `connectors` (the connectors the profiles get, an allow list) and `synced_plugins` (`syncClaudeAiPlugins`). See [claude.ai connectors and synced plugins](#claudeai-connectors-and-synced-plugins). |
+| `exact` | `true`: the config is all its profiles have at user scope. `apply` removes the MCP servers and plugins it does not give, and `doctor` fails on them. Left out or `false`: they are left alone, as before. See [Exact configs](#exact-configs). |
 | `account` | The address `new` asks the login for when `--account` is not given. An address as `--account` takes it (one word, one `@` between two parts, no leading dash: it becomes an argument of `claude auth login`). |
 
 Two configs are built in and cannot be redefined: `default`
@@ -340,6 +341,60 @@ nothing, and uses only what the profile's files say.
 `syncClaudeAiPlugins` as `on`, `off` or `unset`. They read files only.
 `show --json` has them under `claude_ai`.
 
+### Exact configs
+
+Issue #76, the owner, 8 December 2026: extras are removed "Only when
+config says exact". A config with `"exact": true` is all its profiles
+have at user scope; without it (and in both built-in configs) extras are
+left alone, as before.
+
+**What counts as extra.**
+
+- An MCP server in the profile's `.claude.json` `mcpServers` (user
+  scope) that the config does not give. A claude.ai connector is not
+  among them (it is not in that file; `claude_ai.connectors` governs
+  connectors), nor a server a plugin brings, nor a project's server
+  (`.claude.json` `projects.*.mcpServers`, a project's `.mcp.json`).
+- A plugin with an install at `"scope": "user"` in
+  `plugins/installed_plugins.json` that the config does not switch on
+  (`Expected.Plugins`: on in the expected `enabledPlugins`). One the
+  config lists as `false` is extra too. A plugin installed only for a
+  project (`project` or `local` scope) is not counted, and a plugin
+  installed at both is uninstalled from user scope only. A
+  `NAME@synced` plugin (synced from the claude.ai account) is never
+  extra: `claude_ai.synced_plugins` governs those.
+- A plugin that another plugin pulled in as a dependency is extra too,
+  unless the config switches it on: `installed_plugins.json` does not
+  say why a plugin was installed (Claude Code 2.1.340), so an exact
+  config lists dependencies itself.
+- Marketplaces are not removed. A marketplace runs nothing by itself,
+  Claude Code adds `claude-plugins-official` on its own, and keeping
+  the marketplace is what lets the command in `apply`'s message put an
+  uninstalled plugin back.
+
+**`apply`** removes them through Claude Code's own commands, after the
+additions: `claude mcp remove --scope user NAME`, and `claude plugin
+uninstall ID --scope user --keep-data` (the plugin's data directory is
+kept, so that installing it again gives it back). Each removal is a line
+of its own; a plugin's says which marketplace it came from and gives
+the command that puts it back
+(`CLAUDE_CONFIG_DIR=DIR claude plugin install ID --scope user`). An MCP
+server's definition is not printed (it can hold a token). `--dry-run`
+lists every removal with the command it would run. A removal that fails
+is reported, the rest carry on, and `apply` exits 1. As for additions,
+nothing is removed through a link: where `.claude.json` or
+`.credentials.json` is a link, each extra MCP server is a failure ("not
+removed"); where `plugins/`, an entry of it, `.claude.json` or
+`.credentials.json` is a link, each extra plugin is ("not
+uninstalled").
+
+**`doctor`.** `Diff` gives an extra server as `KindExtraMCP` (as
+before) and, only for an exact config, an extra plugin as
+`KindExtraPlugin`; both carry `Exact`, which makes them mismatches. So
+for an exact config they fail the check, listed with the other
+differences; without `exact` a server stays a `note` and a plugin is
+not mentioned.
+
 ## Commands
 
 ```
@@ -417,9 +472,11 @@ this exists gets a config, and the repair for a failed `doctor`.
   kept as `CLAUDE.md.before-apply`.
 - Missing MCP servers are added; ones that differ are removed and added
   again; extra ones in the profile are left and reported by `doctor`
-  only as a note.
+  only as a note, unless the config is exact (then they are removed:
+  see [Exact configs](#exact-configs)).
 - Missing plugins are installed. Plugins installed but not enabled are
-  left alone.
+  left alone, unless the config is exact (then those installed at user
+  scope are uninstalled).
 - Refuses the `default` profile, and a profile that is not logged in
   (the login it suggests has `--claudeai --email ACCOUNT` when an
   account is expected: `profiles.<name>.account`, else the config's).
@@ -488,7 +545,9 @@ For each profile with a recorded config, one check `profile NAME config
   expected.
 - plugins: enabled in the expected settings and installable, but not
   installed.
-- MCP servers: missing or different. Extra servers are a `note`.
+- MCP servers: missing or different. Extra servers are a `note`; for an
+  exact config they fail, and so does a plugin installed at user scope
+  that the config does not switch on (see [Exact configs](#exact-configs)).
 - claude.ai connectors, for a config that names them: one the account
   has that the config does not allow and the profile does not deny; one
   the config allows that the account lacks is a `note` (see [claude.ai
@@ -522,8 +581,8 @@ owner chose this (7 December 2026).
 
 "+ new profile" asks for the name as today, then shows a chooser of
 configs: `default` first, `clean`, then `config.json`'s in
-name order, each with a one-line description (`from` and what it
-changes). The cursor starts on the config named after the profile, and
+name order, each with a one-line description (`from`, what it
+changes, and `exact` for an exact config). The cursor starts on the config named after the profile, and
 on `default` when there is none. Enter creates; Esc goes back to the name. With only the two
 built-in configs the chooser is still shown. The chooser's rows have a
 fixed width and scroll like the Chrome chooser. `ActNewProfile` carries
@@ -582,7 +641,7 @@ repository.
 - `internal/configs`: `Resolve(cfg, home, lookup, name)` gives the
   expected state (settings as a JSON object, links, MCP servers, plugins
   with their marketplaces' sources); `Diff(expected, dir)` gives the
-  differences; `ApplyFiles` writes the files and links; `Unified` is the
+  differences; `ExtraPlugins` the plugins an exact config does not give; `ApplyFiles` writes the files and links; `Unified` is the
   line diff. No program is run here.
 - `internal/cli/configs.go`: `apply`, the steps `new` shares with it
   (running `claude plugin …` and `claude mcp …` through `Deps.Run`),
