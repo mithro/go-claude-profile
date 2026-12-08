@@ -19,6 +19,7 @@ import (
 	"github.com/mithro/go-claude-profile/internal/launch"
 	"github.com/mithro/go-claude-profile/internal/profile"
 	"github.com/mithro/go-claude-profile/internal/term"
+	"github.com/mithro/go-claude-profile/internal/tmpdir"
 	"github.com/mithro/go-claude-profile/internal/tui"
 	"github.com/mithro/go-claude-profile/internal/usage"
 )
@@ -67,6 +68,58 @@ func toolEnv(env map[string]string, dir string) []string {
 	return launch.EnvList(env)
 }
 
+// accountConnectors asks Claude Code which claude.ai connectors the account
+// of the profile in dir has: `claude mcp list`, which makes no model
+// request but does connect to the servers it lists. It is run in an empty
+// directory of its own, so that no project's servers or choices come into
+// it, and Claude Code starts none of the profile's stdio servers in a
+// folder that is not trusted. A connector settings.json denies is not
+// reported.
+func accountConnectors(d Deps, w *world, dir configs.Dir) ([]string, error) {
+	claude, err := launch.ResolveClaude(w.cfg.ClaudePath, d.Env["PATH"], w.home, d.Self)
+	if err != nil {
+		return nil, err
+	}
+	if err := tmpdir.Ensure(w.cfg.TmpDir); err != nil {
+		return nil, err
+	}
+	empty, err := os.MkdirTemp(w.cfg.TmpDir, "connectors-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(empty)
+	var out, errOut bytes.Buffer
+	if err := d.RunIn(empty, []string{claude, "mcp", "list"}, toolEnv(d.Env, dir.Path), &out, &errOut); err != nil {
+		msg := strings.TrimSpace(errOut.String())
+		if i := strings.LastIndexByte(msg, '\n'); i >= 0 {
+			msg = msg[i+1:]
+		}
+		if msg != "" {
+			return nil, fmt.Errorf("claude mcp list: %v: %s", err, msg)
+		}
+		return nil, fmt.Errorf("claude mcp list: %v", err)
+	}
+	return configs.ParseMCPList(out.String()), nil
+}
+
+// forProfile is e for the profile in dir: with the claude.ai connectors its
+// config does not allow denied, when it names them (configs.ForProfile).
+// When Claude Code cannot be asked which the account has, only those the
+// profile has connected to before or denies already are known, and why is
+// the second value.
+func forProfile(d Deps, w *world, dir configs.Dir, e *configs.Expected) (*configs.Expected, string, error) {
+	if !e.LimitsConnectors {
+		return e, "", nil
+	}
+	reported, err := accountConnectors(d, w, dir)
+	why := ""
+	if err != nil {
+		why = fmt.Sprintf("claude.ai connectors: Claude Code could not be asked which the account has (%v), so only those connected to before or denied already are known", err)
+	}
+	e, err = e.ForProfile(dir, reported)
+	return e, why, err
+}
+
 // applied is what bringing a profile to a config did.
 type applied struct {
 	// changes counts what was changed, or with dryRun would be.
@@ -86,6 +139,13 @@ func applyConfig(d Deps, w *world, dir configs.Dir, e *configs.Expected, dryRun 
 	}
 	for _, note := range e.Notes {
 		say("note: %s", note)
+	}
+	e, unknown, err := forProfile(d, w, dir, e)
+	if err != nil {
+		return res, err
+	}
+	if unknown != "" {
+		res.failures = append(res.failures, unknown)
 	}
 	changes, err := configs.ApplyFiles(e, dir.Path, dryRun)
 	for _, c := range changes {
@@ -507,6 +567,14 @@ func doctorConfigs(d Deps, w *world, mode string) (failed bool) {
 			bad("the config is made from this profile itself; give it another with %s apply --config NAME %s", toolName, name)
 			continue
 		}
+		e, unknown, err := forProfile(d, w, dirOf(w, p), e)
+		if err != nil {
+			bad("%v", err)
+			continue
+		}
+		if unknown != "" {
+			fmt.Fprintf(d.Stdout, "note  profile %s: %s\n", name, term.Printable(unknown))
+		}
 		diffs, err := configs.Diff(e, dirOf(w, p))
 		if err != nil {
 			bad("%v", err)
@@ -575,7 +643,14 @@ func doctorNoConfig(d Deps, w *world) {
 			if ownBase(s.e, p) {
 				continue
 			}
-			diffs, err := configs.Diff(s.e, dirOf(w, p))
+			// Claude Code is not asked here: only the connectors the
+			// profile has connected to before or denies are known.
+			e, err := s.e.ForProfile(dirOf(w, p), nil)
+			if err != nil {
+				failed = err
+				continue
+			}
+			diffs, err := configs.Diff(e, dirOf(w, p))
 			if err != nil {
 				failed = err
 				continue
@@ -640,6 +715,16 @@ func pickerConfigs(w *world) []tui.Config {
 		}
 		if n := len(s.Links); n > 0 {
 			with = append(with, countOf(n, "link"))
+		}
+		if c := s.ClaudeAI; c != nil && c.Connectors != nil {
+			if n := len(*c.Connectors); n > 0 {
+				with = append(with, countOf(n, "claude.ai connector"))
+			} else {
+				with = append(with, "no claude.ai connectors")
+			}
+		}
+		if c := s.ClaudeAI; c != nil && c.SyncedPlugins != nil && !*c.SyncedPlugins {
+			with = append(with, "no synced plugins")
 		}
 		if len(with) > 0 {
 			about += ", with " + strings.Join(with, ", ")

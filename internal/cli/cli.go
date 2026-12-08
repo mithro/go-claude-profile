@@ -53,6 +53,8 @@ type Deps struct {
 	Exec func(path string, argv, env []string) error
 	// Run runs a command to completion.
 	Run func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error
+	// RunIn is Run in the working directory dir.
+	RunIn func(dir string, argv, env []string, stdout, stderr io.Writer) error
 	// LookPath finds a program on the process's PATH.
 	LookPath func(name string) (string, error)
 	// StdinTTY reports whether standard input is a terminal; StdoutTTY and
@@ -92,6 +94,12 @@ func OSDeps() Deps {
 			cmd := exec.Command(argv[0], argv[1:]...)
 			cmd.Env = env
 			cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
+			return cmd.Run()
+		},
+		RunIn: func(dir string, argv, env []string, stdout, stderr io.Writer) error {
+			cmd := exec.Command(argv[0], argv[1:]...)
+			cmd.Dir, cmd.Env = dir, env
+			cmd.Stdout, cmd.Stderr = stdout, stderr
 			return cmd.Run()
 		},
 		LookPath:  exec.LookPath,

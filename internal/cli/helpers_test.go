@@ -79,12 +79,13 @@ func newFixture(t *testing.T) *fixture {
 			f.runMu.Lock()
 			defer f.runMu.Unlock()
 			f.runs = append(f.runs, argv)
-			for prefix, out := range f.runOut {
-				if strings.HasPrefix(strings.Join(argv, " "), prefix) && stdout != nil {
-					io.WriteString(stdout, out)
-				}
-			}
-			return nil
+			return f.ran(argv, stdout)
+		},
+		RunIn: func(dir string, argv, env []string, stdout, stderr io.Writer) error {
+			f.runMu.Lock()
+			defer f.runMu.Unlock()
+			f.runs = append(f.runs, argv)
+			return f.ran(argv, stdout)
 		},
 		LookPath: func(name string) (string, error) { return "/usr/bin/" + name, nil },
 		// Stdin is not a terminal, as under go test: see pickerRun.
@@ -101,6 +102,18 @@ func newFixture(t *testing.T) *fixture {
 		CheckTmp: func(string, int) error { return nil },
 	}
 	return f
+}
+
+// ran prints what a program run through Deps.Run or Deps.RunIn prints,
+// from runOut.
+func (f *fixture) ran(argv []string, stdout io.Writer) error {
+	line := strings.Join(argv, " ")
+	for prefix, out := range f.runOut {
+		if strings.HasPrefix(line, prefix) && stdout != nil {
+			io.WriteString(stdout, out)
+		}
+	}
+	return nil
 }
 
 func dirNames(t *testing.T, dir string) []string {
