@@ -116,6 +116,10 @@ type Comparison struct {
 	// Version is the version the marketplace gives the plugin, "" if it
 	// gives none.
 	Version string
+	// Offered names what the marketplace offers for the plugin: a digest
+	// of its files, or the commit it pins. It is "" when Verdict is
+	// Unknown, and changes whenever what the marketplace offers does.
+	Offered string
 }
 
 // ignored are the names, at any depth, left out of a comparison: what a
@@ -159,6 +163,7 @@ func Compare(dir string, in Install) (Comparison, error) {
 		if err != nil {
 			return c, err
 		}
+		c.Offered = digest(want)
 		have, err := tree(in.InstallPath)
 		if errors.Is(err, fs.ErrNotExist) {
 			c.Verdict, c.Why = Differs, in.InstallPath+" is missing"
@@ -178,15 +183,24 @@ func Compare(dir string, in Install) (Comparison, error) {
 		case in.GitCommitSha == "":
 			c.Why = "installed_plugins.json gives no gitCommitSha to compare"
 		case strings.EqualFold(sha, in.GitCommitSha):
-			c.Verdict = Same
+			c.Verdict, c.Offered = Same, "commit "+strings.ToLower(sha)
 		default:
-			c.Verdict = Differs
+			c.Verdict, c.Offered = Differs, "commit "+strings.ToLower(sha)
 			c.Why = fmt.Sprintf("the marketplace pins commit %s, the copy is of %s", short(sha), short(in.GitCommitSha))
 		}
 		return c, nil
 	}
 	c.Why = "the marketplace gives it no source this can read"
 	return c, nil
+}
+
+// digest is one SHA-256 over a tree: each path with its content's sum.
+func digest(t map[string]string) string {
+	h := sha256.New()
+	for _, p := range slices.Sorted(maps.Keys(t)) {
+		fmt.Fprintf(h, "%s\x00%s\n", p, t[p])
+	}
+	return "files " + hex.EncodeToString(h.Sum(nil))
 }
 
 func kindOr(kind string) string {

@@ -95,6 +95,21 @@ func TestCompareFiles(t *testing.T) {
 		}
 	}
 	check("as installed", Same, "")
+	offered := func() string {
+		t.Helper()
+		c, err := Compare(dir, in)
+		if err != nil || !strings.HasPrefix(c.Offered, "files ") {
+			t.Fatalf("Offered = %q, %v", c.Offered, err)
+		}
+		return c.Offered
+	}
+	first := offered()
+	// What the installed copy holds does not change what is offered.
+	write(t, filepath.Join(in.InstallPath, "extra"), "x")
+	if offered() != first {
+		t.Error("Offered changed with the installed copy")
+	}
+	os.Remove(filepath.Join(in.InstallPath, "extra"))
 	write(t, filepath.Join(in.InstallPath, "skills", "tidy", "__pycache__", "x.cpython-313.pyc"), "bytecode")
 	write(t, filepath.Join(in.InstallPath, ".in_use", "1234"), "")
 	write(t, filepath.Join(in.InstallPath, ".orphaned_at"), "1")
@@ -104,6 +119,9 @@ func TestCompareFiles(t *testing.T) {
 	market := filepath.Join(dir, "plugins", "marketplaces", "mine", "plugins", "tidy")
 	write(t, filepath.Join(market, "skills", "tidy", "SKILL.md"), "tidy v1, mended\n")
 	check("a file changed", Differs, "changed: skills/tidy/SKILL.md")
+	if offered() == first {
+		t.Error("Offered is the same with a file of the marketplace's changed")
+	}
 	write(t, filepath.Join(market, "skills", "tidy", "SKILL.md"), "tidy v1\n")
 	write(t, filepath.Join(market, "LICENSE"), "MIT\n")
 	check("a file added", Differs, "new: LICENSE")
@@ -130,7 +148,7 @@ func TestCompareOtherSources(t *testing.T) {
 		}
 		return c
 	}
-	if c := compare("pinned@mine"); c.Verdict != Same {
+	if c := compare("pinned@mine"); c.Verdict != Same || c.Offered != "commit aaaa1111bbbb2222" {
 		t.Errorf("pinned at the copy's commit: %+v", c)
 	}
 	in, _ := Find(ins, "pinned@mine", "user")
@@ -138,7 +156,7 @@ func TestCompareOtherSources(t *testing.T) {
 	if c, _ := Compare(dir, in); c.Verdict != Differs || !strings.Contains(c.Why, "aaaa1111bbbb") {
 		t.Errorf("pinned at another commit: %+v", c)
 	}
-	if c := compare("follows@mine"); c.Verdict != Unknown || !strings.Contains(c.Why, "names no commit") {
+	if c := compare("follows@mine"); c.Verdict != Unknown || c.Offered != "" || !strings.Contains(c.Why, "names no commit") {
 		t.Errorf("a repository followed at its branch: %+v", c)
 	}
 	if c := compare("escapes@mine"); c.Verdict != Unknown || !strings.Contains(c.Why, "outside the marketplace") {
