@@ -180,6 +180,14 @@ func (c *fakeClaude) run(argv, env []string, stdin io.Reader, stdout, stderr io.
 			return err
 		}
 		return c.edit(settings, func(v map[string]any) { object(v, "enabledPlugins")[id] = true })
+	case strings.HasPrefix(line, "plugin uninstall ") && len(args) == 6 && args[3] == "--scope" && args[4] == "user" && args[5] == "--keep-data":
+		id := args[2]
+		if err := c.edit(filepath.Join(dir, "plugins", "installed_plugins.json"), func(v map[string]any) {
+			delete(object(v, "plugins"), id)
+		}); err != nil {
+			return err
+		}
+		return c.edit(settings, func(v map[string]any) { delete(object(v, "enabledPlugins"), id) })
 	}
 	return errors.New("the fake claude does not know: " + line)
 }

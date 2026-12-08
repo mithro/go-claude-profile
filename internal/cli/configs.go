@@ -160,8 +160,9 @@ type applied struct {
 
 // applyConfig makes the profile in dir what e expects: the files and links
 // first, then the MCP servers, marketplaces and plugins through Claude
-// Code's own commands. Each change is a line on d.Stderr. With dryRun
-// nothing is changed, and each file's diff is printed whole.
+// Code's own commands, removing the servers and plugins an exact config
+// does not give. Each change is a line on d.Stderr. With dryRun nothing is
+// changed, and each file's diff is printed whole.
 func applyConfig(d Deps, w *world, dir configs.Dir, e *configs.Expected, dryRun bool) (applied, error) {
 	var res applied
 	say := func(format string, a ...any) {
@@ -255,6 +256,22 @@ func applyConfig(d Deps, w *world, dir configs.Dir, e *configs.Expected, dryRun 
 		}
 		run("MCP server "+name+": added", bytes.NewReader(def), name, "mcp", "add-json", "--scope", "user", name, "-")
 	}
+	// An exact config's extras go: the user-scope servers of .claude.json
+	// only. A claude.ai connector is not among them (claude_ai governs
+	// those), nor a project's server.
+	if e.Exact {
+		for _, name := range slices.Sorted(maps.Keys(have)) {
+			if _, given := e.MCP[name]; given {
+				continue
+			}
+			if shared {
+				res.changes++
+				res.failures = append(res.failures, fmt.Sprintf("MCP server %s: not removed, %s is a link to a file other profiles use", name, sharedFile))
+				continue
+			}
+			run("MCP server "+name+": removed, the config does not give it", nil, name, "mcp", "remove", "--scope", "user", name)
+		}
+	}
 
 	installed, err := configs.Installed(dir.Path)
 	if err != nil {
@@ -288,6 +305,25 @@ func applyConfig(d Deps, w *world, dir configs.Dir, e *configs.Expected, dryRun 
 			continue
 		}
 		run("plugin "+p.ID+": installed", nil, p.ID, "plugin", "install", p.ID, "--scope", "user")
+	}
+	// An exact config's extra plugins are uninstalled, keeping their data
+	// and their marketplace, so that the command in the message puts one
+	// back as it was.
+	if e.Exact {
+		extra, err := configs.ExtraPlugins(e, dir.Path)
+		if err != nil {
+			return res, err
+		}
+		for _, id := range extra {
+			if sharedStore != "" {
+				res.changes++
+				res.failures = append(res.failures, fmt.Sprintf("plugin %s: not uninstalled, %s is a link to what other profiles use", id, sharedStore))
+				continue
+			}
+			_, market, _ := strings.Cut(id, "@")
+			run(fmt.Sprintf("plugin %s: uninstalled, the config does not give it; it came from the marketplace %s, and CLAUDE_CONFIG_DIR=%s claude plugin install %s --scope user puts it back", id, market, dir.Path, id),
+				nil, id, "plugin", "uninstall", id, "--scope", "user", "--keep-data")
+		}
 	}
 	if dryRun {
 		return res, nil
