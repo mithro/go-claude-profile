@@ -637,7 +637,7 @@ and marked `⌂`), each account's Chromes after its profiles:
        ● 3:monitor monitor fixes                  busy         96% 2.3G/8.0G  5.5G   367 fable-5-2    234k  145k
        ‖ 5:docs    write the docs                 suspended      ·         ·     ·     · opus-5-5      88k  120k
    ◇ Chrome work  (2 may drive, 1 selected)       running       1%    194M/-  904M   295
- ↑↓ rows  ←→ columns  s settings  r read now  q quit   columns ◀0 4▶
+ ↑↓ rows  ←→ columns  Ctrl-R read  Enter ? o q   columns ◀0 4▶
 ```
 
 - **The rows are a tree:** each account (with a blank line above it),
@@ -715,9 +715,9 @@ brightness even on a dimmed (idle or suspended) row: `↑` `↓` move it,
 follow it. It steps over the blank lines. A new reading leaves it on the same session (or profile, or
 Chrome), wherever that now is.
 
-**Settings** (`s` or `c`) list the columns: `↑` `↓` choose one, `-` and `+` (or
+**Settings** (`o`) list the columns: `↑` `↓` choose one, `-` and `+` (or
 `←` `→`) move it left and right, space shows or hides it, `0` puts the
-default back, and Esc, Enter, `s` or `q` close the list. The order and
+default back, and Esc, Enter, `o` or `q` close the list. `s` and `c`, the keys of earlier versions, say `Columns: o.` in the footer and do nothing else. The order and
 what is hidden are kept in `$XDG_STATE_HOME/claude-profile/monitor.json`
 (`~/.local/state/…`) for the next time, and `--once` uses them too, with
 as many columns as fit the terminal's width, or every one when its
@@ -743,7 +743,7 @@ leaving, by terminals that keep one), and in tmux the window is named
 it again, when its `automatic-rename` is on), unless it has been named
 something else meanwhile.
 
-Keys: `r` reads now, `q` or Esc quits. Where the screen cannot open (stdin
+Keys, as in the picker: `?` opens the help (keys and symbols; Esc, `?` or `q` close it), `o` the columns, `Ctrl-R` reads again, `q` or Esc quits. `Enter` is listed and does nothing yet. `r` is resume, as in the picker: on a suspended session it says `Resume needs claude-suspend.`, on any other row `Read again: Ctrl-R.`; a note stays on the footer line until the next key.
 is not a terminal), `monitor` is a usage error that names `--once` and
 `--json`. Besides its columns file and the tmux window's name, the monitor
 changes nothing: it starts and stops nothing.

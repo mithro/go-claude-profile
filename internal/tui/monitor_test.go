@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mithro/go-claude-profile/internal/marks"
 	"github.com/mithro/go-claude-profile/internal/monitor"
 	"github.com/mithro/go-claude-profile/internal/sessions"
 	"github.com/mithro/go-claude-profile/internal/term"
@@ -93,8 +94,8 @@ func TestMonitorKeys(t *testing.T) {
 	if act := m.Update(term.Key{Type: term.KeyFocusIn}); act.Kind != ActRefresh || !m.Viewed.Load() {
 		t.Errorf("focus in: %+v, viewed %v", act, m.Viewed.Load())
 	}
-	if act := m.Update(term.Key{Type: term.KeyRune, Rune: 'r'}); act.Kind != ActRefresh {
-		t.Errorf("r: %+v", act)
+	if act := m.Update(term.Key{Type: term.KeyCtrlR}); act.Kind != ActRefresh {
+		t.Errorf("Ctrl-R: %+v", act)
 	}
 	for _, k := range []term.Key{{Type: term.KeyRune, Rune: 'q'}, {Type: term.KeyEsc}, {Type: term.KeyCtrlC}} {
 		if act := m.Update(k); act.Kind != ActQuit {
@@ -232,7 +233,7 @@ func TestMonitorResizes(t *testing.T) {
 		if !strings.Contains(last, "session-29") || strings.Contains(screen, "more below") {
 			t.Errorf("%dx%d: not at the end:\n%s", w, h, screen)
 		}
-		if !strings.Contains(lines[1], "WHERE") || !strings.Contains(lines[1], "STATE") || !(strings.Contains(lines[h-1], "q quit") || strings.Contains(lines[h-1], " r q ")) || !strings.Contains(lines[0], "monitor") {
+		if !strings.Contains(lines[1], "WHERE") || !strings.Contains(lines[1], "STATE") || !(strings.Contains(lines[h-1], "o q") || strings.Contains(lines[h-1], "q quit")) || !strings.Contains(lines[0], "monitor") {
 			t.Errorf("%dx%d: heading, footer or title:\n%s", w, h, screen)
 		}
 		if w >= 34 && !strings.Contains(lines[0], "every 5s") {
@@ -382,7 +383,7 @@ func TestMonitorColumnsScroll(t *testing.T) {
 	}
 }
 
-// The settings: s opens the list of columns; - and + move the chosen one,
+// The settings: o opens the list of columns; - and + move the chosen one,
 // space hides or shows it, 0 puts the default back, Esc closes. Every
 // change asks for the columns to be kept.
 func TestMonitorSettings(t *testing.T) {
@@ -390,7 +391,7 @@ func TestMonitorSettings(t *testing.T) {
 	m.Update(MsgResize{250, 20})
 	m.Update(MsgMonitor{Snap: monitorSnap(3), Full: true})
 	key := func(r rune) Action { return m.Update(term.Key{Type: term.KeyRune, Rune: r}) }
-	key('s')
+	key('o')
 	if s := strings.Join(m.View(), "\n"); !strings.Contains(s, "[x] STATE") || !strings.Contains(s, "Esc done") {
 		t.Fatalf("the settings:\n%s", s)
 	}
@@ -412,7 +413,7 @@ func TestMonitorSettings(t *testing.T) {
 	if h := m.View()[1]; strings.Contains(h, "CPU") || !strings.Contains(h, "MEM/MAX") || strings.Index(h, "STATE") > strings.Index(h, "MEM/MAX") {
 		t.Errorf("the heading after: %q", h)
 	}
-	key('s')
+	key('o')
 	if act := key('0'); act.Kind != ActColumns {
 		t.Errorf("0: %+v", act)
 	}
@@ -531,5 +532,141 @@ func TestMonitorCursorStepsOverBlankLines(t *testing.T) {
 	m.Update(term.Key{Type: term.KeyUp})
 	if r := m.rows()[m.cur]; r.Key != "session:id-00" {
 		t.Errorf("back up: on %q", r.Key)
+	}
+}
+
+func monitorWithSuspended() *Monitor {
+	snap := monitorSnap(3)
+	snap.Sessions[1].State = sessions.Suspended
+	m := NewMonitor()
+	m.Update(MsgResize{120, 20})
+	m.Update(MsgMonitor{Snap: snap, Full: true})
+	return m
+}
+
+// rowOf moves the cursor to the row with this key.
+func (m *Monitor) rowOf(t *testing.T, key string) {
+	t.Helper()
+	for i, r := range m.rows() {
+		if r.Key == key {
+			m.cur = i
+			m.clamp()
+			return
+		}
+	}
+	t.Fatalf("no row %q", key)
+}
+
+func TestMonitorColumnsKeyIsO(t *testing.T) {
+	m := monitorWithSuspended()
+	key := func(r rune) Action { return m.Update(term.Key{Type: term.KeyRune, Rune: r}) }
+	key('o')
+	if !m.settings {
+		t.Fatal("o does not open the columns")
+	}
+	// s and c do nothing there; o, Esc, Enter and q close it.
+	for _, r := range []rune{'s', 'c'} {
+		if act := key(r); act.Kind != ActNone || !m.settings {
+			t.Errorf("%c in the columns: %+v, open %v", r, act, m.settings)
+		}
+	}
+	for _, k := range []term.Key{{Type: term.KeyRune, Rune: 'o'}, {Type: term.KeyEsc}, {Type: term.KeyEnter}, {Type: term.KeyRune, Rune: 'q'}} {
+		m.settings = true
+		if act := m.Update(k); act.Kind != ActNone || m.settings {
+			t.Errorf("%+v in the columns: %+v, open %v", k, act, m.settings)
+		}
+	}
+	if s := strings.Join(m.View(), "\n"); !strings.Contains(s, "Enter ? o q") {
+		t.Errorf("the footer does not list Enter ? o q:\n%s", s)
+	}
+}
+
+func TestMonitorOldKeysSayWhere(t *testing.T) {
+	m := monitorWithSuspended()
+	m.rowOf(t, "session:id-02")
+	foot := func() string { return stripSGR(m.View()[m.H-1]) }
+	order, _ := m.Columns()
+	cur := m.cur
+	for _, c := range []struct {
+		k    term.Key
+		note string
+	}{
+		{term.Key{Type: term.KeyRune, Rune: 's'}, "Columns: o."},
+		{term.Key{Type: term.KeyRune, Rune: 'c'}, "Columns: o."},
+		{term.Key{Type: term.KeyRune, Rune: 'r'}, "Read again: Ctrl-R."},
+	} {
+		act := m.Update(c.k)
+		after, _ := m.Columns()
+		if act.Kind != ActNone || m.settings || m.cur != cur || strings.Join(after, " ") != strings.Join(order, " ") {
+			t.Errorf("%+v changed something: %+v", c.k, act)
+		}
+		if !strings.Contains(foot(), c.note) {
+			t.Errorf("%+v: footer %q, want %q", c.k, foot(), c.note)
+		}
+		if term.Width(m.View()[m.H-1]) != m.W {
+			t.Errorf("the footer is not %d wide", m.W)
+		}
+		// The next key clears the note.
+		m.Update(term.Key{Type: term.KeyRune, Rune: 'x'})
+		if strings.Contains(foot(), c.note) {
+			t.Errorf("the note stays after a key: %q", foot())
+		}
+	}
+	// A narrow footer cuts the note with an ellipsis rather than wrapping.
+	m.Update(MsgResize{50, 20})
+	m.Update(term.Key{Type: term.KeyRune, Rune: 'r'})
+	if f := m.View()[m.H-1]; term.Width(f) != 50 {
+		t.Errorf("narrow footer is %d wide: %q", term.Width(f), f)
+	}
+	// Ctrl-R still reads again.
+	if act := m.Update(term.Key{Type: term.KeyCtrlR}); act.Kind != ActRefresh {
+		t.Errorf("Ctrl-R: %+v", act)
+	}
+	// On a suspended session, r is resume, which needs claude-suspend for now.
+	m.Update(MsgResize{120, 20})
+	m.rowOf(t, "session:id-01")
+	if act := m.Update(term.Key{Type: term.KeyRune, Rune: 'r'}); act.Kind != ActNone || !strings.Contains(foot(), "Resume needs claude-suspend.") {
+		t.Errorf("r on a suspended session: %+v, footer %q", act, foot())
+	}
+}
+
+func TestMonitorHelp(t *testing.T) {
+	m := monitorWithSuspended()
+	m.Update(MsgResize{120, 40})
+	if act := m.Update(term.Key{Type: term.KeyRune, Rune: '?'}); act.Kind != ActNone {
+		t.Errorf("?: %+v", act)
+	}
+	s := stripSGR(strings.Join(m.View(), "\n"))
+	if !strings.Contains(s, "Keys") || !strings.Contains(s, "Symbols") {
+		t.Errorf("the help:\n%s", s)
+	}
+	for _, l := range marks.Legend() {
+		if !strings.Contains(s, l.Word) || !strings.Contains(s, l.Meaning) {
+			t.Errorf("the help lacks %q:\n%s", l.Word, s)
+		}
+	}
+	for _, line := range m.View() {
+		if term.Width(stripSGR(line)) != 120 {
+			t.Errorf("a help line is %d wide: %q", term.Width(stripSGR(line)), line)
+		}
+	}
+	if len(m.View()) != 40 {
+		t.Errorf("%d lines", len(m.View()))
+	}
+	// q closes it and does not quit; so do Esc and ?.
+	for _, k := range []term.Key{{Type: term.KeyRune, Rune: 'q'}, {Type: term.KeyEsc}, {Type: term.KeyRune, Rune: '?'}} {
+		m.help = true
+		if act := m.Update(k); act.Kind != ActNone || m.help {
+			t.Errorf("%+v in help: %+v, open %v", k, act, m.help)
+		}
+	}
+	if s := strings.Join(m.View(), "\n"); strings.Contains(s, "Symbols") {
+		t.Errorf("still in help:\n%s", s)
+	}
+	// Small screens still fill.
+	m.Update(MsgResize{45, 6})
+	m.Update(term.Key{Type: term.KeyRune, Rune: '?'})
+	if v := m.View(); len(v) != 6 || term.Width(v[3]) != 45 {
+		t.Errorf("a small help: %q", v)
 	}
 }

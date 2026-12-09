@@ -352,11 +352,11 @@ func TestMonitorWaitsLongerWhenNotViewed(t *testing.T) {
 	if strings.Contains(p.screen(), "napping") {
 		t.Errorf("the screen was read again while not viewed")
 	}
-	if _, err := p.master.WriteString("r"); err != nil {
+	if _, err := p.master.WriteString("\x12"); err != nil {
 		t.Fatal(err)
 	}
 	if !p.shown("napping", stop) {
-		t.Errorf("r made no reading")
+		t.Errorf("Ctrl-R made no reading")
 	}
 	if _, err := p.master.WriteString("q"); err != nil {
 		t.Fatal(err)
@@ -447,11 +447,11 @@ func TestMonitorKeepsItsColumns(t *testing.T) {
 		t.Fatalf("no reading was shown:\n%q", p.screen())
 	}
 	// The settings; STATE hidden; closed; quit.
-	for _, keys := range []string{"s", " ", "\r", "q"} {
+	for _, keys := range []string{"o", " ", "\r", "q"} {
 		if _, err := p.master.WriteString(keys); err != nil {
 			t.Fatal(err)
 		}
-		if keys == "s" && !p.shown("[x] STATE", stop) {
+		if keys == "o" && !p.shown("[x] STATE", stop) {
 			t.Fatalf("the settings did not open")
 		}
 	}

@@ -57,6 +57,8 @@ type Monitor struct {
 
 	settings bool // the list of columns is open
 	setCur   int
+	help     bool   // the help is open
+	note     string // shown on the footer line until the next key
 }
 
 func NewMonitor() *Monitor {
@@ -145,6 +147,9 @@ func (m *Monitor) Update(msg any) Action {
 			}
 		}
 	case term.Key:
+		if t.Type != term.KeyFocusIn && t.Type != term.KeyFocusOut {
+			m.note = ""
+		}
 		switch {
 		case t.Type == term.KeyCtrlC:
 			return Action{Kind: ActQuit}
@@ -157,11 +162,26 @@ func (m *Monitor) Update(msg any) Action {
 			m.Viewed.Store(false)
 		case m.settings:
 			return m.settingsKey(t)
+		case m.help:
+			if t.Type == term.KeyEsc || t.Type == term.KeyRune && (t.Rune == 'q' || t.Rune == '?') {
+				m.help = false
+			}
 		case t.Type == term.KeyEsc, t.Type == term.KeyRune && t.Rune == 'q':
 			return Action{Kind: ActQuit}
-		case t.Type == term.KeyRune && (t.Rune == 's' || t.Rune == 'c'):
+		case t.Type == term.KeyRune && t.Rune == 'o':
 			m.settings, m.setCur = true, 0
-		case t.Type == term.KeyRune && t.Rune == 'r', t.Type == term.KeyCtrlR:
+		case t.Type == term.KeyRune && t.Rune == '?':
+			m.help = true
+		case t.Type == term.KeyRune && (t.Rune == 's' || t.Rune == 'c'):
+			m.note = "Columns: o."
+		case t.Type == term.KeyRune && t.Rune == 'r':
+			// r is resume, as in the picker; it is no longer "read again".
+			if m.onSuspended() {
+				m.note = "Resume needs claude-suspend."
+			} else {
+				m.note = "Read again: Ctrl-R."
+			}
+		case t.Type == term.KeyCtrlR:
 			return Action{Kind: ActRefresh}
 		case t.Type == term.KeyUp, t.Type == term.KeyRune && t.Rune == 'k':
 			m.cur, m.dir = m.cur-1, -1
@@ -232,7 +252,7 @@ func (m *Monitor) settingsKey(k term.Key) Action {
 	}
 	changed := true
 	switch {
-	case k.Type == term.KeyEsc, k.Type == term.KeyEnter, k.Type == term.KeyRune && (k.Rune == 's' || k.Rune == 'c' || k.Rune == 'q'):
+	case k.Type == term.KeyEsc, k.Type == term.KeyEnter, k.Type == term.KeyRune && (k.Rune == 'o' || k.Rune == 'q'):
 		m.settings, changed = false, false
 	case k.Type == term.KeyUp, k.Type == term.KeyRune && k.Rune == 'k':
 		m.setCur, changed = m.setCur-1, false
@@ -402,6 +422,9 @@ func (m *Monitor) View() []string {
 	if m.settings {
 		return m.settingsView(lines)
 	}
+	if m.help {
+		return m.helpView(lines)
+	}
 	v := m.view()
 	lines = append(lines, m.style("2")(monitor.Head(v)))
 	rows := m.rows()
@@ -419,12 +442,15 @@ func (m *Monitor) View() []string {
 		more += fmt.Sprintf("   columns ◀%d %d▶", left, right)
 	}
 	foot := " q quit"
-	for _, keys := range []string{" ↑↓ rows  ←→ columns  s settings  r read now  q quit" + more,
-		" ↑↓ ←→  s settings  r read  q quit" + more, " ↑↓ ←→ s r q" + more, " q quit" + more} {
+	for _, keys := range []string{" ↑↓ rows  ←→ columns  Ctrl-R read  Enter ? o q" + more,
+		" ↑↓ ←→  Enter ? o q" + more, " Enter ? o q" + more, " q quit" + more} {
 		if term.Width(keys) <= w {
 			foot = keys
 			break
 		}
+	}
+	if m.note != "" {
+		foot = " " + m.note
 	}
 	lines = append(lines, m.style("2")(term.Fit(foot, w)))
 	return lines
@@ -526,4 +552,57 @@ func shortDuration(d time.Duration) string {
 	default:
 		return fmt.Sprintf("%dh", int(d.Hours()))
 	}
+}
+
+// onSuspended is whether the cursor is on a suspended session's row. The
+// row knows its session by Key, "session:<id>".
+func (m *Monitor) onSuspended() bool {
+	rows := m.rows()
+	if m.snap == nil || m.cur >= len(rows) || rows[m.cur].Kind != "session" {
+		return false
+	}
+	id := strings.TrimPrefix(rows[m.cur].Key, "session:")
+	for _, s := range m.snap.Sessions {
+		if s.ID == id {
+			return s.State == sessions.Suspended
+		}
+	}
+	return false
+}
+
+// monitorKeys are the keys the help lists: the picker's, where the monitor
+// has them, and the monitor's own.
+var monitorKeys = []helpKey{
+	{"↑ ↓  j k", "move; also PgUp PgDn Home End", nil},
+	{"← →  h l", "scroll the columns", nil},
+	{"Enter", "the menu of what can be done to the row", nil},
+	{"w", "go to the session's window", nil},
+	{"r", "resume a suspended session", nil},
+	{"Ctrl-R", "read again", nil},
+	{"o", "the columns: order, show, hide", nil},
+	{"?", "this help", nil},
+	{"q  Esc", "quit", nil},
+}
+
+// helpView is the help over the table: the title, then as many of its lines
+// as fit.
+func (m *Monitor) helpView(lines []string) []string {
+	w, h := m.W, m.H
+	for _, l := range helpLines(w, monitorKeys) {
+		if len(lines) >= h-1 {
+			break
+		}
+		lines = append(lines, l)
+	}
+	for len(lines) < h-1 {
+		lines = append(lines, strings.Repeat(" ", w))
+	}
+	foot := " q close"
+	for _, keys := range []string{" Esc, ? or q closes the help", " Esc ? q close"} {
+		if term.Width(keys) <= w {
+			foot = keys
+			break
+		}
+	}
+	return append(lines, m.style("2")(term.Fit(foot, w)))
 }

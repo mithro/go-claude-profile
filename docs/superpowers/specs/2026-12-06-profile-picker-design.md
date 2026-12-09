@@ -992,8 +992,9 @@ its own columns file and, in tmux, its window's name.
 - **A cursor row** that the arrow and page keys move, so that they do
   something on a terminal tall enough for every row; it will also be
   where a later "go to this window" acts.
+- **The picker's keys.** `?` opens a help screen over the table (the picker's `helpLines`, one source for the key and symbol lines), `o` the columns, Ctrl-R reads again, `q` and Esc quit. `r` means resume, not "read again": on a suspended session it notes `Resume needs claude-suspend.`, elsewhere `Read again: Ctrl-R.`; `s` and `c` note `Columns: o.`. A note shows on the footer line until the next key.
 - **`←` `→` scroll the other columns** one at a time instead of the
-  narrower terminal dropping them, and **a settings list (`s`)** orders,
+  narrower terminal dropping them, and **a settings list (`o`)** orders,
   shows and hides them, kept in the state directory.
 - **The terminal's title** has the figures, and the tmux window is
   named `claude monitor`, whatever its name was (at first only when tmux
