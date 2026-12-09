@@ -352,6 +352,12 @@ or `claude-profile run` launches Claude.
 - `sessions`, `show`, `resume`, `goto`, `chrome`, `settings`: the picker's
   views and actions as commands. See
   `2026-12-06-profile-picker-design.md`.
+- `inventory [--json] [PROFILE...]`: every profile's plugins, MCP
+  servers, claude.ai connectors and skills against its config, as a
+  column table or JSON, `✗` exactly where `doctor` reports a difference
+  (every other difference under "Settings and files"); reads files only.
+  See
+  `2026-12-07-profile-configs-design.md`.
 - `plugins update [--dry-run] [-v] [PROFILE...]`: see "Plugins".
 - `setup install | status | uninstall`: per-user files, see "Setup".
 - `doctor`: checks listed under "Doctor".
@@ -897,7 +903,7 @@ give `claude` its `PATH` and, for marketplaces cloned over ssh,
 - `claude-profile list --json`.
 - `claude-profile run --profile <p> -- --resume <id>` as the stable way to
   resume in a known profile.
-- `claude-profile sessions --json` and `show --json`.
+- `claude-profile sessions --json`, `show --json` and `inventory --json`.
 
 The JSON output of `which` and `list` is documented in the README and
 covered by tests, since later work in other repositories depends on it.

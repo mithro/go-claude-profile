@@ -608,6 +608,85 @@ Because settings are compared whole against the live base, an ordinary
 is run or the difference is written into the config's `settings`. The
 owner chose this (7 December 2026).
 
+### `inventory`
+
+`claude-profile inventory [--json] [PROFILE...]` (issue #86, asked for
+by the owner, 9 December 2026: "the full view" of what each profile has,
+against its config). `doctor` prints only what differs and `show` compares
+nothing; this is every plugin, MCP server, claude.ai connector and skill
+of every profile (or of those named, in that order), each with how it
+stands against the profile's config.
+
+- **The governing rule: a cell is `✗` exactly when `doctor` reports that
+  thing as a difference** (`configs.Diff`, `Difference.Mismatch`), and
+  `+` only for what `doctor` notes without failing (an extra MCP server
+  under a config that is not exact; a plugin-directory plugin under an
+  exact one). The verdicts are taken from `configs.Diff`'s differences,
+  each matched to its row (an `enabledPlugins` entry or an install to its
+  plugin, an MCP server or connector by name, a link in `skills/` to the
+  skills under it), never worked out again, so the two cannot drift. A
+  test runs both on the same profiles and compares, by name, the
+  differences behind each `✗` and the other differences with `doctor`'s
+  lines. The exception is connectors only Claude Code reports (`doctor`
+  asks `claude mcp list`). One difference can stand behind several `✗`
+  (a link over a group of skills), so the totals can be more than
+  `doctor`'s count.
+- **Connectors carry their own deny list.** A connector the profile's
+  `deniedMcpServers` and its config's (after `ForProfile`) deny
+  differently, compared without case, is `✗` `differs` on its own row
+  (one only the config denies is a row with state `absent`), and those
+  rows take `doctor`'s `settings.json deniedMcpServers` difference; it
+  stays under Settings and files only when entries that are no
+  connector's differ too. `disableClaudeAiConnectors` stays there.
+- **Empty rows are left out** of the table (a plugin off and not
+  installed in every column shown), and so is a heading left with none;
+  the JSON lists them.
+- **Settings and files.** Every difference `doctor` reports that no row
+  takes (a `settings.json` key, `CLAUDE.md`, a link outside `skills/` or
+  to a hidden entry of it, `settings.json` being a link) is a row of a
+  fourth group, by `Difference.Name`, with `missing`, `differs` or
+  `extra`; in JSON, `other_differences: [{"kind", "name", "what"}]`.
+- **What `doctor` finds nothing wrong with:** `✓` when it is there and
+  on (a skill directory of the profile's own included, with `config`
+  `extra`: `doctor` counts only links); `-` for a plugin installed and
+  off, or a connector denied or off; `!` for a plugin on and not
+  installed (no config, or no source the config knows, as for a synced
+  plugin: `doctor` counts `not installed` only where `apply` could
+  install it); empty for a plugin off and not installed.
+- **It reads files only.** It runs no `claude` and changes nothing. The
+  config is resolved as `doctor` does, then `ForProfile` with no
+  connectors reported (as `doctor` does for a profile with no config):
+  the connectors known are those Claude Code recorded and those denied.
+  `doctor` asks `claude mcp list` too, so a connector the account gained
+  since Claude Code last ran in the profile can fail `doctor` before it
+  is a row here. A config that cannot be resolved, is made from the
+  profile itself, or belongs to Claude Desktop's profile, leaves the
+  profile unchecked, with a note.
+- **Rows.** Groups in order: plugins, one subgroup per marketplace; MCP
+  servers, the user-scope ones then claude.ai connectors (one row
+  whatever the case of the name, the first spelling shown); skills, the
+  entries of the profile's own `skills/` then those under
+  `skills/synced/` (one row per skill name, whichever account synced
+  it); Settings and files. A plugin's skills are no rows (`--json` gives
+  them); nor are the skills under a hidden entry of `skills/` (`.trash`).
+  A plugin's version and path are those of its user-scope install when
+  it has one.
+- **Header and footer.** Two header lines: the profile, then the config
+  (`—` for none, `NAME (unchecked)` when it cannot be checked). Under the
+  rows, the totals of each mark per profile, then a legend line. Each
+  column is as wide as its widest cell or header; when the table is wider
+  than the terminal (`COLUMNS`, else the terminal's size; unknown means
+  no limit), the headers are cut with `…`, never wrapped, never the cells.
+  Marks are coloured (green, red, yellow) only where `colourOn` says
+  (stdout a terminal, `NO_COLOR` unset, `TERM` not `dumb`); every text
+  from a profile's files goes through `term.Printable`.
+- **JSON** is `{"profiles": [...]}`, each `{"profile", "account",
+  "config", "plugins", "mcp_servers", "connectors", "skills",
+  "other_differences", "notes"}`, and each entry's `config` one of
+  `match`, `missing`, `differs`, `extra`, `unchecked`; the README's "For
+  other tools" lists every key.
+- **Exit 0** whatever differs; an unknown profile is a usage error (2).
+
 ### The picker
 
 "+ new profile" asks for the name as today, then shows a chooser of
