@@ -9,9 +9,8 @@ import (
 )
 
 // A session waiting for an answer is a bold red ◐ in its row, and a
-// profile's counts gain a cell for them (◐2 in bold red, after the
-// running ones and before the suspended), as wide as the others, so the
-// cells before and after it are where they were.
+// profile's running count is drawn with the mark of its most urgent
+// session (waiting, else busy, else idle), in the cell it always had.
 func TestPickerWaitingMark(t *testing.T) {
 	m := testModel("")
 	list := defaultList()
@@ -42,19 +41,25 @@ func TestPickerWaitingMark(t *testing.T) {
 			t.Errorf("%s: the mark is not a bold red %s: %q", label, symWaiting, l)
 		}
 	}
-	// The profile's counts: ●3, ◐2 in bold red, ‖1.
+	// The profile's running count: all 3 (waiting, waiting, busy), drawn
+	// with the most urgent mark, a bold red ◐, and the suspended count
+	// where it was.
 	l := row(" work")
-	if p := stripSGR(l); !strings.Contains(p, symBusy+"3  "+symWaiting+"2  "+symSuspended+"1") {
+	if p := stripSGR(l); !strings.Contains(p, symWaiting+"3  "+symSuspended+"1") {
 		t.Errorf("the counts: %q", p)
 	}
-	if !strings.Contains(l, "\x1b[1;31m"+symWaiting+"2  \x1b[0m") {
-		t.Errorf("the waiting count is not bold red: %q", l)
+	if !strings.Contains(l, "\x1b[1;31m"+symWaiting+"3  \x1b[0m") {
+		t.Errorf("the running count is not a bold red mark: %q", l)
 	}
-	// A profile with nothing waiting has the cell, empty: the cells after
+	// The name cell is the width it was: the counts start at leftW-12.
+	if got, want := runeIndex(stripSGR(l), symWaiting), m.leftW()-12; got != want {
+		t.Errorf("the counts start at %d, want %d: %q", got, want, stripSGR(l))
+	}
+	// A profile with nothing running has its cell in the same column: the cells after
 	// it are in the same columns.
 	other := stripSGR(row(" other"))
 	work := stripSGR(l)
-	if got, want := runeIndex(other, symNone), runeIndex(work, symBusy); got != want {
+	if got, want := runeIndex(other, symNone), runeIndex(work, symWaiting); got != want {
 		t.Errorf("the counts start at %d for none, %d for some:\n%s\n%s", got, want, other, work)
 	}
 }

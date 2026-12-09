@@ -49,9 +49,9 @@ func For(s State) Mark { return table[s] }
 
 // Of works out a session's state from Claude Code's status word, whether it
 // is suspended or past, and how long a running, not-busy session has been
-// idle. Past wins over everything, then suspended. An idleFor of zero is an
-// unknown time and counts as not long, as Session.Fresh treats a zero
-// StatusAt.
+// idle. Past wins over everything, then suspended. An idleFor is taken as it
+// is (zero is not long). A session whose status has no time is not known
+// to be recent: IdleFor turns that into a long idle, as Session.Fresh does.
 func Of(status string, suspended, past bool, idleFor time.Duration) State {
 	switch {
 	case past:
@@ -90,9 +90,10 @@ func Legend() []struct {
 	}
 }
 
-// IdleFor is how long a session has been in its status at now, as the
-// picker has always judged "idle for over 15 minutes" (Session.Fresh): a
-// status with no time is as old as can be.
+// IdleFor is how long a session has been in its status at now. A status with
+// no time is as old as can be (IdleLongAfter), because Session.Fresh does
+// not call such a session fresh, and the picker drew it faint; this keeps
+// that.
 func IdleFor(s sessions.Session, now time.Time) time.Duration {
 	if s.StatusAt.IsZero() {
 		return IdleLongAfter
@@ -101,7 +102,8 @@ func IdleFor(s sessions.Session, now time.Time) time.Duration {
 }
 
 // OfSession is the state of a session the picker lists: one that is
-// neither running nor suspended is past.
+// neither running nor suspended is past. Its idle time is IdleFor's, so a
+// zero StatusAt is a long idle, as with Session.Fresh.
 func OfSession(s sessions.Session, now time.Time) State {
 	past := s.State != sessions.Running && s.State != sessions.Suspended
 	return Of(s.Status, s.State == sessions.Suspended, past, IdleFor(s, now))
