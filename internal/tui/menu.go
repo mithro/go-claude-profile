@@ -164,14 +164,28 @@ func (m Menu) Lines(width int) []string { return m.draw(width, false) }
 
 // draw is Lines, and with colour the current item reversed and a Why faint.
 func (m Menu) draw(width int, colour bool) []string {
+	return m.drawIn(width, len(m.Items)+2, colour)
+}
+
+// drawIn is draw in at most height lines. When the items do not all fit,
+// as many as do are shown, the current one among them, and the bottom
+// border says with ↑ and ↓ which way there are more. Under three lines
+// (both borders and one item) there is no box.
+func (m Menu) drawIn(width, height int, colour bool) []string {
 	bw := m.boxWidth(width)
-	if bw < 5 {
+	if bw < 5 || height < 3 {
 		return nil
 	}
 	iw := bw - 4
 	title := term.Truncate(" "+term.Printable(m.Title)+" ", bw-2)
 	out := []string{"┌" + title + strings.Repeat("─", bw-2-term.Width(title)) + "┐"}
-	for i, it := range m.Items {
+	from, to := 0, len(m.Items)
+	if n := height - 2; n < to {
+		from = max(0, min(m.Cur-n+1, len(m.Items)-n))
+		to = from + n
+	}
+	for i := from; i < to; i++ {
+		it := m.Items[i]
 		head := term.Truncate(term.Printable(string(it.Key)+"  "+it.Label), iw)
 		rest := ""
 		if it.Why != "" {
@@ -190,6 +204,17 @@ func (m Menu) draw(width int, colour bool) []string {
 			out = append(out, "│ "+head+rest+" │")
 		}
 	}
+	more := ""
+	if from > 0 {
+		more += "↑"
+	}
+	if to < len(m.Items) {
+		more += "↓"
+	}
+	if more != "" && bw-2 >= term.Width(more)+3 {
+		more = " " + more + " "
+		return append(out, "└"+strings.Repeat("─", bw-2-term.Width(more)-1)+more+"─┘")
+	}
 	return append(out, "└"+strings.Repeat("─", bw-2)+"┘")
 }
 
@@ -197,8 +222,9 @@ func (m Menu) draw(width int, colour bool) []string {
 // whose top is just under row anchor (the session's), or above it when it
 // does not fit below. Each line it covers is replaced whole, to the width of
 // the screen: nothing of the table is cut in the middle of a coloured cell.
+// A box taller than last-first is shortened to fit (drawIn).
 func (m Menu) over(lines []string, first, last, anchor, width int, colour bool) {
-	box := m.draw(width-1, colour)
+	box := m.drawIn(width-1, last-first, colour)
 	if len(box) == 0 {
 		return
 	}

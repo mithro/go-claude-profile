@@ -519,7 +519,11 @@ func (m *Monitor) View() []string {
 	}
 	blank()
 	if m.menu != nil {
-		m.menu.over(lines, 2, h-1, 2+m.cur-m.top, w, m.Colour)
+		// The box goes over the table's rows. On a screen with fewer than
+		// three of them, too few for both its borders and the cursor's
+		// item, it goes over the heading and then the title as well.
+		first := max(min(2, h-1-3), 0)
+		m.menu.over(lines, first, h-1, 2+m.cur-m.top, w, m.Colour)
 	}
 	// The footer says what fits: what is past the edges before the keys,
 	// and how to leave before the rest of them.

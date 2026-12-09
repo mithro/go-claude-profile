@@ -897,3 +897,56 @@ func TestMonitorCanReachesTheMenu(t *testing.T) {
 		t.Errorf("z still needs claude-suspend: %q", got)
 	}
 }
+
+// On the shortest screens the menu still shows both its borders and the
+// cursor's item, which it scrolls to; every line is the screen's width.
+func TestMenuFitsTheShortestScreens(t *testing.T) {
+	plainBox := func(t *testing.T, lines []string, w int) string {
+		t.Helper()
+		for i, l := range lines {
+			if got := term.Width(stripSGR(l)); got != w {
+				t.Errorf("line %d is %d wide, want %d: %q", i, got, w, stripSGR(l))
+			}
+		}
+		return stripSGR(strings.Join(lines, "\n"))
+	}
+	wantBox := func(t *testing.T, s, cur string) {
+		t.Helper()
+		if !strings.Contains(s, "┌") || !strings.Contains(s, "└") || !strings.Contains(s, "│>"+cur) {
+			t.Errorf("not both borders and the cursor's item %q:\n%s", cur, s)
+		}
+	}
+	for h := minMonitorRows; h <= 8; h++ {
+		m := NewMonitor()
+		m.Update(MsgResize{monitor.MinWidth, h})
+		snap := monitorSnap(1)
+		snap.Sessions[0].Tmux = &tmux.Pane{Socket: "/s", WindowID: "@1", PaneID: "%1"}
+		m.Update(MsgMonitor{Snap: snap, Full: true})
+		m.rowOf(t, "session:id-00")
+		typeKeys(m, kEnter)
+		if m.menu == nil {
+			t.Fatalf("height %d: no menu", h)
+		}
+		wantBox(t, plainBox(t, m.View(), monitor.MinWidth), "w  go to")
+		s := ""
+		for range m.menu.Items {
+			typeKeys(m, kDown)
+			s = plainBox(t, m.View(), monitor.MinWidth)
+		}
+		wantBox(t, s, "m  move")
+		if h < 7 && !strings.Contains(s, "↑") {
+			t.Errorf("height %d: the box does not say there is more above:\n%s", h, s)
+		}
+	}
+	p := testModel("")
+	load(p)
+	p.Colour = false // the cursor's item marked with >, not reversed
+	p.Update(MsgResize{minW, minH})
+	sessionCursor(t, p, 4)
+	press(p, term.KeyEnter)
+	wantBox(t, plainBox(t, p.View(), minW), "w  go to")
+	for range p.menu.Items {
+		press(p, term.KeyDown)
+	}
+	wantBox(t, plainBox(t, p.View(), minW), "m  move")
+}
