@@ -144,12 +144,12 @@ func TestInventoryColumns(t *testing.T) {
 		"linked":  {"work": "✓ link", "personal": "", "bare": ""},
 		"linked2": {"work": "✗", "personal": "", "bare": ""},
 		// A skill directory of the profile's own: doctor counts only links.
-		"own":     {"work": "✓ dir", "personal": "", "bare": ""},
+		"own": {"work": "✓ dir", "personal": "", "bare": ""},
 		// The other differences, by doctor's names.
 		"settings.json": {"work": "✗ differs", "personal": "", "bare": ""},
 		"skills/.trash": {"work": "✗ missing", "personal": "", "bare": ""},
-		"mine2":   {"work": "", "personal": "✓ dir", "bare": ""},
-		"syncy":   {"work": "✓ dir", "personal": "✓ dir", "bare": ""},
+		"mine2":         {"work": "", "personal": "✓ dir", "bare": ""},
+		"syncy":         {"work": "✓ dir", "personal": "✓ dir", "bare": ""},
 	}
 	for label, row := range want {
 		for p, cell := range row {
