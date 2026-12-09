@@ -529,6 +529,8 @@ func (m *Model) activate() Action {
 		}
 		return m.resumeAction(r, s)
 	}
+	// Only a past session reaches here from the queued or landed Enter, but a
+	// reload can have made it a running one that is out of reach.
 	if s.Tmux == nil {
 		if s.State == sessions.Running {
 			m.note = "That session is running (PID " + strconv.Itoa(s.PID) + ") but not in a tmux window this user can reach."
@@ -562,8 +564,32 @@ func (m *Model) openMenu(s sessions.Session) {
 	m.menu, m.menuSession = &menu, s
 }
 
+// closeStaleMenu closes the menu, with a note, when its session has left the
+// list or is no longer in the state the menu was made for (a past session
+// resumed elsewhere is running now): what was chosen from it would act on
+// something else. It reports whether it closed.
+func (m *Model) closeStaleMenu() bool {
+	if m.menu == nil {
+		return false
+	}
+	for _, s := range m.lists[m.Selected()] {
+		if s.ID == m.menuSession.ID {
+			if s.State == m.menuSession.State {
+				return false
+			}
+			m.menu, m.note = nil, "That session is now "+s.State+"; open its menu again."
+			return true
+		}
+	}
+	m.menu, m.note = nil, "That session has ended."
+	return true
+}
+
 // keyMenu is a key while the menu is open: no other key reaches the picker.
 func (m *Model) keyMenu(k term.Key) Action {
+	if m.closeStaleMenu() {
+		return Action{}
+	}
 	chosen, closed := m.menu.Key(k)
 	if closed {
 		m.menu = nil
@@ -641,10 +667,14 @@ func (m *Model) Update(msg any) Action {
 				m.described[s.ID] = true // nothing more will be known
 			}
 		}
+		defer m.closeStaleMenu()
 		if t.Profile == m.Selected() && m.pendingResume && m.focus == focusRight {
 			m.pendingResume = false
 			if i := m.firstPast(); i >= 0 {
 				m.rsel = numActions + i
+				// Landed like enterProfile does with a list already loaded: an
+				// Enter after the load resumes, as one before it does.
+				m.landed = !m.queuedEnter
 			}
 			if m.queuedEnter {
 				m.queuedEnter = false

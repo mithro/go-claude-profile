@@ -991,3 +991,48 @@ func TestMenuInThePickerFitsEachSize(t *testing.T) {
 		}
 	}
 }
+
+// Enter on a profile whose sessions load afterwards lands on the first past
+// session like one loaded before: the Enter after the load resumes.
+func TestLandedEnterAfterTheLoad(t *testing.T) {
+	m := testModel("")
+	m.LastDid["profile:default"] = DoResume
+	press(m, term.KeyEnter)
+	m.Update(MsgSessions{"default", defaultList()})
+	if act := press(m, term.KeyEnter); act.Kind != ActResume || act.Session.ID != "id-past1" || m.menu != nil {
+		t.Errorf("Enter after the load: %+v", act)
+	}
+}
+
+func TestMenuClosesWhenItsSessionChanges(t *testing.T) {
+	open := func() *Model {
+		m := testModel("")
+		load(m)
+		sessionCursor(t, m, 7) // id-past1
+		press(m, term.KeyEnter)
+		if m.menu == nil {
+			t.Fatal("no menu")
+		}
+		return m
+	}
+	// Gone from the list.
+	m := open()
+	m.Update(MsgSessions{"default", defaultList()[:3]})
+	if m.menu != nil || m.note != "That session has ended." {
+		t.Errorf("gone: menu %v note %q", m.menu != nil, m.note)
+	}
+	if act := press(m, term.KeyEnter); act.Kind == ActResume {
+		t.Errorf("resumed what had gone: %+v", act)
+	}
+	// Running now: not resumed.
+	m = open()
+	list := defaultList()
+	list[3] = sess("default", "id-past1", sessions.Running, "busy", "yesterday's work", time.Minute)
+	m.Update(MsgSessions{"default", list})
+	if m.menu != nil || !strings.Contains(m.note, "now running") {
+		t.Errorf("running: menu %v note %q", m.menu != nil, m.note)
+	}
+	if act := press(m, 'r'); act.Kind == ActResume {
+		t.Errorf("resumed a running session: %+v", act)
+	}
+}
