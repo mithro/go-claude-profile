@@ -634,7 +634,7 @@ and marked `⌂`), each account's Chromes after its profiles:
      proj
        ◐ 2:ship    shipments                      waiting       0% 560M/8.0G  2.2G    88 opus-5-5     1.3M  244k
        ● 3:monitor monitor fixes                  busy         96% 2.3G/8.0G  5.5G   367 fable-5-2    234k  145k
-       ○ 5:docs    write the docs                 suspended      ·         ·     ·     · opus-5-5      88k  120k
+       ‖ 5:docs    write the docs                 suspended      ·         ·     ·     · opus-5-5      88k  120k
    ◇ Chrome work  (2 may drive, 1 selected)       running       1%    194M/-  904M   295
  ↑↓ rows  ←→ columns  s settings  r read now  q quit   columns ◀0 4▶
 ```
@@ -644,8 +644,9 @@ and marked `⌂`), each account's Chromes after its profiles:
   they are in (in the order of the tmux sessions' names, then of the
   windows' indexes; the sessions in no tmux pane last, under `(no
   tmux)`), and the account's Chromes.
-- **On the left, and never scrolled:** the mark (`●` busy, `◐` not,
-  yellow while waiting for an answer or a permission, `○` suspended), **`WHERE`** (the
+- **On the left, and never scrolled:** the mark (the picker's, one table
+  for both: `●` yellow busy, `◐` green idle, faint after 15 minutes,
+  `◐` bold red waiting for an answer or a permission, `‖` cyan suspended), **`WHERE`** (the
   window's index and name, `3:monitor`, as wide as the longest window
   name so that every one is whole; cut only on a terminal too narrow for
   it) and **`NAME`**.
@@ -673,13 +674,13 @@ and marked `⌂`), each account's Chromes after its profiles:
   the conversation as the last request sent it (input and cached input).
 - **`AGENTS`** is sub-agents at work (their transcript was written in the
   last 30 seconds) over sub-agents started.
-- **`VERSION`** is the Claude Code the session runs, with `*` (and in
+- **`VERSION`** is the Claude Code the session runs, with `▲` before it (in
   yellow) when it is not the one installed now (in the title line), and
-  `!` (in bold red) when its file has been deleted: the session started
+  `!` after it (in bold red) when its file has been deleted: the session started
   before an update, and a restart would take it. See
   [Sessions on an old Claude Code](#sessions-on-an-old-claude-code).
-- **`RC`** is remote control: `●` (green) the session has a
-  remote-control session; `✗` (red) it has one, and its account's
+- **`RC`** is remote control: `⇄` (magenta) the session has a
+  remote-control session; `✗` (bold red) it has one, and its account's
   `.claude.json` records remote control's login as failed, until the time
   recorded there; `·` it has none. Whether the connection is up this
   moment cannot be read from this machine.
@@ -691,7 +692,7 @@ and marked `⌂`), each account's Chromes after its profiles:
   and threads (its scope's when nothing else runs in that scope, else its
   processes'), and how many
   sessions may drive it and have selected it.
-- **A suspended session** (in dark grey, `○`, `STATE` `suspended`) is one a
+- **A suspended session** (its row in dark grey, its mark a cyan `‖`, `STATE` `suspended`) is one a
   `claude-resume` placeholder holds in a tmux pane, as `sessions` finds
   them, under the profile whose directory has its transcript. It runs no
   process, so it has no CPU, memory or threads (`·`), no version, remote
@@ -776,8 +777,8 @@ conversation.
   `/restart`, and is shown as `2.1.339 (file replaced)`. Only the
   installer's `versions/` files count: a Claude Code run through `node`
   is not marked when an upgrade of node replaces `node`.
-- **Where it is shown:** the monitor's `VERSION` column (`*` yellow, `!`
-  bold red for a deleted file); the monitor's title line, `2 outdated:
+- **Where it is shown:** the monitor's `VERSION` column (`▲` yellow before it, `!`
+  bold red after it for a deleted file); the monitor's title line, `2 outdated:
   /restart`, only while there are some (on a narrow terminal it is the
   first part of the line to go); the end of `monitor --once`, a sentence
   saying how many and what to type; the picker's sessions (`▲` yellow,

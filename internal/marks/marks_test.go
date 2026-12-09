@@ -3,6 +3,8 @@ package marks
 import (
 	"testing"
 	"time"
+
+	"github.com/mithro/go-claude-profile/internal/sessions"
 )
 
 func TestMarks(t *testing.T) {
@@ -76,6 +78,26 @@ func TestLegendCoversEveryState(t *testing.T) {
 		}
 		if l.Word == "" || l.Meaning == "" {
 			t.Errorf("line %d: empty word or meaning: %+v", i, l)
+		}
+	}
+}
+
+func TestOfSession(t *testing.T) {
+	now := time.Now()
+	for name, c := range map[string]struct {
+		s    sessions.Session
+		want State
+	}{
+		"busy":      {sessions.Session{State: sessions.Running, Status: "busy", StatusAt: now.Add(-time.Hour)}, Busy},
+		"idle":      {sessions.Session{State: sessions.Running, Status: "idle", StatusAt: now.Add(-time.Minute)}, Idle},
+		"idle long": {sessions.Session{State: sessions.Running, Status: "idle", StatusAt: now.Add(-time.Hour)}, IdleLong},
+		"no time":   {sessions.Session{State: sessions.Running, Status: "idle"}, IdleLong},
+		"waiting":   {sessions.Session{State: sessions.Running, Status: "waiting", StatusAt: now.Add(-time.Hour)}, Waiting},
+		"suspended": {sessions.Session{State: sessions.Suspended, Status: "idle"}, Suspended},
+		"past":      {sessions.Session{State: sessions.Past}, Past},
+	} {
+		if got := OfSession(c.s, now); got != c.want {
+			t.Errorf("%s: %d, want %d", name, got, c.want)
 		}
 	}
 }

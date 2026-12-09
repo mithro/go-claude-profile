@@ -59,7 +59,7 @@ func TestMonitorSuspended(t *testing.T) {
 	if len(lines) != 8 || !strings.Contains(lines[3], "work  (slice, 1 running, 1 suspended)") || lines[4] != "     main" || lines[6] != "     (no tmux)" {
 		t.Fatalf("the table:\n%s", f.out)
 	}
-	for _, want := range []string{"○", " 5:docs ", "write-the-docs", "suspended"} {
+	for _, want := range []string{"‖", " 5:docs ", "write-the-docs", "suspended"} {
 		if !strings.Contains(lines[5], want) {
 			t.Errorf("the suspended session's line has no %q: %q", want, lines[5])
 		}

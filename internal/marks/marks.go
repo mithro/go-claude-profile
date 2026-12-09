@@ -89,3 +89,20 @@ func Legend() []struct {
 		{For(Past), "past", "not running; can be resumed"},
 	}
 }
+
+// IdleFor is how long a session has been in its status at now, as the
+// picker has always judged "idle for over 15 minutes" (Session.Fresh): a
+// status with no time is as old as can be.
+func IdleFor(s sessions.Session, now time.Time) time.Duration {
+	if s.StatusAt.IsZero() {
+		return IdleLongAfter
+	}
+	return now.Sub(s.StatusAt)
+}
+
+// OfSession is the state of a session the picker lists: one that is
+// neither running nor suspended is past.
+func OfSession(s sessions.Session, now time.Time) State {
+	past := s.State != sessions.Running && s.State != sessions.Suspended
+	return Of(s.Status, s.State == sessions.Suspended, past, IdleFor(s, now))
+}

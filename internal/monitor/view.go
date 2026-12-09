@@ -6,7 +6,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/mithro/go-claude-profile/internal/marks"
 	"github.com/mithro/go-claude-profile/internal/profile"
 	"github.com/mithro/go-claude-profile/internal/sessions"
 	"github.com/mithro/go-claude-profile/internal/term"
@@ -99,8 +101,8 @@ var Columns = []Column{
 	{"out", "OUT", 5, true, false, "output tokens"},
 	{"ctx", "CTX", 5, true, false, "the context's size at its last reply"},
 	{"agents", "AGENTS", 7, true, false, "sub-agents at work now / all"},
-	{"version", "VERSION", 8, false, false, "the Claude Code it runs; * when not the one installed, ! when its file is deleted"},
-	{"rc", "RC", 3, false, true, "remote control: ● on, ✗ its login failed, · none"},
+	{"version", "VERSION", 8, false, false, "the Claude Code it runs; ▲ before it when not the one installed, ! after it when its file is deleted"},
+	{"rc", "RC", 3, false, true, "remote control: ⇄ on, ✗ its login failed, · none"},
 	{"chrome", "CHROME", 14, false, false, "the Chrome it may drive; ✓ when it has selected it"},
 }
 
@@ -407,14 +409,14 @@ func byTmux(ss []Session) {
 	})
 }
 
-func sessionRow(s Session, account string) Row {
-	mark, state := cell{text: "◐"}, cell{text: s.Status}
-	switch s.Status {
-	case "busy":
-		mark = cell{text: "●", code: "32"}
-	case "waiting":
-		// Waiting for the person: for an answer or a permission.
-		mark, state = cell{text: "◐", code: "33"}, cell{text: s.Status, code: "33"}
+func sessionRow(s Session, account string, now time.Time) Row {
+	// The mark is the table's; the STATE word is the status, bold red when
+	// waiting for the person (an answer or a permission).
+	state := cell{text: s.Status}
+	mk := marks.For(marks.Of(s.Status, s.State == sessions.Suspended, false, marks.IdleFor(s.Session, now)))
+	mark := cell{text: mk.Text, code: mk.SGR}
+	if s.Status == "waiting" {
+		state.code = mk.SGR
 	}
 	label := s.Label
 	if label == "" {
@@ -446,14 +448,14 @@ func sessionRow(s Session, account string) Row {
 		// More than old: its file is gone. Only /restart in it mends that.
 		version = cell{text: cmp.Or(s.Version, "?") + "!", code: "31;1"}
 	case s.Outdated:
-		version = cell{text: s.Version + "*", code: "33"}
+		version = cell{text: marks.Outdated.Text + s.Version, code: marks.Outdated.SGR}
 	}
 	rc := cell{text: "·"}
 	switch s.RemoteControl {
 	case RemoteOn:
-		rc = cell{text: "●", code: "32"}
+		rc = cell{text: marks.Remote.Text, code: marks.Remote.SGR}
 	case RemoteFailed:
-		rc = cell{text: "✗", code: "31;1"}
+		rc = cell{text: marks.RemoteFailed.Text, code: marks.RemoteFailed.SGR}
 	}
 	chrome := cell{text: "·"}
 	if s.Chrome != nil {
@@ -471,7 +473,7 @@ func sessionRow(s Session, account string) Row {
 	if s.State == sessions.Suspended {
 		// Held by a claude-resume placeholder: no process, so nothing it
 		// uses; what its transcript says is still shown.
-		r.Dim, r.Busy, r.Alert, r.Mark = true, false, false, cell{text: "○"}
+		r.Dim, r.Busy, r.Alert = true, false, false
 		for _, id := range []string{"cpu", "mem", "peak", "tasks"} {
 			r.Cells[id] = cell{text: "·"}
 		}
@@ -536,7 +538,7 @@ func Rows(snap Snapshot) []Row {
 				out = append(out, Row{Kind: "tmux", Key: "tmux:" + p.Profile + ":" + g, Account: account, Name: g, Cells: map[string]cell{}})
 			}
 			shown++
-			out = append(out, sessionRow(s, account))
+			out = append(out, sessionRow(s, account, snap.TakenAt))
 		}
 		return out
 	}
