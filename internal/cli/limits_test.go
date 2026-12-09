@@ -115,6 +115,11 @@ func TestLimitsRefusedWithoutOwnScope(t *testing.T) {
 		{"a scope outside claude.slice", "has no scope of its own", func(f *fixture) {
 			f.write(filepath.Join(f.d.ProcRoot, "500", "cgroup"), "0::/user.slice/user-1000.slice/user@1000.service/app.slice/run-x.scope\n", 0o644)
 		}},
+		{"its scope holds processes it did not start", "also holds processes it did not start (PID 400, 410)", func(f *fixture) {
+			// A tmux server started from another Claude: its panes are in
+			// that Claude's scope, whatever systemd named it.
+			f.write(filepath.Join(f.d.CgroupRoot, limitsScope, "cgroup.procs"), "400\n410\n500\n", 0o644)
+		}},
 		{"shared", "shares its scope with 1 other", func(f *fixture) {
 			work := filepath.Join(f.home, ".claude-work")
 			f.process(510, 500, "4343", "claude")
@@ -154,7 +159,8 @@ func TestLimitsFormData(t *testing.T) {
 		t.Errorf("form %+v", form)
 	}
 	// The form's Enter: the values set, the note for the footer.
-	note := sessionAction(f.d, tui.Action{Kind: tui.ActLimits, Profile: "work", Session: s, Keeps: true, Limits: map[string]string{"MemoryMax": "4G"}})
+	act := tui.Action{Kind: tui.ActLimits, Profile: "work", Session: s, Keeps: true, Limits: map[string]string{"MemoryMax": "4G"}, Scope: form.Scope}
+	note := sessionAction(f.d, act)
 	if note != "limits of running-one: MemoryMax=4G" {
 		t.Errorf("note %q", note)
 	}
@@ -164,8 +170,32 @@ func TestLimitsFormData(t *testing.T) {
 	// A session that has ended since the form opened.
 	f.processGone(500)
 	f.runs = nil
-	note = sessionAction(f.d, tui.Action{Kind: tui.ActLimits, Profile: "work", Session: s, Keeps: true, Limits: map[string]string{"MemoryMax": "4G"}})
+	note = sessionAction(f.d, act)
 	if note != "limits: running-one is not running" || len(systemctlRuns(f)) != 0 {
+		t.Errorf("note %q, ran %q", note, systemctlRuns(f))
+	}
+}
+
+// The form's Enter checks the scope again just before set-property: it is
+// still the session's own, and still the one the form was filled from.
+func TestApplyLimitsChecksTheScopeAgain(t *testing.T) {
+	f := limitsWorld(t)
+	s := sessions.Session{ID: sidRun, Profile: "work", Label: "running-one"}
+	form, ok := limitsForm(f.d, tui.Action{Kind: tui.ActLimits, Profile: "work", Session: s}).(tui.MsgLimitsForm)
+	if !ok || form.Scope != "run-p500-i1.scope" {
+		t.Fatalf("form %+v", form)
+	}
+	act := tui.Action{Kind: tui.ActLimits, Profile: "work", Session: s, Keeps: true, Limits: map[string]string{"MemoryMax": "4G"}, Scope: form.Scope}
+	// Something it did not start has come into its scope since.
+	procs := filepath.Join(f.d.CgroupRoot, limitsScope, "cgroup.procs")
+	f.write(procs, "500\n777\n", 0o644)
+	if note := sessionAction(f.d, act); !strings.Contains(note, "also holds processes it did not start (PID 777)") || len(systemctlRuns(f)) != 0 {
+		t.Errorf("note %q, ran %q", note, systemctlRuns(f))
+	}
+	f.write(procs, "500\n", 0o644)
+	// The form was filled from another scope: the session has restarted.
+	act.Scope = "run-p499-i1.scope"
+	if note := sessionAction(f.d, act); note != "limits: the session restarted; open the form again" || len(systemctlRuns(f)) != 0 {
 		t.Errorf("note %q, ran %q", note, systemctlRuns(f))
 	}
 }

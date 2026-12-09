@@ -162,8 +162,14 @@ All of them go through `Deps.Run`, so the tests record the commands.
   without waiting for Enter. Refused when suspend would be. Suspended: the
   same as resume. Picks up the installed Claude Code, the profile's
   current settings and the session's own flags.
-- **Limits** (running in a scope of its own: `limited`, shared with no
-  other session): a small form with `MemoryHigh`, `MemoryMax`,
+- **Limits** (running in a scope of its own: `limited`, and its
+  scope's `cgroup.procs` holding only the session's PID and those below
+  it, checked when the form is asked for and again just before
+  set-property, with the same scope the form was filled from, else "the
+  session restarted; open the form again"; no rule on the scope's name,
+  which older systemd gives differently; a scope that also holds
+  processes it did not start is refused with their PIDs, and its usage is
+  the session's processes'): a small form with `MemoryHigh`, `MemoryMax`,
   `MemorySwapMax`, `CPUQuota` and `TasksMax`, filled with the values in
   force, applied with `systemctl --user set-property --runtime <scope>
   K=V …` (sorted; `CPUQuota=infinity` is sent as `CPUQuota=`, which

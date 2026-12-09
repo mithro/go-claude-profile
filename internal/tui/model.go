@@ -164,6 +164,9 @@ type Action struct {
 	Keeps bool
 	// Limits are ActLimits' values, by property (MemoryHigh, CPUQuota…).
 	Limits map[string]string
+	// Scope is ActLimits' scope, the one the form was filled from: the
+	// values are set only on it.
+	Scope string
 	// To is ActMove's profile.
 	To string
 	// Quiet: an ActRefresh that says nothing when it is done, because the

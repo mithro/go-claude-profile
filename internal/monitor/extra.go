@@ -171,9 +171,17 @@ func (m *Monitor) chromes(in Input, procs map[int]proc, children map[int][]int, 
 // it: a scope that is the Chrome's own, and not one it was started in
 // with other things (a terminal's, a login's).
 func onlyTree(dir string, procs map[int]proc, children map[int][]int, pid int) bool {
+	others, ok := outsideTree(dir, children, pid)
+	return ok && len(others) == 0
+}
+
+// outsideTree is the processes in the cgroup dir that are neither pid nor
+// below it (the check onlyTree makes); ok is false when the cgroup's
+// processes cannot be read, which is not a scope known to be pid's own.
+func outsideTree(dir string, children map[int][]int, pid int) (others []int, ok bool) {
 	data, err := os.ReadFile(filepath.Join(dir, "cgroup.procs"))
 	if err != nil {
-		return false
+		return nil, false
 	}
 	mine := map[int]bool{}
 	for queue := []int{pid}; len(queue) > 0; queue = queue[1:] {
@@ -183,9 +191,13 @@ func onlyTree(dir string, procs map[int]proc, children map[int][]int, pid int) b
 		}
 	}
 	for _, f := range strings.Fields(string(data)) {
-		if n, err := strconv.Atoi(f); err != nil || !mine[n] {
-			return false
+		n, err := strconv.Atoi(f)
+		if err != nil {
+			return nil, false
+		}
+		if !mine[n] {
+			others = append(others, n)
 		}
 	}
-	return true
+	return others, true
 }

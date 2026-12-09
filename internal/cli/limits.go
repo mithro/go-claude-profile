@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -85,8 +86,11 @@ func parseLimit(prop, value string) (string, error) { return slice.ParseLimit(pr
 // limitsOf is the running session s as the monitor reads it (its scope and
 // the limits in force) and its profile's slice, or why its limits cannot be
 // changed: only a session in a scope of its own, inside claude-profile's
-// slices, has limits that are its alone. Found by its ID among the running
-// sessions, with no transcript read.
+// slices, has limits that are its alone. Its own is a scope whose processes
+// are all the session's process and those below it (monitor.Session's
+// OwnScope), whatever systemd named it: a tmux server started from another
+// Claude puts its panes' sessions in that Claude's scope. Found by its ID
+// among the running sessions, with no transcript read.
 func limitsOf(d Deps, w *world, s sessions.Session) (monitor.Session, monitor.Slice, error) {
 	title := s.Label
 	if title == "" {
@@ -112,6 +116,18 @@ func limitsOf(d Deps, w *world, s sessions.Session) (monitor.Session, monitor.Sl
 		return monitor.Session{}, monitor.Slice{}, fmt.Errorf("limits: %s has no scope of its own in its profile's slice (started outside claude-profile)", title)
 	case ms.SharedWith > 0:
 		return monitor.Session{}, monitor.Slice{}, fmt.Errorf("limits: %s shares its scope with %d other session(s), whose limits these are too", title, ms.SharedWith)
+	case len(ms.Others) > 0:
+		pids := make([]string, 0, min(len(ms.Others), 4))
+		for _, pid := range ms.Others[:min(len(ms.Others), 3)] {
+			pids = append(pids, strconv.Itoa(pid))
+		}
+		if len(ms.Others) > 3 {
+			pids = append(pids, "…")
+		}
+		return monitor.Session{}, monitor.Slice{}, fmt.Errorf("limits: %s's scope %s also holds processes it did not start (PID %s), whose limits these are too",
+			title, ms.Scope, strings.Join(pids, ", "))
+	case !ms.OwnScope:
+		return monitor.Session{}, monitor.Slice{}, fmt.Errorf("limits: %s's scope %s cannot be told to hold only its processes (its cgroup.procs cannot be read)", title, ms.Scope)
 	}
 	var sl monitor.Slice
 	if j := slices.IndexFunc(snap.Profiles, func(p monitor.Slice) bool { return p.Profile == s.Profile }); j >= 0 {
@@ -168,14 +184,15 @@ func limitsForm(d Deps, a tui.Action) any {
 		var ms monitor.Session
 		var sl monitor.Slice
 		if ms, sl, err = limitsOf(d, w, a.Session); err == nil {
-			return tui.MsgLimitsForm{Session: a.Session, Profile: a.Profile, Values: ms.Limits.Props(), Slice: sl.Limits.Props()}
+			return tui.MsgLimitsForm{Session: a.Session, Profile: a.Profile, Scope: ms.Scope, Values: ms.Limits.Props(), Slice: sl.Limits.Props()}
 		}
 	}
 	return tui.MsgDone{Session: a.Session.ID, Note: err.Error()}
 }
 
 // applyLimits is the form's Enter: the session is found again, as it may
-// have ended or moved since the form opened.
+// have ended, moved or been restarted since the form opened, and its scope
+// checked again to be its own and the one the form was filled from.
 func applyLimits(d Deps, a tui.Action) (string, error) {
 	w, err := load(d)
 	if err != nil {
@@ -184,6 +201,9 @@ func applyLimits(d Deps, a tui.Action) (string, error) {
 	ms, _, err := limitsOf(d, w, a.Session)
 	if err != nil {
 		return "", err
+	}
+	if ms.Scope != a.Scope {
+		return "", errors.New("limits: the session restarted; open the form again")
 	}
 	return setLimits(d, ms, a.Limits)
 }

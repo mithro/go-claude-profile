@@ -17,6 +17,7 @@ import (
 type MsgLimitsForm struct {
 	Session       sessions.Session
 	Profile       string
+	Scope         string // the scope the values were read from
 	Values, Slice map[string]string
 }
 
@@ -38,6 +39,7 @@ const (
 type LimitsForm struct {
 	Session       sessions.Session
 	Profile       string
+	Scope         string
 	Values, Slice map[string]string
 	text          []string // as typed, by slice.Props
 	Cur           int
@@ -45,7 +47,7 @@ type LimitsForm struct {
 
 // NewLimitsForm is the form msg opens, filled with the values in force.
 func NewLimitsForm(msg MsgLimitsForm) *LimitsForm {
-	f := &LimitsForm{Session: msg.Session, Profile: msg.Profile, Values: msg.Values, Slice: msg.Slice}
+	f := &LimitsForm{Session: msg.Session, Profile: msg.Profile, Scope: msg.Scope, Values: msg.Values, Slice: msg.Slice}
 	for _, p := range slice.Props {
 		f.text = append(f.text, msg.Values[p])
 	}
@@ -210,7 +212,7 @@ func limitsKey(form **LimitsForm, running *actionRunning, note *string, k term.K
 		}
 		return Action{}
 	}
-	return Action{Kind: ActLimits, Profile: f.Profile, Session: f.Session, Keeps: true, Limits: changed}
+	return Action{Kind: ActLimits, Profile: f.Profile, Session: f.Session, Keeps: true, Limits: changed, Scope: f.Scope}
 }
 
 // staleNote is why a menu or form made for the session was, now that it is

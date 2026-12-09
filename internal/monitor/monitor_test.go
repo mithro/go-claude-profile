@@ -95,6 +95,8 @@ func TestSessionInItsOwnScope(t *testing.T) {
 	w := newWorld(t)
 	scope := w.scope("run-p500-i1.scope")
 	w.process(500, 1, 0, 1, 0, scope)
+	w.process(501, 500, 0, 1, 0, scope)
+	w.process(502, 501, 0, 1, 0, scope)
 	files := map[string]string{
 		"cpu.stat": "usage_usec 1000000\nuser_usec 1", "memory.current": "1048576", "memory.peak": "2097152",
 		"memory.swap.current": "4096", "pids.current": "53", "cgroup.procs": "500\n501\n502",
@@ -152,6 +154,33 @@ func TestSessionInItsOwnScope(t *testing.T) {
 	w.cg(scope, files)
 	if s = w.take(m, t0.Add(4*time.Second), live(sidA, 500)).Sessions[0]; s.CPUPercent != nil {
 		t.Errorf("cpu_percent = %v after the count went down", *s.CPUPercent)
+	}
+}
+
+// A claude-profile scope that also holds processes the session did not
+// start (a tmux server started from another Claude, whose panes are in
+// that Claude's scope) is not the session's own: its numbers are its
+// processes', and what else is there is said.
+func TestScopeWithProcessesItDidNotStart(t *testing.T) {
+	w := newWorld(t)
+	scope := w.scope("run-p400-i1.scope")
+	w.process(400, 1, 0, 1, 0, scope)     // the Claude the scope was made for, not a session here
+	w.process(410, 1, 0, 1, 0, scope)     // a tmux server it started
+	w.process(500, 410, 100, 2, 0, scope) // a session in one of its panes
+	w.process(501, 500, 0, 1, 0, scope)
+	w.cg(scope, map[string]string{"cgroup.procs": "400\n410\n500\n501", "cpu.stat": "usage_usec 99000000",
+		"memory.current": "999999", "memory.max": "8589934592", "memory.events": "oom_kill 3"})
+	s := w.take(New(), t0, live(sidA, 500)).Sessions[0]
+	if !s.Limited || s.SharedWith != 0 || s.OwnScope || !slices.Equal(s.Others, []int{400, 410}) {
+		t.Errorf("scope: %+v", s)
+	}
+	if s.UsageFrom != FromProcesses || s.CPUUsec != 1000000 || s.Procs != 2 || s.OOMKills != 3 || s.Limits.MemoryMaxBytes == nil {
+		t.Errorf("usage: %+v", s)
+	}
+	// Its own scope, the same session: the scope's numbers.
+	w.cg(scope, map[string]string{"cgroup.procs": "500\n501"})
+	if s := w.take(New(), t0, live(sidA, 500)).Sessions[0]; !s.OwnScope || len(s.Others) != 0 || s.UsageFrom != FromScope {
+		t.Errorf("own scope: %+v", s)
 	}
 }
 

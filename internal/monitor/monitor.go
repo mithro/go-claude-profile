@@ -52,8 +52,14 @@ type Session struct {
 	// SharedWith is how many other sessions run in the same scope (a
 	// session started from inside another): the limits are then on them
 	// all together, and each one's numbers are its processes'.
-	SharedWith int    `json:"scope_shared_with"`
-	UsageFrom  string `json:"usage_from"`
+	SharedWith int `json:"scope_shared_with"`
+	// OwnScope: the scope is claude-profile's (Limited) and holds only this
+	// session's process and those below it, so its limits and numbers are
+	// this session's alone. Others is what else it holds, by PID, when it
+	// can be read. Neither is in the JSON.
+	OwnScope  bool   `json:"-"`
+	Others    []int  `json:"-"`
+	UsageFrom string `json:"usage_from"`
 	Usage
 	Limits    Limits    `json:"limits"`
 	Model     string    `json:"model"`
@@ -277,9 +283,13 @@ func (m *Monitor) Take(in Input) Snapshot {
 			s.Scope = filepath.Base(cg)
 			s.Limited = strings.Contains(cg, "/claude.slice/")
 			s.SharedWith = inScope[cg] - 1
+			if s.Limited && s.SharedWith == 0 {
+				others, ok := outsideTree(filepath.Join(in.CgroupRoot, cg), children, live.PID)
+				s.OwnScope, s.Others = ok && len(others) == 0, others
+			}
 			if u, l, ok := readCgroup(filepath.Join(in.CgroupRoot, cg)); ok && s.Limited {
 				s.Limits = l
-				if s.SharedWith == 0 {
+				if s.OwnScope {
 					s.Usage, s.UsageFrom, own = u, FromScope, true
 					m.rate("cgroup:"+cg, &s.Usage, in.Now, seen)
 				} else {
