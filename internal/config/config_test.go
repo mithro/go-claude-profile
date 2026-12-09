@@ -667,12 +667,20 @@ func TestValidProfileName(t *testing.T) {
 		// One @ at most.
 		"me@example.com@x": "more than one @",
 		"a@b@c":            "more than one @",
-		// A dot only in an address: a backup of a profile's directory is
-		// not a profile.
-		"work.bak":    "a dot is only allowed in an email address",
-		"old.2025":    "a dot is only allowed in an email address",
-		"example.com": "a dot is only allowed in an email address",
-		"a.b":         "a dot is only allowed in an email address",
+		// A dot anywhere but first or last, with or without an @ (issue
+		// #90): a copy of a profile's directory, ~/.claude-work.bak, is
+		// the profile work.bak.
+		"a.sb": "", "platform.wafer.space": "", "a.b.c": "", "a.b": "", "work.bak": "", "old.2025": "",
+		"example.com": "", "my-work.v2": "", "a.b-c.d": "",
+		".asb":  "use lower-case letters",
+		"asb.":  "use lower-case letters",
+		"a..b":  "use lower-case letters",
+		"a.@b":  "use lower-case letters",
+		"a@.b":  "use lower-case letters",
+		"a@b.c": "",
+		// A dot costs one byte in the slice's name, as a letter does.
+		long[:240] + ".a": "",
+		long[:241] + ".a": "too long",
 		// Reserved.
 		"tmp":                 "is reserved: ~/.claude-tmp is the temp directory",
 		"profile":             `is reserved: names that start with "profile" belong to the claude-profile program`,

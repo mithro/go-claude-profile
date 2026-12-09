@@ -124,7 +124,12 @@ func TestALauncherNamedAfterNoProfile(t *testing.T) {
 		"the temp directory":          {"/home/u/bin/claude-tmp", []string{"run as claude-tmp, which names no profile", `profile name "tmp" is reserved`}},
 		"nothing after the dash":      {"claude-", []string{"run as claude-, which names no profile"}},
 		"capitals":                    {"claude-Work", []string{"run as claude-Work, which names no profile", "invalid profile name"}},
-		"a dot":                       {"claude-work.bak", []string{"run as claude-work.bak, which names no profile"}},
+		"a dot last":                  {"claude-work.", []string{"run as claude-work., which names no profile"}},
+		"two dots":                    {"claude-a..b", []string{"run as claude-a..b, which names no profile"}},
+		// claude-chrome.x is not one of claude-chrome's names: it is the
+		// launcher of the profile chrome.x (issue #90).
+		"a dotted chrome": {"claude-chrome.x", []string{
+			"run as claude-chrome.x: no profile chrome.x and no config chrome.x"}},
 		"neither a profile nor a config": {"claude-nosuch", []string{
 			"run as claude-nosuch: no profile nosuch and no config nosuch (profiles: home, me@example.com, work; configs: default, clean, old, proj). Make the profile with claude-profile new nosuch"}},
 		// As run --profile says of one: it is not a profile.

@@ -461,7 +461,10 @@ accept either. (The examples here use example addresses.)
 
 - **One rule, in one place**: `internal/config` (`Dashed`, `SameName`,
   `Lookup`), beside `ValidProfileName`. Two names are the same when equal,
-  or when one is the other's dashed form; nothing else. The dashed form
+  or when one is the other's dashed form; nothing else. Only a name with
+  an `@` has a dashed form: a dotted name without one
+  (`platform.example.com`, valid since issue #90) has one spelling, and
+  `platform-example-com` is another name. The dashed form
   must itself be a valid name (a dash costs more than a dot in a slice's
   name), and reserved prefixes hold for both spellings.
 - **Profiles**: `profile.Find` takes either spelling; the commands go

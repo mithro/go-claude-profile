@@ -212,24 +212,34 @@ func TestInDesktop(t *testing.T) {
 }
 
 // TestDiscoverNamedAfterAccount: a directory named with its account's
-// address is a profile, and what merely looks like one is not. A directory
+// address is a profile, and so is one with a dot in its name (issue #90),
+// a copy such as ~/.claude-work.bak included; what merely looks like one
+// is not. A directory
 // is a profile under the rule that validates a name (config.ValidProfileName):
 // each one found here can be made by Create, and each one passed over cannot.
 func TestDiscoverNamedAfterAccount(t *testing.T) {
 	home := t.TempDir()
 	logged := account("me@example.com")
+	// In the order Discover gives them.
 	found := []string{
+		"example.com",
 		"first.last@example.com",
 		"me@example.com",
 		// A copy of such a profile is one too, as ~/.claude-work-bak is.
 		"me@example.com.bak",
+		// A dot needs no @ (issue #90): the owner accepts that a copy of a
+		// profile's directory is a profile under its own name.
+		"old.2025",
+		"platform.wafer.space",
 		"work",
 		"work-bak",
+		"work.2025-10-11",
+		"work.bak",
 	}
 	passed := []string{
-		"work.bak", "work.old", "old.2025", "work.2025-10-11", "work.orig", // copies of a profile
 		"me@example.com.", "me@example.com~", "me@example.com@host", "me@example..com", // not an address
-		"Me@example.com", "@example.com", ".me@example.com", ".hidden", "me@", "example.com",
+		"Me@example.com", "@example.com", ".me@example.com", ".hidden", "me@",
+		"work.", "work..bak", "work.@example.com", "work~", // a dot first, last or beside another
 	}
 	for _, n := range append(slices.Clone(found), passed...) {
 		mkfile(t, filepath.Join(home, ".claude-"+n, ".claude.json"), logged)
@@ -289,7 +299,7 @@ func TestCreateNamedAfterAccount(t *testing.T) {
 	if fi, err := os.Stat(dir); err != nil || fi.Mode().Perm() != 0o700 {
 		t.Errorf("stat %s: %v, %v", dir, fi, err)
 	}
-	for _, bad := range []string{"..", ".", "me@example.com/..", "work.bak", "me@example.com."} {
+	for _, bad := range []string{"..", ".", "me@example.com/..", "work.", "a..b", "me@example.com."} {
 		if _, err := Create(home, bad); err == nil {
 			t.Errorf("Create(%q) = nil", bad)
 		}

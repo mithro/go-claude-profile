@@ -67,7 +67,7 @@ func runLauncher(name string, args []string, d Deps) int {
 	if setup.IsChromeName(name) {
 		msg := fmt.Sprintf("this is %s run as %s: claude-chrome is another program, and a name of its is not a launcher's", toolName, term.Printable(name))
 		// run --profile is suggested only for a name a profile can have
-		// (not chrome-, nor chrome.x).
+		// (not chrome-Old).
 		if config.ValidProfileName(xxx) == nil {
 			msg += fmt.Sprintf(". For a profile called %s use %s run --profile %s", xxx, toolName, xxx)
 		}
