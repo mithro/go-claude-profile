@@ -398,6 +398,15 @@ a full-screen picker:
 | Ctrl-R | Load everything again. |
 | `q`, Ctrl-C | Quit: no session is started, nothing is printed, and the exit status is 1. |
 
+A name after `+` and a filter after `/` are typed with a cursor, which
+is drawn where it is, and the keys of a shell's line: ← →, Home End
+(Ctrl-A Ctrl-E) move, Alt-B Alt-F (Ctrl-← Ctrl-→) move by a word;
+Backspace and Delete delete a character, Ctrl-U and Ctrl-K to the start
+and to the end, Ctrl-W back to a space and Alt-Backspace back a word; a
+character typed or pasted goes in at the cursor. While one is typed ←
+and → only edit it. A line too long for the screen scrolls to keep the
+cursor in sight.
+
 The picker needs a terminal of at least 72×14; in a smaller one it says
 so and takes no key but `q`, Esc and Ctrl-C, which leave it. `NO_COLOR`
 turns the colours off.
@@ -840,7 +849,9 @@ up, and show `·` until they are known.
 - `↑` `↓` (or `j` `k`), PgUp, PgDn, Home and End move; Enter chooses; `←`
   (or `h`) goes back to the question before.
 - `/` filters the sessions by what their rows, IDs and project directories
-  contain; Esc clears the filter.
+  contain; Esc clears the filter. It is typed with the same keys as the
+  profile picker's filter (←, → and the rest edit it, and do not go
+  back).
 - A running session is listed but cannot be chosen, nor a profile without
   sessions: the bottom line says why.
 - A profile given with `--to` is not offered as the one to take from.
