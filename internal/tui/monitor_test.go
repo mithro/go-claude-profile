@@ -1025,3 +1025,29 @@ func TestMonitorTakesNoPastedKey(t *testing.T) {
 		t.Errorf("the pasted value: %q", m.limits.text[0])
 	}
 }
+
+// One session open in two terminals is two rows with one ID. The menu
+// opened on the second acts on the second: its PID and its pane, never the
+// first entry with that ID.
+func TestMonitorMenuActsOnItsOwnProcess(t *testing.T) {
+	m := monitorWithSuspended()
+	m.Can = Abilities{Suspend: true}
+	snap := monitorSnap(2)
+	snap.Sessions[0].PID, snap.Sessions[0].Tmux = 500, &tmux.Pane{Socket: "/s", PaneID: "%4"}
+	snap.Sessions[1].ID, snap.Sessions[1].PID, snap.Sessions[1].Tmux = "id-00", 600, &tmux.Pane{Socket: "/s", PaneID: "%5"}
+	m.Update(MsgMonitor{Snap: snap, Full: true})
+	m.rowOf(t, "session:id-00/600")
+	act := typeKeys(m, kEnter, kRune('z'))
+	if act.Kind != ActSuspend || act.Session.PID != 600 || act.Session.Tmux == nil || act.Session.Tmux.PaneID != "%5" {
+		t.Errorf("z from the menu of the second: %+v", act)
+	}
+	// The second has gone; the first, with its ID, is still there: the menu
+	// closes and says so, and acts on nothing.
+	m.running = ""
+	typeKeys(m, kEnter)
+	snap.Sessions = snap.Sessions[:1]
+	m.Update(MsgMonitor{Snap: snap, Full: true})
+	if m.menu != nil || !strings.Contains(m.note, "open its menu again") {
+		t.Errorf("menu %v, note %q", m.menu != nil, m.note)
+	}
+}

@@ -628,10 +628,18 @@ func (m *Model) closeStaleMenu() bool {
 		return false
 	}
 	for _, s := range m.lists[m.Selected()] {
-		if s.ID == m.menuSession.ID {
+		if sameSession(s, m.menuSession) {
 			if s.State == m.menuSession.State && samePane(s, m.menuSession) {
 				return false
 			}
+			m.menu, m.note = nil, "That session is now "+s.State+"; open its menu again."
+			return true
+		}
+	}
+	// Another process with its ID (started again, or the same session
+	// open in another terminal) is not it: said, never acted on.
+	for _, s := range m.lists[m.Selected()] {
+		if s.ID == m.menuSession.ID {
 			m.menu, m.note = nil, "That session is now "+s.State+"; open its menu again."
 			return true
 		}
@@ -649,7 +657,7 @@ func (m *Model) closeStaleLimits() bool {
 	}
 	var now *sessions.Session
 	for i, s := range m.lists[m.limits.Profile] {
-		if s.ID == m.limits.Session.ID {
+		if sameSession(s, m.limits.Session) {
 			now = &m.lists[m.limits.Profile][i]
 		}
 	}
@@ -666,7 +674,7 @@ func (m *Model) closeStaleLimits() bool {
 // closeStaleMenu found it still there.
 func (m *Model) menuSessionNow() sessions.Session {
 	for _, s := range m.lists[m.Selected()] {
-		if s.ID == m.menuSession.ID {
+		if sameSession(s, m.menuSession) {
 			return s
 		}
 	}
@@ -832,7 +840,7 @@ func (m *Model) update(msg any) Action {
 		return Action{Kind: ActRefresh, Quiet: true}
 	case MsgLimitsForm:
 		switch {
-		case m.mode == modeName, m.mode == modeFilter, m.menu != nil && m.menuSession.ID != t.Session.ID, m.move != nil:
+		case m.mode == modeName, m.mode == modeFilter, m.menu != nil && !sameSession(m.menuSession, t.Session), m.move != nil:
 			m.running, m.note = "", movedOn(t)
 		default:
 			m.menu, m.limits, m.note = nil, NewLimitsForm(t), ""
@@ -870,7 +878,7 @@ func (m *Model) key(k term.Key) Action {
 		return limitsKey(&m.limits, &m.running, &m.note, k)
 	}
 	if m.move != nil {
-		return moveKey(&m.move, &m.running, &m.note, m.sessionIn(m.move.From, m.move.Session.ID), k)
+		return moveKey(&m.move, &m.running, &m.note, m.sessionIn(m.move.From, m.move.Session), k)
 	}
 	if m.menu != nil {
 		return m.keyMenu(k)
@@ -1262,11 +1270,11 @@ func (m *Model) keyChrome(k term.Key) Action {
 	return Action{}
 }
 
-// sessionIn is the session with that ID in profile's list now; nil for
+// sessionIn is was as profile's list has it now (sameSession); nil for
 // none.
-func (m *Model) sessionIn(profile, id string) *sessions.Session {
+func (m *Model) sessionIn(profile string, was sessions.Session) *sessions.Session {
 	for i, s := range m.lists[profile] {
-		if s.ID == id {
+		if sameSession(s, was) {
 			return &m.lists[profile][i]
 		}
 	}
@@ -1279,7 +1287,7 @@ func (m *Model) closeStaleMove() {
 	if m.move == nil {
 		return
 	}
-	if note := staleNote(m.sessionIn(m.move.From, m.move.Session.ID), m.move.Session); note != "" {
+	if note := staleNote(m.sessionIn(m.move.From, m.move.Session), m.move.Session); note != "" {
 		m.move, m.note = nil, note
 	}
 }

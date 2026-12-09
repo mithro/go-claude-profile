@@ -102,7 +102,11 @@ func limitsOf(d Deps, w *world, s sessions.Session) (monitor.Session, monitor.Sl
 	}
 	snap := monitor.New().Take(monitor.Input{Profiles: w.profiles, Live: sessions.Live(w.profiles, d.ProcRoot, nil),
 		ProcRoot: d.ProcRoot, CgroupRoot: d.CgroupRoot, UID: d.UID, Now: time.Now(), NoTranscripts: true})
-	i := slices.IndexFunc(snap.Sessions, func(m monitor.Session) bool { return m.ID == s.ID && m.Profile == s.Profile })
+	// Its process too, when it is known: one session open in two
+	// terminals is two processes, each in its own scope.
+	i := slices.IndexFunc(snap.Sessions, func(m monitor.Session) bool {
+		return m.ID == s.ID && m.Profile == s.Profile && (s.PID == 0 || m.PID == s.PID)
+	})
 	if i < 0 {
 		return monitor.Session{}, monitor.Slice{}, fmt.Errorf("limits: %s is not running", title)
 	}

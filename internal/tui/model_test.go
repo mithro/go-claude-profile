@@ -1139,8 +1139,8 @@ func TestOneActionAtATime(t *testing.T) {
 		snap.Sessions[0].ID, snap.Sessions[0].Label = "id-a", "first"
 		snap.Sessions[1].ID, snap.Sessions[1].Label = "id-b", ""
 		m.Update(MsgMonitor{Snap: snap, Full: true})
-		check(t, func(it MenuItem, id string) Action { return m.choose(it, *m.sessionByID(id)) }, m.Update, func() string { return m.note })
-		m.choose(restart, *m.sessionByID("id-a"))
+		check(t, func(it MenuItem, id string) Action { return m.choose(it, *m.sessionOf(sessions.Session{ID: id})) }, m.Update, func() string { return m.note })
+		m.choose(restart, *m.sessionOf(sessions.Session{ID: "id-a"}))
 		if got := stripSGR(m.View()[m.H-1]); !strings.Contains(got, "busy: restart on id-b") {
 			t.Errorf("the refusal is not shown: %q", got)
 		}
@@ -1211,5 +1211,27 @@ func TestPickerTakesNoPastedKey(t *testing.T) {
 	m.Update(pasted('q'))
 	if m.filter != "zq" {
 		t.Errorf("the pasted filter: %q", m.filter)
+	}
+}
+
+// One session open in two terminals is two entries with one ID. The menu
+// opened on the second acts on the second, with its PID and its pane.
+func TestPickerMenuActsOnItsOwnProcess(t *testing.T) {
+	m := testModel("")
+	m.Can = Abilities{Suspend: true}
+	load(m)
+	list := defaultList()
+	twin := list[0]
+	twin.PID, twin.Tmux = 4343, &tmux.Pane{Socket: "/sock", Session: "main", WindowID: "@6", WindowIndex: "6", PaneID: "%6"}
+	list = append([]sessions.Session{list[0], twin}, list[1:]...)
+	m.Update(MsgSessions{"default", list})
+	sessionCursor(t, m, 5) // the second id-busy
+	press(m, term.KeyEnter)
+	if m.menu == nil {
+		t.Fatal("no menu")
+	}
+	act := press(m, 'z')
+	if act.Kind != ActSuspend || act.Session.PID != 4343 || act.Session.Tmux == nil || act.Session.Tmux.PaneID != "%6" {
+		t.Errorf("z from the menu of the second: %+v", act)
 	}
 }

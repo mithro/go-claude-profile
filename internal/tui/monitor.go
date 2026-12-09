@@ -163,11 +163,11 @@ func (m *Monitor) update(msg any) Action {
 	case MsgLimitsForm:
 		m.limitsAsked = false
 		var now *sessions.Session
-		if s := m.sessionByID(t.Session.ID); s != nil {
+		if s := m.sessionOf(t.Session); s != nil {
 			now = &s.Session
 		}
 		switch {
-		case m.menu != nil && m.menuID != t.Session.ID, m.move != nil:
+		case m.menu != nil && (m.menuID != t.Session.ID || m.menuFor.PID != t.Session.PID), m.move != nil:
 			m.running, m.note = "", movedOn(t)
 		case staleNote(now, t.Session) != "":
 			m.running, m.note = "", staleNote(now, t.Session)
@@ -200,8 +200,12 @@ func (m *Monitor) update(msg any) Action {
 			if m.menu != nil {
 				// What the menu was about has gone or changed: nothing is
 				// done on whichever row is now under the cursor.
-				if s := m.sessionByID(m.menuID); s == nil {
+				if s := m.sessionOf(m.menuFor.Session); s == nil {
 					m.menu, m.note = nil, "That session has ended."
+					if other := m.anyWithID(m.menuID); other != nil {
+						// Another process with its ID: said, never acted on.
+						m.note = "That session is now " + other.State + "; open its menu again."
+					}
 				} else if s.State != m.menuFor.State || !samePane(s.Session, m.menuFor.Session) {
 					m.menu, m.note = nil, "That session is now "+s.State+"; open its menu again."
 				}
@@ -209,7 +213,7 @@ func (m *Monitor) update(msg any) Action {
 			if m.limits != nil {
 				// The same for the form, which ends its action.
 				var now *sessions.Session
-				if s := m.sessionByID(m.limits.Session.ID); s != nil {
+				if s := m.sessionOf(m.limits.Session); s != nil {
 					now = &s.Session
 				}
 				if note := staleNote(now, m.limits.Session); note != "" {
@@ -217,7 +221,7 @@ func (m *Monitor) update(msg any) Action {
 				}
 			}
 			if m.move != nil {
-				if note := staleNote(m.sessionNow(m.move.Session.ID), m.move.Session); note != "" {
+				if note := staleNote(m.sessionNow(m.move.Session), m.move.Session); note != "" {
 					m.move, m.note = nil, note
 				}
 			}
@@ -244,7 +248,7 @@ func (m *Monitor) update(msg any) Action {
 		case m.limits != nil:
 			return limitsKey(&m.limits, &m.running, &m.note, t)
 		case m.move != nil:
-			return moveKey(&m.move, &m.running, &m.note, m.sessionNow(m.move.Session.ID), t)
+			return moveKey(&m.move, &m.running, &m.note, m.sessionNow(m.move.Session), t)
 		case m.menu != nil:
 			return m.menuKey(t)
 		case m.settings:
@@ -346,13 +350,16 @@ func (m *Monitor) cursorSession() *monitor.Session {
 	return rows[m.cur].Session
 }
 
-// sessionByID is the session now in the reading with that ID; nil for none.
-func (m *Monitor) sessionByID(id string) *monitor.Session {
+// sessionOf is was as it is now in the reading: the session with its ID
+// and its process (PID; none for a suspended one); nil for none. One
+// session can be open in two terminals, two rows with one ID: an entry
+// with the ID but another process is not it.
+func (m *Monitor) sessionOf(was sessions.Session) *monitor.Session {
 	if m.snap == nil {
 		return nil
 	}
 	for i := range m.snap.Sessions {
-		if m.snap.Sessions[i].ID == id {
+		if sameSession(m.snap.Sessions[i].Session, was) {
 			return &m.snap.Sessions[i]
 		}
 	}
@@ -369,7 +376,7 @@ func (m *Monitor) menuKey(k term.Key) Action {
 	if chosen == nil {
 		return Action{}
 	}
-	s := m.sessionByID(m.menuID)
+	s := m.sessionOf(m.menuFor.Session)
 	if s == nil {
 		m.note = "That session has ended."
 		return Action{}
@@ -800,10 +807,24 @@ func (m *Monitor) helpView(lines []string) []string {
 	return append(lines, m.style("2")(term.Fit(foot, w)))
 }
 
-// sessionNow is the session with that ID in the reading, as a session;
-// nil for none.
-func (m *Monitor) sessionNow(id string) *sessions.Session {
-	if s := m.sessionByID(id); s != nil {
+// anyWithID is a session in the reading with that ID, whichever process;
+// only for saying what is there, never to act on.
+func (m *Monitor) anyWithID(id string) *monitor.Session {
+	if m.snap == nil {
+		return nil
+	}
+	for i := range m.snap.Sessions {
+		if m.snap.Sessions[i].ID == id {
+			return &m.snap.Sessions[i]
+		}
+	}
+	return nil
+}
+
+// sessionNow is was as it is now in the reading (sessionOf), as a
+// session; nil for none.
+func (m *Monitor) sessionNow(was sessions.Session) *sessions.Session {
+	if s := m.sessionOf(was); s != nil {
 		return &s.Session
 	}
 	return nil

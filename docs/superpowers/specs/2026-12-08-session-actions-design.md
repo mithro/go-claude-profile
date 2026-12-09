@@ -161,6 +161,11 @@ All of them go through `Deps.Run`, so the tests record the commands.
   when not empty, must be the session's: another is said as what was
   suspended (`the pane held another session: suspended <id>, not
   <session>`), and a move stops there, before any file is touched.
+  One session can be open in two terminals: two processes, two rows with
+  one ID. Every lookup of the session an action is for matches its ID and
+  its PID (`sameSession`: the menus, the forms and the move box of both
+  screens, `limitsOf`, `stillRunning`), never the first entry with the ID;
+  another process with the ID is said, not acted on.
 - **Resume** (suspended): `tmux -S <the pane's socket> send-keys -t <pane>
   Enter` to the placeholder, after asking the pane for its process and
   checking it still runs `claude-resume <id>` (else nothing is sent). It

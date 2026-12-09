@@ -330,3 +330,11 @@ func (m *Model) Busy() bool { return m.running != "" }
 
 // Busy reports whether an action is running, as Model.Busy.
 func (m *Monitor) Busy() bool { return m.running != "" }
+
+// sameSession reports whether now is the session was as a later reading
+// has it: the same ID and the same process (PID; none for a suspended or
+// past one). One session can be open in two terminals, two entries with
+// one ID: the other is not it, and nothing is done to it in its place.
+func sameSession(now, was sessions.Session) bool {
+	return now.ID == was.ID && now.PID == was.PID
+}

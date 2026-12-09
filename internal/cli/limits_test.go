@@ -227,3 +227,34 @@ func TestLimitsForkAndOrphanAreStillItsOwnScope(t *testing.T) {
 		t.Errorf("note %q", note)
 	}
 }
+
+// One session open in two terminals: each Claude is in its own scope, and
+// the limits are those of the process named, never the first with the ID.
+func TestLimitsOfTheProcessNamed(t *testing.T) {
+	f := limitsWorld(t)
+	work := filepath.Join(f.home, ".claude-work")
+	second := filepath.Join(filepath.Dir(limitsScope), "run-p510-i1.scope")
+	f.process(510, 1, "5151", "claude")
+	f.write(filepath.Join(f.d.ProcRoot, "510", "cgroup"), "0::"+second+"\n", 0o644)
+	for name, body := range map[string]string{"cgroup.procs": "510", "memory.max": "max", "pids.max": "max"} {
+		f.write(filepath.Join(f.d.CgroupRoot, second, name), body+"\n", 0o644)
+	}
+	f.write(filepath.Join(work, "sessions", "510.json"), `{"pid":510,"sessionId":"`+sidRun+`","procStart":"5151","status":"idle"}`, 0o644)
+	if code := f.run("claude-profile", "limits", "510", "MemoryMax=4G"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	if got := systemctlRuns(f); len(got) != 1 || got[0] != "systemctl --user set-property --runtime run-p510-i1.scope MemoryMax=4G" {
+		t.Errorf("ran %q", got)
+	}
+	s := sessions.Session{ID: sidRun, Profile: "work", Label: "running-one", PID: 510}
+	if form, ok := limitsForm(f.d, tui.Action{Kind: tui.ActLimits, Profile: "work", Session: s}).(tui.MsgLimitsForm); !ok || form.Scope != "run-p510-i1.scope" {
+		t.Errorf("form %+v", form)
+	}
+	// That process gone, the other with the ID is not taken in its place.
+	f.processGone(510)
+	f.runs = nil
+	act := tui.Action{Kind: tui.ActLimits, Profile: "work", Session: s, Keeps: true, Limits: map[string]string{"MemoryMax": "4G"}, Scope: "run-p510-i1.scope"}
+	if note := sessionAction(f.d, act); note != "limits: running-one is not running" || len(systemctlRuns(f)) != 0 {
+		t.Errorf("note %q, ran %q", note, systemctlRuns(f))
+	}
+}
