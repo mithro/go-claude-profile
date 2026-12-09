@@ -36,6 +36,9 @@ type Plugin struct {
 	// list of versions is accepted but leaves it off"), so State is
 	// Disabled and nothing is noted.
 	Versions string `json:"-"`
+	// Path is where the plugin is installed (installed_plugins.json's
+	// installPath of its first install); "" when it is not installed.
+	Path string `json:"-"`
 }
 
 // Plugin states.
@@ -185,6 +188,7 @@ func Read(p profile.Profile, home string) Inventory {
 	var store struct {
 		Plugins map[string][]struct {
 			Version string `json:"version"`
+			Path    string `json:"installPath"`
 		} `json:"plugins"`
 	}
 	if err := readJSON(filepath.Join(p.Dir, "plugins", "installed_plugins.json"), &store); err != nil && !os.IsNotExist(err) {
@@ -217,7 +221,7 @@ func Read(p profile.Profile, home string) Inventory {
 		if entries, ok := store.Plugins[id]; ok {
 			pl.Installed = true
 			if len(entries) > 0 {
-				pl.Version = entries[0].Version
+				pl.Version, pl.Path = entries[0].Version, entries[0].Path
 			}
 		}
 		inv.Plugins = append(inv.Plugins, pl)
@@ -324,6 +328,10 @@ func sortedKeys(m map[string]bool) []string {
 	sort.Strings(out)
 	return out
 }
+
+// Skills lists the skills under dir, as Read lists a profile's skills/: a
+// plugin's skills/, or what a link in skills/ leads to.
+func Skills(dir string) []string { return skills(dir) }
 
 // skills lists the skills under dir: every directory holding a SKILL.md, at
 // most three levels down (skills/<name> and skills/<group>/<name>), named
