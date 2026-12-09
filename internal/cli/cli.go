@@ -58,9 +58,15 @@ type Deps struct {
 	Exec func(path string, argv, env []string) error
 	// Run runs a command to completion.
 	Run func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error
-	// RunCtx is Run, stopped (SIGTERM, then SIGKILL) when ctx is done:
-	// the login of new, which is ended when Ctrl-C is typed at it.
-	RunCtx func(ctx context.Context, argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error
+	// RunCtx is Run in a process group of its own, which is stopped when
+	// ctx is done: SIGTERM to the group, then SIGKILL to what is left of
+	// it loginKillWait later, or at once when kill is closed. It is the
+	// login of new, which is ended when Ctrl-C is typed at it (runGroup).
+	RunCtx func(ctx context.Context, kill <-chan struct{}, argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error
+	// LoginSignals asks for the signals that end new's login while its
+	// code is read (loginSignals), and returns where they arrive and the
+	// function that stops asking. nil: none arrive.
+	LoginSignals func() (<-chan os.Signal, func())
 	// Keyboard reads standard input, a terminal, key by key, and echoes
 	// on whichever of standard output and standard error is a terminal:
 	// for the login code new reads (loginMasked). Its Close puts the
@@ -110,14 +116,8 @@ func OSDeps() Deps {
 			cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
 			return cmd.Run()
 		},
-		RunCtx: func(ctx context.Context, argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
-			cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-			cmd.Env = env
-			cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
-			cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
-			cmd.WaitDelay = 5 * time.Second
-			return cmd.Run()
-		},
+		RunCtx:       runGroup,
+		LoginSignals: notifyLoginSignals,
 		Keyboard: func() (tui.Keyboard, error) {
 			for _, out := range []*os.File{os.Stdout, os.Stderr} {
 				if term.IsTerminal(int(out.Fd())) {

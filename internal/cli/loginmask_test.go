@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -299,5 +300,160 @@ func TestNewLoginNamesTheAccount(t *testing.T) {
 func TestLoginLineIsPrintable(t *testing.T) {
 	if got := loginLine("x", "/d", "a\x1b[2Jb@example.com"); strings.Contains(got, "\x1b") {
 		t.Errorf("%q", got)
+	}
+}
+
+// fakeSignals makes the login's signals arrive on the returned channel,
+// as the test sends them.
+func fakeSignals(f *fixture) chan os.Signal {
+	sigs := make(chan os.Signal, 4)
+	f.d.LoginSignals = func() (<-chan os.Signal, func()) { return sigs, func() {} }
+	return sigs
+}
+
+// A signal ends the login, which fails new, by the signal's name.
+func TestNewLoginEndedBySignal(t *testing.T) {
+	f, kb, codes := maskedLoginFixture(t)
+	sigs := fakeSignals(f)
+	done := runNew(f, "--account", "w@example.com", "fresh")
+	kb.type_("AbCdEf")
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if echo, _ := kb.state(); strings.Contains(echo, "*bCdEf") {
+			break
+		}
+	}
+	sigs <- syscall.SIGTERM
+	if code := ended(t, done); code != exitFail {
+		t.Fatalf("exit %d, want %d: %s", code, exitFail, f.errb)
+	}
+	if want := "claude-profile: login for profile fresh failed: it was stopped by SIGTERM ("; !strings.Contains(f.errb.String(), want) {
+		t.Errorf("stderr does not hold %q: %q", want, f.errb)
+	}
+	echo, closed := kb.state()
+	if !closed {
+		t.Error("the terminal was not put back")
+	}
+	if !strings.HasSuffix(echo, "\x1b8*bCdEf\r\n") {
+		t.Errorf("the row of what was typed was not ended: %q", echo)
+	}
+	if got := readCodes(t, codes); got != "" {
+		t.Errorf("the login read %q", got)
+	}
+}
+
+// A signal that came before the terminal was read, and was not taken,
+// fails the login too: with the terminal read here, and where it could
+// not be and the login would read it itself.
+func TestNewLoginSignalPendingBeforeTheKeyboard(t *testing.T) {
+	for name, kbErr := range map[string]error{"masked": nil, "not masked": errors.New("no terminal to echo on")} {
+		t.Run(name, func(t *testing.T) {
+			f, kb, codes := maskedLoginFixture(t)
+			sigs := fakeSignals(f)
+			f.d.Keyboard = func() (tui.Keyboard, error) {
+				sigs <- syscall.SIGHUP
+				if kbErr != nil {
+					return nil, kbErr
+				}
+				return kb, nil
+			}
+			run := f.d.Run
+			f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
+				if len(argv) > 2 && argv[1] == "auth" {
+					t.Errorf("the login was run on the terminal")
+				}
+				return run(argv, env, stdin, stdout, stderr)
+			}
+			if code := ended(t, runNew(f, "--account", "w@example.com", "fresh")); code != exitFail {
+				t.Fatalf("exit %d, want %d: %s", code, exitFail, f.errb)
+			}
+			if want := "it was stopped by SIGHUP"; !strings.Contains(f.errb.String(), want) {
+				t.Errorf("stderr does not hold %q: %q", want, f.errb)
+			}
+			if got := readCodes(t, codes); got != "" {
+				t.Errorf("the login read %q", got)
+			}
+		})
+	}
+}
+
+// fakeWrapperClaude is a claude that is a wrapper which does not exec what
+// it runs: two children, one of which ignores SIGTERM. Their pids go to
+// $FAKE_CHILDREN.
+const fakeWrapperClaude = `#!/bin/sh
+/bin/sleep 60 &
+echo $! >> "$FAKE_CHILDREN"
+(trap '' TERM; exec /bin/sleep 60) &
+echo $! >> "$FAKE_CHILDREN"
+printf 'Paste code here if prompted > '
+wait
+`
+
+// alive reports whether pid is a process that has not ended.
+func alive(pid string) bool {
+	b, err := os.ReadFile(filepath.Join("/proc", pid, "stat"))
+	if err != nil {
+		return false
+	}
+	_, rest, _ := strings.Cut(string(b), ") ")
+	return !strings.HasPrefix(rest, "Z")
+}
+
+// Ending the login ends what it started: SIGTERM to its process group,
+// then SIGKILL to what is left of it.
+func TestNewLoginEndsItsWholeGroup(t *testing.T) {
+	f, kb, _ := maskedLoginFixture(t)
+	f.write(filepath.Join(f.bin, "claude"), fakeWrapperClaude, 0o755)
+	children := filepath.Join(f.root, "children")
+	f.d.Env["FAKE_CHILDREN"] = children
+	defer func(w time.Duration) { loginKillWait = w }(loginKillWait)
+	loginKillWait = 300 * time.Millisecond
+	done := runNew(f, "--account", "w@example.com", "fresh")
+	var pids []string
+	for end := time.Now().Add(10 * time.Second); len(pids) < 2 && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		pids = strings.Fields(readCodes(t, children))
+	}
+	if len(pids) < 2 {
+		t.Fatalf("the wrapper did not start its children: %q", pids)
+	}
+	t.Cleanup(func() {
+		for _, p := range pids {
+			if alive(p) {
+				t.Errorf("process %s of the login is still running", p)
+			}
+		}
+	})
+	kb.type_("\x03")
+	if code := ended(t, done); code != exitFail {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if !alive(pids[0]) && !alive(pids[1]) {
+			return
+		}
+	}
+}
+
+// A second signal while the login is being ended kills it at once, not
+// loginKillWait later.
+func TestNewLoginSecondSignalKills(t *testing.T) {
+	f, kb, _ := maskedLoginFixture(t)
+	f.write(filepath.Join(f.bin, "claude"), "#!/bin/sh\ntrap '' TERM\nprintf 'Paste code here if prompted > '\nwhile read -r l; do :; done\n", 0o755)
+	sigs := fakeSignals(f)
+	defer func(w time.Duration) { loginKillWait = w }(loginKillWait)
+	loginKillWait = time.Minute
+	done := runNew(f, "--account", "w@example.com", "fresh")
+	start := time.Now()
+	kb.type_("ab")
+	sigs <- syscall.SIGTERM
+	time.Sleep(100 * time.Millisecond)
+	sigs <- syscall.SIGTERM
+	if code := ended(t, done); code != exitFail {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	if d := time.Since(start); d > 10*time.Second {
+		t.Errorf("the login took %v to end", d)
+	}
+	if want := "it was stopped by SIGTERM"; !strings.Contains(f.errb.String(), want) {
+		t.Errorf("stderr does not hold %q: %q", want, f.errb)
 	}
 }
