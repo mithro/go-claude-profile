@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/mithro/go-claude-profile/internal/slice"
 )
 
 // Usage is what a cgroup, or a set of processes, is using now.
@@ -118,4 +120,16 @@ func readCgroup(dir string) (u Usage, l Limits, ok bool) {
 		}
 	}
 	return u, l, true
+}
+
+// Props are the limits as systemd properties (slice.Props), written as
+// slice.ParseLimit writes them: infinity for none.
+func (l Limits) Props() map[string]string {
+	return map[string]string{
+		"MemoryHigh":    slice.FormatBytes(l.MemoryHighBytes),
+		"MemoryMax":     slice.FormatBytes(l.MemoryMaxBytes),
+		"MemorySwapMax": slice.FormatBytes(l.SwapMaxBytes),
+		"CPUQuota":      slice.FormatPercent(l.CPUQuotaPercent),
+		"TasksMax":      slice.FormatCount(l.TasksMax),
+	}
 }

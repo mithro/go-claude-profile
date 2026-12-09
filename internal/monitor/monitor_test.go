@@ -3,6 +3,7 @@ package monitor
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -120,6 +121,11 @@ func TestSessionInItsOwnScope(t *testing.T) {
 	if l.MemoryHighBytes == nil || *l.MemoryHighBytes != 6<<30 || l.MemoryMaxBytes == nil || *l.MemoryMaxBytes != 8<<30 ||
 		l.SwapMaxBytes != nil || l.TasksMax == nil || *l.TasksMax != 4096 || l.CPUQuotaPercent == nil || *l.CPUQuotaPercent != 200 {
 		t.Errorf("limits: %+v", l)
+	}
+	// As systemctl set-property takes them, for the limits form.
+	if got, want := l.Props(), map[string]string{"MemoryHigh": "6G", "MemoryMax": "8G", "MemorySwapMax": "infinity",
+		"CPUQuota": "200%", "TasksMax": "4096"}; !maps.Equal(got, want) {
+		t.Errorf("props %v, want %v", got, want)
 	}
 	if len(snap.Profiles) != 1 {
 		t.Fatalf("profiles: %+v", snap.Profiles)
