@@ -1,6 +1,13 @@
 package tui
 
-import "github.com/mithro/go-claude-profile/internal/sessions"
+import (
+	"fmt"
+	"strings"
+
+	"github.com/mithro/go-claude-profile/internal/sessions"
+	"github.com/mithro/go-claude-profile/internal/slice"
+	"github.com/mithro/go-claude-profile/internal/term"
+)
 
 // MsgLimitsForm opens the limits form of Session (in Profile): Values are
 // the limits in force on its own scope and Slice its profile's slice's, by
@@ -11,4 +18,195 @@ type MsgLimitsForm struct {
 	Session       sessions.Session
 	Profile       string
 	Values, Slice map[string]string
+}
+
+// The form's cells: the property, its value as typed, and the slice's
+// (" (slice infinity)" at most), then a mark. Their widths are fixed, so
+// typing moves nothing; a value longer than its cell shows its end.
+const (
+	limitNameW  = 13 // MemorySwapMax
+	limitValueW = 8  // infinity
+	limitSliceW = 16 // (slice infinity)
+	limitBase   = limitNameW + 1 + limitValueW + 1 + limitSliceW
+	warnAbove   = " ! above the profile's limit"
+	warnInvalid = " ✗ not a value it takes"
+)
+
+// LimitsForm is the limits of one running session's own scope, one line a
+// property, the cursor's line the one typed into. Enter gives the values
+// changed; Esc leaves.
+type LimitsForm struct {
+	Session       sessions.Session
+	Profile       string
+	Values, Slice map[string]string
+	text          []string // as typed, by slice.Props
+	Cur           int
+}
+
+// NewLimitsForm is the form msg opens, filled with the values in force.
+func NewLimitsForm(msg MsgLimitsForm) *LimitsForm {
+	f := &LimitsForm{Session: msg.Session, Profile: msg.Profile, Values: msg.Values, Slice: msg.Slice}
+	for _, p := range slice.Props {
+		f.text = append(f.text, msg.Values[p])
+	}
+	return f
+}
+
+// check is line i's value as it would be set, or why it cannot be.
+func (f *LimitsForm) check(i int) (string, error) {
+	return slice.ParseLimit(slice.Props[i], f.text[i])
+}
+
+// above reports whether line i's value is above the profile's slice's. No
+// limit of its own (infinity) is not: the profile's is then the one that
+// holds.
+func (f *LimitsForm) above(i int) bool {
+	v, err := f.check(i)
+	return err == nil && v != slice.Infinity && slice.Above(slice.Props[i], v, f.Slice[slice.Props[i]])
+}
+
+// Key applies a key. With closed, the form is done: changed is what Enter
+// set (nil for Esc, empty when nothing differs from the values in force).
+// Enter with a value that does not parse leaves the form open on it.
+func (f *LimitsForm) Key(k term.Key) (changed map[string]string, closed bool) {
+	n := len(slice.Props)
+	switch k.Type {
+	case term.KeyEsc:
+		return nil, true
+	case term.KeyUp, term.KeyBackTab:
+		f.Cur = (f.Cur + n - 1) % n
+	case term.KeyDown, term.KeyTab:
+		f.Cur = (f.Cur + 1) % n
+	case term.KeyBackspace:
+		if r := []rune(f.text[f.Cur]); len(r) > 0 {
+			f.text[f.Cur] = string(r[:len(r)-1])
+		}
+	case term.KeyCtrlU:
+		f.text[f.Cur] = ""
+	case term.KeyRune:
+		f.text[f.Cur] += string(k.Rune)
+	case term.KeyEnter:
+		changed = map[string]string{}
+		for i, p := range slice.Props {
+			v, err := f.check(i)
+			if err != nil {
+				f.Cur = i
+				return nil, false
+			}
+			if v != f.Values[p] {
+				changed[p] = v
+			}
+		}
+		return changed, true
+	}
+	return nil, false
+}
+
+// boxWidth is the form's fixed width: every cell and the longest mark, at
+// most width.
+func (f *LimitsForm) boxWidth(width int) int {
+	return max(min(limitBase+term.Width(warnAbove)+4, width), 0)
+}
+
+// title is the box's.
+func (f *LimitsForm) title() string { return "limits of " + sessionTitle(f.Session) }
+
+// rows are the form's lines in a box bw wide.
+func (f *LimitsForm) rows(bw int) []boxRow {
+	iw := bw - 4
+	rows := make([]boxRow, len(slice.Props))
+	for i, p := range slice.Props {
+		shown := f.text[i]
+		if i == f.Cur {
+			shown += "_"
+		}
+		head := term.Fit(p, limitNameW) + " " + term.FitLeft(shown, limitValueW) +
+			" " + term.Fit("(slice "+f.Slice[p]+")", limitSliceW)
+		head = term.Truncate(head, iw)
+		rows[i] = boxRow{head: head}
+		mark := ""
+		if _, err := f.check(i); err != nil {
+			mark = warnInvalid
+		} else if f.above(i) {
+			mark = warnAbove
+		}
+		// On a narrow screen the mark is its sign alone; the footer says
+		// the rest for the cursor's line.
+		if room := iw - term.Width(head); mark != "" && room < term.Width(mark) {
+			sign := []rune(strings.TrimSpace(mark))[:1]
+			switch {
+			case room >= 2:
+				mark = " " + string(sign)
+			case room == 1:
+				mark = string(sign)
+			default:
+				mark = ""
+			}
+		}
+		if mark != "" {
+			rows[i].rest, rows[i].sgr = mark, "1"
+		}
+	}
+	return rows
+}
+
+// drawIn is the form as a box no wider than width, in at most height lines
+// (drawBox).
+func (f *LimitsForm) drawIn(width, height int, colour bool) []string {
+	bw := f.boxWidth(width)
+	return drawBox(f.title(), f.rows(bw), f.Cur, bw, height, colour)
+}
+
+// Lines is the form as a box no wider than width, plain.
+func (f *LimitsForm) Lines(width int) []string {
+	return f.drawIn(width, len(slice.Props)+2, false)
+}
+
+// over puts the form on lines[first:last] as Menu.over puts a menu.
+func (f *LimitsForm) over(lines []string, first, last, anchor, width int, colour bool) {
+	placeBox(lines, f.drawIn(width-1, last-first, colour), f.boxWidth(width-1), first, last, anchor, width)
+}
+
+// Foot is the footer while the form is open: why the cursor's value (else
+// another line's) is not taken, that it is above the profile's limit, or
+// the keys, in the longest form that fits w.
+func (f *LimitsForm) Foot(w int) string {
+	if _, err := f.check(f.Cur); err != nil {
+		return " " + err.Error()
+	}
+	for i := range slice.Props {
+		if _, err := f.check(i); err != nil {
+			return " " + err.Error()
+		}
+	}
+	if f.above(f.Cur) {
+		p := slice.Props[f.Cur]
+		return fmt.Sprintf(" %s: above the profile's limit (%s), which still holds; Enter sets it anyway", p, f.Slice[p])
+	}
+	for _, keys := range []string{" ↑↓ property  type a value (2G, 150%, max)  Enter sets  Esc leaves", " ↑↓  type  Enter sets  Esc leaves", " Enter sets  Esc leaves"} {
+		if term.Width(keys) <= w {
+			return keys
+		}
+	}
+	return " Esc leaves"
+}
+
+// limitsKey is a key while a screen's limits form is open: the action that
+// sets what Enter changed, or none. Leaving the form, with Esc or with an
+// Enter that changes nothing, ends the action it belongs to (running).
+func limitsKey(form **LimitsForm, running *actionRunning, note *string, k term.Key) Action {
+	f := *form
+	changed, closed := f.Key(k)
+	if !closed {
+		return Action{}
+	}
+	*form = nil
+	if len(changed) == 0 {
+		*running = ""
+		if changed != nil {
+			*note = f.title() + ": nothing changed"
+		}
+		return Action{}
+	}
+	return Action{Kind: ActLimits, Profile: f.Profile, Session: f.Session, Keeps: true, Limits: changed}
 }
