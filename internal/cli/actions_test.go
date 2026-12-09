@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -125,9 +126,14 @@ func TestSuspendNamesTheServer(t *testing.T) {
 	f := suspendWorld(t)
 	f.runOut["/usr/bin/claude-suspend"] = suspendedJSON
 	dir := tmux.SocketDir(f.d.Env, f.d.UID)
+	panes := f.runOut["tmux -S "+filepath.Join(dir, "other")+" list-panes"]
 	for _, name := range []string{"default", "main"} {
 		f.runs = nil
-		s := sessions.Session{Profile: "work", ID: sidRun, State: sessions.Running, Tmux: &tmux.Pane{PaneID: "%4", Socket: filepath.Join(dir, name)}}
+		// The pane is found again on the server it is on now.
+		sock := filepath.Join(dir, name)
+		f.runOut = map[string]string{"tmux -S " + sock + " list-panes": panes, "/usr/bin/claude-suspend": suspendedJSON}
+		f.d.Env["TMUX"] = sock + ",1,0"
+		s := sessions.Session{Profile: "work", ID: sidRun, State: sessions.Running, PID: 500, Tmux: &tmux.Pane{PaneID: "%4", Socket: sock}}
 		if _, err := suspendSession(f.d, s, false); err != nil {
 			t.Fatal(err)
 		}
@@ -186,7 +192,7 @@ func TestSuspendUsage(t *testing.T) {
 func TestBackgroundSuspendSaysTheNote(t *testing.T) {
 	f := suspendWorld(t)
 	f.runOut["/usr/bin/claude-suspend"] = suspendedJSON
-	s := sessions.Session{Profile: "work", ID: sidRun, State: sessions.Running, Label: "running-one", Tmux: &tmux.Pane{PaneID: "%4", Socket: filepath.Join(tmux.SocketDir(f.d.Env, f.d.UID), "other")}}
+	s := sessions.Session{Profile: "work", ID: sidRun, State: sessions.Running, Label: "running-one", PID: 500, Tmux: &tmux.Pane{PaneID: "%4", Socket: filepath.Join(tmux.SocketDir(f.d.Env, f.d.UID), "other")}}
 	got := make(chan any, 1)
 	new(backgroundActions).start(f.d, tui.Action{Kind: tui.ActSuspend, Keeps: true, Session: s}, func(m any) bool { got <- m; return true })
 	select {
@@ -311,5 +317,65 @@ func TestResumeFromTheScreen(t *testing.T) {
 	got := sessionAction(f.d, tui.Action{Kind: tui.ActResume, Session: suspendedSession(f)})
 	if got != "resumed suspended-one" {
 		t.Errorf("note %q", got)
+	}
+}
+
+// The screen's copy of a session may be stale. Its pane is found again
+// before claude-suspend runs, and what is in it now must be the same Claude
+// (its ID, PID and start), else nothing is suspended and the note says what
+// is true.
+func TestSuspendFindsTheSessionAgain(t *testing.T) {
+	f := suspendWorld(t)
+	f.runOut["/usr/bin/claude-suspend"] = suspendedJSON
+	sock := filepath.Join(tmux.SocketDir(f.d.Env, f.d.UID), "other")
+	shown := sessions.Session{Profile: "work", ID: sidRun, State: sessions.Running, Label: "running-one", PID: 500,
+		Tmux: &tmux.Pane{Socket: sock, PaneID: "%7"}}
+	// It has moved to pane %4 since it was shown in %7: %4 is used.
+	if note, err := suspendSession(f.d, shown, false); err != nil || note != "suspended running-one" {
+		t.Fatalf("note %q err %v", note, err)
+	}
+	if got := suspendRuns(f); len(got) != 1 || got[0] != "/usr/bin/claude-suspend --socket other --pane %4 --json" {
+		t.Errorf("ran %q", got)
+	}
+	work := filepath.Join(f.home, ".claude-work")
+	// Restarted: the same session, another process.
+	f.runs = nil
+	f.processGone(500)
+	os.Remove(filepath.Join(work, "sessions", "500.json"))
+	f.process(505, 490, "5000", "claude")
+	f.write(filepath.Join(work, "sessions", "505.json"), `{"pid":505,"sessionId":"`+sidRun+`","procStart":"5000","status":"idle","tmux":"main:@3.%4"}`, 0o644)
+	shown.Tmux.PaneID = "%4"
+	for _, restart := range []bool{false, true} {
+		if _, err := suspendSession(f.d, shown, restart); err == nil || !strings.Contains(err.Error(), "running-one now runs as another process (PID 505) than the one shown (PID 500); nothing done") {
+			t.Errorf("restart %v: err %v", restart, err)
+		}
+	}
+	// Ended, and another session started in its pane: z on the one shown
+	// does not suspend the other.
+	f.processGone(505)
+	os.Remove(filepath.Join(work, "sessions", "505.json"))
+	f.process(506, 490, "6000", "claude")
+	f.write(filepath.Join(work, "sessions", "506.json"), `{"pid":506,"sessionId":"`+sidPast+`","procStart":"6000","status":"idle","tmux":"main:@3.%4"}`, 0o644)
+	if _, err := suspendSession(f.d, shown, false); err == nil || err.Error() != "suspend: running-one is no longer running; nothing done" {
+		t.Errorf("err %v", err)
+	}
+	if got := suspendRuns(f); len(got) != 0 {
+		t.Errorf("ran %q", got)
+	}
+}
+
+// claude-suspend names the session it acted on: another than the one asked
+// for is said as what happened, never as the one asked for.
+func TestSuspendChecksTheSessionItSuspended(t *testing.T) {
+	f := suspendWorld(t)
+	other := "eeeeeeee-0000-4000-8000-00000000000e"
+	f.runOut["/usr/bin/claude-suspend"] = `[{"pane":"%4","target":"main:@3","session_id":"` + other + `","result":"suspended"}]` + "\n"
+	if code := f.run("claude-profile", "suspend", "running-one"); code != exitFail ||
+		f.errb.String() != "claude-profile: suspend: the pane held another session: suspended "+other+", not running-one\n" {
+		t.Errorf("exit %d: %q", code, f.errb)
+	}
+	if code := f.run("claude-profile", "restart", "running-one"); code != exitFail ||
+		!strings.Contains(f.errb.String(), "restart: the pane held another session: restarted "+other+", not running-one") {
+		t.Errorf("exit %d: %q", code, f.errb)
 	}
 }

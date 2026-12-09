@@ -73,9 +73,25 @@ func suspendSession(d Deps, s sessions.Session, restart bool) (string, error) {
 	if restart {
 		verb, done = "restart", "restarted"
 	}
+	if _, err := canSuspend(d, s, verb); err != nil {
+		return "", err
+	}
+	// The screen's copy may be seconds old, and its pane may hold another
+	// Claude since: found again, and its pane now is the one used.
+	w, err := load(d)
+	if err != nil {
+		return "", err
+	}
+	if s, err = stillRunning(d, w, s, verb); err != nil {
+		return "", err
+	}
 	exe, err := canSuspend(d, s, verb)
 	if err != nil {
 		return "", err
+	}
+	title := s.Label
+	if title == "" {
+		title = s.ID
 	}
 	argv := []string{exe, "--socket", filepath.Base(s.Tmux.Socket), "--pane", s.Tmux.PaneID, "--json"}
 	if restart {
@@ -95,6 +111,16 @@ func suspendSession(d Deps, s sessions.Session, restart bool) (string, error) {
 		}
 		return "", fmt.Errorf("%s: %s", verb, msg)
 	}
+	// What claude-suspend acted on is the session it names: one that is
+	// not s means the pane held another between the scan and the suspend.
+	for _, r := range rs {
+		if r.SessionID != "" && r.SessionID != s.ID {
+			if r.Result == "suspended" {
+				return "", fmt.Errorf("%s: the pane held another session: %s %s, not %s", verb, done, r.SessionID, title)
+			}
+			return "", fmt.Errorf("%s: the pane holds another session (%s), not %s; nothing done", verb, r.SessionID, title)
+		}
+	}
 	for _, r := range rs {
 		if r.Result != "suspended" {
 			reason := r.Reason
@@ -104,11 +130,40 @@ func suspendSession(d Deps, s sessions.Session, restart bool) (string, error) {
 			return "", errors.New(reason)
 		}
 	}
+	return done + " " + title, nil
+}
+
+// stillRunning is the running session s found again by its ID, as it is
+// now (its pane included), or why nothing is to be done to it: it no
+// longer runs, or runs as another process than the one s was (a PID or a
+// start that differs: it has been restarted), so what was chosen is not
+// what is there. Its label is kept.
+func stillRunning(d Deps, w *world, s sessions.Session, verb string) (sessions.Session, error) {
 	title := s.Label
 	if title == "" {
 		title = s.ID
 	}
-	return done + " " + title, nil
+	snap := sessions.Scan(w.profiles, d.ProcRoot, d.panes())
+	// The same process first: the session may also be open elsewhere,
+	// which the caller judges.
+	i := slices.IndexFunc(snap.Live, func(l sessions.Session) bool { return l.ID == s.ID && l.PID == s.PID })
+	if i < 0 {
+		i = slices.IndexFunc(snap.Live, func(l sessions.Session) bool { return l.ID == s.ID })
+	}
+	switch {
+	case i < 0 && slices.ContainsFunc(snap.Suspended, func(p sessions.Session) bool { return p.ID == s.ID }):
+		return s, fmt.Errorf("%s: %s is suspended now, no longer running; nothing done", verb, title)
+	case i < 0:
+		return s, fmt.Errorf("%s: %s is no longer running; nothing done", verb, title)
+	}
+	now := snap.Live[i]
+	if now.PID != s.PID || !now.StartedAt.Equal(s.StartedAt) {
+		return s, fmt.Errorf("%s: %s now runs as another process (PID %d) than the one shown (PID %d); nothing done: choose it again", verb, title, now.PID, s.PID)
+	}
+	if s.Label != "" {
+		now.Label = s.Label
+	}
+	return now, nil
 }
 
 // canSuspend is the path of claude-suspend, or why the session s cannot be
@@ -234,6 +289,14 @@ func moveSession(d Deps, s sessions.Session, to string) (string, error) {
 	except := 0
 	switch s.State {
 	case sessions.Running:
+		if _, err := canSuspend(d, s, "move"); err != nil {
+			return "", err
+		}
+		// As it is now, not as the screen last saw it: the same process,
+		// in the pane it is in now (suspendSession checks again).
+		if s, err = stillRunning(d, w, s, "move"); err != nil {
+			return "", err
+		}
 		if _, err := canSuspend(d, s, "move"); err != nil {
 			return "", err
 		}

@@ -532,3 +532,35 @@ func TestMoveTimeoutSaysWhatIsTrue(t *testing.T) {
 		t.Errorf("transcript in %s", w.where(sidRun))
 	}
 }
+
+// claude-suspend suspended another session than the one being moved (its
+// pane held another between the scan and the suspend): the move stops
+// there, before any file is touched, and says which was suspended.
+func TestMoveStopsWhenAnotherSessionWasSuspended(t *testing.T) {
+	w := newMoveWorld(t)
+	w.stays = true
+	other := "eeeeeeee-0000-4000-8000-00000000000e"
+	w.runOut["/usr/bin/claude-suspend"] = `[{"pane":"%4","target":"main:@3","session_id":"` + other + `","result":"suspended"}]` + "\n"
+	_, err := moveSession(w.d, w.running(), "home")
+	if err == nil || !strings.HasPrefix(err.Error(), "moved nothing: suspend: the pane held another session: suspended "+other+", not running-one") {
+		t.Fatalf("err %v", err)
+	}
+	if w.where(sidRun) != "work" || len(tmuxVerbRuns(w.fixture, "send-keys")) != 0 {
+		t.Errorf("transcript in %s, ran %q", w.where(sidRun), w.runs)
+	}
+}
+
+// A running session shown before it was restarted is not moved: nothing is
+// suspended.
+func TestMoveRefusesARestartedSession(t *testing.T) {
+	w := newMoveWorld(t)
+	s := w.running()
+	s.PID = 499
+	_, err := moveSession(w.d, s, "home")
+	if err == nil || err.Error() != "move: running-one now runs as another process (PID 500) than the one shown (PID 499); nothing done: choose it again" {
+		t.Errorf("err %v", err)
+	}
+	if len(w.events) != 0 || w.where(sidRun) != "work" {
+		t.Errorf("events %q, transcript in %s", w.events, w.where(sidRun))
+	}
+}

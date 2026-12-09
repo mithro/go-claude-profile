@@ -151,7 +151,16 @@ All of them go through `Deps.Run`, so the tests record the commands.
   error, with its `reason`; a session of a reserved profile is refused
   there, and in the picker's `choose`. The commands `claude-profile
   suspend|restart SESSION` print the note (exit 0), or exit 1 with the
-  reason.
+  reason. The screen's copy of the session may be seconds old (the
+  picker never reads it again, the monitor every 5 s), so just before
+  claude-suspend runs the session is scanned again by its ID
+  (`stillRunning`): it must still run as the same process (PID and
+  start), and its pane now is the one named; otherwise nothing is done
+  and the note says what is true (no longer running, suspended, or
+  running as another process). Afterwards each result's `session_id`,
+  when not empty, must be the session's: another is said as what was
+  suspended (`the pane held another session: suspended <id>, not
+  <session>`), and a move stops there, before any file is touched.
 - **Resume** (suspended): `tmux -S <the pane's socket> send-keys -t <pane>
   Enter` to the placeholder, after asking the pane for its process and
   checking it still runs `claude-resume <id>` (else nothing is sent). It
