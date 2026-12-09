@@ -288,3 +288,19 @@ func TestReadClaudeAI(t *testing.T) {
 		t.Errorf("nothing: %+v", inv.ClaudeAI)
 	}
 }
+
+// A plugin installed for a project and for every project is read from its
+// install for every project: version, path and so skills.
+func TestReadPrefersTheUserScopeInstall(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, ".claude-work")
+	write(t, filepath.Join(dir, "plugins", "installed_plugins.json"), `{"version": 2, "plugins": {"a@m": [
+		{"scope": "project", "projectPath": "/p", "version": "0.9", "installPath": "/store/a/0.9"},
+		{"scope": "user", "version": "1.0", "installPath": "/store/a/1.0"}],
+		"b@m": [{"scope": "local", "version": "2.0", "installPath": "/store/b/2.0"}]}}`)
+	inv := Read(profile.Profile{Name: "work", Dir: dir}, home)
+	if len(inv.Plugins) != 2 || inv.Plugins[0].Version != "1.0" || inv.Plugins[0].Path != "/store/a/1.0" ||
+		inv.Plugins[1].Version != "2.0" || inv.Plugins[1].Path != "/store/b/2.0" {
+		t.Errorf("%+v", inv.Plugins)
+	}
+}

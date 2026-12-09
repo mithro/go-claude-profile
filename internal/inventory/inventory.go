@@ -37,7 +37,8 @@ type Plugin struct {
 	// Disabled and nothing is noted.
 	Versions string `json:"-"`
 	// Path is where the plugin is installed (installed_plugins.json's
-	// installPath of its first install); "" when it is not installed.
+	// installPath of its user-scope install, else of its first); "" when
+	// it is not installed. Version is that install's.
 	Path string `json:"-"`
 }
 
@@ -187,6 +188,7 @@ func Read(p profile.Profile, home string) Inventory {
 
 	var store struct {
 		Plugins map[string][]struct {
+			Scope   string `json:"scope"`
 			Version string `json:"version"`
 			Path    string `json:"installPath"`
 		} `json:"plugins"`
@@ -220,8 +222,16 @@ func Read(p profile.Profile, home string) Inventory {
 		}
 		if entries, ok := store.Plugins[id]; ok {
 			pl.Installed = true
-			if len(entries) > 0 {
-				pl.Version, pl.Path = entries[0].Version, entries[0].Path
+			// The install for every project (scope user) when there is
+			// one, else the first: a project's own install may be of
+			// another version.
+			for i, in := range entries {
+				if i == 0 || in.Scope == "user" {
+					pl.Version, pl.Path = in.Version, in.Path
+				}
+				if in.Scope == "user" {
+					break
+				}
 			}
 		}
 		inv.Plugins = append(inv.Plugins, pl)
