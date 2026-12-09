@@ -751,7 +751,7 @@ func TestMonitorMenuWhy(t *testing.T) {
 	m.rowOf(t, "session:id-00")
 	foot := func() string { return stripSGR(m.View()[m.H-1]) }
 	// Items with a Why take no action, from the menu or by their letter.
-	for r, why := range map[rune]string{'z': "needs claude-suspend", 'R': "needs claude-suspend", 'm': "not yet"} {
+	for r, why := range map[rune]string{'z': "needs claude-suspend", 'R': "needs claude-suspend", 'm': "needs claude-suspend"} {
 		if act := typeKeys(m, kRune(r)); act.Kind != ActNone || !strings.Contains(foot(), why) {
 			t.Errorf("%c: %+v %q", r, act, foot())
 		}

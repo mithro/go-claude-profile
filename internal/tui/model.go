@@ -344,6 +344,11 @@ type Model struct {
 	// limits is the limits form, open from its MsgLimitsForm until it is
 	// left; running is its action all the while.
 	limits *LimitsForm
+	// MoveTo are the profiles, as migrate's picker lists them, that a session
+	// can be moved to (m); the caller sets them.
+	MoveTo []MigrateProfile
+	// move is a session's move, open from m until it is done or left.
+	move *MoveBox
 }
 
 // New makes a model. last is the key of the row to start on.
@@ -701,6 +706,9 @@ func (m *Model) choose(it MenuItem, s sessions.Session) Action {
 	if m.refuseReserved(r) {
 		return Action{}
 	}
+	if it.Kind == ActMove {
+		return m.openMove(r.Profile, s)
+	}
 	act, note := m.running.start(it.Kind, r.Profile, s)
 	m.note = note
 	return act
@@ -726,8 +734,15 @@ func (m *Model) openChrome() {
 	}
 }
 
-// Update applies one message: a key press or data that arrived.
+// Update applies one message: a key press or data that arrived. While an
+// action runs, nothing leaves the picker (q, Esc, Ctrl-C, a launch, a
+// window gone to, a past session resumed): cut off, a move would be left
+// half done.
 func (m *Model) Update(msg any) Action {
+	return m.running.holds(m.update(msg), &m.note)
+}
+
+func (m *Model) update(msg any) Action {
 	switch t := msg.(type) {
 	case term.Key:
 		return m.key(t)
@@ -735,7 +750,7 @@ func (m *Model) Update(msg any) Action {
 		if t.Load != m.Load {
 			return Action{}
 		}
-		return m.Update(t.Msg)
+		return m.update(t.Msg)
 	case MsgResize:
 		if t.W > 0 && t.H > 0 {
 			m.W, m.H = t.W, t.H
@@ -755,6 +770,7 @@ func (m *Model) Update(msg any) Action {
 		}
 		defer m.closeStaleMenu()
 		defer m.closeStaleLimits()
+		defer m.closeStaleMove()
 		if t.Profile == m.Selected() && m.pendingResume && m.focus == focusRight {
 			m.pendingResume = false
 			if i := m.firstPast(); i >= 0 {
@@ -808,7 +824,7 @@ func (m *Model) Update(msg any) Action {
 		return Action{Kind: ActRefresh, Quiet: true}
 	case MsgLimitsForm:
 		switch {
-		case m.mode == modeName, m.mode == modeFilter, m.menu != nil && m.menuSession.ID != t.Session.ID:
+		case m.mode == modeName, m.mode == modeFilter, m.menu != nil && m.menuSession.ID != t.Session.ID, m.move != nil:
 			m.running, m.note = "", movedOn(t)
 		default:
 			m.menu, m.limits, m.note = nil, NewLimitsForm(t), ""
@@ -838,6 +854,9 @@ func (m *Model) key(k term.Key) Action {
 			return Action{}
 		}
 		return limitsKey(&m.limits, &m.running, &m.note, k)
+	}
+	if m.move != nil {
+		return moveKey(&m.move, &m.running, &m.note, m.sessionIn(m.move.From, m.move.Session.ID), k)
 	}
 	if m.menu != nil {
 		return m.keyMenu(k)
@@ -1227,4 +1246,41 @@ func (m *Model) keyChrome(k term.Key) Action {
 	}
 	m.csel = max(0, m.csel)
 	return Action{}
+}
+
+// sessionIn is the session with that ID in profile's list now; nil for
+// none.
+func (m *Model) sessionIn(profile, id string) *sessions.Session {
+	for i, s := range m.lists[profile] {
+		if s.ID == id {
+			return &m.lists[profile][i]
+		}
+	}
+	return nil
+}
+
+// closeStaleMove closes the move box, as closeStaleMenu closes the menu,
+// when its session has left its profile's list or changed state or pane.
+func (m *Model) closeStaleMove() {
+	if m.move == nil {
+		return
+	}
+	if note := staleNote(m.sessionIn(m.move.From, m.move.Session.ID), m.move.Session); note != "" {
+		m.move, m.note = nil, note
+	}
+}
+
+// openMove opens the move of s, in profile: the profiles it can go to. It
+// is a question (ActAsk): nothing typed before it is drawn chooses one.
+func (m *Model) openMove(profile string, s sessions.Session) Action {
+	if m.running != "" {
+		m.note = "busy: " + string(m.running)
+		return Action{}
+	}
+	box, note := newMoveBox(s, profile, m.MoveTo)
+	m.move, m.note = box, note
+	if box == nil {
+		return Action{}
+	}
+	return Action{Kind: ActAsk}
 }

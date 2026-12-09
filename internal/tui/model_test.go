@@ -946,10 +946,10 @@ func TestMenuWhyIsNotChosen(t *testing.T) {
 	if act := press(m, 'z'); act.Kind != ActNone || m.note != "needs claude-suspend" {
 		t.Errorf("z: %+v, note %q", act, m.note)
 	}
-	if act := press(m, term.KeyEnter, term.KeyDown, term.KeyDown, term.KeyDown, term.KeyDown, term.KeyEnter); act.Kind != ActNone || m.menu != nil || m.note != "not yet" {
+	if act := press(m, term.KeyEnter, term.KeyDown, term.KeyDown, term.KeyDown, term.KeyDown, term.KeyEnter); act.Kind != ActNone || m.menu != nil || m.note != "needs claude-suspend" {
 		t.Errorf("m from the menu: %+v, note %q (%+v)", act, m.note, m.menu)
 	}
-	if !strings.Contains(screen(m), "not yet") {
+	if !strings.Contains(screen(m), "needs claude-suspend") {
 		t.Errorf("the note is not shown:\n%s", screen(m))
 	}
 	// A suspended session's r, and a letter that is a shortcut elsewhere.

@@ -26,7 +26,7 @@ func TestSessionMenuOrder(t *testing.T) {
 		keys     string
 		whys     map[rune]string
 	}{
-		{"running in tmux", list[0], true, "wzRLm", map[rune]string{'z': whyNeedsSuspend, 'R': whyNeedsSuspend, 'L': "", 'm': whyNotYet}},
+		{"running in tmux", list[0], true, "wzRLm", map[rune]string{'z': whyNeedsSuspend, 'R': whyNeedsSuspend, 'L': "", 'm': whyNeedsSuspend}},
 		{"running in tmux, monitor", list[0], false, "wzRLm", nil},
 		{"suspended", list[2], false, "wrRm", map[rune]string{'r': ""}},
 		{"past in the picker", list[3], true, "rwm", map[rune]string{'w': whyNoPane}},

@@ -123,15 +123,7 @@ func (m *Migrate) sources() []MigrateProfile {
 }
 
 // dests are the profiles a session of profile from can be put in.
-func (m *Migrate) dests(from string) []MigrateProfile {
-	var out []MigrateProfile
-	for _, p := range m.Profiles {
-		if !p.Reserved && p.Name != from {
-			out = append(out, p)
-		}
-	}
-	return out
-}
+func (m *Migrate) dests(from string) []MigrateProfile { return destinations(m.Profiles, from) }
 
 // visible is the source profile's sessions, through the filter.
 func (m *Migrate) visible() []MigrateSession {

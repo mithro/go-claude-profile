@@ -11,7 +11,6 @@ import (
 // cannot be done yet has a Why and is never chosen.
 const (
 	whyNeedsSuspend = "needs claude-suspend"
-	whyNotYet       = "not yet"
 	whyNoPane       = "no tmux pane"
 )
 
@@ -81,7 +80,13 @@ func SessionMenu(s sessions.Session, inPicker bool, can Abilities) Menu {
 	if s.State == sessions.Running {
 		add('L', "limits", ActLimits, "")
 	}
-	add('m', "move", ActMove, whyNotYet)
+	// A running session is moved through a suspend; a suspended one (and so
+	// any that is not past) only with claude-suspend, as the screens offer it.
+	moveWhy := ""
+	if s.State != sessions.Past {
+		moveWhy = suspendWhy
+	}
+	add('m', "move", ActMove, moveWhy)
 	// The old Enter goes first.
 	first := -1
 	switch {
@@ -297,4 +302,16 @@ func samePane(a, b sessions.Session) bool {
 		return false
 	}
 	return a.Tmux == nil || (a.Tmux.Socket == b.Tmux.Socket && a.Tmux.PaneID == b.Tmux.PaneID)
+}
+
+// holds is act, unless an action is running and act would leave the
+// screen (quit, launch, go to a window from the picker, resume a past
+// session): that is refused, with a note, until the action has ended.
+// Cut off, a move would be left half done.
+func (r actionRunning) holds(act Action, note *string) Action {
+	if r != "" && !act.Stays() {
+		*note = "busy: " + string(r)
+		return Action{}
+	}
+	return act
 }

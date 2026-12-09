@@ -238,6 +238,9 @@ func (m *Model) View() []string {
 		// Over both panes: the right one alone is narrower than the form.
 		m.limits.over(out, 2, 2+rows, 2+rightTop+m.rsel-numActions-m.roff, m.W, m.Colour)
 	}
+	if m.move != nil {
+		m.move.over(out, 2, 2+rows, 2+rightTop+m.rsel-numActions-m.roff, m.W, m.Colour)
+	}
 	out = append(out, m.footer())
 	return out
 }
@@ -325,6 +328,11 @@ func (m *Model) header() string {
 }
 
 func (m *Model) footer() string {
+	if m.move != nil {
+		var l line
+		l.add(m.move.Foot(m.W), bold)
+		return render(l, m.W, false)
+	}
 	if m.limits != nil {
 		var l line
 		l.add(m.limits.Foot(m.W), bold)

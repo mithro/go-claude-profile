@@ -347,6 +347,7 @@ func pick(d Deps, w *world, o launchOpts, note string, tty *os.File) (selection,
 	st := lastSeen(d, w)
 	m := tui.New(pickerRows(w), pickerProfiles(w), st.Last)
 	m.Can = abilities(d)
+	m.MoveTo = migrateProfiles(w)
 	m.Chromes, m.Home, m.Title = pickerChromes(w), w.home, note
 	m.Configs = pickerConfigs(w)
 	m.StartConfig = w.cfg.StartingConfig

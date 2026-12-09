@@ -79,6 +79,11 @@ type Monitor struct {
 	// Nothing that would hide the form when it opens (the columns, the
 	// help) is opened meanwhile.
 	limitsAsked bool
+	// MoveTo are the profiles, as migrate's picker lists them, that a session
+	// can be moved to (m); the caller sets them.
+	MoveTo []MigrateProfile
+	// move is a session's move, open from m until it is done or left.
+	move *MoveBox
 }
 
 func NewMonitor() *Monitor {
@@ -142,7 +147,13 @@ func (m *Monitor) rows() []monitor.Row {
 	return monitor.Rows(*m.snap)
 }
 
+// Update applies one message. While an action runs, nothing leaves the
+// screen (q, Esc, Ctrl-C): cut off, a move would be left half done.
 func (m *Monitor) Update(msg any) Action {
+	return m.running.holds(m.update(msg), &m.note)
+}
+
+func (m *Monitor) update(msg any) Action {
 	switch t := msg.(type) {
 	case MsgNote:
 		m.note = t.Text
@@ -156,7 +167,7 @@ func (m *Monitor) Update(msg any) Action {
 			now = &s.Session
 		}
 		switch {
-		case m.menu != nil && m.menuID != t.Session.ID:
+		case m.menu != nil && m.menuID != t.Session.ID, m.move != nil:
 			m.running, m.note = "", movedOn(t)
 		case staleNote(now, t.Session) != "":
 			m.running, m.note = "", staleNote(now, t.Session)
@@ -205,6 +216,11 @@ func (m *Monitor) Update(msg any) Action {
 					m.limits, m.running, m.note = nil, "", note
 				}
 			}
+			if m.move != nil {
+				if note := staleNote(m.sessionNow(m.move.Session.ID), m.move.Session); note != "" {
+					m.move, m.note = nil, note
+				}
+			}
 		}
 	case term.Key:
 		if t.Type != term.KeyFocusIn && t.Type != term.KeyFocusOut {
@@ -222,6 +238,8 @@ func (m *Monitor) Update(msg any) Action {
 			m.Viewed.Store(false)
 		case m.limits != nil:
 			return limitsKey(&m.limits, &m.running, &m.note, t)
+		case m.move != nil:
+			return moveKey(&m.move, &m.running, &m.note, m.sessionNow(m.move.Session.ID), t)
 		case m.menu != nil:
 			return m.menuKey(t)
 		case m.settings:
@@ -364,6 +382,9 @@ func (m *Monitor) choose(it MenuItem, s monitor.Session) Action {
 		// The monitor goes on: the window is switched to and the monitor
 		// is still there to come back to.
 		return Action{Kind: ActGoto, Profile: s.Profile, Session: s.Session, Keeps: true}
+	}
+	if it.Kind == ActMove {
+		return m.openMove(s)
 	}
 	if ActionName(it.Kind) == "" {
 		return Action{}
@@ -580,6 +601,10 @@ func (m *Monitor) View() []string {
 		first := max(min(2, h-1-3), 0)
 		m.limits.over(lines, first, h-1, 2+m.cur-m.top, w, m.Colour)
 	}
+	if m.move != nil {
+		first := max(min(2, h-1-3), 0)
+		m.move.over(lines, first, h-1, 2+m.cur-m.top, w, m.Colour)
+	}
 	// The footer says what fits: what is past the edges before the keys,
 	// and how to leave before the rest of them.
 	more := ""
@@ -605,6 +630,9 @@ func (m *Monitor) View() []string {
 	}
 	if m.limits != nil {
 		foot = m.limits.Foot(w)
+	}
+	if m.move != nil {
+		foot = m.move.Foot(w)
 	}
 	lines = append(lines, m.style("2")(term.Fit(foot, w)))
 	return lines
@@ -737,6 +765,7 @@ var monitorKeys = []helpKey{
 	{"Enter", "the menu of what can be done to the row", nil},
 	{"w", "go to the session's window", nil},
 	{"r", "resume a suspended session (the menu says why not)", nil},
+	{"m", "move the session to another profile (asks first)", nil},
 	{"Ctrl-R", "read again", nil},
 	{"o", "the columns: order, show, hide", nil},
 	{"?", "this help", nil},
@@ -764,4 +793,28 @@ func (m *Monitor) helpView(lines []string) []string {
 		}
 	}
 	return append(lines, m.style("2")(term.Fit(foot, w)))
+}
+
+// sessionNow is the session with that ID in the reading, as a session;
+// nil for none.
+func (m *Monitor) sessionNow(id string) *sessions.Session {
+	if s := m.sessionByID(id); s != nil {
+		return &s.Session
+	}
+	return nil
+}
+
+// openMove opens the move of s: the profiles it can go to. It is a
+// question (ActAsk): nothing typed before it is drawn chooses one.
+func (m *Monitor) openMove(s monitor.Session) Action {
+	if m.running != "" {
+		m.note = "busy: " + string(m.running)
+		return Action{}
+	}
+	box, note := newMoveBox(s.Session, s.Profile, m.MoveTo)
+	m.move, m.note = box, note
+	if box == nil {
+		return Action{}
+	}
+	return Action{Kind: ActAsk}
 }
