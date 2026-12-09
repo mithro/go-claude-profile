@@ -68,6 +68,19 @@ func TestLineEditorKeys(t *testing.T) {
 		{"ctrl-w at the start", "|foo", keyOf(term.KeyCtrlW), "|foo"},
 		{"alt-backspace deletes back a word", "foo bar-baz|", keyOf(term.KeyAltBackspace), "foo bar-|"},
 		{"alt-backspace from inside a word", "foo ba|r", keyOf(term.KeyAltBackspace), "foo |r"},
+		// A character and its combining marks are one: e + U+0301 is é.
+		{"left over a combining mark", "café|x", keyOf(term.KeyLeft), "caf|éx"},
+		{"right over a combining mark", "caf|éx", keyOf(term.KeyRight), "café|x"},
+		{"right over two marks", "|ẹ́x", keyOf(term.KeyRight), "ẹ́|x"},
+		{"backspace takes the marks too", "café|x", keyOf(term.KeyBackspace), "caf|x"},
+		{"delete takes the marks too", "caf|éx", keyOf(term.KeyDelete), "caf|x"},
+		{"alt-b over a word with marks", "a café|", keyOf(term.KeyAltB), "a |café"},
+		{"alt-b from after a mark in the middle", "a é|té", keyOf(term.KeyAltB), "a |été"},
+		{"alt-f over a word with marks", "|été x", keyOf(term.KeyAltF), "été| x"},
+		{"ctrl-w over marks", "a café|", keyOf(term.KeyCtrlW), "a |"},
+		{"alt-backspace over marks", "a b-é|", keyOf(term.KeyAltBackspace), "a b-|"},
+		{"a mark typed goes onto the character before", "e|x", term.Key{Type: term.KeyRune, Rune: 0x301}, "é|x"},
+		{"a hangul syllable from jamo is one", "각|x", keyOf(term.KeyLeft), "|각x"},
 		{"a key that is not editing changes nothing", "a|b", keyOf(term.KeyUp), "a|b"},
 		{"tab changes nothing", "a|b", keyOf(term.KeyTab), "a|b"},
 		{"a control character is not inserted", "a|b", term.Key{Type: term.KeyRune, Rune: 0x85}, "a|b"},
@@ -109,6 +122,45 @@ func TestLineEditorHoldsAtMost200Characters(t *testing.T) {
 	e.set(strings.Repeat("日", 300))
 	if n := len([]rune(e.String())); n != maxLine || e.cur != maxLine {
 		t.Errorf("set: %d characters, cursor %d", n, e.cur)
+	}
+}
+
+// The 200 counts runes, a mark among them.
+func TestLineEditorCountsMarksInTheLimit(t *testing.T) {
+	var e lineEditor
+	for range 100 {
+		e.key(term.Key{Type: term.KeyRune, Rune: 'e'})
+		e.key(term.Key{Type: term.KeyRune, Rune: 0x301})
+	}
+	e.key(term.Key{Type: term.KeyRune, Rune: 'x'})
+	if n := len(e.text); n != maxLine || strings.HasSuffix(e.String(), "x") {
+		t.Errorf("%d runes, %q at the end", n, e.String()[len(e.String())-3:])
+	}
+}
+
+// Under the cursor is the whole character, marks and all, as wide as it
+// is drawn; marks with nothing before them are drawn on a space.
+func TestLineEditorViewOfMarks(t *testing.T) {
+	e := at("caf|éx")
+	if b, u, a := e.view(20); b != "caf" || u != "é" || a != "x" {
+		t.Errorf("cursor on é: %q %q %q", b, u, a)
+	}
+	e = at("|́x")
+	if b, u, a := e.view(20); b != "" || u != " ́" || a != "x" || term.Width(u) != 1 {
+		t.Errorf("cursor on a lone mark: %q %q %q", b, u, a)
+	}
+	// A long line of é scrolls by whole characters.
+	e = at(strings.Repeat("é", 30) + "|")
+	for range 35 {
+		b, u, a := e.view(10)
+		if strings.HasPrefix(b, "́") || strings.HasPrefix(a, "́") || strings.HasPrefix(u, "́") {
+			t.Errorf("cursor %d: a mark cut from its letter: %q %q %q", e.cur, b, u, a)
+		}
+		cw := max(1, term.Width(u))
+		if w := term.Width(b) + cw + term.Width(a); w > 10 {
+			t.Errorf("cursor %d: %d columns", e.cur, w)
+		}
+		e.key(keyOf(term.KeyLeft))
 	}
 }
 

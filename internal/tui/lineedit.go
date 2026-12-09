@@ -51,14 +51,14 @@ func (e *lineEditor) key(k term.Key) (done, cancelled bool) {
 	case term.KeyLeft:
 		if k.Ctrl {
 			e.cur = e.wordBack()
-		} else if e.cur > 0 {
-			e.cur--
+		} else {
+			e.cur = e.prev(e.cur)
 		}
 	case term.KeyRight:
 		if k.Ctrl {
 			e.cur = e.wordForward()
-		} else if e.cur < len(e.text) {
-			e.cur++
+		} else {
+			e.cur = e.next(e.cur)
 		}
 	case term.KeyHome, term.KeyCtrlA:
 		e.cur = 0
@@ -69,23 +69,16 @@ func (e *lineEditor) key(k term.Key) (done, cancelled bool) {
 	case term.KeyAltF:
 		e.cur = e.wordForward()
 	case term.KeyBackspace:
-		e.cut(max(0, e.cur-1), e.cur)
+		e.cut(e.prev(e.cur), e.cur)
 	case term.KeyDelete:
-		e.cut(e.cur, min(len(e.text), e.cur+1))
+		e.cut(e.cur, e.next(e.cur))
 	case term.KeyCtrlU:
 		e.cut(0, e.cur)
 	case term.KeyCtrlK:
 		e.cut(e.cur, len(e.text))
 	case term.KeyCtrlW:
 		// Back to the space before the cursor, as a shell's Ctrl-W.
-		i := e.cur
-		for i > 0 && unicode.IsSpace(e.text[i-1]) {
-			i--
-		}
-		for i > 0 && !unicode.IsSpace(e.text[i-1]) {
-			i--
-		}
-		e.cut(i, e.cur)
+		e.cut(e.back(unicode.IsSpace), e.cur)
 	case term.KeyAltBackspace:
 		e.cut(e.wordBack(), e.cur)
 	}
@@ -98,29 +91,62 @@ func (e *lineEditor) cut(from, to int) {
 	e.cur = from
 }
 
-// inWord: a word is letters and digits, in any script.
+// The cursor moves, and Backspace and Delete delete, by a character as it
+// is drawn: a rune with the zero-width runes after it (combining marks,
+// the jamo that join a Hangul syllable). The cursor is only ever at the
+// start of one.
+
+// next is where the character that starts at i ends.
+func (e *lineEditor) next(i int) int {
+	if i >= len(e.text) {
+		return len(e.text)
+	}
+	for i++; i < len(e.text) && term.RuneWidth(e.text[i]) == 0; i++ {
+	}
+	return i
+}
+
+// prev is where the character that ends at i starts.
+func (e *lineEditor) prev(i int) int {
+	if i <= 0 {
+		return 0
+	}
+	for i--; i > 0 && term.RuneWidth(e.text[i]) == 0; i-- {
+	}
+	return i
+}
+
+// inWord: a word is letters and digits, in any script (a character's
+// marks go with it).
 func inWord(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+
+// back is how far back from the cursor the characters stop is true of go,
+// and then those it is not true of: for Ctrl-W the spaces and then the
+// rest, for a word what is not a word and then the word.
+func (e *lineEditor) back(stop func(rune) bool) int {
+	i := e.cur
+	for i > 0 && stop(e.text[e.prev(i)]) {
+		i = e.prev(i)
+	}
+	for i > 0 && !stop(e.text[e.prev(i)]) {
+		i = e.prev(i)
+	}
+	return i
+}
 
 // wordBack is the start of the word before the cursor.
 func (e *lineEditor) wordBack() int {
-	i := e.cur
-	for i > 0 && !inWord(e.text[i-1]) {
-		i--
-	}
-	for i > 0 && inWord(e.text[i-1]) {
-		i--
-	}
-	return i
+	return e.back(func(r rune) bool { return !inWord(r) })
 }
 
 // wordForward is the end of the word after the cursor.
 func (e *lineEditor) wordForward() int {
 	i := e.cur
 	for i < len(e.text) && !inWord(e.text[i]) {
-		i++
+		i = e.next(i)
 	}
 	for i < len(e.text) && inWord(e.text[i]) {
-		i++
+		i = e.next(i)
 	}
 	return i
 }
@@ -135,32 +161,43 @@ func runesWidth(rs []rune) int {
 }
 
 // view is what is shown of the line in w columns: before the cursor, the
-// character under it ("" at the end, where the caller draws a block one
-// column wide), and after it. They take at most w columns, and the cursor
-// is always in them: the window follows the cursor when it would leave it,
-// and comes back left as far as the line's end lets it.
+// character under it with its marks ("" at the end, where the caller
+// draws a block one column wide), and after it. They take at most w
+// columns, and the cursor is always in them: the window follows the
+// cursor when it would leave it, and comes back left as far as the line's
+// end lets it. A character under the cursor is at least one column wide:
+// marks with nothing before them to go on are drawn on a space.
 func (e *lineEditor) view(w int) (before, under, after string) {
 	e.cur = max(0, min(e.cur, len(e.text)))
-	cw := 1 // the block at the end
+	at := e.next(e.cur) // the end of the character under the cursor
+	cw := 1             // the block at the end
 	if e.cur < len(e.text) {
-		cw = max(1, term.RuneWidth(e.text[e.cur]))
+		cw = max(1, runesWidth(e.text[e.cur:at]))
 	}
 	e.off = max(0, min(e.off, e.cur))
-	for e.off < e.cur && runesWidth(e.text[e.off:e.cur])+cw > w {
-		e.off++
+	if e.off < len(e.text) {
+		// A mark typed at the window's start goes with the character
+		// before it: the window starts with that character.
+		e.off = e.prev(e.next(e.off))
 	}
-	for e.off > 0 && runesWidth(e.text[e.off-1:])+1 <= w {
-		e.off--
+	for e.off < e.cur && runesWidth(e.text[e.off:e.cur])+cw > w {
+		e.off = e.next(e.off)
+	}
+	for e.off > 0 && runesWidth(e.text[e.prev(e.off):])+1 <= w {
+		e.off = e.prev(e.off)
 	}
 	before = string(e.text[e.off:e.cur])
 	if e.cur == len(e.text) {
 		return before, "", ""
 	}
-	under = string(e.text[e.cur])
-	room := w - runesWidth(e.text[e.off:e.cur]) - cw
-	end := e.cur + 1
-	for end < len(e.text) && runesWidth(e.text[e.cur+1:end+1]) <= room {
-		end++
+	under = string(e.text[e.cur:at])
+	if runesWidth(e.text[e.cur:at]) == 0 {
+		under = " " + under
 	}
-	return before, under, string(e.text[e.cur+1 : end])
+	room := w - runesWidth(e.text[e.off:e.cur]) - cw
+	end := at
+	for end < len(e.text) && runesWidth(e.text[at:e.next(end)]) <= room {
+		end = e.next(end)
+	}
+	return before, under, string(e.text[at:end])
 }

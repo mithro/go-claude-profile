@@ -80,6 +80,23 @@ func TestTheCursorIsDrawnWhereItIs(t *testing.T) {
 	}
 }
 
+// A cursor on a letter with a combining mark is drawn on the whole
+// letter, and the hint does not move for it.
+func TestTheCursorOnACombiningMark(t *testing.T) {
+	m := testModel("")
+	m.Update(MsgResize{100, 20})
+	press(m, '+', "caféx")
+	end := strip([]string{footerOf(m.View())})[0]
+	press(m, term.KeyLeft, term.KeyLeft)
+	raw := footerOf(m.View())
+	if !strings.Contains(raw, "caf\x1b[7mé\x1b[0mx") {
+		t.Errorf("cursor on é: %q", raw)
+	}
+	if mid := strip([]string{raw})[0]; strings.Replace(end, "█", " ", 1) != mid {
+		t.Errorf("the line moved for the cursor:\n%q\n%q", end, mid)
+	}
+}
+
 // A line longer than its room scrolls to keep the cursor in sight, in
 // exactly the terminal's width, and the hint keeps its place.
 func TestALongLineScrollsToTheCursor(t *testing.T) {
