@@ -68,6 +68,16 @@ func Server(env map[string]string) (socket string, pid int, ok bool) {
 	return socket, pid, true
 }
 
+// SocketDir is tmux's own directory for a user's sockets: $TMUX_TMPDIR,
+// else /tmp, then tmux-<uid>.
+func SocketDir(env map[string]string, uid int) string {
+	base := env["TMUX_TMPDIR"]
+	if base == "" {
+		base = "/tmp"
+	}
+	return filepath.Join(base, "tmux-"+strconv.Itoa(uid))
+}
+
 // Sockets lists the tmux servers' sockets: the one this process is in
 // first, then every socket in tmux's directory ($TMUX_TMPDIR, else /tmp,
 // then tmux-<uid>).
@@ -76,11 +86,7 @@ func Sockets(env map[string]string, uid int) []string {
 	if s, _, ok := Current(env); ok {
 		out = append(out, s)
 	}
-	base := env["TMUX_TMPDIR"]
-	if base == "" {
-		base = "/tmp"
-	}
-	dir := filepath.Join(base, "tmux-"+strconv.Itoa(uid))
+	dir := SocketDir(env, uid)
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
 		if e.Type()&os.ModeSocket == 0 {

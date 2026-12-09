@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/mithro/go-claude-profile/internal/launch"
 	"github.com/mithro/go-claude-profile/internal/profile"
 	"github.com/mithro/go-claude-profile/internal/sessions"
+	"github.com/mithro/go-claude-profile/internal/tmux"
 	"github.com/mithro/go-claude-profile/internal/tui"
 	"github.com/mithro/go-claude-profile/internal/usage"
 )
@@ -41,6 +43,7 @@ func cmdSuspendRestart(name string, restart bool, args []string, d Deps) int {
 	}
 	note, err := suspendSession(d, s, restart)
 	if err != nil {
+		// Not err itself: a failure is exit 1, never a usage error's 2.
 		return fail(d, errors.New(err.Error()))
 	}
 	fmt.Fprintln(d.Stdout, note)
@@ -69,7 +72,9 @@ func suspendSession(d Deps, s sessions.Session, restart bool) (string, error) {
 	// The monitor knows nothing of reserved profiles: ask the profiles.
 	if w, err := load(d); err != nil {
 		return "", err
-	} else if p, ok := profile.Find(w.profiles, s.Profile); ok && p.Reserved() {
+	} else if p, ok := profile.Find(w.profiles, s.Profile); !ok {
+		return "", errors.New("unknown profile " + s.Profile)
+	} else if p.Reserved() {
 		return "", errors.New(s.Profile + " " + tui.ReservedNote)
 	}
 	if s.State != sessions.Running {
@@ -82,7 +87,12 @@ func suspendSession(d Deps, s sessions.Session, restart bool) (string, error) {
 	if err != nil {
 		return "", errors.New("needs claude-suspend (go-tmux-saver) on PATH")
 	}
-	argv := []string{exe, "--pane", s.Tmux.PaneID, "--json"}
+	// Pane IDs are per server, and claude-suspend reaches a server by its
+	// -L name only: say which, so its config's default never decides.
+	if filepath.Dir(s.Tmux.Socket) != tmux.SocketDir(d.Env, d.UID) {
+		return "", fmt.Errorf("the pane is on tmux server %s, which claude-suspend cannot reach (only -L servers)", s.Tmux.Socket)
+	}
+	argv := []string{exe, "--socket", filepath.Base(s.Tmux.Socket), "--pane", s.Tmux.PaneID, "--json"}
 	if restart {
 		argv = append(argv, "--restart")
 	}
