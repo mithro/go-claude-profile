@@ -420,6 +420,24 @@ func TestTheTable(t *testing.T) {
 	}
 }
 
+// The RC column's mark stands in the middle of its column, as far from
+// the version as from the Chrome, and under its heading.
+func TestTheRemoteControlMarkIsCentred(t *testing.T) {
+	rows := Rows(tableSnap())
+	v := View{Width: 400, Order: []string{"version", "rc", "chrome"}, Where: WhereWidth(rows)}
+	head := Head(v)
+	for i, mark := range map[int]string{4: "●", 6: "✗"} {
+		s := rows[i].Text(v)
+		if !strings.Contains(s, "  "+mark+"  ") {
+			t.Errorf("row %d: %q is not between two spaces each side in %q", i, mark, s)
+		}
+		// The last one: a busy row's own mark, on the left, is ● too.
+		if got, rc := term.Width(s[:strings.LastIndex(s, mark)]), at(head, "RC"); got != rc+1 {
+			t.Errorf("row %d: %q at %d, the heading's C at %d:\n%s\n%s", i, mark, got, rc+1, head, s)
+		}
+	}
+}
+
 // Every row is exactly as wide as the terminal, has no escape in it, and
 // has its frozen part where the heading has it; the columns shown are
 // whole, start where the heading's do, and scroll by one at a time.

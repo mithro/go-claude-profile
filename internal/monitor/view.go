@@ -80,27 +80,28 @@ func ShortModel(model string) string {
 // where the session is and its name), which never scrolls. Every cell is drawn at its column's width
 // whatever it holds, so a reading that changes a number moves nothing.
 type Column struct {
-	ID    string // as remembered in the monitor's state file
-	Head  string
-	Width int
-	Right bool // numbers are aligned on the right
-	About string
+	ID     string // as remembered in the monitor's state file
+	Head   string
+	Width  int
+	Right  bool // numbers are aligned on the right
+	Centre bool // a one-character mark stands in the middle
+	About  string
 }
 
 // Columns are every column, in the order they come by default.
 var Columns = []Column{
-	{"state", "STATE", 9, false, "Claude Code's word for what the session is doing, or suspended"},
-	{"cpu", "CPU", 6, true, "CPU now, 100% being one core"},
-	{"mem", "MEM/MAX", 9, true, "memory now, against its limit (- for none)"},
-	{"peak", "PEAK", 5, true, "the most memory its scope has used"},
-	{"tasks", "TASKS", 5, true, "threads"},
-	{"model", "MODEL", 11, false, "the model of its last reply"},
-	{"out", "OUT", 5, true, "output tokens"},
-	{"ctx", "CTX", 5, true, "the context's size at its last reply"},
-	{"agents", "AGENTS", 7, true, "sub-agents at work now / all"},
-	{"version", "VERSION", 8, false, "the Claude Code it runs; * when not the one installed, ! when its file is deleted"},
-	{"rc", "RC", 2, false, "remote control: ● on, ✗ its login failed, · none"},
-	{"chrome", "CHROME", 14, false, "the Chrome it may drive; ✓ when it has selected it"},
+	{"state", "STATE", 9, false, false, "Claude Code's word for what the session is doing, or suspended"},
+	{"cpu", "CPU", 6, true, false, "CPU now, 100% being one core"},
+	{"mem", "MEM/MAX", 9, true, false, "memory now, against its limit (- for none)"},
+	{"peak", "PEAK", 5, true, false, "the most memory its scope has used"},
+	{"tasks", "TASKS", 5, true, false, "threads"},
+	{"model", "MODEL", 11, false, false, "the model of its last reply"},
+	{"out", "OUT", 5, true, false, "output tokens"},
+	{"ctx", "CTX", 5, true, false, "the context's size at its last reply"},
+	{"agents", "AGENTS", 7, true, false, "sub-agents at work now / all"},
+	{"version", "VERSION", 8, false, false, "the Claude Code it runs; * when not the one installed, ! when its file is deleted"},
+	{"rc", "RC", 3, false, true, "remote control: ● on, ✗ its login failed, · none"},
+	{"chrome", "CHROME", 14, false, false, "the Chrome it may drive; ✓ when it has selected it"},
 }
 
 // ColumnIDs are the IDs of Columns, in their default order.
@@ -332,8 +333,11 @@ func (r Row) Line(v View) []Seg {
 	for _, c := range cols {
 		v := r.Cells[c.ID]
 		text := term.Fit(v.text, c.Width)
-		if c.Right {
+		switch {
+		case c.Right:
 			text = term.FitRight(v.text, c.Width)
+		case c.Centre:
+			text = term.Fit(strings.Repeat(" ", (c.Width-term.Width(v.text))/2)+v.text, c.Width)
 		}
 		segs = append(segs, Seg{Text: " "}, Seg{Text: text, Code: v.code})
 		used += 1 + c.Width
