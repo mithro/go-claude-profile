@@ -2,6 +2,7 @@ package cli
 
 import (
 	"cmp"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -664,6 +665,16 @@ func cmdResume(args []string, d Deps) int {
 	}
 	if s, ok := running(hit.SessionID); ok {
 		return refuse(s)
+	}
+	// A session waiting in a placeholder is resumed there, not started a
+	// second time.
+	if i := slices.IndexFunc(snap.Suspended, func(s sessions.Session) bool { return s.ID == hit.SessionID }); i >= 0 {
+		note, err := resumeSuspended(d, snap.Suspended[i])
+		if err != nil {
+			return fail(d, errors.New(err.Error()))
+		}
+		fmt.Fprintln(d.Stdout, note)
+		return exitOK
 	}
 	dir := sessions.LaunchDir(sessions.Session{ID: hit.SessionID, Transcript: hit.Transcript})
 	if dir == "" {

@@ -554,3 +554,19 @@ func firstCwd(path string) string {
 	}
 	return ""
 }
+
+// HoldsPlaceholder reports whether the process tree from panePID, a pane's
+// first process, runs a placeholder for session id: what FindSuspended looks
+// for, asked of one pane and one session.
+func HoldsPlaceholder(procRoot string, panePID int, id string) bool {
+	if panePID <= 0 {
+		return false
+	}
+	procs := readProcs(procRoot)
+	for _, pid := range procs.subtree(panePID) {
+		if got, ok := PlaceholderSession(procs.cmdline[pid]); ok && got == id {
+			return true
+		}
+	}
+	return false
+}

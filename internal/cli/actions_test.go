@@ -198,3 +198,118 @@ func TestBackgroundSuspendSaysTheNote(t *testing.T) {
 		t.Fatal("no MsgDone")
 	}
 }
+
+// tmuxVerbRuns are the tmux commands run, by their words.
+func tmuxVerbRuns(f *fixture, verb string) []string {
+	var out []string
+	for _, r := range f.runs {
+		if r[0] == "tmux" && len(r) > 3 && r[3] == verb {
+			out = append(out, strings.Join(r, " "))
+		}
+	}
+	return out
+}
+
+// resumeWorld is sessionWorld where pane %9 says its pid is 600, whose
+// child is the placeholder for sidSusp.
+func resumeWorld(t *testing.T) *fixture {
+	f, _ := sessionWorld(t)
+	delete(f.runOut, "tmux -S /sock display-message")
+	f.runOut["tmux -S /sock display-message -p -t %9 #{pane_pid}"] = "600\n"
+	return f
+}
+
+func suspendedSession(f *fixture) sessions.Session {
+	return sessions.Session{Profile: "work", ID: sidSusp, State: sessions.Suspended, Label: "suspended-one",
+		Tmux: &tmux.Pane{Socket: "/sock", PaneID: "%9"}}
+}
+
+func TestResumeSendsEnter(t *testing.T) {
+	f := resumeWorld(t)
+	note, err := resumeSuspended(f.d, suspendedSession(f))
+	if err != nil || note != "resumed suspended-one" {
+		t.Fatalf("note %q err %v", note, err)
+	}
+	if got := tmuxVerbRuns(f, "send-keys"); len(got) != 1 || got[0] != "tmux -S /sock send-keys -t %9 Enter" {
+		t.Errorf("ran %q", got)
+	}
+	if got := suspendRuns(f); len(got) != 0 {
+		t.Errorf("ran claude-suspend: %q", got)
+	}
+}
+
+func TestResumeRefusesAShell(t *testing.T) {
+	f := resumeWorld(t)
+	// The pane has been given back to a shell with nothing below it: the
+	// placeholder's process is gone.
+	f.processGone(601)
+	_, err := resumeSuspended(f.d, suspendedSession(f))
+	if err == nil || err.Error() != "suspended-one: its pane no longer holds the placeholder; nothing sent" {
+		t.Errorf("err %v", err)
+	}
+	// A placeholder for another session is no placeholder for this one.
+	f.process(601, 600, "2", "/usr/bin/go-tmux-saver claude-resume "+sidPast)
+	if _, err := resumeSuspended(f.d, suspendedSession(f)); err == nil {
+		t.Error("another session's placeholder passed")
+	}
+	if got := tmuxVerbRuns(f, "send-keys"); len(got) != 0 {
+		t.Errorf("sent %q", got)
+	}
+}
+
+func TestResumeRefusals(t *testing.T) {
+	f := resumeWorld(t)
+	s := suspendedSession(f)
+	s.Profile = "default"
+	if _, err := resumeSuspended(f.d, s); err == nil || !strings.Contains(err.Error(), "reserved") {
+		t.Errorf("reserved: %v", err)
+	}
+	s = suspendedSession(f)
+	s.State = sessions.Past
+	if _, err := resumeSuspended(f.d, s); err == nil || !strings.Contains(err.Error(), "not suspended") {
+		t.Errorf("state: %v", err)
+	}
+	s = suspendedSession(f)
+	s.Tmux = nil
+	if _, err := resumeSuspended(f.d, s); err == nil || err.Error() != "not in a tmux pane" {
+		t.Errorf("pane: %v", err)
+	}
+	if len(f.runs) != 0 {
+		t.Errorf("ran %q", f.runs)
+	}
+}
+
+func TestResumeCommandUsesThePane(t *testing.T) {
+	f := resumeWorld(t)
+	if code := f.run("claude-profile", "resume", sidSusp); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	if f.out.String() != "resumed "+sidSusp+"\n" {
+		t.Errorf("stdout %q", f.out)
+	}
+	if got := tmuxVerbRuns(f, "send-keys"); len(got) != 1 || got[0] != "tmux -S /sock send-keys -t %9 Enter" {
+		t.Errorf("ran %q", got)
+	}
+	if len(f.execs) != 0 {
+		t.Errorf("started Claude: %v", f.execs)
+	}
+	// A shell in the pane: exit 1, the reason on stderr, nothing sent.
+	// (The pane is found to hold it by the scan, then says another pid: it
+	// was given back to a shell in between.)
+	f = resumeWorld(t)
+	f.runOut["tmux -S /sock display-message -p -t %9 #{pane_pid}"] = "480\n"
+	if code := f.run("claude-profile", "resume", sidSusp); code != exitFail || !strings.Contains(f.errb.String(), "no longer holds the placeholder") {
+		t.Errorf("exit %d: %s", code, f.errb)
+	}
+	if got := tmuxVerbRuns(f, "send-keys"); len(got) != 0 || len(f.execs) != 0 {
+		t.Errorf("sent %q, execs %v", got, f.execs)
+	}
+}
+
+func TestResumeFromTheScreen(t *testing.T) {
+	f := resumeWorld(t)
+	got := sessionAction(f.d, tui.Action{Kind: tui.ActResume, Session: suspendedSession(f)})
+	if got != "resumed suspended-one" {
+		t.Errorf("note %q", got)
+	}
+}

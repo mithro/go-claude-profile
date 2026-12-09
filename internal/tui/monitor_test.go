@@ -623,11 +623,11 @@ func TestMonitorOldKeysSayWhere(t *testing.T) {
 	if act := m.Update(term.Key{Type: term.KeyCtrlR}); act.Kind != ActRefresh {
 		t.Errorf("Ctrl-R: %+v", act)
 	}
-	// On a suspended session, r is its menu's resume, which needs
-	// claude-suspend for now; on a running one it is the note.
+	// On a suspended session, r is its menu's resume (which needs no
+	// claude-suspend; this one has no tmux pane); on a running one it is the note.
 	m.Update(MsgResize{120, 20})
 	m.rowOf(t, "session:id-01")
-	if act := m.Update(term.Key{Type: term.KeyRune, Rune: 'r'}); act.Kind != ActNone || !strings.Contains(foot(), "needs claude-suspend") {
+	if act := m.Update(term.Key{Type: term.KeyRune, Rune: 'r'}); act.Kind != ActNone || !strings.Contains(foot(), "no tmux pane") {
 		t.Errorf("r on a suspended session: %+v, footer %q", act, foot())
 	}
 }

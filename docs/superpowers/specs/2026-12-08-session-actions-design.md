@@ -152,8 +152,10 @@ All of them go through `Deps.Run`, so the tests record the commands.
   there, and in the picker's `choose`. The commands `claude-profile
   suspend|restart SESSION` print the note (exit 0), or exit 1 with the
   reason.
-- **Resume** (suspended): `tmux send-keys -t <pane> Enter` to the
-  placeholder, after checking the pane still runs `claude-resume <id>`.
+- **Resume** (suspended): `tmux -S <the pane's socket> send-keys -t <pane>
+  Enter` to the placeholder, after asking the pane for its process and
+  checking it still runs `claude-resume <id>` (else nothing is sent). It
+  needs no claude-suspend; `claude-profile resume <id>` does the same.
   (Past, picker only: as now.)
 - **Restart** (running, in a pane): `claude-suspend --pane <pane>
   --restart`, which types the placeholder with `--now`, so it resumes

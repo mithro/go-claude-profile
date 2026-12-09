@@ -954,7 +954,7 @@ func TestMenuWhyIsNotChosen(t *testing.T) {
 	}
 	// A suspended session's r, and a letter that is a shortcut elsewhere.
 	press(m, term.KeyDown, term.KeyDown)
-	if act := press(m, 'r'); act.Kind != ActNone || m.note != "needs claude-suspend" || m.focus != focusRight {
+	if act := press(m, 'r'); act.Kind != ActResume || act.Session.State != sessions.Suspended || m.note != "" {
 		t.Errorf("r on a suspended session: %+v, note %q", act, m.note)
 	}
 	// While the menu is open nothing else reaches the picker, and Esc closes.

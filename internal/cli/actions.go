@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/mithro/go-claude-profile/internal/launch"
@@ -124,4 +125,49 @@ func suspendSession(d Deps, s sessions.Session, restart bool) (string, error) {
 		title = s.ID
 	}
 	return done + " " + title, nil
+}
+
+// resumeSuspended resumes the suspended session s where it waits: an Enter
+// sent to the placeholder in its pane. It needs no claude-suspend. The pane
+// is asked for its process again and must still run the placeholder for s,
+// or nothing is sent: the pane may since have been given back to a shell.
+func resumeSuspended(d Deps, s sessions.Session) (string, error) {
+	title := s.Label
+	if title == "" {
+		title = s.ID
+	}
+	if w, err := load(d); err != nil {
+		return "", err
+	} else if p, ok := profile.Find(w.profiles, s.Profile); !ok {
+		return "", errors.New("unknown profile " + s.Profile)
+	} else if p.Reserved() {
+		return "", errors.New(s.Profile + " " + tui.ReservedNote)
+	}
+	if s.State != sessions.Suspended {
+		return "", errors.New("resume: the session is not suspended")
+	}
+	if s.Tmux == nil || s.Tmux.PaneID == "" || s.Tmux.Socket == "" {
+		return "", errors.New("not in a tmux pane")
+	}
+	refused := title + ": its pane no longer holds the placeholder; nothing sent"
+	tmuxArgv := func(args ...string) []string {
+		return append([]string{"tmux", "-S", s.Tmux.Socket}, args...)
+	}
+	var out, errb bytes.Buffer
+	if err := d.Run(tmuxArgv("display-message", "-p", "-t", s.Tmux.PaneID, "#{pane_pid}"), launch.EnvList(d.Env), nil, &out, &errb); err != nil {
+		return "", errors.New(refused)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(out.String()))
+	if err != nil || !sessions.HoldsPlaceholder(d.ProcRoot, pid, s.ID) {
+		return "", errors.New(refused)
+	}
+	errb.Reset()
+	if err := d.Run(tmuxArgv("send-keys", "-t", s.Tmux.PaneID, "Enter"), launch.EnvList(d.Env), nil, &out, &errb); err != nil {
+		msg := strings.TrimSpace(errb.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		return "", fmt.Errorf("resume %s: %s", title, msg)
+	}
+	return "resumed " + title, nil
 }

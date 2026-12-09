@@ -1,6 +1,9 @@
 package cli
 
-import "github.com/mithro/go-claude-profile/internal/tui"
+import (
+	"github.com/mithro/go-claude-profile/internal/sessions"
+	"github.com/mithro/go-claude-profile/internal/tui"
+)
 
 // background runs a session action chosen in a screen (a.Background()) in
 // a goroutine, so that the screen goes on while it runs, and sends its one
@@ -18,6 +21,14 @@ func sessionAction(d Deps, a tui.Action) string {
 	// Each action is added here as it is made (resume of a suspended
 	// session, limits, move); until then it does nothing and says so.
 	switch a.Kind {
+	case tui.ActResume:
+		if a.Session.State == sessions.Suspended {
+			note, err := resumeSuspended(d, a.Session)
+			if err != nil {
+				return err.Error()
+			}
+			return note
+		}
 	case tui.ActSuspend, tui.ActRestart:
 		note, err := suspendSession(d, a.Session, a.Kind == tui.ActRestart)
 		if err != nil {

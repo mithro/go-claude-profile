@@ -69,7 +69,7 @@ func SessionMenu(s sessions.Session, inPicker bool, can Abilities) Menu {
 	}
 	switch {
 	case s.State == sessions.Suspended:
-		add('r', "resume", ActResume, whyNeedsSuspend)
+		add('r', "resume", ActResume, pane)
 	case s.State == sessions.Past && inPicker:
 		add('r', "resume", ActResume, "")
 	}
