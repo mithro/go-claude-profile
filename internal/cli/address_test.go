@@ -140,7 +140,9 @@ func TestNewRefusesLookAlikes(t *testing.T) {
 	f.profile("default", "desktop@example.com")
 	f.fakeLogin()
 	for name, want := range map[string]string{
-		"work.bak":         "a dot is only allowed in an email address",
+		"work.":            "invalid profile name",
+		".work":            "invalid profile name",
+		"a..b":             "invalid profile name",
 		"me@example.com.":  "invalid profile name",
 		".me@example.com":  "invalid profile name",
 		"@example.com":     "invalid profile name",

@@ -162,9 +162,9 @@ var (
 	// plainNameRE is the name of a Chrome and a purpose, and what a
 	// profile's name was before it could be an account's address.
 	plainNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
-	// profileNameRE adds @ and . to plainNameRE, each between two other
+	// profileNameRE adds . and @ to plainNameRE, each between two other
 	// characters: the first character is still a letter or a digit, and
-	// neither is last or beside another.
+	// neither is last or beside another. (One @ at most is checked apart.)
 	profileNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*(?:[.@][a-z0-9-]+)*$`)
 )
 
@@ -215,6 +215,9 @@ func reservedName(what, name string) *ReservedError {
 	return nil
 }
 
+// nameRule is a profile's or a config's name as an error says it.
+const nameRule = "use lower-case letters, digits, dashes and dots, starting with a letter or digit, with a dot or an @ never last or beside another, and one @ at most (work, platform.example.com, me@example.com)"
+
 // ValidProfileName reports whether name may name a profile. Discovery
 // takes a directory ~/.claude-<name> as a profile under the same rule, so
 // what cannot be made is not found, and what is found is not refused
@@ -223,10 +226,11 @@ func reservedName(what, name string) *ReservedError {
 //   - Lower-case letters, digits and dashes, starting with a letter or a
 //     digit. That keeps a name from being a hidden file, "." or "..", an
 //     option (-x) or a path, and from differing only in case from another.
-//   - An account's address too (me@example.com): one @ at most, and dots
-//     only in a name with an @. Without the @, ~/.claude-work.bak and
-//     ~/.claude-old.2025, which are copies of a profile's directory, would
-//     be profiles.
+//   - Dots too (platform.wafer.space), and an account's address
+//     (me@example.com): one @ at most. A dot needs no @ (issue #90, the
+//     owner: "`.` should be allowed anywhere apart from the first or last
+//     character"), so a copy of a profile's directory, ~/.claude-work.bak,
+//     is the profile work.bak; the README says to move such a copy away.
 //   - Neither @ nor . first, last or beside another: no address has them
 //     so, and a trailing dot is lost where a name is read out of a
 //     sentence or copied to a filesystem that drops it.
@@ -236,14 +240,11 @@ func reservedName(what, name string) *ReservedError {
 //     nobody's.
 func ValidProfileName(name string) error {
 	if !profileNameRE.MatchString(name) {
-		return fmt.Errorf("invalid profile name %q: use lower-case letters, digits and dashes, starting with a letter or digit, or an email address (me@example.com)", name)
+		return fmt.Errorf("invalid profile name %q: %s", name, nameRule)
 	}
 	at := strings.Count(name, "@")
 	if at > 1 {
 		return fmt.Errorf("invalid profile name %q: more than one @", name)
-	}
-	if at == 0 && strings.Contains(name, ".") {
-		return fmt.Errorf("invalid profile name %q: a dot is only allowed in an email address (me@example.com)", name)
 	}
 	if r := reservedName("profile name", name); r != nil {
 		return r
@@ -364,7 +365,7 @@ func validateTemplate(name string, s Template) error {
 		return fmt.Errorf("configs: %w", r)
 	}
 	if ValidProfileName(name) != nil {
-		return fmt.Errorf("configs: invalid config name %q: use lower-case letters, digits and dashes, starting with a letter or digit, or an email address (me@example.com)", name)
+		return fmt.Errorf("configs: invalid config name %q: %s", name, nameRule)
 	}
 	if s.Account != "" && !ValidAddress(s.Account) {
 		return fmt.Errorf("%s.account: %q is not an email address", where, s.Account)

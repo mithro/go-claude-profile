@@ -137,7 +137,7 @@ func onHosts(host string, hosts []string) bool {
 
 // ValidChromeName reports whether name may name a Chrome: lower-case
 // letters, digits and dashes, starting with a letter or digit. Unlike a
-// profile's name it cannot be an address (it is in the user-data-dir's
+// profile's name it has no dot and no @ (it is in the user-data-dir's
 // name and in the records), and "tmp" is allowed.
 func ValidChromeName(name string) error {
 	if !plainNameRE.MatchString(name) {
