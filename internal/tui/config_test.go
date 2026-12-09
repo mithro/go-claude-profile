@@ -65,8 +65,8 @@ func TestConfigChooserKeys(t *testing.T) {
 func TestConfigChooserEscGoesBackToTheName(t *testing.T) {
 	m := configModel()
 	press(m, '+', "fresh", term.KeyEnter, term.KeyDown)
-	if act := press(m, term.KeyEsc); act.Kind != ActNone || m.mode != modeName || m.input != "fresh" {
-		t.Fatalf("Esc: %+v, mode %d, input %q", act, m.mode, m.input)
+	if act := press(m, term.KeyEsc); act.Kind != ActNone || m.mode != modeName || m.input.String() != "fresh" {
+		t.Fatalf("Esc: %+v, mode %d, input %q", act, m.mode, m.input.String())
 	}
 	press(m, "er", term.KeyEnter)
 	// The chooser starts at the top again.

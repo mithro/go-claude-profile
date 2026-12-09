@@ -279,7 +279,7 @@ type Model struct {
 	focus      int
 	rsel, roff int
 	mode       mode
-	input      string
+	input      lineEditor // the name or the filter being typed
 	filter     string
 	scroll     int // of the inventory and help views
 	// What the panes drew last has above and below it, for the borders.
@@ -838,7 +838,8 @@ func (m *Model) keyMain(k term.Key) Action {
 	case term.KeyEnter:
 		switch {
 		case r.Kind == RowNew:
-			m.mode, m.input = modeName, ""
+			m.mode = modeName
+			m.input.set("")
 		case r.Kind == RowMake:
 			return m.makeOwn(r)
 		case m.focus == focusLeft && onProfile:
@@ -920,7 +921,8 @@ func (m *Model) shortcut(c rune, r Row, onProfile bool) Action {
 		for i := m.lsel; i < len(m.Rows); i++ {
 			if m.Rows[i].Kind == RowNew && m.Rows[i].Account == r.Account {
 				m.lsel, m.focus = i, focusLeft
-				m.mode, m.input = modeName, ""
+				m.mode = modeName
+				m.input.set("")
 				return Action{}
 			}
 		}
@@ -963,46 +965,19 @@ func (m *Model) shortcut(c rune, r Row, onProfile bool) Action {
 		m.mode, m.scroll = modeInventory, 0
 	case '/':
 		m.focus = focusRight
-		m.mode, m.input = modeFilter, m.filter
+		m.mode = modeFilter
+		m.input.set(m.filter)
 	}
 	return Action{}
 }
 
-// edit applies a key to the line being typed; done is true for Enter.
-func (m *Model) edit(k term.Key) (done, cancelled bool) {
-	m.input, done, cancelled = editLine(m.input, k)
-	return done, cancelled
-}
-
-// editLine applies a key to a line being typed, and returns the line;
-// done is true for Enter, cancelled for Esc.
-func editLine(input string, k term.Key) (line string, done, cancelled bool) {
-	switch k.Type {
-	case term.KeyEnter:
-		return input, true, false
-	case term.KeyEsc:
-		return input, false, true
-	case term.KeyBackspace:
-		if r := []rune(input); len(r) > 0 {
-			input = string(r[:len(r)-1])
-		}
-	case term.KeyCtrlU:
-		input = ""
-	case term.KeyRune:
-		if len(input) < 200 {
-			input += string(k.Rune)
-		}
-	}
-	return input, false, false
-}
-
 func (m *Model) keyName(k term.Key) Action {
-	done, cancelled := m.edit(k)
+	done, cancelled := m.input.key(k)
 	switch {
 	case cancelled:
 		m.mode = modeMain
 	case done:
-		name := strings.TrimSpace(m.input)
+		name := strings.TrimSpace(m.input.String())
 		if name == "" {
 			m.mode = modeMain
 			return Action{}
@@ -1056,9 +1031,13 @@ func (m *Model) keyConfig(k term.Key) Action {
 }
 
 func (m *Model) keyFilter(k term.Key) Action {
-	done, cancelled := m.edit(k)
-	m.filter = m.input
-	m.rsel, m.roff = actNew, 0
+	done, cancelled := m.input.key(k)
+	if text := m.input.String(); text != m.filter || done || cancelled {
+		// A key that only moves the cursor in the line leaves the
+		// session cursor where it is.
+		m.filter = text
+		m.rsel, m.roff = actNew, 0
+	}
 	switch {
 	case cancelled:
 		m.filter, m.mode = "", modeMain
