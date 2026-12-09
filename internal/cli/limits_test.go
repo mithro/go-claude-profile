@@ -91,7 +91,7 @@ func TestLimitsCommandPrints(t *testing.T) {
 func TestLimitsCommandUsage(t *testing.T) {
 	f := limitsWorld(t)
 	for _, args := range [][]string{{}, {sidRun, "MemoryMax"}, {sidRun, "CPUWeight=100"}, {sidRun, "MemoryMax=2 G"},
-		{sidRun, "CPUQuota=150 %"}, {sidRun, "TasksMax=1", "TasksMax=2"}} {
+		{sidRun, "CPUQuota=150 %"}, {sidRun, "MemoryMax=5"}, {sidRun, "TasksMax=8"}, {sidRun, "TasksMax=100", "TasksMax=200"}} {
 		if code := f.run("claude-profile", append([]string{"limits"}, args...)...); code != exitUsage {
 			t.Errorf("%q: exit %d: %s", args, code, f.errb)
 		}

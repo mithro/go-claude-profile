@@ -174,9 +174,14 @@ All of them go through `Deps.Run`, so the tests record the commands.
   force, applied with `systemctl --user set-property --runtime <scope>
   K=V …` (sorted; `CPUQuota=infinity` is sent as `CPUQuota=`, which
   systemctl takes for none). Values are checked as typed
-  (`slice.ParseLimit`: a size with K/M/G/T, `2g` read as `2G`; a whole
-  percentage; a whole number of tasks; `infinity`, `max` read as it;
-  `2 G` and `150 %` refused with the forms expected named). Neither
+  (`slice.ParseLiveLimit`: a size with K/M/G/T, `2g` read as `2G`, a
+  bare number refused, since it would be bytes; a whole percentage; a
+  whole number of tasks; `infinity`, `max` read as it; `2 G` and `150 %`
+  refused with the forms expected named; floors `MemoryHigh` and
+  `MemoryMax` 64M, `TasksMax` 16, `CPUQuota` 1%, `MemorySwapMax` 0, a
+  refusal naming the floor; a value in force left untouched in the form
+  is not checked, as it is not set again; the slices' `config.json`
+  limits are not read with it). Neither
   screen holds the values in force (the picker has no scope data), so
   `L` asks cli in the background (`ActLimits` with no `Limits`), which
   finds the session's scope by its ID without reading transcripts

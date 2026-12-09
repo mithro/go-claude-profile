@@ -54,6 +54,46 @@ func ParseLimit(prop, value string) (string, error) {
 	}
 }
 
+// ParseLiveLimit is ParseLimit for a value to be set on a running session's
+// scope: a size must have its unit (a bare 5 would be 5 bytes, and the
+// kernel would stop Claude at once), and each property has a floor below
+// which Claude cannot run: MemoryHigh and MemoryMax 64M, TasksMax 16,
+// CPUQuota 1%; MemorySwapMax may be 0 (no swap). A refusal names the form
+// expected and the floor. The slices' own limits, in config.json, are not
+// read with it.
+func ParseLiveLimit(prop, value string) (string, error) {
+	v, err := ParseLimit(prop, value)
+	if err != nil || v == Infinity {
+		return v, err
+	}
+	kind, _ := propKind(prop)
+	floor, least := liveFloor(prop)
+	if kind == 's' && !strings.ContainsAny(v, "KMGT") && (prop != "MemorySwapMax" || v != "0") {
+		if prop == "MemorySwapMax" {
+			return "", fmt.Errorf("%s: %q has no unit: give a size with K, M, G or T (512M, 2G), 0 for no swap, or infinity", prop, value)
+		}
+		return "", fmt.Errorf("%s: %q has no unit: give a size with K, M, G or T (512M, 2G), at least %s, or infinity", prop, value, least)
+	}
+	if n, ok := amount(prop, v); ok && n < floor {
+		return "", fmt.Errorf("%s: %s is below %s, the least it takes (less would stop Claude); give at least %s, or infinity", prop, v, least, least)
+	}
+	return v, nil
+}
+
+// liveFloor is the least ParseLiveLimit takes for prop, as amount gives it
+// and as written.
+func liveFloor(prop string) (float64, string) {
+	switch prop {
+	case "MemoryHigh", "MemoryMax":
+		return 64 << 20, "64M"
+	case "TasksMax":
+		return 16, "16"
+	case "CPUQuota":
+		return 1, "1%"
+	}
+	return 0, "0"
+}
+
 // propKind is how prop's values are written: 's' a size, '%' a percentage,
 // 'n' a count.
 func propKind(prop string) (byte, bool) {

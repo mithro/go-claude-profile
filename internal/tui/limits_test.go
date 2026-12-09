@@ -88,6 +88,34 @@ func TestLimitsFormRefusesWhatDoesNotParse(t *testing.T) {
 	}
 }
 
+// A bare number is bytes, and MemoryMax=5 would stop Claude at once: a size
+// needs its unit, and a value its floor. A value in force that is below it
+// (set by something else) is not set again, so it does not stop the rest.
+func TestLimitsFormNeedsUnitAndFloor(t *testing.T) {
+	msg := limitsMsg(sessions.Session{ID: "id-1", Profile: "work"})
+	msg.Values["MemorySwapMax"] = "1000" // in force, bare: left alone
+	f := NewLimitsForm(msg)
+	formKeys(f, term.KeyDown, term.KeyCtrlU, "5")
+	if foot := f.Foot(120); !strings.Contains(foot, `MemoryMax: "5" has no unit`) || !strings.Contains(foot, "at least 64M") {
+		t.Errorf("foot %q", foot)
+	}
+	if changed, closed := formKeys(f, term.KeyEnter); closed || changed != nil || f.Cur != 1 {
+		t.Errorf("Enter: %v %v, cursor %d", changed, closed, f.Cur)
+	}
+	formKeys(f, term.KeyCtrlU, "32M")
+	if foot := f.Foot(120); !strings.Contains(foot, "below 64M") {
+		t.Errorf("foot %q", foot)
+	}
+	formKeys(f, term.KeyCtrlU, "1G", term.KeyDown, term.KeyDown, term.KeyDown, term.KeyCtrlU, "8")
+	if foot := f.Foot(120); !strings.Contains(foot, "at least 16") {
+		t.Errorf("foot %q", foot)
+	}
+	formKeys(f, term.KeyCtrlU, "64")
+	if changed, closed := formKeys(f, term.KeyEnter); !closed || !maps.Equal(changed, map[string]string{"MemoryMax": "1G", "TasksMax": "64"}) {
+		t.Errorf("Enter: %v %v", changed, closed)
+	}
+}
+
 // The form keeps its cells where they are at every width down to the
 // monitor's narrowest, and a mark is still seen there.
 func TestLimitsFormFitsMinWidth(t *testing.T) {

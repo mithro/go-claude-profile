@@ -79,9 +79,9 @@ func cmdLimits(args []string, d Deps) int {
 }
 
 // parseLimit is a value typed for a limit, checked and written as
-// systemctl set-property takes it (slice.ParseLimit, which the screens'
-// form checks with too).
-func parseLimit(prop, value string) (string, error) { return slice.ParseLimit(prop, value) }
+// systemctl set-property takes it, with its unit and at least its floor
+// (slice.ParseLiveLimit, which the screens' form checks with too).
+func parseLimit(prop, value string) (string, error) { return slice.ParseLiveLimit(prop, value) }
 
 // limitsOf is the running session s as the monitor reads it (its scope and
 // the limits in force) and its profile's slice, or why its limits cannot be

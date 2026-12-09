@@ -54,9 +54,15 @@ func NewLimitsForm(msg MsgLimitsForm) *LimitsForm {
 	return f
 }
 
-// check is line i's value as it would be set, or why it cannot be.
+// check is line i's value as it would be set, or why it cannot be
+// (slice.ParseLiveLimit: a size's unit, the floor). The value in force,
+// untouched, is taken as it is: it is not set again, whatever set it.
 func (f *LimitsForm) check(i int) (string, error) {
-	return slice.ParseLimit(slice.Props[i], f.text[i])
+	p := slice.Props[i]
+	if v, ok := f.Values[p]; ok && f.text[i] == v {
+		return v, nil
+	}
+	return slice.ParseLiveLimit(p, f.text[i])
 }
 
 // above reports whether line i's value is above the profile's slice's. No
