@@ -90,6 +90,10 @@ var escaped = map[string]string{
 	"a--b":                        `a\x2d\x2db`,
 	"work-":                       `work\x2d`,
 	"9lives":                      "9lives",
+	// A dot without an @ (issue #90): kept, as in an address.
+	"platform.wafer.space": "platform.wafer.space",
+	"a.sb":                 "a.sb",
+	"work.bak-2":           `work.bak\x2d2`,
 }
 
 func TestEscapeIsSystemdEscape(t *testing.T) {
@@ -129,6 +133,8 @@ func TestUnitNameOfAnAddress(t *testing.T) {
 		"work":           "claude-work.slice",
 		"my-work":        `claude-my\x2dwork.slice`,
 		"me@example.com": `claude-me\x40example.com.slice`,
+		// A dotted name (issue #90): its dots are kept too.
+		"platform.wafer.space": "claude-platform.wafer.space.slice",
 	} {
 		if got := UnitName(in); got != want {
 			t.Errorf("UnitName(%q) = %q, want %q", in, got, want)
@@ -155,6 +161,8 @@ func TestUnitNameFits(t *testing.T) {
 		strings.Repeat("a", 242),
 		strings.Repeat("a", 238) + "-",
 		"a@" + strings.Repeat("a", 237),
+		// A dot costs one byte, as a letter does.
+		strings.Repeat("a.", 120) + "aa",
 	} {
 		if err := config.ValidProfileName(name); err != nil {
 			t.Errorf("%d bytes: %v", len(name), err)

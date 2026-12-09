@@ -16,9 +16,13 @@ func TestDashed(t *testing.T) {
 		"first.last@mail.ex.com": "first-last-mail-ex-com",
 		"me-example-org":         "", // not an address: no other spelling
 		"work":                   "",
-		"Me@Example.org":         "", // not a profile's name
-		"profile@example.org":    "", // reserved, in both spellings
-		"":                       "",
+		// A dotted name with no @ is not an address (issue #90): it has
+		// one spelling.
+		"platform.wafer.space": "",
+		"a.sb":                 "",
+		"Me@Example.org":       "", // not a profile's name
+		"profile@example.org":  "", // reserved, in both spellings
+		"":                     "",
 	} {
 		if got := Dashed(name); got != want {
 			t.Errorf("Dashed(%q) = %q, want %q", name, got, want)
@@ -44,6 +48,9 @@ func TestSameName(t *testing.T) {
 		{"me-example-org", "me-example.org", false},
 		{"me@example.org", "me.example@org", false}, // two addresses
 		{"work", "work2", false},
+		{"platform.wafer.space", "platform-wafer-space", false}, // no @: not an address
+		{"platform-wafer-space", "platform.wafer.space", false},
+		{"a.b", "a-b", false},
 		{"", "", true},
 	} {
 		if got := SameName(c.a, c.b); got != c.want {
@@ -119,6 +126,25 @@ func TestLoadRejectsBothSpellings(t *testing.T) {
 	// Two addresses whose dashed forms are the same are two names.
 	if _, err := Load(writeConfig(t, `{"profiles": {"a@b.c": {}, "a.b@c": {}}}`), "/home/u"); err != nil {
 		t.Errorf("two addresses: %v", err)
+	}
+	// A dotted name without an @ and its dashed look-alike are two names
+	// (issue #90), as profiles and as configs, each found as itself.
+	f, err := Load(writeConfig(t, `{"profiles": {"platform.wafer.space": {"config": "a.b"}, "platform-wafer-space": {"config": "a-b"}},
+		"configs": {"a.b": {"from": "clean"}, "a-b": {"from": "default"}}}`), "/home/u")
+	if err != nil {
+		t.Fatalf("a dotted name and its dashed look-alike: %v", err)
+	}
+	if got := f.ProfileConf("platform.wafer.space").Config; got != "a.b" {
+		t.Errorf("ProfileConf(platform.wafer.space).Config = %q", got)
+	}
+	if got := f.ProfileConf("platform-wafer-space").Config; got != "a-b" {
+		t.Errorf("ProfileConf(platform-wafer-space).Config = %q", got)
+	}
+	if got := f.ConfigKey("a.b"); got != "a.b" {
+		t.Errorf("ConfigKey(a.b) = %q", got)
+	}
+	if got := f.ProfileConf("platform-wafer.space").Config; got != "" {
+		t.Errorf("a half-dashed name found %q", got)
 	}
 }
 
