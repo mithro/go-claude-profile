@@ -285,6 +285,9 @@ func TestCursorCode(t *testing.T) {
 		{"33", "33;7"},
 		{"38;5;90;1", "38;5;90;1;7"}, // a 256-colour 90 is a colour, not dark grey
 		{"38;2;2;90;2;2", "38;2;2;90;2;7"},
+		{"48;5;2", "48;5;2;7"},
+		{"38;5", "38;5;7"}, // truncated: kept as it is
+		{"38", "38;7"},
 	} {
 		if got := cursorCode(c.in); got != c.want {
 			t.Errorf("cursorCode(%q) = %q, want %q", c.in, got, c.want)
