@@ -992,11 +992,16 @@ Limits:
   - **A copy of a profile's folder is a profile.** `~/.claude-work.bak`
     is found as the profile `work.bak`, as `~/.claude-work-bak` and
     `~/.claude-me@example.com.bak` are: it is listed, offered in the
-    picker and gets a slice and a `claude-work.bak` link. Rename such a
+    picker and gets a slice and a `claude-work.bak` link: the first
+    `setup install` after upgrading writes that link and slice, and
+    `doctor` checks it as any profile. It holds the same sessions as the
+    profile it was copied from, so `resume <uuid>` of one of them says the
+    session exists in several profiles, rather than starting it. Rename such a
     copy out of the way (outside the home folder, or to a name that does
     not start `.claude-`), or list it in `ignore_profiles`. (Earlier
     versions allowed a dot only in a name with an `@`, and passed such
-    copies over: see "Upgrading: names with a dot and no `@`" under [Colours and Chromes](#colours-and-chromes).)
+    copies over: see
+    [Upgrading: names with a dot and no `@`](#upgrading-names-with-a-dot).)
   - `default` and `tmp` are reserved, and so is every name that starts
     with `profile` (`profile`, `profile-x`, `profiles`,
     `profile@example.com`): `~/.claude-tmp` is the temp directory, and
@@ -1897,11 +1902,11 @@ claude-profile does not read the variable.
   profile's name there
   (`profiles.<name>.config`), so a `config.json` shared between hosts needs
   the new package on all of them before the first such profile is made.
-- **Upgrading: names with a dot and no `@`.** A `claude-profile` from
+- <a id="upgrading-names-with-a-dot"></a>**Upgrading: names with a dot and no `@`.** A `claude-profile` from
   before such names (issue #90) does not list
-  `~/.claude-platform.example.com`, and rejects a `config.json` that names
-  such a profile or config (`a dot is only allowed in an email address`),
-  so a `config.json` shared between hosts needs the new package on all of
+  `~/.claude-platform.example.com`, and rejects with an invalid-name
+  error a `config.json` that names such a profile or config (for a
+  profile, `a dot is only allowed in an email address`), so a `config.json` shared between hosts needs the new package on all of
   them before the first such profile or config is made. The new one finds
   a copy such as `~/.claude-work.bak` as a profile (see
   [Profiles and accounts](#profiles-and-accounts)).
