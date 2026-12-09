@@ -884,7 +884,9 @@ the picker:
   `TestRunLeavesTheProfilePickersInputAlone`,
   `TestRunProfilePickerLeavesWhatItDidNotReadOnTheTerminal`). Both ask
   for bracketed paste, and `term.Decoder` gives what is pasted as
-  characters marked `Paste`, which `Migrate` takes for no key.
+  characters marked `Paste`, which `Migrate`, the profile picker and the
+  monitor take for no key outside a text input. The rule and what it
+  leaves open are in the migrate design, "Picking".
 - **Actions in the background.** A session action chosen in the
   profile picker or the monitor (suspend, resume of a suspended
   session, restart, limits, move: `Action.Background`) keeps the screen
@@ -895,8 +897,7 @@ the picker:
   at a time: a second chosen before the first's `MsgDone` is refused
   with `busy: <action> on <session>`, not queued
   (`TestOneActionAtATime`). A resume of a past session in the picker is
-  not one of them: it ends the picker and starts Claude, as before. The rule and what it leaves open are in the migrate design,
-  "Picking".
+  not one of them: it ends the picker and starts Claude, as before.
 - **The same rule for the screen.** `View` is exactly H lines of exactly W
   columns; every cell has a fixed width; a value not yet known is a dim
   `·`; nothing drawn moves when a label arrives (`MsgDescribed`, the same
