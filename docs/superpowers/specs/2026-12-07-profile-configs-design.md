@@ -617,28 +617,45 @@ nothing; this is every plugin, MCP server, claude.ai connector and skill
 of every profile (or of those named, in that order), each with how it
 stands against the profile's config.
 
+- **The governing rule: a cell is `✗` exactly when `doctor` reports that
+  thing as a difference** (`configs.Diff`, `Difference.Mismatch`), and
+  `+` only for what `doctor` notes without failing (an extra MCP server
+  under a config that is not exact; a plugin-directory plugin under an
+  exact one). The verdicts are taken from `configs.Diff`'s differences,
+  each matched to its row (an `enabledPlugins` entry or an install to its
+  plugin, an MCP server or connector by name, a link in `skills/` to the
+  skills under it), never worked out again, so the two cannot drift. A
+  test runs both on the same profiles.
+- **Settings and files.** Every difference `doctor` reports that no row
+  takes (a `settings.json` key, `CLAUDE.md`, a link outside `skills/` or
+  to a hidden entry of it, `settings.json` being a link) is a row of a
+  fourth group, by `Difference.Name`, with `missing`, `differs` or
+  `extra`; in JSON, `other_differences: [{"kind", "name", "what"}]`.
+- **What `doctor` finds nothing wrong with:** `✓` when it is there and
+  on (a skill directory of the profile's own included, with `config`
+  `extra`: `doctor` counts only links); `-` for a plugin installed and
+  off, or a connector denied or off; `!` for a plugin on and not
+  installed (no config, or no source the config knows, as for a synced
+  plugin: `doctor` counts `not installed` only where `apply` could
+  install it); empty for a plugin off and not installed.
 - **It reads files only.** It runs no `claude` and changes nothing. The
-  config is resolved as `doctor` does (`resolveConfig`, from the base as
-  it is now), without `ForProfile`'s `claude mcp list`: the connectors
-  are the ones `inventory.Read` gives (`claudeAiMcpEverConnected` and the
-  denied ones), compared with the config's allow list without case. A
-  config that cannot be resolved, or is made from the profile itself,
-  leaves the profile unchecked, with a note.
-- **One row per thing, one column per profile.** Groups in order:
-  plugins, one subgroup per marketplace; MCP servers, the user-scope ones
-  then claude.ai connectors; skills, the entries of the profile's own
-  `skills/` then those under `skills/synced/` (one row per skill name,
-  whichever account synced it). A plugin's skills are no rows (`--json`
-  gives them); nor are the skills under a hidden entry of `skills/`
-  (`.trash`), which Claude Code does not read.
-- **The marks** follow the issue's legend, not `doctor`'s pass and fail:
-  `✓` on and as wanted (or no config), `✗` the config gives it and the
-  profile lacks it, has it off or denied, or another definition or link,
-  `+` on and not given (an exact config's extras too), `-` off and not
-  wanted on, empty for neither. After the mark: a plugin's version, an
-  MCP server's transport, a connector's state when not on, a skill's
-  `link` or `dir`. A connector the config allows that the profile has no
-  record of is no cell: `doctor` does not count it either.
+  config is resolved as `doctor` does, then `ForProfile` with no
+  connectors reported (as `doctor` does for a profile with no config):
+  the connectors known are those Claude Code recorded and those denied.
+  `doctor` asks `claude mcp list` too, so a connector the account gained
+  since Claude Code last ran in the profile can fail `doctor` before it
+  is a row here. A config that cannot be resolved, is made from the
+  profile itself, or belongs to Claude Desktop's profile, leaves the
+  profile unchecked, with a note.
+- **Rows.** Groups in order: plugins, one subgroup per marketplace; MCP
+  servers, the user-scope ones then claude.ai connectors (one row
+  whatever the case of the name, the first spelling shown); skills, the
+  entries of the profile's own `skills/` then those under
+  `skills/synced/` (one row per skill name, whichever account synced
+  it); Settings and files. A plugin's skills are no rows (`--json` gives
+  them); nor are the skills under a hidden entry of `skills/` (`.trash`).
+  A plugin's version and path are those of its user-scope install when
+  it has one.
 - **Header and footer.** Two header lines: the profile, then the config
   (`—` for none, `NAME (unchecked)` when it cannot be checked). Under the
   rows, the totals of each mark per profile, then a legend line. Each
@@ -649,9 +666,10 @@ stands against the profile's config.
   (stdout a terminal, `NO_COLOR` unset, `TERM` not `dumb`); every text
   from a profile's files goes through `term.Printable`.
 - **JSON** is `{"profiles": [...]}`, each `{"profile", "account",
-  "config", "plugins", "mcp_servers", "connectors", "skills", "notes"}`,
-  and each entry's `config` one of `match`, `missing`, `differs`,
-  `extra`, `unchecked`; the README's "For other tools" lists every key.
+  "config", "plugins", "mcp_servers", "connectors", "skills",
+  "other_differences", "notes"}`, and each entry's `config` one of
+  `match`, `missing`, `differs`, `extra`, `unchecked`; the README's "For
+  other tools" lists every key.
 - **Exit 0** whatever differs; an unknown profile is a usage error (2).
 
 ### The picker

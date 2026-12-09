@@ -354,7 +354,9 @@ or `claude-profile run` launches Claude.
   `2026-12-06-profile-picker-design.md`.
 - `inventory [--json] [PROFILE...]`: every profile's plugins, MCP
   servers, claude.ai connectors and skills against its config, as a
-  column table or JSON; reads files only. See
+  column table or JSON, `✗` exactly where `doctor` reports a difference
+  (every other difference under "Settings and files"); reads files only.
+  See
   `2026-12-07-profile-configs-design.md`.
 - `plugins update [--dry-run] [-v] [PROFILE...]`: see "Plugins".
 - `setup install | status | uninstall`: per-user files, see "Setup".
