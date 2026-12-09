@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -30,6 +31,10 @@ func init() {
 // verifyPlan is where a migration's copy is checked; tests put what can
 // happen during that check in its place.
 var verifyPlan = (*migrate.Plan).Verify
+
+// removeSource is where a move's source is removed; tests put what can go
+// wrong there in its place.
+var removeSource = (*migrate.Plan).RemoveSource
 
 type migratePath struct {
 	From string `json:"from"`
@@ -235,13 +240,15 @@ func applyMigration(d Deps, w *world, plan *migrate.Plan, src, dst profile.Profi
 		err := fmt.Errorf("session %s is still in profile %s, untouched: it was started (PID %d, in profile %s) while it was being copied, and %s", id, src.Name, pid, in, undone())
 		return v, &migrateError{err: err, copyLeft: left}
 	}
-	if err := plan.RemoveSource(); errors.Is(err, migrate.ErrSourceChanged) {
+	if err := removeSource(plan); errors.Is(err, migrate.ErrSourceChanged) {
 		err = fmt.Errorf("session %s is still in profile %s, untouched: %w; %s", id, src.Name, err, undone())
 		return v, &migrateError{err: err, copyLeft: left}
 	} else if err != nil {
+		// Left is anything not known to be gone: a path that cannot be
+		// looked at may still be there.
 		var left []string
 		for _, it := range plan.Items {
-			if _, lerr := os.Lstat(it.Src); lerr == nil {
+			if _, lerr := os.Lstat(it.Src); !errors.Is(lerr, fs.ErrNotExist) {
 				left = append(left, it.Src)
 			}
 		}

@@ -564,3 +564,58 @@ func TestMoveRefusesARestartedSession(t *testing.T) {
 		t.Errorf("events %q, transcript in %s", w.events, w.where(sidRun))
 	}
 }
+
+// A source path that cannot be looked at after a failed removal is not
+// counted as gone: here its directory cannot be entered once the removal
+// has failed, so its files are listed as left, not "none of its files are
+// left".
+func TestMovePartlyRemovedUnreadable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root removes from a read-only directory")
+	}
+	w := newMoveWorld(t)
+	shortMoveWait(t, 5*time.Second)
+	m, _ := filepath.Glob(filepath.Join(w.work, "projects", "*", sidRun+".jsonl"))
+	if len(m) != 1 {
+		t.Fatal(m)
+	}
+	project := filepath.Dir(m[0])
+	real := removeSource
+	t.Cleanup(func() { removeSource = real; os.Chmod(project, 0o755) })
+	removeSource = func(p *migrate.Plan) error {
+		os.Chmod(project, 0o555) // its files cannot be removed
+		err := real(p)
+		os.Chmod(project, 0o200) // and then cannot be looked at
+		return err
+	}
+	_, err := moveSession(w.d, w.running(), "home")
+	if err == nil || strings.Contains(err.Error(), "none of its files are left") || !strings.Contains(err.Error(), "left there: "+m[0]) {
+		t.Fatalf("err %v", err)
+	}
+	if len(tmuxVerbRuns(w.fixture, "send-keys")) != 0 {
+		t.Errorf("resumed: %q", tmuxVerbRuns(w.fixture, "send-keys"))
+	}
+}
+
+// The removal reports an error, yet nothing of the source is left: it
+// moved, and the note says so and how to resume it.
+func TestMoveRemovalErrorWithNothingLeft(t *testing.T) {
+	w := newMoveWorld(t)
+	shortMoveWait(t, 5*time.Second)
+	real := removeSource
+	t.Cleanup(func() { removeSource = real })
+	removeSource = func(p *migrate.Plan) error {
+		if err := real(p); err != nil {
+			return err
+		}
+		return errors.New("the disk said no")
+	}
+	_, err := moveSession(w.d, w.running(), "home")
+	want := "moved running-one to home, but removing it from work reported the disk said no, though none of its files are left there; not resumed: claude-profile resume " + sidRun + " resumes it in home"
+	if err == nil || err.Error() != want {
+		t.Fatalf("err %v\nwant %s", err, want)
+	}
+	if w.where(sidRun) != "home" || len(tmuxVerbRuns(w.fixture, "send-keys")) != 0 {
+		t.Errorf("transcript in %s, resumed %q", w.where(sidRun), tmuxVerbRuns(w.fixture, "send-keys"))
+	}
+}
