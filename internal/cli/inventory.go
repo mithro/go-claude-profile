@@ -32,16 +32,20 @@ const (
 	cfgUnchecked = "unchecked"
 )
 
-// The marks of the column table.
+// The marks of the column table. The rule: a cell is ✗ exactly when
+// doctor reports the thing as a difference (configs.Diff, Mismatch), and
+// + only for what doctor notes without failing. The verdicts are taken
+// from configs.Diff, never worked out again here, so the two agree.
 const (
-	markOK    = "✓" // has it, on, as its config wants (or it has no config)
-	markBad   = "✗" // its config gives it: lacking, off, or another definition
-	markExtra = "+" // has it, on, and its config does not give it
-	markOff   = "-" // has it switched off, and its config does not want it on
+	markOK    = "✓" // has it, and doctor finds nothing wrong (or no config)
+	markBad   = "✗" // doctor reports a difference
+	markExtra = "+" // the config does not give it, and doctor only notes it
+	markOff   = "-" // installed (or known) and switched off; doctor finds nothing wrong
+	markWarn  = "!" // switched on and not installed, which doctor does not count
 )
 
-// statePresent is a plugin's state in inventory --json when the config
-// gives it and the profile has no trace of it.
+// stateAbsent is a plugin's state in inventory --json when the profile has
+// no trace of it, and its config sets it.
 const stateAbsent = "absent"
 
 type inventoryOutput struct {
@@ -58,6 +62,10 @@ type invProfile struct {
 	MCPServers []invMCP       `json:"mcp_servers"`
 	Connectors []invConnector `json:"connectors"`
 	Skills     []invSkill     `json:"skills"`
+	// OtherDifferences are the differences doctor reports that are about
+	// none of the things above: settings.json's keys, CLAUDE.md, links
+	// outside skills/.
+	OtherDifferences []invDifference `json:"other_differences"`
 	// Notes say what could not be read or checked.
 	Notes []string `json:"notes"`
 
@@ -75,6 +83,7 @@ type invPlugin struct {
 	// Skills are the skills the plugin brings (its skills/).
 	Skills []string `json:"skills"`
 	mark   string
+	note   string // shown after the mark in place of the version
 }
 
 type invMCP struct {
@@ -101,9 +110,15 @@ type invSkill struct {
 	Target string `json:"target"`
 	Config string `json:"config"`
 	mark   string
+	absent bool // a skill the config gives that the profile lacks
 }
 
-const inventoryUsage = "inventory [--json] [PROFILE...]"
+// invDifference is one of doctor's differences that no row above is about.
+type invDifference struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+	What string `json:"what"`
+}
 
 func cmdInventory(args []string, d Deps) int {
 	fs := flag.NewFlagSet("inventory", flag.ContinueOnError)
@@ -159,67 +174,156 @@ func inventoryWidth(d Deps) int {
 	return 0
 }
 
-// profileInventory is what p has, each thing against its recorded config.
-// It reads files only: the config's base is read as it is now, and the
-// claude.ai connectors are those Claude Code last recorded. A config that
-// cannot be worked out, or is made from p itself, leaves p unchecked, and
-// a note says why.
+// verdicts are doctor's differences for one profile, each marked once a
+// row has taken it.
+type verdicts struct {
+	diffs []configs.Difference
+	used  []bool
+}
+
+// take is the difference about the thing match picks out, a mismatch
+// before one that is only noted; every one it picks is marked taken.
+func (v *verdicts) take(match func(configs.Difference) bool) (configs.Difference, bool) {
+	var found configs.Difference
+	ok := false
+	for i, d := range v.diffs {
+		if !match(d) {
+			continue
+		}
+		v.used[i] = true
+		if !ok || d.Mismatch() && !found.Mismatch() {
+			found, ok = d, true
+		}
+	}
+	return found, ok
+}
+
+// verdict is the JSON's config and the mark for a difference.
+func verdict(d configs.Difference) (config, mark string) {
+	if !d.Mismatch() {
+		return cfgExtra, markExtra
+	}
+	return diffConfig(d), markBad
+}
+
+// diffConfig is what a difference says of the profile's thing: missing,
+// extra (the config does not give it), or differs.
+func diffConfig(d configs.Difference) string {
+	switch d.Kind {
+	case configs.KindPlugin:
+		return cfgMissing
+	case configs.KindExtraPlugin, configs.KindExtraMCP:
+		return cfgExtra
+	case configs.KindSettings, configs.KindMCP, configs.KindClaudeMD:
+		switch d.What {
+		case "missing":
+			return cfgMissing
+		case "not in the config", "the config gives none":
+			return cfgExtra
+		}
+	case configs.KindLink:
+		switch {
+		case strings.HasPrefix(d.What, "missing"):
+			return cfgMissing
+		case strings.HasPrefix(d.What, "a link the config does not give"):
+			return cfgExtra
+		}
+	}
+	return cfgDiffers
+}
+
+// profileInventory is what p has, each thing with doctor's verdict on it
+// against p's recorded config. It runs nothing: the config is worked out
+// from its base as it is now, and the claude.ai connectors are those
+// Claude Code last recorded (configs.ForProfile with none reported, as
+// doctor does for a profile with no config). A config that cannot be
+// checked leaves p unchecked, and a note says why.
 func profileInventory(w *world, p profile.Profile) invProfile {
 	inv := inventory.Read(p, w.home)
 	out := invProfile{Profile: p.Name, Account: p.Account, Config: w.cfg.ProfileConf(p.Name).Config,
 		Plugins: []invPlugin{}, MCPServers: []invMCP{}, Connectors: []invConnector{}, Skills: []invSkill{},
-		Notes: slices.Clone(inv.Notes)}
+		OtherDifferences: []invDifference{}, Notes: slices.Clone(inv.Notes)}
 	if out.Notes == nil {
 		out.Notes = []string{}
 	}
-	var e *configs.Expected
-	if out.Config != "" {
-		var err error
-		switch e, err = w.resolveConfig(out.Config); {
-		case err != nil:
-			out.Notes = append(out.Notes, fmt.Sprintf("config %s cannot be worked out, so nothing is checked: %v", out.Config, err))
-			e = nil
-		case ownBase(e, p):
-			out.Notes = append(out.Notes, fmt.Sprintf("config %s is made from this profile itself, so nothing is checked", out.Config))
-			e = nil
-		}
+	e, diffs, why := checkAgainst(w, p, out.Config)
+	if why != "" {
+		out.Notes = append(out.Notes, fmt.Sprintf("not checked against config %s: %s", out.Config, why))
 	}
 	out.checked = e != nil
-	out.Plugins = pluginsAgainst(inv, e)
-	var have map[string]any
-	if e != nil {
-		var err error
-		if have, err = configs.MCPServers(p.GlobalJSON(w.home)); err != nil {
-			out.Notes = append(out.Notes, err.Error())
+	v := &verdicts{diffs: diffs, used: make([]bool, len(diffs))}
+	out.Plugins = pluginsAgainst(inv, e, v)
+	out.MCPServers = mcpAgainst(inv, e, v)
+	out.Connectors = connectorsAgainst(inv, e, v)
+	out.Skills = skillsAgainst(inv, p.Dir, e, v)
+	for i, d := range v.diffs {
+		if !v.used[i] && d.Mismatch() {
+			out.OtherDifferences = append(out.OtherDifferences, invDifference{Kind: d.Kind, Name: d.Name(), What: d.What})
 		}
 	}
-	out.MCPServers = mcpAgainst(inv, have, e)
-	out.Connectors = connectorsAgainst(inv, e)
-	out.Skills = skillsAgainst(inv, p.Dir, e)
 	return out
 }
 
-// pluginsAgainst is each plugin the profile has or e switches on.
-func pluginsAgainst(inv inventory.Inventory, e *configs.Expected) []invPlugin {
-	// want is what the config sets each plugin to: true on, anything else
-	// off.
-	var want map[string]any
-	if e != nil {
-		want, _ = e.Settings["enabledPlugins"].(map[string]any)
+// checkAgainst is the config named name, for p, and doctor's differences
+// between them; nil and why not when p cannot be checked against it ("",
+// nil and "" for no config).
+func checkAgainst(w *world, p profile.Profile, name string) (*configs.Expected, []configs.Difference, string) {
+	if name == "" {
+		return nil, nil, ""
 	}
+	if p.Reserved() {
+		return nil, nil, fmt.Sprintf("the profile is %s, and has no config", profile.ReservedNote)
+	}
+	e, err := w.resolveConfig(name)
+	if err != nil {
+		return nil, nil, err.Error()
+	}
+	if ownBase(e, p) {
+		return nil, nil, "the config is made from this profile itself"
+	}
+	if e, err = e.ForProfile(dirOf(w, p), nil); err != nil {
+		return nil, nil, err.Error()
+	}
+	diffs, err := configs.Diff(e, dirOf(w, p))
+	if err != nil {
+		return nil, nil, err.Error()
+	}
+	return e, diffs, ""
+}
+
+// presence is the JSON's config for a thing doctor finds nothing wrong
+// with.
+func presence(e *configs.Expected) string {
+	if e == nil {
+		return cfgUnchecked
+	}
+	return cfgMatch
+}
+
+// pluginsAgainst is each plugin the profile has, its config sets, or
+// doctor has something to say of.
+func pluginsAgainst(inv inventory.Inventory, e *configs.Expected, v *verdicts) []invPlugin {
 	have := map[string]inventory.Plugin{}
 	for _, pl := range inv.Plugins {
 		have[pl.ID] = pl
 	}
-	ids := slices.Collect(maps.Keys(have))
-	for id, v := range want {
-		if _, ok := have[id]; !ok && v == true {
-			ids = append(ids, id)
+	ids := map[string]bool{}
+	for id := range have {
+		ids[id] = true
+	}
+	if e != nil {
+		want, _ := e.Settings["enabledPlugins"].(map[string]any)
+		for id := range want {
+			ids[id] = true
 		}
 	}
-	slices.Sort(ids)
+	for _, d := range v.diffs {
+		if isPluginDiff(d) {
+			ids[cmp.Or(d.Entry, d.Key)] = true
+		}
+	}
 	out := []invPlugin{}
-	for _, id := range ids {
+	for _, id := range slices.Sorted(maps.Keys(ids)) {
 		pl, has := have[id]
 		_, market, _ := strings.Cut(id, "@")
 		o := invPlugin{ID: id, Marketplace: market, Version: pl.Version, State: pl.State, Installed: pl.Installed, Skills: []string{}}
@@ -229,70 +333,75 @@ func pluginsAgainst(inv inventory.Inventory, e *configs.Expected) []invPlugin {
 		if pl.Path != "" {
 			o.Skills = append(o.Skills, inventory.Skills(filepath.Join(pl.Path, "skills"))...)
 		}
+		d, found := v.take(func(d configs.Difference) bool { return isPluginDiff(d) && cmp.Or(d.Entry, d.Key) == id })
 		on := has && pl.State == inventory.Enabled
-		wanted, given := want[id]
 		switch {
-		case e == nil:
-			o.Config, o.mark = cfgUnchecked, map[bool]string{true: markOK, false: markOff}[on]
-		case wanted == true && !has:
-			o.Config, o.mark = cfgMissing, markBad
-		case wanted == true && on && !pl.Installed:
-			o.Config, o.mark = cfgMissing, markBad
-		case wanted == true && !on:
-			o.Config, o.mark = cfgDiffers, markBad
-		case wanted == true:
-			o.Config, o.mark = cfgMatch, markOK
+		case found:
+			o.Config, o.mark = verdict(d)
+			if d.Kind == configs.KindPlugin {
+				o.note = "not installed"
+			}
+		case !has:
+			// Set alike on both sides, and not there: nothing to show.
+			continue
+		case on && pl.Installed:
+			o.Config, o.mark = presence(e), markOK
 		case on:
-			o.Config, o.mark = cfgExtra, markExtra
-		case given:
-			o.Config, o.mark = cfgMatch, markOff
+			o.Config, o.mark, o.note = presence(e), markWarn, "not installed"
+		case pl.Installed:
+			o.Config, o.mark = presence(e), markOff
 		default:
-			o.Config, o.mark = cfgExtra, markOff
+			// Off and not installed: an entry with an empty cell.
+			o.Config = presence(e)
 		}
 		out = append(out, o)
 	}
 	return out
 }
 
-// mcpAgainst is each user-scope MCP server the profile has (have, by
-// definition) or e gives.
-func mcpAgainst(inv inventory.Inventory, have map[string]any, e *configs.Expected) []invMCP {
+// isPluginDiff reports whether d is about one plugin: its enabledPlugins
+// entry (Entry), or its install (Key).
+func isPluginDiff(d configs.Difference) bool {
+	switch d.Kind {
+	case configs.KindSettings:
+		return d.Key == "enabledPlugins" && d.Entry != ""
+	case configs.KindPlugin, configs.KindExtraPlugin:
+		return true
+	}
+	return false
+}
+
+// mcpAgainst is each user-scope MCP server the profile has or e gives.
+func mcpAgainst(inv inventory.Inventory, e *configs.Expected, v *verdicts) []invMCP {
 	types := map[string]string{}
 	for _, s := range inv.MCP {
 		types[s.Name] = s.Type
 	}
-	names := slices.Collect(maps.Keys(types))
+	names := map[string]bool{}
+	for name := range types {
+		names[name] = true
+	}
 	if e != nil {
 		for name := range e.MCP {
-			if _, ok := types[name]; !ok {
-				names = append(names, name)
-			}
+			names[name] = true
 		}
 	}
-	slices.Sort(names)
 	out := []invMCP{}
-	for _, name := range names {
+	for _, name := range slices.Sorted(maps.Keys(names)) {
 		t, has := types[name]
 		o := invMCP{Name: name, Scope: "user", Type: t}
-		var given bool
-		var want any
-		if e != nil {
-			want, given = e.MCP[name]
-		}
-		switch {
-		case e == nil:
-			o.Config, o.mark = cfgUnchecked, markOK
-		case !given:
-			o.Config, o.mark = cfgExtra, markExtra
-		case !has:
-			o.Config, o.mark = cfgMissing, markBad
-			def, _ := want.(map[string]any)
+		if !has {
+			def, _ := e.MCP[name].(map[string]any)
 			o.Type, _ = def["type"].(string)
 			o.Type = cmp.Or(o.Type, "stdio")
-		case !configs.Equal(have[name], want):
-			o.Config, o.mark = cfgDiffers, markBad
-		default:
-			o.Config, o.mark = cfgMatch, markOK
+		}
+		d, found := v.take(func(d configs.Difference) bool {
+			return (d.Kind == configs.KindMCP || d.Kind == configs.KindExtraMCP) && d.Key == name
+		})
+		if found {
+			o.Config, o.mark = verdict(d)
+		} else {
+			o.Config, o.mark = presence(e), markOK
 		}
 		out = append(out, o)
 	}
@@ -300,29 +409,22 @@ func mcpAgainst(inv inventory.Inventory, have map[string]any, e *configs.Expecte
 }
 
 // connectorsAgainst is each claude.ai connector Claude Code has recorded
-// for the profile, against the connectors e allows when it names them. A
-// connector e allows that the profile has no record of is not listed:
-// Claude Code has not connected to it there, and doctor does not count
-// that either.
-func connectorsAgainst(inv inventory.Inventory, e *configs.Expected) []invConnector {
+// for the profile. One a config allows that the profile has no record of
+// is not listed: doctor does not count it either.
+func connectorsAgainst(inv inventory.Inventory, e *configs.Expected, v *verdicts) []invConnector {
 	out := []invConnector{}
 	for _, c := range inv.ClaudeAI.Connectors {
-		on := c.State == inventory.ConnectorOn
 		o := invConnector{Name: c.Name, State: c.State}
-		allowed := e == nil || !e.LimitsConnectors || slices.ContainsFunc(e.ConnectorsAllowed, func(s string) bool { return strings.EqualFold(s, c.Name) })
+		d, found := v.take(func(d configs.Difference) bool {
+			return (d.Kind == configs.KindConnector || d.Kind == configs.KindUnknownConnector) && strings.EqualFold(d.Key, c.Name)
+		})
 		switch {
-		case e == nil:
-			o.Config, o.mark = cfgUnchecked, map[bool]string{true: markOK, false: markOff}[on]
-		case allowed && on:
-			o.Config, o.mark = cfgMatch, markOK
-		case allowed && e.LimitsConnectors:
-			o.Config, o.mark = cfgDiffers, markBad
-		case allowed:
-			o.Config, o.mark = cfgMatch, markOff
-		case on:
-			o.Config, o.mark = cfgExtra, markExtra
+		case found:
+			o.Config, o.mark = verdict(d)
+		case c.State == inventory.ConnectorOn:
+			o.Config, o.mark = presence(e), markOK
 		default:
-			o.Config, o.mark = cfgMatch, markOff
+			o.Config, o.mark = presence(e), markOff
 		}
 		out = append(out, o)
 	}
@@ -330,37 +432,38 @@ func connectorsAgainst(inv inventory.Inventory, e *configs.Expected) []invConnec
 }
 
 // skillsAgainst is each skill in the profile's skills/ (dir) and each one
-// a link e gives there leads to. A skill is the config's when e gives the
-// entry of skills/ it is under, or skills/ itself: then that must be the
-// link e gives. The skills Claude Code keeps itself for the account
-// (skills/synced) are no config's to give.
-func skillsAgainst(inv inventory.Inventory, dir string, e *configs.Expected) []invSkill {
+// a link e gives there leads to, with doctor's verdict on the link it is
+// reached through: the entry of skills/ it is under, or skills/ itself. A
+// skill of the profile's own that e does not give is no difference
+// (doctor counts only links), and is ✓ with config extra. The skills
+// Claude Code keeps itself for the account (skills/synced) are no
+// config's to give. A hidden entry (.trash) holds no skill Claude Code
+// reads: what doctor says of its link is an other difference.
+func skillsAgainst(inv inventory.Inventory, dir string, e *configs.Expected, v *verdicts) []invSkill {
 	skills := filepath.Join(dir, "skills")
-	shared := isLink(skills)
 	// wantLinks are the entries of skills/ e gives, by name; wantSkills
 	// the skills each leads to, by name below skills/.
-	wantLinks, wantSkills := map[string]string{}, map[string]string{}
+	wantLinks, wantSkills := map[string]string{}, map[string]bool{}
 	// whole is the link e gives for skills/ itself, if it gives one.
 	whole, wholeGiven := "", false
 	if e != nil {
 		if whole, wholeGiven = e.Links["skills"]; wholeGiven {
 			for _, s := range inventory.Skills(whole) {
-				wantSkills[s] = ""
+				wantSkills[s] = true
 			}
 		}
 		for link, target := range e.Links {
 			entry, ok := strings.CutPrefix(link, "skills/")
-			// A hidden entry (.trash) holds no skill Claude Code reads.
 			if !ok || strings.Contains(entry, "/") || strings.HasPrefix(entry, ".") {
 				continue
 			}
 			wantLinks[entry] = target
 			if _, err := os.Stat(filepath.Join(target, "SKILL.md")); err == nil {
-				wantSkills[entry] = entry
+				wantSkills[entry] = true
 				continue
 			}
 			for _, s := range inventory.Skills(target) {
-				wantSkills[entry+"/"+s] = entry
+				wantSkills[entry+"/"+s] = true
 			}
 		}
 	}
@@ -368,46 +471,36 @@ func skillsAgainst(inv inventory.Inventory, dir string, e *configs.Expected) []i
 	for _, s := range inv.Skills {
 		has[s] = true
 	}
-	names := slices.Collect(maps.Keys(has))
-	for s := range wantSkills {
-		if !has[s] {
-			names = append(names, s)
-		}
-	}
-	slices.Sort(names)
+	names := maps.Clone(has)
+	maps.Copy(names, wantSkills)
 	out := []invSkill{}
-	for _, name := range names {
+	for _, name := range slices.Sorted(maps.Keys(names)) {
 		entry, _, _ := strings.Cut(name, "/")
-		o := invSkill{Name: name, Kind: "dir"}
-		// at is the link e gives that the skill is reached through, and
-		// want where it leads.
-		at := filepath.Join(skills, entry)
 		want, given := wantLinks[entry]
 		if wholeGiven {
-			at, want, given = skills, whole, true
+			want, given = whole, true
 		}
+		o := invSkill{Name: name, Kind: "link", Target: want}
 		if has[name] {
 			o.Kind, o.Target = skillLink(skills, name)
 		} else {
-			o.Kind, o.Target = "link", want
+			o.absent = true
 		}
+		if entry == "synced" {
+			o.Config, o.mark = presence(e), markOK
+			out = append(out, o)
+			continue
+		}
+		d, found := v.take(func(d configs.Difference) bool {
+			return d.Kind == configs.KindLink && (d.Key == "skills/"+entry || d.Key == "skills")
+		})
 		switch {
-		case e == nil:
-			o.Config, o.mark = cfgUnchecked, markOK
-		case entry == "synced":
-			o.Config, o.mark = cfgMatch, markOK
-		case !given:
-			o.Config, o.mark = cfgExtra, markExtra
-		case !has[name]:
-			o.Config, o.mark = cfgMissing, markBad
-		case shared && !wholeGiven:
-			o.Config, o.mark = cfgDiffers, markBad
+		case found:
+			o.Config, o.mark = verdict(d)
+		case e != nil && !given:
+			o.Config, o.mark = cfgExtra, markOK
 		default:
-			if got, err := os.Readlink(at); err == nil && got == want {
-				o.Config, o.mark = cfgMatch, markOK
-			} else {
-				o.Config, o.mark = cfgDiffers, markBad
-			}
+			o.Config, o.mark = presence(e), markOK
 		}
 		out = append(out, o)
 	}
@@ -437,7 +530,7 @@ func syncedSkill(name string) (string, bool) {
 }
 
 // invCell is one profile's cell of a row: its mark, then the version (a
-// plugin's version, an MCP server's transport, a skill's kind).
+// plugin's version, an MCP server's transport, a skill's kind) or a word.
 type invCell struct {
 	mark, text string
 }
@@ -457,12 +550,12 @@ type invLine struct {
 
 // inventoryLines lays the profiles' things out in rows, grouped: plugins
 // by marketplace, then MCP servers (the profile's own, then claude.ai
-// connectors), then skills.
+// connectors), then skills, then the other differences.
 func inventoryLines(ps []invProfile) []invLine {
 	var lines []invLine
 	type row struct{ key, label string }
 	// group adds one heading's rows: every key any profile has, sorted,
-	// each profile's cell from cell.
+	// the first spelling of a key kept, each profile's cell from cell.
 	group := func(heading, indent string, keys []row, cell func(p invProfile, key string) invCell) {
 		if len(keys) == 0 {
 			return
@@ -470,9 +563,15 @@ func inventoryLines(ps []invProfile) []invLine {
 		if heading != "" {
 			lines = append(lines, invLine{label: heading})
 		}
-		slices.SortFunc(keys, func(a, b row) int { return cmp.Compare(a.label, b.label) })
-		keys = slices.CompactFunc(keys, func(a, b row) bool { return a.key == b.key })
+		slices.SortStableFunc(keys, func(a, b row) int {
+			return cmp.Or(cmp.Compare(strings.ToLower(a.label), strings.ToLower(b.label)), cmp.Compare(a.key, b.key))
+		})
+		seen := map[string]bool{}
 		for _, k := range keys {
+			if seen[k.key] {
+				continue
+			}
+			seen[k.key] = true
 			l := invLine{label: indent + k.label}
 			for _, p := range ps {
 				l.cells = append(l.cells, cell(p, k.key))
@@ -495,20 +594,22 @@ func inventoryLines(ps []invProfile) []invLine {
 		group("  "+cmp.Or(m, "(no marketplace)"), "    ", markets[m], func(p invProfile, key string) invCell {
 			for _, pl := range p.Plugins {
 				if pl.ID == key {
-					return newCell(pl.mark, pl.Version)
+					return newCell(pl.mark, cmp.Or(pl.note, pl.Version))
 				}
 			}
 			return invCell{}
 		})
 	}
 
+	// Connectors are one row whatever the case of their names: Claude
+	// Code's own comparisons ignore it.
 	var servers, connectors []row
 	for _, p := range ps {
 		for _, s := range p.MCPServers {
 			servers = append(servers, row{s.Name, s.Name})
 		}
 		for _, c := range p.Connectors {
-			connectors = append(connectors, row{c.Name, c.Name})
+			connectors = append(connectors, row{strings.ToLower(c.Name), c.Name})
 		}
 	}
 	if len(servers)+len(connectors) > 0 {
@@ -526,9 +627,20 @@ func inventoryLines(ps []invProfile) []invLine {
 		}
 		return invCell{}
 	})
+	// The first spelling seen is the label: sorting by label would put
+	// another spelling first.
+	firstSeen := map[string]string{}
+	for _, c := range connectors {
+		if _, ok := firstSeen[c.key]; !ok {
+			firstSeen[c.key] = c.label
+		}
+	}
+	for i, c := range connectors {
+		connectors[i].label = firstSeen[c.key]
+	}
 	group("  claude.ai connectors", "    ", connectors, func(p invProfile, key string) invCell {
 		for _, c := range p.Connectors {
-			if c.Name == key {
+			if strings.ToLower(c.Name) == key {
 				version := ""
 				if c.State != inventory.ConnectorOn {
 					version = c.State
@@ -559,7 +671,7 @@ func inventoryLines(ps []invProfile) []invLine {
 		for _, s := range p.Skills {
 			if k, ok := syncedSkill(s.Name); s.Name == key || ok && k == key {
 				version := s.Kind
-				if s.Config == cfgMissing {
+				if s.absent {
 					version = ""
 				}
 				return newCell(s.mark, version)
@@ -569,15 +681,33 @@ func inventoryLines(ps []invProfile) []invLine {
 	}
 	group("  user scope", "    ", skills, skillCell)
 	group("  claude.ai synced", "    ", synced, skillCell)
+
+	var others []row
+	for _, p := range ps {
+		for _, d := range p.OtherDifferences {
+			others = append(others, row{d.Name, d.Name})
+		}
+	}
+	if len(others) > 0 {
+		lines = append(lines, invLine{label: "Settings and files"})
+	}
+	group("", "  ", others, func(p invProfile, key string) invCell {
+		for _, d := range p.OtherDifferences {
+			if d.Name == key {
+				return newCell(markBad, diffConfig(configs.Difference{Kind: d.Kind, What: d.What}))
+			}
+		}
+		return invCell{}
+	})
 	return lines
 }
 
 // inventoryLegend is the line under the table that says what the marks
 // mean.
-const inventoryLegend = "Legend: ✓ on, as its config wants (or no config)  ✗ its config gives it: missing, off or different  + on, not in its config  - off, not wanted on"
+const inventoryLegend = "Legend: ✓ as its config has it (or no config)  ✗ doctor reports a difference  + not in its config, doctor only notes it  - installed or known, and off  ! on, and not installed"
 
 // The colours of the marks.
-var markColours = map[string]string{markOK: "\x1b[32m", markBad: "\x1b[31m", markExtra: "\x1b[33m"}
+var markColours = map[string]string{markOK: "\x1b[32m", markBad: "\x1b[31m", markExtra: "\x1b[33m", markWarn: "\x1b[33m"}
 
 // paintCell is c padded to width columns, its mark coloured when colour is
 // set.
@@ -607,10 +737,9 @@ func renderInventory(w io.Writer, ps []invProfile, width int, colour bool) {
 			}
 		}
 	}
-	marks := []string{markOK, markBad, markExtra, markOff}
 	// The totals, after a heading.
 	lines = append(lines, invLine{label: ""}, invLine{label: "Totals"})
-	for _, m := range marks {
+	for _, m := range []string{markOK, markBad, markExtra, markOff, markWarn} {
 		l := invLine{label: m}
 		for i := range ps {
 			l.cells = append(l.cells, invCell{text: strconv.Itoa(totals[i][m])})

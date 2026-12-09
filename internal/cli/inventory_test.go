@@ -125,9 +125,10 @@ func TestInventoryColumns(t *testing.T) {
 		"sp":    {"work": "✓ 1.6.0", "personal": "✓ 1.5.0", "bare": ""},
 		"dis":   {"work": "✗ 2.0", "personal": "", "bare": ""},
 		"gone":  {"work": "✗", "personal": "", "bare": ""},
-		"extra": {"work": "+ 0.1", "personal": "", "bare": ""},
+		"extra": {"work": "✗ 0.1", "personal": "", "bare": ""},
 		"idle":  {"work": "- 3", "personal": "", "bare": ""},
-		"quiet": {"work": "-", "personal": "", "bare": ""},
+		// Off and not installed: no mark, though doctor finds it as wanted.
+		"quiet": {"work": "", "personal": "", "bare": ""},
 		// MCP servers.
 		"srv":  {"work": "✓ stdio", "personal": "", "bare": ""},
 		"srv2": {"work": "✗ http", "personal": "", "bare": ""},
@@ -135,12 +136,18 @@ func TestInventoryColumns(t *testing.T) {
 		"mine": {"work": "+ stdio", "personal": "", "bare": ""},
 		// claude.ai connectors.
 		"Gmail": {"work": "✓", "personal": "", "bare": ""},
-		"Drive": {"work": "✗ denied", "personal": "- denied", "bare": ""},
-		"Slack": {"work": "+", "personal": "", "bare": ""},
+		// Denied, though allowed: doctor reports deniedMcpServers.
+		"Drive": {"work": "- denied", "personal": "- denied", "bare": ""},
+		// On, and not allowed: doctor fails it.
+		"Slack": {"work": "✗", "personal": "", "bare": ""},
 		// Skills.
 		"linked":  {"work": "✓ link", "personal": "", "bare": ""},
 		"linked2": {"work": "✗", "personal": "", "bare": ""},
-		"own":     {"work": "+ dir", "personal": "", "bare": ""},
+		// A skill directory of the profile's own: doctor counts only links.
+		"own":     {"work": "✓ dir", "personal": "", "bare": ""},
+		// The other differences, by doctor's names.
+		"settings.json": {"work": "✗ differs", "personal": "", "bare": ""},
+		"skills/.trash": {"work": "✗ missing", "personal": "", "bare": ""},
 		"mine2":   {"work": "", "personal": "✓ dir", "bare": ""},
 		"syncy":   {"work": "✓ dir", "personal": "✓ dir", "bare": ""},
 	}
@@ -155,8 +162,11 @@ func TestInventoryColumns(t *testing.T) {
 	if _, ok := got["plugged"]; ok {
 		t.Errorf("a plugin's skill is a row:\n%s", out)
 	}
-	if strings.Contains(out, ".trash") || strings.Contains(out, "old") {
+	if strings.Contains(out, "old") {
 		t.Errorf("a hidden entry's skill is a row:\n%s", out)
+	}
+	if !strings.Contains(out, "\n  settings.json deniedMcpServers ") {
+		t.Errorf("no row for the settings key:\n%s", out)
 	}
 	// The groups, in order, each under its heading.
 	at := func(s string) int {
@@ -168,16 +178,17 @@ func TestInventoryColumns(t *testing.T) {
 	}
 	order := []int{at("\nPlugins\n"), at("\n  mkt\n"), at("\n    dis "), at("\n    sp "), at("\n  other\n"), at("\n    idle "),
 		at("\nMCP servers\n"), at("\n    mine "), at("\n    srv "), at("\n  claude.ai connectors\n"), at("\n    Drive "),
-		at("\nSkills\n  user scope\n"), at("\n    linked "), at("\n  claude.ai synced\n"), at("\n    syncy "), at("\nTotals\n"), at("\n✓ ")}
+		at("\nSkills\n  user scope\n"), at("\n    linked "), at("\n  claude.ai synced\n"), at("\n    syncy "), at("\nSettings and files\n"), at("\nTotals\n"), at("\n✓ ")}
 	if !slices.IsSorted(order) {
 		t.Errorf("groups out of order %v:\n%s", order, out)
 	}
 	// The totals of each profile, under its column.
 	for mark, row := range map[string]map[string]string{
-		"✓": {"work": "5", "personal": "3", "bare": "0"},
-		"✗": {"work": "6", "personal": "0", "bare": "0"},
-		"+": {"work": "4", "personal": "0", "bare": "0"},
+		"✓": {"work": "6", "personal": "3", "bare": "0"},
+		"✗": {"work": "9", "personal": "0", "bare": "0"},
+		"+": {"work": "1", "personal": "0", "bare": "0"},
 		"-": {"work": "2", "personal": "1", "bare": "0"},
+		"!": {"work": "0", "personal": "0", "bare": "0"},
 	} {
 		for p, n := range row {
 			if got[mark][p] != n {
@@ -244,7 +255,7 @@ func TestInventoryJSON(t *testing.T) {
 	}
 	byName := map[string]map[string]json.RawMessage{}
 	for _, p := range out.Profiles {
-		if got, want := keys(p), []string{"account", "config", "connectors", "mcp_servers", "notes", "plugins", "profile", "skills"}; !slices.Equal(got, want) {
+		if got, want := keys(p), []string{"account", "config", "connectors", "mcp_servers", "notes", "other_differences", "plugins", "profile", "skills"}; !slices.Equal(got, want) {
 			t.Errorf("profile keys %v, want %v", got, want)
 		}
 		var name string
@@ -252,7 +263,7 @@ func TestInventoryJSON(t *testing.T) {
 		byName[name] = p
 	}
 	// Every list is there, and a list, for a profile with nothing.
-	for _, key := range []string{"plugins", "mcp_servers", "connectors", "skills", "notes"} {
+	for _, key := range []string{"plugins", "mcp_servers", "connectors", "skills", "notes", "other_differences"} {
 		if string(byName["bare"][key]) != "[]" {
 			t.Errorf("bare's %s: %s", key, byName["bare"][key])
 		}
@@ -284,9 +295,9 @@ func TestInventoryJSON(t *testing.T) {
 		}
 	}
 	want := map[string]map[string]string{
-		"plugins":     {"sp@mkt": "match", "dis@mkt": "differs", "gone@mkt": "missing", "extra@mkt": "extra", "idle@other": "extra", "quiet@mkt": "match"},
+		"plugins":     {"sp@mkt": "match", "dis@mkt": "differs", "gone@mkt": "missing", "extra@mkt": "extra", "idle@other": "match", "quiet@mkt": "match"},
 		"mcp_servers": {"srv": "match", "srv2": "differs", "srv3": "missing", "mine": "extra"},
-		"connectors":  {"Gmail": "match", "Drive": "differs", "Slack": "extra"},
+		"connectors":  {"Gmail": "match", "Drive": "match", "Slack": "differs"},
 		"skills":      {"linked": "match", "linked2": "missing", "own": "extra", "synced/acct-1/syncy": "match"},
 	}
 	for key, m := range want {
@@ -298,6 +309,12 @@ func TestInventoryJSON(t *testing.T) {
 				t.Errorf("work's %s %s: config %q, want %q", key, name, configOf[key][name], c)
 			}
 		}
+	}
+	var others []map[string]string
+	if err := json.Unmarshal(byName["work"]["other_differences"], &others); err != nil || len(others) != 2 ||
+		others[0]["name"] != "settings.json deniedMcpServers" || others[0]["kind"] != "settings" || others[0]["what"] != "differs" ||
+		others[1]["name"] != "skills/.trash" || !strings.HasPrefix(others[1]["what"], "missing") {
+		t.Errorf("work's other differences: %v %v", err, others)
 	}
 	var personal struct {
 		Config  string `json:"config"`
@@ -413,7 +430,7 @@ func TestInventoryConfigThatCannotBeWorkedOut(t *testing.T) {
 	if !strings.Contains(f.out.String(), "gone (unchecked)") || !strings.Contains(f.out.String(), "✓ dir") {
 		t.Errorf("not shown unchecked:\n%s", f.out)
 	}
-	if !strings.Contains(f.errb.String(), "warning: profile work: config gone cannot be worked out") {
+	if !strings.Contains(f.errb.String(), "warning: profile work: not checked against config gone: config gone: stat /nowhere/at/all") {
 		t.Errorf("stderr: %s", f.errb)
 	}
 	if code := f.run("claude-profile", "inventory", "--json"); code != exitOK {
@@ -459,7 +476,233 @@ func TestInventorySkillsDirectoryLinked(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, f.errb)
 	}
 	got = cells(t, f.out.String(), "work")
-	if got["one"]["work"] != "✗ dir" || got["two"]["work"] != "✗" {
+	if got["one"]["work"] != "✗ dir" || got["two"]["work"] != "✗" || !strings.Contains(f.out.String(), "\n✗ ") {
 		t.Errorf("the profile's own skills/:\n%s", f.out)
+	}
+}
+
+// The rule the marks keep: a profile doctor fails has at least one ✗, and
+// one it passes has none, whatever kind of difference it is.
+func TestInventoryAgreesWithDoctor(t *testing.T) {
+	f := newFixture(t)
+	base := filepath.Join(f.home, "base")
+	f.write(filepath.Join(base, "settings.json"), `{"model": "opus", "enabledPlugins": {"p@m": false}}`, 0o644)
+	f.write(filepath.Join(base, "CLAUDE.md"), "be brief\n", 0o644)
+	f.write(filepath.Join(base, ".claude.json"), `{"mcpServers": {"srv": {"command": "srv"}}}`, 0o644)
+	f.write(filepath.Join(base, "agents", "helper.md"), "x", 0o644)
+	f.config(`{"configs": {"c": {"from": "~/base"}}, "profiles": {"good": {"config": "c"}, "model": {"config": "c"},
+		"claudemd": {"config": "c"}, "agent": {"config": "c"}, "plugin": {"config": "c"}}}`)
+	// good matches; each other profile differs from it in one way only.
+	for _, name := range []string{"good", "model", "claudemd", "agent", "plugin"} {
+		dir := f.profile(name, name+"@example.com")
+		settings := `{"model": "opus", "enabledPlugins": {"p@m": false}}`
+		switch name {
+		case "model":
+			settings = `{"model": "sonnet", "enabledPlugins": {"p@m": false}}`
+		case "plugin":
+			settings = `{"model": "opus", "enabledPlugins": {"p@m": true}}`
+		}
+		f.write(filepath.Join(dir, "settings.json"), settings, 0o644)
+		if name != "claudemd" {
+			f.write(filepath.Join(dir, "CLAUDE.md"), "be brief\n", 0o644)
+		}
+		f.write(filepath.Join(dir, ".claude.json"), `{"oauthAccount": {"emailAddress": "`+name+`@example.com"},
+			"mcpServers": {"srv": {"command": "srv"}, "own": {"command": "own"}}}`, 0o644)
+		if name != "agent" {
+			if err := os.MkdirAll(filepath.Join(dir, "agents"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(base, "agents", "helper.md"), filepath.Join(dir, "agents", "helper.md")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// A skill of its own, and an MCP server the config does not give:
+		// doctor notes the server, and fails neither.
+		f.write(filepath.Join(dir, "skills", "mine", "SKILL.md"), "x", 0o644)
+	}
+	f.run("claude-profile", "doctor", "--configs=warn")
+	doctor := f.out.String()
+	if code := f.run("claude-profile", "inventory"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	table := f.out.String()
+	names := []string{"good", "model", "claudemd", "agent", "plugin"}
+	got := cells(t, table, names...)
+	for _, name := range names {
+		failed := strings.Contains(doctor, "warn  profile "+name+" config (c)")
+		if !failed && !strings.Contains(doctor, "ok    profile "+name+" config (c)") {
+			t.Fatalf("doctor says nothing of %s:\n%s", name, doctor)
+		}
+		if bad := got["✗"][name] != "0"; bad != failed {
+			t.Errorf("%s: doctor fails it %v, inventory has %s ✗\ndoctor:\n%s\ninventory:\n%s", name, failed, got["✗"][name], doctor, table)
+		}
+	}
+	if name := "good"; strings.Contains(doctor, "warn  profile "+name) {
+		t.Fatalf("the fixture's good profile fails doctor:\n%s", doctor)
+	}
+	for row, want := range map[string]string{"settings.json": "✗ differs", "CLAUDE.md": "✗ missing", "agents/helper.md": "✗ missing", "p": "✗"} {
+		found := false
+		for _, name := range names[1:] {
+			if strings.HasPrefix(got[row][name], want) {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("no %q in row %s:\n%s", want, row, table)
+		}
+	}
+	if got["own"]["good"] != "+ stdio" || got["mine"]["good"] != "✓ dir" {
+		t.Errorf("what doctor only notes, or does not count:\n%s", table)
+	}
+
+	f.run("claude-profile", "inventory", "--json")
+	var out struct {
+		Profiles []struct {
+			Profile          string
+			OtherDifferences []struct{ Kind, Name, What string } `json:"other_differences"`
+		}
+	}
+	if err := json.Unmarshal(f.out.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range out.Profiles {
+		want := map[string]int{"model": 1, "claudemd": 1, "agent": 1}[p.Profile]
+		if len(p.OtherDifferences) != want {
+			t.Errorf("%s's other differences: %+v", p.Profile, p.OtherDifferences)
+		}
+	}
+}
+
+// Under an exact config, the extras doctor fails are ✗, their config
+// extra.
+func TestInventoryExactConfig(t *testing.T) {
+	f := newFixture(t)
+	base := filepath.Join(f.home, "base")
+	f.write(filepath.Join(base, ".claude.json"), `{"mcpServers": {"srv": {"command": "srv"}}}`, 0o644)
+	f.config(`{"configs": {"x": {"from": "~/base", "exact": true}}, "profiles": {"work": {"config": "x"}}}`)
+	dir := f.profile("work", "me@example.com")
+	f.write(filepath.Join(dir, ".claude.json"), `{"oauthAccount": {"emailAddress": "me@example.com"},
+		"mcpServers": {"srv": {"command": "srv"}, "own": {"command": "own"}}}`, 0o644)
+	f.write(filepath.Join(dir, "plugins", "installed_plugins.json"), `{"version": 2, "plugins": {"extra@m": [{"scope": "user", "version": "1.0"}]}}`, 0o644)
+	if code := f.run("claude-profile", "inventory"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	got := cells(t, f.out.String(), "work")
+	if got["own"]["work"] != "✗ stdio" || got["extra"]["work"] != "✗ 1.0" || got["srv"]["work"] != "✓ stdio" {
+		t.Errorf("exact:\n%s", f.out)
+	}
+	f.run("claude-profile", "inventory", "--json")
+	if !strings.Contains(f.out.String(), `"name": "own",
+          "scope": "user",
+          "type": "stdio",
+          "config": "extra"`) {
+		t.Errorf("json:\n%s", f.out)
+	}
+}
+
+// A config that gives a link in skills/ while the profile's skills/ is a
+// link itself: doctor fails it, so the skills under it are ✗.
+func TestInventorySkillsThroughASharedDirectory(t *testing.T) {
+	f := newFixture(t)
+	base := filepath.Join(f.home, "base")
+	f.write(filepath.Join(base, "skills", "x", "SKILL.md"), "x", 0o644)
+	f.config(`{"configs": {"c": {"from": "~/base"}}, "profiles": {"work": {"config": "c"}}}`)
+	dir := f.profile("work", "me@example.com")
+	if err := os.Symlink(filepath.Join(base, "skills"), filepath.Join(dir, "skills")); err != nil {
+		t.Fatal(err)
+	}
+	if code := f.run("claude-profile", "inventory"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	if got := cells(t, f.out.String(), "work"); got["x"]["work"] != "✗ link" {
+		t.Errorf("x: %q\n%s", got["x"]["work"], f.out)
+	}
+}
+
+// A plugin switched on and not installed is ✗ where doctor fails it (its
+// marketplace's source is known, so apply can install it), and ! where
+// doctor does not (no source; or no config). Off and not installed is no
+// mark at all.
+func TestInventoryPluginsNotInstalled(t *testing.T) {
+	f := newFixture(t)
+	base := filepath.Join(f.home, "base")
+	f.write(filepath.Join(base, "settings.json"), `{"enabledPlugins": {"known@mkt": true, "p@synced": true},
+		"extraKnownMarketplaces": {"mkt": {"source": {"source": "github", "repo": "example/mkt"}}}}`, 0o644)
+	f.config(`{"configs": {"c": {"from": "~/base"}}, "profiles": {"work": {"config": "c"}}}`)
+	work := f.profile("work", "me@example.com")
+	f.write(filepath.Join(work, "settings.json"), `{"enabledPlugins": {"known@mkt": true, "p@synced": true},
+		"extraKnownMarketplaces": {"mkt": {"source": {"source": "github", "repo": "example/mkt"}}}}`, 0o644)
+	loose := f.profile("loose", "me@example.com")
+	f.write(filepath.Join(loose, "settings.json"), `{"enabledPlugins": {"known@mkt": true, "off@mkt": false}}`, 0o644)
+	if code := f.run("claude-profile", "inventory"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	got := cells(t, f.out.String(), "work", "loose")
+	for row, want := range map[string]map[string]string{
+		"known": {"work": "✗ not installed", "loose": "! not installed"},
+		"p":     {"work": "! not installed", "loose": ""},
+		"off":   {"work": "", "loose": ""},
+	} {
+		for p, cell := range want {
+			if got[row][p] != cell {
+				t.Errorf("%s in %s: %q, want %q\n%s", row, p, got[row][p], cell, f.out)
+			}
+		}
+	}
+	f.run("claude-profile", "inventory", "--json", "loose")
+	if !strings.Contains(f.out.String(), `"id": "off@mkt"`) || !strings.Contains(f.out.String(), `"installed": false`) {
+		t.Errorf("an off plugin not installed is not in the JSON:\n%s", f.out)
+	}
+}
+
+// A connector is one row whatever the case its name has in each profile.
+func TestInventoryConnectorsIgnoreCase(t *testing.T) {
+	f := newFixture(t)
+	a := f.profile("a", "me@example.com")
+	f.write(filepath.Join(a, ".claude.json"), `{"oauthAccount": {"emailAddress": "me@example.com"}, "claudeAiMcpEverConnected": ["claude.ai Google Drive"]}`, 0o644)
+	b := f.profile("b", "me@example.com")
+	f.write(filepath.Join(b, ".claude.json"), `{"oauthAccount": {"emailAddress": "me@example.com"}, "claudeAiMcpEverConnected": ["claude.ai google drive"]}`, 0o644)
+	if code := f.run("claude-profile", "inventory"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	if n := strings.Count(strings.ToLower(f.out.String()), "google drive"); n != 1 {
+		t.Errorf("%d rows:\n%s", n, f.out)
+	}
+	if got := cells(t, f.out.String(), "a", "b"); got["Google"]["a"] != "✓" || got["Google"]["b"] != "✓" {
+		t.Errorf("not one row with the first spelling:\n%s", f.out)
+	}
+}
+
+// Claude Desktop's directory under another name is not checked against
+// the config recorded for it, as doctor does not check it.
+func TestInventoryReservedProfileIsUnchecked(t *testing.T) {
+	f := newFixture(t)
+	f.profile("default", "me@example.com")
+	f.write(filepath.Join(f.home, ".claude", ".credentials.json"), "{}", 0o600)
+	if err := os.Symlink(filepath.Join(f.home, ".claude"), filepath.Join(f.home, ".claude-desk")); err != nil {
+		t.Fatal(err)
+	}
+	f.config(`{"profiles": {"desk": {"config": "clean"}}}`)
+	if code := f.run("claude-profile", "inventory", "desk"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	if !strings.Contains(f.out.String(), "clean (unchecked)") || !strings.Contains(f.errb.String(), "has no config") {
+		t.Errorf("out:\n%s\nerr: %s", f.out, f.errb)
+	}
+}
+
+// With NO_COLOR set, nothing is coloured, even where colour could be.
+func TestInventoryNoColour(t *testing.T) {
+	ps := []invProfile{{Profile: "work", checked: true, Config: "c", Plugins: []invPlugin{{ID: "p@m", Marketplace: "m", Version: "1", mark: markOK}},
+		MCPServers: []invMCP{{Name: "s", Type: "stdio", Config: cfgMissing, mark: markBad}}, Connectors: []invConnector{{Name: "G", State: "on", mark: markExtra}}}}
+	var b strings.Builder
+	renderInventory(&b, ps, 0, colourOn(Deps{Env: map[string]string{"NO_COLOR": "1"}}, os.Stdout))
+	if strings.Contains(b.String(), "\x1b") {
+		t.Errorf("coloured with NO_COLOR: %q", b.String())
+	}
+	b.Reset()
+	renderInventory(&b, ps, 0, true)
+	if !strings.Contains(b.String(), "\x1b[32m✓\x1b[0m") || !strings.Contains(b.String(), "\x1b[31m✗\x1b[0m") {
+		t.Errorf("not coloured: %q", b.String())
 	}
 }
