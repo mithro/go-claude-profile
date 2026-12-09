@@ -115,9 +115,11 @@ func TestLimitsRefusedWithoutOwnScope(t *testing.T) {
 		{"a scope outside claude.slice", "has no scope of its own", func(f *fixture) {
 			f.write(filepath.Join(f.d.ProcRoot, "500", "cgroup"), "0::/user.slice/user-1000.slice/user@1000.service/app.slice/run-x.scope\n", 0o644)
 		}},
-		{"its scope holds processes it did not start", "also holds processes it did not start (PID 400, 410)", func(f *fixture) {
+		{"started inside its scope", "its scope is run-p500-i1.scope, which it was started inside (by PID 410 x); limits there would apply to that too", func(f *fixture) {
 			// A tmux server started from another Claude: its panes are in
 			// that Claude's scope, whatever systemd named it.
+			f.process(410, 400, "1", "tmux")
+			f.process(500, 410, "4242", "claude")
 			f.write(filepath.Join(f.d.CgroupRoot, limitsScope, "cgroup.procs"), "400\n410\n500\n", 0o644)
 		}},
 		{"shared", "shares its scope with 1 other", func(f *fixture) {
@@ -186,16 +188,42 @@ func TestApplyLimitsChecksTheScopeAgain(t *testing.T) {
 		t.Fatalf("form %+v", form)
 	}
 	act := tui.Action{Kind: tui.ActLimits, Profile: "work", Session: s, Keeps: true, Limits: map[string]string{"MemoryMax": "4G"}, Scope: form.Scope}
-	// Something it did not start has come into its scope since.
+	// Its scope is now one it was started inside: the PID it had is a
+	// child of a process in it (as it would be after a restart in a pane
+	// whose tmux server is in that scope).
 	procs := filepath.Join(f.d.CgroupRoot, limitsScope, "cgroup.procs")
+	f.process(777, 1, "7", "tmux")
+	f.process(500, 777, "4242", "claude")
 	f.write(procs, "500\n777\n", 0o644)
-	if note := sessionAction(f.d, act); !strings.Contains(note, "also holds processes it did not start (PID 777)") || len(systemctlRuns(f)) != 0 {
+	if note := sessionAction(f.d, act); !strings.Contains(note, "which it was started inside (by PID 777 x)") || len(systemctlRuns(f)) != 0 {
 		t.Errorf("note %q, ran %q", note, systemctlRuns(f))
 	}
+	f.process(500, 1, "4242", "claude")
 	f.write(procs, "500\n", 0o644)
 	// The form was filled from another scope: the session has restarted.
 	act.Scope = "run-p499-i1.scope"
 	if note := sessionAction(f.d, act); note != "limits: the session restarted; open the form again" || len(systemctlRuns(f)) != 0 {
 		t.Errorf("note %q, ran %q", note, systemctlRuns(f))
+	}
+}
+
+// A process forked in its scope after /proc was walked, and one its tree
+// left behind (nohup … &, a daemonising MCP helper) that pid 1 adopted, are
+// no ancestors of the session: its scope is still its own, and L opens the
+// form, every time.
+func TestLimitsForkAndOrphanAreStillItsOwnScope(t *testing.T) {
+	f := limitsWorld(t)
+	f.process(778, 1, "8", "mcp-helper") // orphaned
+	// 779 is in cgroup.procs, not yet in /proc: forked between the two.
+	f.write(filepath.Join(f.d.CgroupRoot, limitsScope, "cgroup.procs"), "500\n778\n779\n", 0o644)
+	s := sessions.Session{ID: sidRun, Profile: "work", Label: "running-one"}
+	for range 2 {
+		if form, ok := limitsForm(f.d, tui.Action{Kind: tui.ActLimits, Profile: "work", Session: s}).(tui.MsgLimitsForm); !ok || form.Scope != "run-p500-i1.scope" {
+			t.Errorf("no form: %+v", form)
+		}
+	}
+	act := tui.Action{Kind: tui.ActLimits, Profile: "work", Session: s, Keeps: true, Limits: map[string]string{"MemoryMax": "4G"}, Scope: "run-p500-i1.scope"}
+	if note := sessionAction(f.d, act); note != "limits of running-one: MemoryMax=4G" {
+		t.Errorf("note %q", note)
 	}
 }

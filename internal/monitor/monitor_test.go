@@ -157,30 +157,42 @@ func TestSessionInItsOwnScope(t *testing.T) {
 	}
 }
 
-// A claude-profile scope that also holds processes the session did not
-// start (a tmux server started from another Claude, whose panes are in
-// that Claude's scope) is not the session's own: its numbers are its
-// processes', and what else is there is said.
-func TestScopeWithProcessesItDidNotStart(t *testing.T) {
+// A claude-profile scope that a process above the session is in (a tmux
+// server started from another Claude, whose panes are in that Claude's
+// scope) is not the session's own: its numbers are its processes', and
+// that process is said. A process forked in the scope after the walk of
+// /proc, or one its tree left behind and pid 1 adopted, is no ancestor:
+// the scope is still its own, from one reading to the next.
+func TestScopeOwnUnlessStartedInsideIt(t *testing.T) {
 	w := newWorld(t)
 	scope := w.scope("run-p400-i1.scope")
 	w.process(400, 1, 0, 1, 0, scope)     // the Claude the scope was made for, not a session here
-	w.process(410, 1, 0, 1, 0, scope)     // a tmux server it started
+	w.process(410, 400, 0, 1, 0, scope)   // a tmux server it started
 	w.process(500, 410, 100, 2, 0, scope) // a session in one of its panes
 	w.process(501, 500, 0, 1, 0, scope)
-	w.cg(scope, map[string]string{"cgroup.procs": "400\n410\n500\n501", "cpu.stat": "usage_usec 99000000",
-		"memory.current": "999999", "memory.max": "8589934592", "memory.events": "oom_kill 3"})
+	files := map[string]string{"cgroup.procs": "400\n410\n500\n501", "cpu.stat": "usage_usec 99000000",
+		"memory.current": "999999", "memory.max": "8589934592", "memory.events": "oom_kill 3"}
+	w.cg(scope, files)
 	s := w.take(New(), t0, live(sidA, 500)).Sessions[0]
-	if !s.Limited || s.SharedWith != 0 || s.OwnScope || !slices.Equal(s.Others, []int{400, 410}) {
-		t.Errorf("scope: %+v", s)
+	if !s.Limited || s.SharedWith != 0 || s.OwnScope || s.Inside != 410 || s.InsideComm != "cl aude) x" {
+		t.Errorf("an ancestor in the scope: %+v", s)
 	}
 	if s.UsageFrom != FromProcesses || s.CPUUsec != 1000000 || s.Procs != 2 || s.OOMKills != 3 || s.Limits.MemoryMaxBytes == nil {
 		t.Errorf("usage: %+v", s)
 	}
-	// Its own scope, the same session: the scope's numbers.
-	w.cg(scope, map[string]string{"cgroup.procs": "500\n501"})
-	if s := w.take(New(), t0, live(sidA, 500)).Sessions[0]; !s.OwnScope || len(s.Others) != 0 || s.UsageFrom != FromScope {
-		t.Errorf("own scope: %+v", s)
+	// Its own scope: a process forked since /proc was walked (in
+	// cgroup.procs, not in /proc), and an orphan of its tree adopted by
+	// pid 1, are both in it, and it is still its own.
+	w.process(500, 1, 100, 2, 0, scope)
+	w.process(503, 1, 0, 1, 0, scope) // nohup … &: its parent has gone
+	files["cgroup.procs"] = "500\n501\n502\n503"
+	w.cg(scope, files)
+	m := New()
+	for i := range 2 {
+		s := w.take(m, t0.Add(time.Duration(i)*time.Second), live(sidA, 500)).Sessions[0]
+		if !s.OwnScope || s.Inside != 0 || s.UsageFrom != FromScope || s.CPUUsec != 99000000 {
+			t.Errorf("reading %d, own scope with a fork and an orphan: %+v", i, s)
+		}
 	}
 }
 

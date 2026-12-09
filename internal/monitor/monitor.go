@@ -53,13 +53,15 @@ type Session struct {
 	// session started from inside another): the limits are then on them
 	// all together, and each one's numbers are its processes'.
 	SharedWith int `json:"scope_shared_with"`
-	// OwnScope: the scope is claude-profile's (Limited) and holds only this
-	// session's process and those below it, so its limits and numbers are
-	// this session's alone. Others is what else it holds, by PID, when it
-	// can be read. Neither is in the JSON.
-	OwnScope  bool   `json:"-"`
-	Others    []int  `json:"-"`
-	UsageFrom string `json:"usage_from"`
+	// OwnScope: the scope is claude-profile's (Limited), no other session
+	// runs in it, and the session was not started inside it by a process
+	// there (a tmux server started from another Claude), so its limits and
+	// numbers are this session's alone. Inside is that process, by PID and
+	// command name, when there is one. None of them is in the JSON.
+	OwnScope   bool   `json:"-"`
+	Inside     int    `json:"-"`
+	InsideComm string `json:"-"`
+	UsageFrom  string `json:"usage_from"`
 	Usage
 	Limits    Limits    `json:"limits"`
 	Model     string    `json:"model"`
@@ -284,8 +286,8 @@ func (m *Monitor) Take(in Input) Snapshot {
 			s.Limited = strings.Contains(cg, "/claude.slice/")
 			s.SharedWith = inScope[cg] - 1
 			if s.Limited && s.SharedWith == 0 {
-				others, ok := outsideTree(filepath.Join(in.CgroupRoot, cg), children, live.PID)
-				s.OwnScope, s.Others = ok && len(others) == 0, others
+				anc, comm, ok := ancestorIn(filepath.Join(in.CgroupRoot, cg), in.ProcRoot, live.PID)
+				s.OwnScope, s.Inside, s.InsideComm = ok && anc == 0, anc, comm
 			}
 			if u, l, ok := readCgroup(filepath.Join(in.CgroupRoot, cg)); ok && s.Limited {
 				s.Limits = l

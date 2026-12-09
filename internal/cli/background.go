@@ -209,7 +209,7 @@ func sessionAction(d Deps, a tui.Action) string {
 		}
 		return note
 	case tui.ActSuspend:
-		note, err := suspendSession(d, a.Session, a.Kind == tui.ActRestart)
+		note, err := suspendSession(d, a.Session, false)
 		if err != nil {
 			return err.Error()
 		}

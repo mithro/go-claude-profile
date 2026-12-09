@@ -174,13 +174,17 @@ All of them go through `Deps.Run`, so the tests record the commands.
   reason). Picks up the installed Claude Code, the profile's
   current settings and the session's own flags.
 - **Limits** (running in a scope of its own: `limited`, and its
-  scope's `cgroup.procs` holding only the session's PID and those below
-  it, checked when the form is asked for and again just before
+  scope's `cgroup.procs` holding none of the session's ancestors (its
+  parent, the parent's parent, … up to pid 1, read from `/proc` at the
+  check: `monitor.ancestorIn`; a process forked since, or an orphan
+  adopted by pid 1, is no ancestor, so neither refuses it or flips its
+  usage between readings), checked when the form is asked for and again just before
   set-property, with the same scope the form was filled from, else "the
   session restarted; open the form again"; no rule on the scope's name,
-  which older systemd gives differently; a scope that also holds
-  processes it did not start is refused with their PIDs, and its usage is
-  the session's processes'): a small form with `MemoryHigh`, `MemoryMax`,
+  which older systemd gives differently; a session started inside its
+  scope is refused with "its scope is <scope>, which it was started
+  inside (by PID <ancestor> <comm>); limits there would apply to that
+  too", and its usage is its processes'): a small form with `MemoryHigh`, `MemoryMax`,
   `MemorySwapMax`, `CPUQuota` and `TasksMax`, filled with the values in
   force, applied with `systemctl --user set-property --runtime <scope>
   K=V …` (sorted; `CPUQuota=infinity` is sent as `CPUQuota=`, which

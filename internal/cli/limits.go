@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -86,8 +85,8 @@ func parseLimit(prop, value string) (string, error) { return slice.ParseLiveLimi
 // limitsOf is the running session s as the monitor reads it (its scope and
 // the limits in force) and its profile's slice, or why its limits cannot be
 // changed: only a session in a scope of its own, inside claude-profile's
-// slices, has limits that are its alone. Its own is a scope whose processes
-// are all the session's process and those below it (monitor.Session's
+// slices, has limits that are its alone. Its own is a scope that no
+// process above it (its parent, theirs, …) is in (monitor.Session's
 // OwnScope), whatever systemd named it: a tmux server started from another
 // Claude puts its panes' sessions in that Claude's scope. Found by its ID
 // among the running sessions, with no transcript read.
@@ -116,16 +115,9 @@ func limitsOf(d Deps, w *world, s sessions.Session) (monitor.Session, monitor.Sl
 		return monitor.Session{}, monitor.Slice{}, fmt.Errorf("limits: %s has no scope of its own in its profile's slice (started outside claude-profile)", title)
 	case ms.SharedWith > 0:
 		return monitor.Session{}, monitor.Slice{}, fmt.Errorf("limits: %s shares its scope with %d other session(s), whose limits these are too", title, ms.SharedWith)
-	case len(ms.Others) > 0:
-		pids := make([]string, 0, min(len(ms.Others), 4))
-		for _, pid := range ms.Others[:min(len(ms.Others), 3)] {
-			pids = append(pids, strconv.Itoa(pid))
-		}
-		if len(ms.Others) > 3 {
-			pids = append(pids, "…")
-		}
-		return monitor.Session{}, monitor.Slice{}, fmt.Errorf("limits: %s's scope %s also holds processes it did not start (PID %s), whose limits these are too",
-			title, ms.Scope, strings.Join(pids, ", "))
+	case ms.Inside > 0:
+		return monitor.Session{}, monitor.Slice{}, fmt.Errorf("limits: %s: its scope is %s, which it was started inside (by PID %d %s); limits there would apply to that too",
+			title, ms.Scope, ms.Inside, ms.InsideComm)
 	case !ms.OwnScope:
 		return monitor.Session{}, monitor.Slice{}, fmt.Errorf("limits: %s's scope %s cannot be told to hold only its processes (its cgroup.procs cannot be read)", title, ms.Scope)
 	}
