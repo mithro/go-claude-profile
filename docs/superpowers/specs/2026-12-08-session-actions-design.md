@@ -1,0 +1,257 @@
+# Session actions in the monitor and the picker
+
+Status: approved by the owner (8 December 2026). Plans:
+`docs/superpowers/plans/2026-12-08-session-actions-{a-tmux-saver,b-screens,c-actions}.md`.
+
+## Why
+
+The monitor shows every session and what it uses, but nothing can be done
+from it: to restart a session on a new Claude Code, to stop one that is
+using too much, or to move one to another profile, the owner goes to its
+window, or to another command. The owner asked for those actions in the
+monitor, and for the monitor and the picker (`claude-profile` with no
+arguments) to work the same way and look the same: one set of marks and
+colours, one set of keys.
+
+## Goals
+
+- From the monitor, on a session's row: **go to its window**, **suspend**
+  it, **resume** it, **restart** it, **change its limits** while it runs,
+  and **move** it to another profile.
+- The same actions, with the same keys, on a session in the picker.
+- The same marks and colours in both screens, from one place in the code.
+- The same keys for the same things everywhere else they meet
+  (reloading, help, settings).
+
+## Non-goals
+
+- Ending a session without keeping it resumable (no "kill").
+- Changing a profile's slice limits or `config.json` from the monitor: the
+  owner chose live limits on the session alone. The picker's `s`
+  (settings) stays the way to change a profile.
+- Actions on a session in no tmux pane beyond those that need no pane
+  (limits; move once it is not running): there is no pane to put a
+  placeholder in.
+- Actions on Chromes' rows.
+
+## Anti-goals
+
+- Losing work silently. A session that is busy, waiting, or has a draft
+  or a dialog open is not suspended, restarted or moved; a move asks
+  first, and a question is answered only by a key typed after it was
+  shown.
+- An action that leaves the session neither running nor resumable.
+- Loosening any security rule of the project (no TCP port, no secret on a
+  command line).
+
+## Decided with the owner (8 December 2026)
+
+- **The picker's marks and colours**, in both screens, plus a mark for
+  waiting: busy `●` yellow, idle `◐` green (faint after 15 minutes),
+  suspended `‖` cyan, past `○` faint, outdated `▲` yellow, remote control
+  `⇄` magenta.
+- **Suspend puts the `claude-resume <id>` placeholder in the session's
+  pane**, as a tmux restore does: Claude stops, and the pane shows the
+  conversation and waits for Enter. Resume is that Enter. Restart is
+  suspend then resume. Move is suspend, move, resume in the new profile.
+- **Suspending is go-tmux-saver's `claude-suspend`**, extended where it
+  falls short, not something claude-profile does itself: it ends Claude
+  with `/exit` and types the placeholder at the shell Claude returns to,
+  so a shell the person typed `claude` at, its jobs and its environment
+  survive; and it **keeps the session's flags**, so that the resume (and
+  so a restart or a move) starts Claude as it was started. Its
+  `claude-resume` and `claude-suspend` learn claude-profile's profiles.
+- **Limits are the running session's own scope, live**
+  (`systemctl --user set-property --runtime`), gone when it ends.
+- **Enter on a row opens a menu** of what can be done to it, each with its
+  letter; the same letters work without the menu, in both screens.
+
+## Approaches considered
+
+- *Suspend.* (a) Put the placeholder in the pane (chosen: the session
+  stays where it was, resumable with one key, the same state a tmux
+  restore leaves). (b) Stop Claude and leave a shell: simpler, but the
+  session becomes a past one and the pane forgets it.
+- *Who suspends.* (a) go-tmux-saver's `claude-suspend` (chosen by the
+  owner: it already exits Claude cleanly, keeps the shell, refuses a
+  pane with a draft, a dialog or a turn running, and saves the pane's
+  output for the placeholder). (b) claude-profile with `tmux
+  respawn-pane -k`: no second program, but it ends the pane's shell and
+  its jobs, and loses the session's flags.
+- *Choosing an action.* (a) Enter opens a menu, letters as shortcuts
+  (chosen: discoverable, and the letters are learnt from the menu).
+  (b) Letters only, listed by `?`: fewer keystrokes, nothing to discover.
+- *Marks.* The picker's (chosen), the monitor's, or a new set.
+- *Running the actions.* (a) In the claude-profile process, through
+  `Deps.Run` (tmux, systemctl) and `internal/migrate` (chosen: one place,
+  testable with the fakes the tests already have). (b) By running
+  `claude-profile` subcommands: a second process for nothing.
+
+## The design
+
+### Marks and colours
+
+One table in a package of its own, `internal/marks` (both
+`internal/monitor` and `internal/tui` read it, and `tui` imports
+`monitor`), gives each state its mark and colour, and both screens and
+both help screens read it:
+
+| state | mark | colour |
+|---|---|---|
+| busy | `●` | yellow |
+| idle | `◐` | green; faint after 15 minutes idle |
+| waiting (for an answer or a permission) | `◐` | bold red |
+| suspended | `‖` | cyan (the monitor's row text grey) |
+| past | `○` | faint |
+| outdated version | `▲` | yellow |
+| remote control | `⇄` | magenta; `✗` red when its login has failed |
+
+Waiting is new in the picker; bold red is this design's call (yellow and
+green are taken, and waiting is the state that needs the person). The
+monitor's `RC` column shows `⇄`, `✗` or `·`; its `VERSION` column shows
+`▲2.1.337` for an outdated version (was `2.1.337*`); `STATE` keeps the
+words (`busy`, `idle`, `waiting`, `suspended`).
+
+### Keys
+
+The same in both screens:
+
+| key | does |
+|---|---|
+| Enter | opens the action menu of the row (on a profile in the picker, what it does now) |
+| `w` | go to the session's tmux window |
+| `z` | suspend |
+| `r` | resume (a suspended session; in the picker also a past one); on a profile row in the picker, as now, jump to the sessions to resume |
+| `R` | restart |
+| `L` | change limits |
+| `m` | move to another profile |
+| Ctrl-R | read / load everything again (the monitor's `r` moves here) |
+| `o` | the monitor's column options (were `s` and `c`, which mean settings and Chrome in the picker) |
+| `?` | help, with the marks and the keys (new in the monitor) |
+
+The menu lists only the actions the row allows, each with its letter and
+a word on why the others are missing ("no tmux pane"). Its first entry is
+what Enter did before (go to the window, or resume a past session), so
+Enter Enter keeps the old one-step habit at the cost of one key.
+
+### What each action does
+
+All of them go through `Deps.Run`, so the tests record the commands.
+
+- **Go to the window**: as `goto` does now (`tmux switch-client` and
+  `select-window`). In the picker it ends the picker, as now; in the
+  monitor it leaves the monitor running.
+- **Suspend** (a running session in a tmux pane): `claude-suspend --pane
+  <pane>` (new; see below). It refuses, and the footer gives its reason,
+  when the session is busy, waiting, has a draft in its input box or a
+  dialog open: no question is asked, because nothing is ever interrupted.
+  Without `claude-suspend` on `PATH`, suspend is refused with that reason.
+- **Resume** (suspended): `tmux send-keys -t <pane> Enter` to the
+  placeholder, after checking the pane still runs `claude-resume <id>`.
+  (Past, picker only: as now.)
+- **Restart** (running, in a pane): `claude-suspend --pane <pane>
+  --restart`, which types the placeholder with `--now`, so it resumes
+  without waiting for Enter. Refused when suspend would be. Suspended: the
+  same as resume. Picks up the installed Claude Code, the profile's
+  current settings and the session's own flags.
+- **Limits** (running in a scope of its own: `limited`, shared with no
+  other session): a small form with `MemoryHigh`, `MemoryMax`,
+  `CPUQuota` and `TasksMax`, filled with the values in force, applied
+  with `systemctl --user set-property --runtime <scope> K=V …`. Values
+  are checked first (sizes with K/M/G, a percentage, `max`).
+- **Move**: choose the profile (the migrate picker's list), then: a
+  running session is suspended (refused when suspend would be), moved with
+  `internal/migrate` (`--move`), and resumed by Enter to its
+  placeholder, which finds it in its new profile; a suspended or past
+  one is moved and, if suspended, resumed the same way. Refusals are
+  migrate's own (into `default`, a session running elsewhere). When the
+  move fails after the suspend, the session is left suspended in its old
+  profile and the footer says so; Enter in its pane resumes it there.
+
+After an action the screen stays, says what was done (or why not) on its
+footer line, and reads everything again.
+
+### What changes in go-tmux-saver
+
+Its own pull requests, in `mithro/go-tmux-saver`, before the actions here:
+
+1. **Profiles.** The registry is read from every `~/.claude*/sessions/`
+   and transcripts found in every `~/.claude*/projects/` (as the rcfiles
+   `claude-resume` does now), and the placeholder resumes through
+   `claude-profile run -- --resume <id>` when claude-profile is
+   installed, so the session starts in the profile that holds it, and
+   in its scope.
+2. **Flags.** `claude-suspend` reads the Claude process's command line
+   from `/proc` and hands its flags to the placeholder (`claude-resume
+   <id> --saved-output F -- <flags>`, shell-quoted), which passes them on
+   (`claude-profile run -- --resume <id> <flags>`). An old `--resume`,
+   `--continue`, `-p`/`--print` or a prompt argument is not passed on.
+   Remote control is a session setting Claude Code keeps itself; if a
+   trial shows it is not, that is a follow-up.
+3. **One pane.** `claude-suspend --pane %N` suspends that pane alone,
+   `--json` says what it did or why not, for claude-profile to read, and
+   `--restart` makes the placeholder resume at once (`claude-resume
+   --now`).
+5. **Without claude-profile**, the placeholder resumes with `claude`
+   and, for a session outside `~/.claude`, the `CLAUDE_CONFIG_DIR` it
+   was found in (a Claude's registry is read from its own
+   `CLAUDE_CONFIG_DIR`, from `/proc/<pid>/environ`).
+4. **Install** on this machine: `setup install` replaces
+   `~/bin/claude-resume` only when it is a known predecessor; the rcfiles
+   script has changed since its checksum was recorded, so the link is
+   made by hand (or the checksum list updated) as part of this step.
+
+claude-profile recognises the placeholder by its command line as now
+(`claude-resume <uuid>`), so nothing changes in `sessions`.
+
+### Where it is built
+
+- `internal/marks`: the table (a package of its own, not a file of `internal/tui`, because `internal/monitor` draws from it too); `internal/tui`: a menu mode shared by `Model`
+  and `Monitor`; new `ActionKind`s (`ActSuspend`, `ActResume`,
+  `ActRestart`, `ActLimits`, `ActMove`, `ActGoto` reused) that stay
+  (`Stays`), carrying the session; the questions use the guarded input
+  the migrate picker has (`ActAsk`): the picker's and the monitor's
+  loop discard typed-ahead keys when a question comes up, and only then.
+- `internal/cli/actions.go`: the actions, one function each, shared by
+  the picker and the monitor, each also a subcommand for scripts and
+  tests: `claude-profile suspend|restart|limits <session>`
+  (`resume` and `migrate` exist). Their output is one line saying what
+  was done.
+- `internal/monitor`: rows carry what the menu needs (pane, scope,
+  state), already in `Session`.
+
+### Testing
+
+- Model tests for the menu, the keys and the questions in both screens
+  (including keys typed before a question, which must not answer it).
+- CLI tests with the recording `Run`: the exact `claude-suspend`, tmux
+  and systemctl commands for each action and each refusal.
+- go-tmux-saver: its own tests for profiles and flags, and its
+  `claude-integration` CI (a real Claude) for the round trip.
+- A trial by hand in a private tmux server with a fake home and a fake
+  `claude` (never the real one), then on one real session the owner picks.
+
+## Left to the builder
+
+- The menu's look (a box over the table or a line at the foot), within
+  the fixed-width rule.
+- The limits form's layout and how a value is typed.
+- How the footer's message is shown and for how long.
+
+## Calls made in this design (for the owner to check)
+
+1. Waiting is bold red.
+2. Enter's menu has the old Enter first (Enter Enter for the old habit).
+3. The monitor's `r` (read now) becomes Ctrl-R; its column settings move
+   from `s`/`c` to `o`.
+4. Letters: `w` window, `z` suspend, `r` resume, `R` restart, `L` limits,
+   `m` move.
+5. Restart is `claude-suspend --restart`: the placeholder resumes at once.
+6. Each action is also a subcommand. Only a move asks first in the
+   screens; the subcommand goes ahead: it is the person's own command.
+7. The limits form shows the profile's slice limit beside each value and
+   warns about a value above it, which would have no effect; it has
+   `MemoryHigh`, `MemoryMax`, `MemorySwapMax`, `CPUQuota` and `TasksMax`
+   (not `CPUWeight`, a share rather than a limit).
+8. A move that fails after the suspend leaves the session suspended where
+   it was.

@@ -334,8 +334,9 @@ a full-screen picker:
   [`default` is Claude Desktop's](#default-is-claude-desktops)); then the
   accounts, each in its colour (the one the status line and the Chrome
   themes use), with their profiles and "+ new profile". Beside a
-  profile: sessions running (a yellow `●` when one is busy, a green `◐`
-  when all are idle), `‖` suspended, `▲` running on another Claude Code
+  profile: sessions running (a bold red `◐` when one is waiting for an answer or a
+  permission, else a yellow `●` when one is busy, else a green `◐` when all
+  are idle), `‖` suspended, `▲` running on another Claude Code
   version than the installed one, or on one whose file has been deleted
   (see [Sessions on an old Claude Code](#sessions-on-an-old-claude-code)).
   A session's row has `▲` (yellow) after the version when it is not the
@@ -385,8 +386,8 @@ a full-screen picker:
 | Enter on `⌂ … + create` | Create the account's own profile, log it in and start a session in it (see above). → does nothing there, as on "+ new profile". A name that cannot be used (a directory in the way) is refused there, with the reason. |
 | `1`-`9` | That profile (`default`, which is Claude Desktop's, has no number, and an own profile to create has none). |
 | `n` / `N` | A new session: where the Tab switch says / in a new tmux window. |
-| `r` | Onto the newest session that can be resumed. |
-| Enter on a session | Running or suspended: go to its tmux window. Past: resume it, from the directory it was started in. |
+| `r` | On a past session, resumes it at once. On a suspended one it says why the menu's resume cannot be done (`needs claude-suspend`). On a profile or a running session it moves the cursor onto the newest past session. |
+| Enter on a session | Opens the session's menu: `w` go to its tmux window, `z` suspend, `r` resume, `R` restart, `L` limits, `m` move. The first item is what Enter did before the menu, so Enter, Enter goes to a running or suspended session's window, or resumes a past one from the directory it was started in. An item that cannot be done yet is faint, with why (`needs claude-suspend`, `not yet`, `no tmux pane`), and choosing it only says so. On a session the same letters work without the menu. Esc closes it. Enter on the profile or `r` and then Enter resumes at once, as before. |
 | `s` | Open the profile's `settings.json` in `$VISUAL` or `$EDITOR`; the picker comes back when the editor closes. |
 | `c` | Choose the profile's default Chrome. One logged in as another account than the profile is shown in yellow, and choosing it says so. |
 | `p` | The profile's plugins (on, off, installed), skills, MCP servers, marketplaces, claude.ai connectors (on or denied) and whether plugins synced from claude.ai are on. |
@@ -635,9 +636,9 @@ and marked `⌂`), each account's Chromes after its profiles:
      proj
        ◐ 2:ship    shipments                      waiting       0% 560M/8.0G  2.2G    88 opus-5-5     1.3M  244k
        ● 3:monitor monitor fixes                  busy         96% 2.3G/8.0G  5.5G   367 fable-5-2    234k  145k
-       ○ 5:docs    write the docs                 suspended      ·         ·     ·     · opus-5-5      88k  120k
+       ‖ 5:docs    write the docs                 suspended      ·         ·     ·     · opus-5-5      88k  120k
    ◇ Chrome work  (2 may drive, 1 selected)       running       1%    194M/-  904M   295
- ↑↓ rows  ←→ columns  s settings  r read now  q quit   columns ◀0 4▶
+ ↑↓ rows  ←→ columns  Ctrl-R read  Enter ? o q   columns ◀0 4▶
 ```
 
 - **The rows are a tree:** each account (with a blank line above it),
@@ -645,8 +646,9 @@ and marked `⌂`), each account's Chromes after its profiles:
   they are in (in the order of the tmux sessions' names, then of the
   windows' indexes; the sessions in no tmux pane last, under `(no
   tmux)`), and the account's Chromes.
-- **On the left, and never scrolled:** the mark (`●` busy, `◐` not,
-  yellow while waiting for an answer or a permission, `○` suspended), **`WHERE`** (the
+- **On the left, and never scrolled:** the mark (the picker's, one table
+  for both: `●` yellow busy, `◐` green idle, faint after 15 minutes,
+  `◐` bold red waiting for an answer or a permission, `‖` cyan suspended), **`WHERE`** (the
   window's index and name, `3:monitor`, as wide as the longest window
   name so that every one is whole; cut only on a terminal too narrow for
   it) and **`NAME`**.
@@ -674,13 +676,13 @@ and marked `⌂`), each account's Chromes after its profiles:
   the conversation as the last request sent it (input and cached input).
 - **`AGENTS`** is sub-agents at work (their transcript was written in the
   last 30 seconds) over sub-agents started.
-- **`VERSION`** is the Claude Code the session runs, with `*` (and in
+- **`VERSION`** is the Claude Code the session runs, with `▲` before it (in
   yellow) when it is not the one installed now (in the title line), and
-  `!` (in bold red) when its file has been deleted: the session started
+  `!` after it (in bold red) when its file has been deleted: the session started
   before an update, and a restart would take it. See
   [Sessions on an old Claude Code](#sessions-on-an-old-claude-code).
-- **`RC`** is remote control: `●` (green) the session has a
-  remote-control session; `✗` (red) it has one, and its account's
+- **`RC`** is remote control: `⇄` (magenta) the session has a
+  remote-control session; `✗` (bold red) it has one, and its account's
   `.claude.json` records remote control's login as failed, until the time
   recorded there; `·` it has none. Whether the connection is up this
   moment cannot be read from this machine.
@@ -692,7 +694,7 @@ and marked `⌂`), each account's Chromes after its profiles:
   and threads (its scope's when nothing else runs in that scope, else its
   processes'), and how many
   sessions may drive it and have selected it.
-- **A suspended session** (in dark grey, `○`, `STATE` `suspended`) is one a
+- **A suspended session** (its row in dark grey, its mark a cyan `‖`, `STATE` `suspended`) is one a
   `claude-resume` placeholder holds in a tmux pane, as `sessions` finds
   them, under the profile whose directory has its transcript. It runs no
   process, so it has no CPU, memory or threads (`·`), no version, remote
@@ -714,10 +716,11 @@ brightness even on a dimmed (idle or suspended) row: `↑` `↓` move it,
 follow it. It steps over the blank lines. A new reading leaves it on the same session (or profile, or
 Chrome), wherever that now is.
 
-**Settings** (`s` or `c`) list the columns: `↑` `↓` choose one, `-` and `+` (or
+**Settings** (`o`) list the columns: `↑` `↓` choose one, `-` and `+` (or
 `←` `→`) move it left and right, space shows or hides it, `0` puts the
-default back, and Esc, Enter, `s` or `q` close the list. The order and
-what is hidden are kept in `$XDG_STATE_HOME/claude-profile/monitor.json`
+default back, and Esc, Enter, `o` or `q` close the list. `s` and `c`, the
+keys of earlier versions, say `Columns: o.` in the footer and do nothing
+else. The order and what is hidden are kept in `$XDG_STATE_HOME/claude-profile/monitor.json`
 (`~/.local/state/…`) for the next time, and `--once` uses them too, with
 as many columns as fit the terminal's width, or every one when its
 output is not a terminal.
@@ -742,7 +745,13 @@ leaving, by terminals that keep one), and in tmux the window is named
 it again, when its `automatic-rename` is on), unless it has been named
 something else meanwhile.
 
-Keys: `r` reads now, `q` or Esc quits. Where the screen cannot open (stdin
+Keys, as in the picker: `?` opens the help (keys and symbols; Esc, `?` or
+`q` close it), `o` the columns, `Ctrl-R` reads again, `q` or Esc quits.
+`Enter` on a session opens its menu, drawn over the table under its row (above it when there is no room): `w` go to its window (the monitor stays, and a window that cannot be reached is said on the footer), `z` suspend, `r` resume, `R` restart, `L` limits, `m` move; ↑↓ and Enter choose, a letter chooses its item, Esc closes, and no other key acts while it is open. An item that cannot be done yet is faint with why, and choosing it only says so; the menu closes, with a note, when its session has gone, is in another state or has moved to another tmux pane. Enter on any other row does nothing. The letters also work without the menu on a session. `r` on a session whose menu has a resume (a suspended one) does what the menu does, which says `needs claude-suspend` for now; on any
+other row it says `Read again: Ctrl-R.`; a note stays on the footer line until
+the next key.
+
+Where the screen cannot open (stdin
 is not a terminal), `monitor` is a usage error that names `--once` and
 `--json`. Besides its columns file and the tmux window's name, the monitor
 changes nothing: it starts and stops nothing.
@@ -777,8 +786,8 @@ conversation.
   `/restart`, and is shown as `2.1.339 (file replaced)`. Only the
   installer's `versions/` files count: a Claude Code run through `node`
   is not marked when an upgrade of node replaces `node`.
-- **Where it is shown:** the monitor's `VERSION` column (`*` yellow, `!`
-  bold red for a deleted file); the monitor's title line, `2 outdated:
+- **Where it is shown:** the monitor's `VERSION` column (`▲` yellow before it, `!`
+  bold red after it for a deleted file); the monitor's title line, `2 outdated:
   /restart`, only while there are some (on a narrow terminal it is the
   first part of the line to go); the end of `monitor --once`, a sentence
   saying how many and what to type; the picker's sessions (`▲` yellow,
@@ -1070,7 +1079,7 @@ reserved: it reports on it, and starts and changes nothing in it.
   starts with the cursor on it when there is another profile, and on it
   `n`, `N`, `r`, `s`, `c` and Enter on a past session only say that it is
   reserved. Its sessions and its plugins can still be looked at, and
-  Enter on a running one goes to its tmux window.
+  Enter, Enter on a running one goes to its tmux window.
 - **Still reported:** `list`, `sessions`, `show`, `which` and `doctor`
   show it, its account and its sessions; `chrome default` and `settings
   --path default` print what is set. The JSON of `list`, `which` and

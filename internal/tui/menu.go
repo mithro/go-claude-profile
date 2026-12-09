@@ -1,0 +1,227 @@
+package tui
+
+import (
+	"strings"
+
+	"github.com/mithro/go-claude-profile/internal/sessions"
+	"github.com/mithro/go-claude-profile/internal/term"
+)
+
+// What a session can be told to do from its menu. An item whose action
+// cannot be done yet has a Why and is never chosen.
+const (
+	whyNeedsSuspend = "needs claude-suspend"
+	whyNotYet       = "not yet"
+	whyNoPane       = "no tmux pane"
+)
+
+// MenuItem is one line of a Menu. Key is the letter that chooses it. Why,
+// when not empty, is what keeps the item from being chosen: it is drawn
+// faint after the label, and is what choosing it says.
+type MenuItem struct {
+	Key   rune
+	Label string
+	Kind  ActionKind
+	Why   string
+}
+
+// Menu is what can be done to one session: the screens draw it over their
+// table and send it the keys until it closes.
+type Menu struct {
+	Title string
+	Items []MenuItem
+	Cur   int
+}
+
+// Abilities is what the machine can do beyond what claude-profile does
+// itself. The screens' Can field holds it.
+type Abilities struct{ Suspend bool }
+
+// menuKeys are the letters a session's menu answers to, in the order of
+// its items; the screens give them the same meaning with no menu open.
+const menuKeys = "wzrRLm"
+
+// SessionMenu is the menu of s. The first item is what Enter did before
+// there was a menu (go to its window; in the picker, resume a past
+// session), so Enter twice is still the old Enter. An action that does not
+// make sense for the session is left out; one that cannot be done has a Why.
+func SessionMenu(s sessions.Session, inPicker bool, can Abilities) Menu {
+	suspendWhy := whyNeedsSuspend
+	if can.Suspend {
+		suspendWhy = whyNotYet // plan C makes these real
+	}
+	title := s.Label
+	if title == "" {
+		title = s.ID
+	}
+	var items []MenuItem
+	add := func(key rune, label string, kind ActionKind, why string) {
+		items = append(items, MenuItem{Key: key, Label: label, Kind: kind, Why: why})
+	}
+	pane := ""
+	if s.Tmux == nil {
+		pane = whyNoPane
+	}
+	add('w', "go to its window", ActGoto, pane)
+	// A suspended session is already suspended; restarting it is resuming.
+	if s.State == sessions.Running {
+		add('z', "suspend", ActSuspend, suspendWhy)
+	}
+	switch {
+	case s.State == sessions.Suspended:
+		add('r', "resume", ActResume, whyNeedsSuspend)
+	case s.State == sessions.Past && inPicker:
+		add('r', "resume", ActResume, "")
+	}
+	if s.State != sessions.Past {
+		add('R', "restart", ActRestart, suspendWhy)
+	}
+	add('L', "limits", ActLimits, whyNotYet)
+	add('m', "move", ActMove, whyNotYet)
+	// The old Enter goes first.
+	first := -1
+	switch {
+	case s.State == sessions.Past && inPicker:
+		first = slicesIndexKey(items, 'r')
+	case s.Tmux != nil:
+		first = 0
+	}
+	if first > 0 {
+		it := items[first]
+		items = append([]MenuItem{it}, append(items[:first:first], items[first+1:]...)...)
+	}
+	return Menu{Title: title, Items: items}
+}
+
+func slicesIndexKey(items []MenuItem, key rune) int {
+	for i, it := range items {
+		if it.Key == key {
+			return i
+		}
+	}
+	return -1
+}
+
+// Item is the one a letter chooses, nil for none.
+func (m Menu) Item(key rune) *MenuItem {
+	if i := slicesIndexKey(m.Items, key); i >= 0 {
+		it := m.Items[i]
+		return &it
+	}
+	return nil
+}
+
+// Key applies a key. chosen is the item Enter or its letter chose (it may
+// have a Why: the caller says that instead of acting); closed says the menu
+// is done, chosen or not.
+func (m *Menu) Key(k term.Key) (chosen *MenuItem, closed bool) {
+	move := func(d int) {
+		m.Cur = max(0, min(m.Cur+d, len(m.Items)-1))
+	}
+	switch {
+	case k.Type == term.KeyEsc:
+		return nil, true
+	case k.Type == term.KeyUp, k.Type == term.KeyRune && k.Rune == 'k':
+		move(-1)
+	case k.Type == term.KeyDown, k.Type == term.KeyRune && k.Rune == 'j':
+		move(1)
+	case k.Type == term.KeyEnter:
+		if m.Cur >= 0 && m.Cur < len(m.Items) {
+			it := m.Items[m.Cur]
+			return &it, true
+		}
+	case k.Type == term.KeyRune:
+		if i := slicesIndexKey(m.Items, k.Rune); i >= 0 {
+			m.Cur = i
+			it := m.Items[i]
+			return &it, true
+		}
+	}
+	return nil, false
+}
+
+// boxWidth is the menu's fixed width: its widest item and the box round it,
+// at most width.
+func (m Menu) boxWidth(width int) int {
+	w := term.Width(" " + m.Title + " ")
+	for _, it := range m.Items {
+		w = max(w, term.Width(itemText(it)))
+	}
+	return max(min(w+4, width), 0)
+}
+
+func itemText(it MenuItem) string {
+	t := string(it.Key) + "  " + it.Label
+	if it.Why != "" {
+		t += " — " + it.Why
+	}
+	return t
+}
+
+// Lines is the menu as a box no wider than width, plain: the current item
+// is marked with >.
+func (m Menu) Lines(width int) []string { return m.draw(width, false) }
+
+// draw is Lines, and with colour the current item reversed and a Why faint.
+func (m Menu) draw(width int, colour bool) []string {
+	bw := m.boxWidth(width)
+	if bw < 5 {
+		return nil
+	}
+	iw := bw - 4
+	title := term.Truncate(" "+term.Printable(m.Title)+" ", bw-2)
+	out := []string{"┌" + title + strings.Repeat("─", bw-2-term.Width(title)) + "┐"}
+	for i, it := range m.Items {
+		head := term.Truncate(term.Printable(string(it.Key)+"  "+it.Label), iw)
+		rest := ""
+		if it.Why != "" {
+			rest = term.Fit(" — "+it.Why, iw-term.Width(head))
+		}
+		rest += strings.Repeat(" ", max(iw-term.Width(head)-term.Width(rest), 0))
+		cur := i == m.Cur
+		switch {
+		case cur && colour:
+			out = append(out, "│"+sgr("7", " "+head+rest+" ")+"│")
+		case colour && it.Why != "":
+			out = append(out, "│ "+head+sgr("2", rest)+" │")
+		case cur:
+			out = append(out, "│>"+head+rest+" │")
+		default:
+			out = append(out, "│ "+head+rest+" │")
+		}
+	}
+	return append(out, "└"+strings.Repeat("─", bw-2)+"┘")
+}
+
+// over puts the menu on lines[first:last], in a screen width wide, as a box
+// whose top is just under row anchor (the session's), or above it when it
+// does not fit below. Each line it covers is replaced whole, to the width of
+// the screen: nothing of the table is cut in the middle of a coloured cell.
+func (m Menu) over(lines []string, first, last, anchor, width int, colour bool) {
+	box := m.draw(width-1, colour)
+	if len(box) == 0 {
+		return
+	}
+	start := anchor + 1
+	if start+len(box) > last {
+		start = anchor - len(box)
+	}
+	start = max(start, first)
+	bw := m.boxWidth(width - 1)
+	for i, l := range box {
+		if at := start + i; at >= first && at < last && at < len(lines) {
+			lines[at] = " " + l + strings.Repeat(" ", max(width-1-bw, 0))
+		}
+	}
+}
+
+// samePane reports whether two readings of a session have it in the same
+// tmux pane: the registry's record and the pane found, which a suspended
+// session's placeholder has without the record, and which is gone when the
+// pane can no longer be reached.
+func samePane(a, b sessions.Session) bool {
+	if a.TmuxRef != b.TmuxRef || (a.Tmux == nil) != (b.Tmux == nil) {
+		return false
+	}
+	return a.Tmux == nil || (a.Tmux.Socket == b.Tmux.Socket && a.Tmux.PaneID == b.Tmux.PaneID)
+}

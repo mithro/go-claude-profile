@@ -201,6 +201,10 @@ func TestScanFindsSuspendedSessionsAndTheirProfile(t *testing.T) {
 	if c := snap.Count("one", "9.9.9"); c.Running != 1 || c.Outdated != 0 {
 		t.Errorf("counts for one (version unknown is not outdated): %+v", c)
 	}
+	waiting := Snapshot{Live: []Session{{Profile: "one", Status: "waiting"}, {Profile: "one", Status: "busy"}, {Profile: "two", Status: "waiting"}}}
+	if c := waiting.Count("one", ""); c.Running != 2 || c.Waiting != 1 || c.Busy != 1 {
+		t.Errorf("counts of waiting: %+v", c)
+	}
 }
 
 func TestListOrder(t *testing.T) {

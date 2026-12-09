@@ -177,7 +177,8 @@ environment.
   profile". (Until launch presets were removed, which
   `2026-12-07-names-and-configs-design.md` decided, a profile's presets
   had rows of their own under it.) Per profile: running sessions (a yellow `●` when any is busy,
-  else a green `◐`; `○` for none), suspended (`‖`), running on another version
+  else a green `◐`; `○` for none; a bold red `◐` when any is waiting for an
+  answer or a permission, the most urgent state winning), suspended (`‖`), running on another version
   than the installed one or on a deleted file (`▲`). A session's row has
   `▲` (yellow) in its outdated cell, or `!` (red) when its file has been
   deleted, shown even before the installed version is known.
@@ -191,9 +192,11 @@ environment.
 - **Colours.** An account's is `38;5;<xterm>` with the index
   `list --json` reports (`config.ColourFor`), so the picker cannot
   disagree with the status line, which reads that output. An account
-  without a configured colour has the reserved grey, 243. State colours
-  are the basic ones: yellow busy and out of date, green recently active,
-  dim idle and past, cyan suspended, magenta remote control. `NO_COLOR`
+  without a configured colour has the reserved grey, 243. State marks and
+  colours are one table, `internal/marks`, which the monitor draws from
+  too: yellow `●` busy, green `◐` idle (faint after 15 minutes), bold red
+  `◐` waiting, cyan `‖` suspended, faint `○` past; yellow `▲` out of date,
+  magenta `⇄` remote control. `NO_COLOR`
   turns colours off; bold, dim and reverse stay.
 
 ### The reserved profile
@@ -203,7 +206,7 @@ environment.
 profile's, without a number, and can be entered: its sessions and its
 plugins are information. `n`, `N`, `r`, `s`, `c`, Enter on New session,
 Settings or Chrome, and Enter on a past session do nothing but say so in
-the note line; Enter on a running or suspended session still goes to its
+the note line; Enter, Enter on a running or suspended session still goes to its
 tmux window, which starts nothing. Its New session row reads "not here:
 reserved for Claude Desktop". With nothing remembered the cursor starts
 on the first profile that is not reserved. The row's cells keep their
@@ -290,7 +293,7 @@ a session`).
 | 1-9 | that profile, into its right pane |
 | n / N | a new session, where the Tab switch says / in a new tmux window |
 | r | onto the newest session that can be resumed |
-| Enter on a session | running or suspended: go to its tmux window; past: resume it |
+| Enter on a session | opens the session's menu (`SessionMenu`): `w` go to its window, `z` suspend, `r` resume, `R` restart, `L` limits, `m` move. Its first item is what Enter did before, so Enter, Enter is the old one-step action (running or suspended: go to its tmux window; past: resume it). Items that cannot be done have a Why, drawn faint and only noted when chosen; the menu letters act on a session without the menu. After `r` or Enter on a profile that lands on a past session, the next Enter resumes at once |
 | s | open the profile's `settings.json` in `$VISUAL`/`$EDITOR`, and come back |
 | ? | every key and what each symbol means |
 | c | choose the profile's default Chrome (writes `config.json`) |
@@ -987,10 +990,10 @@ its own columns file and, in tmux, its window's name.
 - **`WHERE` is the tmux session and `index:name`**, and sits on the left
   with the mark and the name, which never scroll.
 - **A cursor row** that the arrow and page keys move, so that they do
-  something on a terminal tall enough for every row; it will also be
-  where a later "go to this window" acts.
+  something on a terminal tall enough for every row; it is where Enter opens a session's menu: the same `Menu` as the picker's, drawn over the table under the row (above it when it does not fit), at most the screen's width, entries cut with `…`. `w` goes to the window and the monitor stays (the loop's `Action.Keeps`); a failure is the footer note. A reading that no longer has the menu's session closes it with a note, and nothing is done on another row.
+- **The picker's keys.** `?` opens a help screen over the table (the picker's `helpLines`, one source for the key and symbol lines), `o` the columns, Ctrl-R reads again, `q` and Esc quit. `r` means resume, not "read again": on a suspended session it notes `Resume needs claude-suspend.`, elsewhere `Read again: Ctrl-R.`; `s` and `c` note `Columns: o.`. A note shows on the footer line until the next key.
 - **`←` `→` scroll the other columns** one at a time instead of the
-  narrower terminal dropping them, and **a settings list (`s`)** orders,
+  narrower terminal dropping them, and **a settings list (`o`)** orders,
   shows and hides them, kept in the state directory.
 - **The terminal's title** has the figures, and the tmux window is
   named `claude monitor`, whatever its name was (at first only when tmux

@@ -72,3 +72,35 @@ func TestHelpSaysWhatTheMarkMeans(t *testing.T) {
 		t.Errorf("the help does not explain the mark:\n%s", s)
 	}
 }
+
+// Every key of both help screens is followed by a space before its text.
+func TestHelpKeysKeepASpace(t *testing.T) {
+	m := testModel("")
+	screens := map[string][]string{"picker": m.helpLines(100), "monitor": helpLines(100, monitorKeys)}
+	for name, lines := range screens {
+		for _, l := range lines {
+			l = stripSGR(l)
+			for _, bad := range []string{"suspendedsuspended", "Enter Enteropens", "Enter Enterthe"} {
+				if strings.Contains(l, bad) {
+					t.Errorf("%s help runs a key into its text: %q", name, l)
+				}
+			}
+		}
+	}
+	// The text of every line of a screen starts in the same column: the
+	// suspended symbol's line and Enter's are as far in as the others.
+	for name, lines := range screens {
+		col := map[int]bool{}
+		for _, l := range lines {
+			l = stripSGR(l)
+			for _, text := range []string{"suspended in a tmux pane", "move; also PgUp"} {
+				if i := strings.Index(l, text); i >= 0 {
+					col[runeIndex(l, text)] = true
+				}
+			}
+		}
+		if len(col) != 1 {
+			t.Errorf("%s help: the text starts in columns %v", name, col)
+		}
+	}
+}

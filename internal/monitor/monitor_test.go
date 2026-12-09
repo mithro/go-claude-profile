@@ -368,12 +368,12 @@ func TestTheTable(t *testing.T) {
 	if strings.TrimSpace(text(0)) != "" || strings.TrimSpace(text(8)) != "" {
 		t.Errorf("no blank line above each account: %q, %q", text(0), text(8))
 	}
-	for _, want := range []string{"busy", "96%", "7.5G/8.0G", "3.0G", " 14 ", "fable-5-2", "1.2M", "88k", "2/3", "2.1.339 ", "●", "✓work"} {
+	for _, want := range []string{"busy", "96%", "7.5G/8.0G", "3.0G", " 14 ", "fable-5-2", "1.2M", "88k", "2/3", "2.1.339 ", "●", "⇄", "✓work"} {
 		if !strings.Contains(text(4), want) {
 			t.Errorf("%q is not in %q", want, text(4))
 		}
 	}
-	for _, want := range []string{sidB, "waiting", "2.1.337*", "✗", " work"} {
+	for _, want := range []string{sidB, "waiting", "▲2.1.337", "✗", " work"} {
 		if !strings.Contains(text(6), want) {
 			t.Errorf("%q is not in %q", want, text(6))
 		}
@@ -390,15 +390,15 @@ func TestTheTable(t *testing.T) {
 	if !rows[4].Busy || !rows[4].Alert || rows[6].Alert || rows[6].Busy || !strings.Contains(text(10), "no slice") {
 		t.Errorf("busy and alert: %+v, %+v", rows[4], rows[6])
 	}
-	// Colours are for the cells that say something: waiting is yellow, an
-	// outdated Claude Code yellow, remote control on green and failed red.
+	// Colours are for the cells that say something: waiting is bold red, an
+	// outdated Claude Code yellow, remote control on magenta and failed bold red.
 	codes := map[string]string{}
 	for _, seg := range rows[6].Line(all) {
 		if seg.Code != "" {
 			codes[strings.TrimSpace(seg.Text)] = seg.Code
 		}
 	}
-	for text, want := range map[string]string{"◐": "33", "waiting": "33", "2.1.337*": "33", "✗": "31;1"} {
+	for text, want := range map[string]string{"◐": "1;31", "waiting": "1;31", "▲2.1.337": "33", "✗": "1;31"} {
 		if codes[text] != want {
 			t.Errorf("%q is coloured %q, want %q (%v)", text, codes[text], want, codes)
 		}
@@ -426,12 +426,11 @@ func TestTheRemoteControlMarkIsCentred(t *testing.T) {
 	rows := Rows(tableSnap())
 	v := View{Width: 400, Order: []string{"version", "rc", "chrome"}, Where: WhereWidth(rows)}
 	head := Head(v)
-	for i, mark := range map[int]string{4: "●", 6: "✗"} {
+	for i, mark := range map[int]string{4: "⇄", 6: "✗"} {
 		s := rows[i].Text(v)
 		if !strings.Contains(s, "  "+mark+"  ") {
 			t.Errorf("row %d: %q is not between two spaces each side in %q", i, mark, s)
 		}
-		// The last one: a busy row's own mark, on the left, is ● too.
 		if got, rc := term.Width(s[:strings.LastIndex(s, mark)]), at(head, "RC"); got != rc+1 {
 			t.Errorf("row %d: %q at %d, the heading's C at %d:\n%s\n%s", i, mark, got, rc+1, head, s)
 		}

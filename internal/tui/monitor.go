@@ -57,6 +57,19 @@ type Monitor struct {
 
 	settings bool // the list of columns is open
 	setCur   int
+	help     bool   // the help is open
+	note     string // shown on the footer line until the next key
+	// menu is open over the cursor's session, the one with menuID: it is
+	// looked up again when an item is chosen, since a reading may have
+	// come between.
+	menu   *Menu
+	menuID string
+	// menuFor is the session as it was when the menu was built, to tell a
+	// session that has changed state or pane since.
+	menuFor monitor.Session
+	// Can is what the machine can do beyond claude-profile itself; the menus
+	// are made with it.
+	Can Abilities
 }
 
 func NewMonitor() *Monitor {
@@ -122,6 +135,8 @@ func (m *Monitor) rows() []monitor.Row {
 
 func (m *Monitor) Update(msg any) Action {
 	switch t := msg.(type) {
+	case MsgNote:
+		m.note = t.Text
 	case MsgResize:
 		if t.W > 0 && t.H > 0 {
 			m.W, m.H = t.W, t.H
@@ -143,8 +158,20 @@ func (m *Monitor) Update(msg any) Action {
 					break
 				}
 			}
+			if m.menu != nil {
+				// What the menu was about has gone or changed: nothing is
+				// done on whichever row is now under the cursor.
+				if s := m.sessionByID(m.menuID); s == nil {
+					m.menu, m.note = nil, "That session has ended."
+				} else if s.State != m.menuFor.State || !samePane(s.Session, m.menuFor.Session) {
+					m.menu, m.note = nil, "That session is now "+s.State+"; open its menu again."
+				}
+			}
 		}
 	case term.Key:
+		if t.Type != term.KeyFocusIn && t.Type != term.KeyFocusOut {
+			m.note = ""
+		}
 		switch {
 		case t.Type == term.KeyCtrlC:
 			return Action{Kind: ActQuit}
@@ -155,13 +182,37 @@ func (m *Monitor) Update(msg any) Action {
 			return Action{Kind: ActRefresh}
 		case t.Type == term.KeyFocusOut:
 			m.Viewed.Store(false)
+		case m.menu != nil:
+			return m.menuKey(t)
 		case m.settings:
 			return m.settingsKey(t)
+		case m.help:
+			if t.Type == term.KeyEsc || t.Type == term.KeyRune && (t.Rune == 'q' || t.Rune == '?') {
+				m.help = false
+			}
 		case t.Type == term.KeyEsc, t.Type == term.KeyRune && t.Rune == 'q':
 			return Action{Kind: ActQuit}
-		case t.Type == term.KeyRune && (t.Rune == 's' || t.Rune == 'c'):
+		case t.Type == term.KeyRune && t.Rune == 'o':
 			m.settings, m.setCur = true, 0
-		case t.Type == term.KeyRune && t.Rune == 'r', t.Type == term.KeyCtrlR:
+		case t.Type == term.KeyRune && t.Rune == '?':
+			m.help = true
+		case t.Type == term.KeyRune && (t.Rune == 's' || t.Rune == 'c'):
+			m.note = "Columns: o."
+		case t.Type == term.KeyEnter:
+			// Only a session has a menu; on any other row Enter does nothing.
+			if s := m.cursorSession(); s != nil {
+				menu := SessionMenu(s.Session, false, m.Can)
+				m.menu, m.menuID, m.menuFor = &menu, s.ID, *s
+			}
+		case t.Type == term.KeyRune && m.menuLetter(t.Rune) != nil:
+			// A menu's letter does what choosing it in the menu does.
+			s := m.cursorSession()
+			return m.choose(*m.menuLetter(t.Rune), *s)
+		case t.Type == term.KeyRune && t.Rune == 'r':
+			// r is resume, as in the picker, on a session whose menu has
+			// it; it is no longer "read again".
+			m.note = "Read again: Ctrl-R."
+		case t.Type == term.KeyCtrlR:
 			return Action{Kind: ActRefresh}
 		case t.Type == term.KeyUp, t.Type == term.KeyRune && t.Rune == 'k':
 			m.cur, m.dir = m.cur-1, -1
@@ -220,6 +271,61 @@ func (m *Monitor) clamp() {
 	m.setCur = max(0, min(m.setCur, len(m.order)-1))
 }
 
+// cursorSession is the session the cursor's row is about; nil on any other
+// row.
+func (m *Monitor) cursorSession() *monitor.Session {
+	rows := m.rows()
+	if m.cur < 0 || m.cur >= len(rows) {
+		return nil
+	}
+	return rows[m.cur].Session
+}
+
+// sessionByID is the session now in the reading with that ID; nil for none.
+func (m *Monitor) sessionByID(id string) *monitor.Session {
+	if m.snap == nil {
+		return nil
+	}
+	for i := range m.snap.Sessions {
+		if m.snap.Sessions[i].ID == id {
+			return &m.snap.Sessions[i]
+		}
+	}
+	return nil
+}
+
+// menuKey is a key while the session's menu is open: no other key reaches
+// the screen.
+func (m *Monitor) menuKey(k term.Key) Action {
+	chosen, closed := m.menu.Key(k)
+	if closed {
+		m.menu = nil
+	}
+	if chosen == nil {
+		return Action{}
+	}
+	s := m.sessionByID(m.menuID)
+	if s == nil {
+		m.note = "That session has ended."
+		return Action{}
+	}
+	return m.choose(*chosen, *s)
+}
+
+// choose does a menu item to s, or says why it cannot be done.
+func (m *Monitor) choose(it MenuItem, s monitor.Session) Action {
+	if it.Why != "" {
+		m.note = it.Why
+		return Action{}
+	}
+	if it.Kind == ActGoto {
+		// The monitor goes on: the window is switched to and the monitor
+		// is still there to come back to.
+		return Action{Kind: ActGoto, Profile: s.Profile, Session: s.Session, Keeps: true}
+	}
+	return Action{}
+}
+
 // settingsKey is a key while the list of columns is open.
 func (m *Monitor) settingsKey(k term.Key) Action {
 	moveBy := func(d int) {
@@ -232,7 +338,7 @@ func (m *Monitor) settingsKey(k term.Key) Action {
 	}
 	changed := true
 	switch {
-	case k.Type == term.KeyEsc, k.Type == term.KeyEnter, k.Type == term.KeyRune && (k.Rune == 's' || k.Rune == 'c' || k.Rune == 'q'):
+	case k.Type == term.KeyEsc, k.Type == term.KeyEnter, k.Type == term.KeyRune && (k.Rune == 'o' || k.Rune == 'q'):
 		m.settings, changed = false, false
 	case k.Type == term.KeyUp, k.Type == term.KeyRune && k.Rune == 'k':
 		m.setCur, changed = m.setCur-1, false
@@ -402,6 +508,9 @@ func (m *Monitor) View() []string {
 	if m.settings {
 		return m.settingsView(lines)
 	}
+	if m.help {
+		return m.helpView(lines)
+	}
 	v := m.view()
 	lines = append(lines, m.style("2")(monitor.Head(v)))
 	rows := m.rows()
@@ -409,6 +518,9 @@ func (m *Monitor) View() []string {
 		lines = append(lines, m.line(rows[i], v, i == m.cur))
 	}
 	blank()
+	if m.menu != nil {
+		m.menu.over(lines, 2, h-1, 2+m.cur-m.top, w, m.Colour)
+	}
 	// The footer says what fits: what is past the edges before the keys,
 	// and how to leave before the rest of them.
 	more := ""
@@ -419,15 +531,32 @@ func (m *Monitor) View() []string {
 		more += fmt.Sprintf("   columns ◀%d %d▶", left, right)
 	}
 	foot := " q quit"
-	for _, keys := range []string{" ↑↓ rows  ←→ columns  s settings  r read now  q quit" + more,
-		" ↑↓ ←→  s settings  r read  q quit" + more, " ↑↓ ←→ s r q" + more, " q quit" + more} {
+	for _, keys := range []string{" ↑↓ rows  ←→ columns  Ctrl-R read  Enter ? o q" + more,
+		" ↑↓ ←→  Enter ? o q" + more, " Enter ? o q" + more, " q quit" + more} {
 		if term.Width(keys) <= w {
 			foot = keys
 			break
 		}
 	}
+	if m.menu != nil {
+		foot = menuFoot(w)
+	}
+	if m.note != "" {
+		foot = " " + m.note
+	}
 	lines = append(lines, m.style("2")(term.Fit(foot, w)))
 	return lines
+}
+
+// menuFoot is the footer while a session's menu is open, in the longest
+// form that fits.
+func menuFoot(w int) string {
+	for _, keys := range []string{" ↑↓ choose  Enter or its letter does it  Esc closes", " ↑↓  Enter  letter  Esc", " Esc closes"} {
+		if term.Width(keys) <= w {
+			return keys
+		}
+	}
+	return " Esc"
 }
 
 // titleLine is the first line: the monitor's name, and on the right how
@@ -526,4 +655,51 @@ func shortDuration(d time.Duration) string {
 	default:
 		return fmt.Sprintf("%dh", int(d.Hours()))
 	}
+}
+
+// menuLetter is the item of the cursor's session's menu that the letter
+// chooses; nil on a row that is no session or a letter the menu lacks.
+func (m *Monitor) menuLetter(r rune) *MenuItem {
+	s := m.cursorSession()
+	if s == nil || !strings.ContainsRune(menuKeys, r) {
+		return nil
+	}
+	return SessionMenu(s.Session, false, m.Can).Item(r)
+}
+
+// monitorKeys are the keys the help lists: the picker's, where the monitor
+// has them, and the monitor's own.
+var monitorKeys = []helpKey{
+	{"↑ ↓  j k", "move; also PgUp PgDn Home End", nil},
+	{"← →  h l", "scroll the columns", nil},
+	{"Enter", "the menu of what can be done to the row", nil},
+	{"w", "go to the session's window", nil},
+	{"r", "resume a suspended session (the menu says why not)", nil},
+	{"Ctrl-R", "read again", nil},
+	{"o", "the columns: order, show, hide", nil},
+	{"?", "this help", nil},
+	{"q  Esc", "quit", nil},
+}
+
+// helpView is the help over the table: the title, then as many of its lines
+// as fit.
+func (m *Monitor) helpView(lines []string) []string {
+	w, h := m.W, m.H
+	for _, l := range helpLines(w, monitorKeys) {
+		if len(lines) >= h-1 {
+			break
+		}
+		lines = append(lines, l)
+	}
+	for len(lines) < h-1 {
+		lines = append(lines, strings.Repeat(" ", w))
+	}
+	foot := " q close"
+	for _, keys := range []string{" Esc, ? or q closes the help", " Esc ? q close"} {
+		if term.Width(keys) <= w {
+			foot = keys
+			break
+		}
+	}
+	return append(lines, m.style("2")(term.Fit(foot, w)))
 }

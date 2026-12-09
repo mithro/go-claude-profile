@@ -1,6 +1,7 @@
 package monitor
 
 import (
+	"cmp"
 	"strings"
 	"testing"
 	"time"
@@ -82,7 +83,7 @@ func TestSuspendedRows(t *testing.T) {
 		}
 	}
 	text := held.Text(v)
-	if !held.Dim || held.Busy || held.Mark.text != "○" || held.Where != "4:docs" {
+	if !held.Dim || held.Busy || held.Mark.text != "‖" || held.Mark.code != "36" || held.Where != "4:docs" {
 		t.Errorf("the row: %+v", held)
 	}
 	for _, want := range []string{"suspended", "held", "opus-5-5", " 70 "} {
@@ -100,5 +101,32 @@ func TestSuspendedRows(t *testing.T) {
 	}
 	if !strings.Contains(idle.Name, "idle  (no slice, 0 running, 1 suspended)") {
 		t.Errorf("the profile with only a suspended session: %q", idle.Name)
+	}
+}
+
+// A session's mark and its STATE word come from the table of marks:
+// busy yellow, idle green (faint once long idle), waiting bold red, and a
+// suspended one cyan.
+func TestMonitorWaitingIsRed(t *testing.T) {
+	now := time.Now()
+	row := func(s sessions.Session) Row {
+		s.Profile, s.ID, s.State = "work", sidA, cmp.Or(s.State, sessions.Running)
+		return sessionRow(Session{Session: s}, "a", now)
+	}
+	for name, c := range map[string]struct {
+		s          sessions.Session
+		text, code string
+		state      string
+	}{
+		"busy":      {sessions.Session{Status: "busy"}, "●", "33", ""},
+		"idle":      {sessions.Session{Status: "idle", StatusAt: now.Add(-time.Minute)}, "◐", "32", ""},
+		"idle long": {sessions.Session{Status: "idle", StatusAt: now.Add(-time.Hour)}, "◐", "32;2", ""},
+		"waiting":   {sessions.Session{Status: "waiting", StatusAt: now}, "◐", "1;31", "1;31"},
+		"suspended": {sessions.Session{State: sessions.Suspended}, "‖", "36", ""},
+	} {
+		r := row(c.s)
+		if r.Mark.text != c.text || r.Mark.code != c.code || r.Cells["state"].code != c.state {
+			t.Errorf("%s: mark %+v, state %+v", name, r.Mark, r.Cells["state"])
+		}
 	}
 }

@@ -10,6 +10,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mithro/go-claude-profile/internal/sessions"
+	"github.com/mithro/go-claude-profile/internal/tmux"
 )
 
 // monitorWorld is one profile with a session running in a scope of its
@@ -59,7 +62,7 @@ func TestMonitorSuspended(t *testing.T) {
 	if len(lines) != 8 || !strings.Contains(lines[3], "work  (slice, 1 running, 1 suspended)") || lines[4] != "     main" || lines[6] != "     (no tmux)" {
 		t.Fatalf("the table:\n%s", f.out)
 	}
-	for _, want := range []string{"○", " 5:docs ", "write-the-docs", "suspended"} {
+	for _, want := range []string{"‖", " 5:docs ", "write-the-docs", "suspended"} {
 		if !strings.Contains(lines[5], want) {
 			t.Errorf("the suspended session's line has no %q: %q", want, lines[5])
 		}
@@ -352,11 +355,11 @@ func TestMonitorWaitsLongerWhenNotViewed(t *testing.T) {
 	if strings.Contains(p.screen(), "napping") {
 		t.Errorf("the screen was read again while not viewed")
 	}
-	if _, err := p.master.WriteString("r"); err != nil {
+	if _, err := p.master.WriteString("\x12"); err != nil {
 		t.Fatal(err)
 	}
 	if !p.shown("napping", stop) {
-		t.Errorf("r made no reading")
+		t.Errorf("Ctrl-R made no reading")
 	}
 	if _, err := p.master.WriteString("q"); err != nil {
 		t.Fatal(err)
@@ -447,11 +450,11 @@ func TestMonitorKeepsItsColumns(t *testing.T) {
 		t.Fatalf("no reading was shown:\n%q", p.screen())
 	}
 	// The settings; STATE hidden; closed; quit.
-	for _, keys := range []string{"s", " ", "\r", "q"} {
+	for _, keys := range []string{"o", " ", "\r", "q"} {
 		if _, err := p.master.WriteString(keys); err != nil {
 			t.Fatal(err)
 		}
-		if keys == "s" && !p.shown("[x] STATE", stop) {
+		if keys == "o" && !p.shown("[x] STATE", stop) {
 			t.Fatalf("the settings did not open")
 		}
 	}
@@ -528,5 +531,114 @@ func TestMonitorOnceDesktopFirst(t *testing.T) {
 	}
 	if strings.Contains(f.out.String(), " a@example.com\n") {
 		t.Errorf("default's account has a heading:\n%s", f.out)
+	}
+}
+
+// inTmuxWorld puts the monitor's running session in tmux pane %4 of the
+// session main, and the monitor itself in another pane of it.
+func inTmuxWorld(f *fixture) {
+	f.d.Env["TMUX"] = "/sock,1,0"
+	f.d.Env["TMUX_PANE"] = "%1"
+	f.process(490, 1, "1", "bash")
+	f.process(500, 490, "4242", "claude")
+	f.write(filepath.Join(f.home, ".claude-work", "sessions", "500.json"), `{"pid":500,"sessionId":"`+sidRun+`","procStart":"4242","version":"2.1.300","status":"busy","tmux":"main:@3.%4"}`, 0o644)
+	f.runOut = map[string]string{
+		"tmux -S /sock list-panes":      "%4:@3:7:490:main:build\n%1:@1:0:480:main:sh\n",
+		"tmux -S /sock display-message": "main\n",
+	}
+}
+
+func tmuxRuns(f *fixture) []string {
+	f.runMu.Lock()
+	defer f.runMu.Unlock()
+	var out []string
+	for _, r := range f.runs {
+		if r[0] == "tmux" && (slices.Contains(r, "select-window") || slices.Contains(r, "select-pane") || slices.Contains(r, "switch-client")) {
+			out = append(out, strings.Join(r[3:], " "))
+		}
+	}
+	return out
+}
+
+// Enter, Enter on a session in a tmux window switches tmux to it and the
+// monitor goes on; a window that cannot be switched to is said on the
+// footer, not on stderr.
+func TestMonitorGotoStays(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		f := monitorWorld(t)
+		inTmuxWorld(f)
+		p := openTerminal(t)
+		d := f.pickerDeps(p)
+		if fail {
+			run := d.Run
+			d.Run = func(argv []string, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
+				if slices.Contains(argv, "select-window") {
+					io.WriteString(stderr, "no such window")
+					return fmt.Errorf("exit status 1")
+				}
+				return run(argv, env, stdin, stdout, stderr)
+			}
+		}
+		done := make(chan int, 1)
+		go func() { done <- RunMultiCall("claude-profile", []string{"monitor"}, d) }()
+		stop := make(chan struct{})
+		if !p.shown("running-one", stop) {
+			t.Fatalf("no reading was shown:\n%q", p.screen())
+		}
+		// The session's row is the last; Enter opens its menu, Enter again
+		// is the old Enter.
+		if _, err := p.master.WriteString("G\r"); err != nil {
+			t.Fatal(err)
+		}
+		if !p.shown("go to its window", stop) {
+			t.Fatalf("no menu was shown:\n%q", p.screen())
+		}
+		if _, err := p.master.WriteString("\r"); err != nil {
+			t.Fatal(err)
+		}
+		if fail {
+			if !p.shown("no such window", stop) {
+				t.Fatalf("the failure was not shown:\n%q", p.screen())
+			}
+			if strings.Contains(f.errb.String(), "no such window") {
+				t.Errorf("the failure went to stderr: %s", f.errb)
+			}
+		} else {
+			var got []string
+			for end := time.Now().Add(5 * time.Second); time.Now().Before(end) && len(got) < 2; time.Sleep(10 * time.Millisecond) {
+				got = tmuxRuns(f)
+			}
+			if !slices.Equal(got, []string{"select-window -t main:@3", "select-pane -t %4"}) {
+				t.Errorf("ran %v", got)
+			}
+		}
+		select {
+		case code := <-done:
+			t.Fatalf("the monitor ended (%d) on going to a window: %s", code, f.errb)
+		case <-time.After(300 * time.Millisecond):
+		}
+		if _, err := p.master.WriteString("q"); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case code := <-done:
+			if code != exitOK {
+				t.Errorf("exit %d: %s", code, f.errb)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatal("q did not end the monitor")
+		}
+		close(stop)
+	}
+}
+
+func TestGotoElsewhereSaysWhichServer(t *testing.T) {
+	s := sessions.Session{Tmux: &tmux.Pane{Socket: "/run/other", PaneID: "%1"}}
+	inside := map[string]string{"TMUX": "/run/mine,1,0", "TMUX_PANE": "%2"}
+	if got := gotoElsewhere(inside, s).Error(); !strings.Contains(got, "another tmux server (/run/other)") {
+		t.Errorf("inside another server: %q", got)
+	}
+	if got := gotoElsewhere(map[string]string{}, s).Error(); !strings.Contains(got, "not inside tmux") {
+		t.Errorf("outside tmux: %q", got)
 	}
 }

@@ -346,6 +346,7 @@ func pick(d Deps, w *world, o launchOpts, note string, tty *os.File) (selection,
 	// This terminal's last choice, else the machine's: lastSeen.
 	st := lastSeen(d, w)
 	m := tui.New(pickerRows(w), pickerProfiles(w), st.Last)
+	m.Can = abilities(d)
 	m.Chromes, m.Home, m.Title = pickerChromes(w), w.home, note
 	m.Configs = pickerConfigs(w)
 	m.StartConfig = w.cfg.StartingConfig
@@ -514,8 +515,28 @@ func launchInWindow(d Deps, profileName, dir string, args []string, before func(
 // gotoSession brings the user to the tmux window a session runs or waits
 // in.
 func gotoSession(d Deps, s sessions.Session) int {
+	attach, env, err := gotoWindow(d, s)
+	if err != nil {
+		return fail(d, err)
+	}
+	if attach == nil {
+		return exitOK
+	}
+	tmuxPath, err := d.LookPath("tmux")
+	if err != nil {
+		return fail(d, fmt.Errorf("tmux: %w", err))
+	}
+	err = d.Exec(tmuxPath, attach, env)
+	return fail(d, fmt.Errorf("exec %s: %w", tmuxPath, err))
+}
+
+// gotoWindow does what brings tmux to the session's window, up to giving
+// the terminal away: when that is needed (this is not inside tmux), attach
+// is the tmux command to exec, with the environment to exec it in; nil
+// when it is already done. It prints nothing, so the monitor can call it.
+func gotoWindow(d Deps, s sessions.Session) (attach []string, env []string, err error) {
 	if s.Tmux == nil {
-		return fail(d, fmt.Errorf("session %s is not in a tmux window", s.ID))
+		return nil, nil, fmt.Errorf("session %s is not in a tmux window", s.ID)
 	}
 	run := d.tmuxRunner()
 	mine, same := "", false
@@ -533,27 +554,28 @@ func gotoSession(d Deps, s sessions.Session) int {
 		last--
 	}
 	for _, c := range cmds[:last] {
-		if err := d.Run(c, launch.EnvList(d.Env), nil, io.Discard, d.Stderr); err != nil {
-			return fail(d, fmt.Errorf("%s: %w", strings.Join(c, " "), err))
+		// The commands' own complaints go in the error, not to stderr:
+		// under the monitor that is the screen.
+		var msg strings.Builder
+		if err := d.Run(c, launch.EnvList(d.Env), nil, io.Discard, &msg); err != nil {
+			if text := strings.TrimSpace(msg.String()); text != "" {
+				err = fmt.Errorf("%w: %s", err, text)
+			}
+			return nil, nil, fmt.Errorf("%s: %w", strings.Join(c, " "), err)
 		}
 	}
 	if !exec {
-		return exitOK
-	}
-	tmuxPath, err := d.LookPath("tmux")
-	if err != nil {
-		return fail(d, fmt.Errorf("tmux: %w", err))
+		return nil, nil, nil
 	}
 	// Attaching from inside another server's session is refused while
 	// TMUX names that server.
-	env := map[string]string{}
+	clean := map[string]string{}
 	for k, v := range d.Env {
 		if k != "TMUX" && k != "TMUX_PANE" {
-			env[k] = v
+			clean[k] = v
 		}
 	}
-	err = d.Exec(tmuxPath, cmds[last], launch.EnvList(env))
-	return fail(d, fmt.Errorf("exec %s: %w", tmuxPath, err))
+	return cmds[last], launch.EnvList(clean), nil
 }
 
 // settingsPath is the settings.json Claude Code reads for every session of
@@ -729,3 +751,8 @@ func startWindow(inTmux bool, remembered, asked string) string {
 	}
 	return ""
 }
+
+// abilities is what the screens' menus may offer beyond what claude-profile
+// does itself. Nothing yet: claude-suspend is not used until the next plan,
+// which fills Suspend from d.LookPath("claude-suspend").
+func abilities(d Deps) tui.Abilities { return tui.Abilities{} }
