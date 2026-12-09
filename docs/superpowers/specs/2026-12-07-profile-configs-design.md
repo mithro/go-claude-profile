@@ -608,6 +608,52 @@ Because settings are compared whole against the live base, an ordinary
 is run or the difference is written into the config's `settings`. The
 owner chose this (7 December 2026).
 
+### `inventory`
+
+`claude-profile inventory [--json] [PROFILE...]` (issue #86, asked for
+by the owner, 9 December 2026: "the full view" of what each profile has,
+against its config). `doctor` prints only what differs and `show` compares
+nothing; this is every plugin, MCP server, claude.ai connector and skill
+of every profile (or of those named, in that order), each with how it
+stands against the profile's config.
+
+- **It reads files only.** It runs no `claude` and changes nothing. The
+  config is resolved as `doctor` does (`resolveConfig`, from the base as
+  it is now), without `ForProfile`'s `claude mcp list`: the connectors
+  are the ones `inventory.Read` gives (`claudeAiMcpEverConnected` and the
+  denied ones), compared with the config's allow list without case. A
+  config that cannot be resolved, or is made from the profile itself,
+  leaves the profile unchecked, with a note.
+- **One row per thing, one column per profile.** Groups in order:
+  plugins, one subgroup per marketplace; MCP servers, the user-scope ones
+  then claude.ai connectors; skills, the entries of the profile's own
+  `skills/` then those under `skills/synced/` (one row per skill name,
+  whichever account synced it). A plugin's skills are no rows (`--json`
+  gives them); nor are the skills under a hidden entry of `skills/`
+  (`.trash`), which Claude Code does not read.
+- **The marks** follow the issue's legend, not `doctor`'s pass and fail:
+  `✓` on and as wanted (or no config), `✗` the config gives it and the
+  profile lacks it, has it off or denied, or another definition or link,
+  `+` on and not given (an exact config's extras too), `-` off and not
+  wanted on, empty for neither. After the mark: a plugin's version, an
+  MCP server's transport, a connector's state when not on, a skill's
+  `link` or `dir`. A connector the config allows that the profile has no
+  record of is no cell: `doctor` does not count it either.
+- **Header and footer.** Two header lines: the profile, then the config
+  (`—` for none, `NAME (unchecked)` when it cannot be checked). Under the
+  rows, the totals of each mark per profile, then a legend line. Each
+  column is as wide as its widest cell or header; when the table is wider
+  than the terminal (`COLUMNS`, else the terminal's size; unknown means
+  no limit), the headers are cut with `…`, never wrapped, never the cells.
+  Marks are coloured (green, red, yellow) only where `colourOn` says
+  (stdout a terminal, `NO_COLOR` unset, `TERM` not `dumb`); every text
+  from a profile's files goes through `term.Printable`.
+- **JSON** is `{"profiles": [...]}`, each `{"profile", "account",
+  "config", "plugins", "mcp_servers", "connectors", "skills", "notes"}`,
+  and each entry's `config` one of `match`, `missing`, `differs`,
+  `extra`, `unchecked`; the README's "For other tools" lists every key.
+- **Exit 0** whatever differs; an unknown profile is a usage error (2).
+
 ### The picker
 
 "+ new profile" asks for the name as today, then shows a chooser of

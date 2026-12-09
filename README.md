@@ -166,6 +166,7 @@ make build      # ./claude-profile and ./claude-chrome
 | `claude-profile sessions [--profile P] [--state S] [--limit N] [--json]` | The sessions of every profile (or one): running, suspended and past. `--state` is `active` (running and suspended, the default), `running`, `suspended`, `past` or `all`; `--limit` is how many past ones per profile (10; 0 for all). In the last column, `~` is before a title Claude Code generated: the session has no name of its own. |
 | `claude-profile monitor [--once \| --json] [--sample DURATION]` | What every running session and Chrome uses, against its limits, with its Claude Code version, remote control, Chrome and tmux window: see [The monitor](#the-monitor). Bare, a screen that is read again every 5 s while its terminal has the focus and every 15 minutes while it has not; `--once` prints one reading as a table and `--json` as JSON, with CPU rates measured over `--sample` (1 s; 0 for none). |
 | `claude-profile show [--json] PROFILE` | One profile: its account, sessions, Chromes, remote control, settings file, plugins, skills, MCP servers, and its claude.ai connectors (`on` or `denied`) and synced plugins (see [claude.ai connectors and synced plugins](#claudeai-connectors-and-synced-plugins)). |
+| `claude-profile inventory [--json] [PROFILE...]` | Every profile's plugins, MCP servers, claude.ai connectors and skills (or those of the profiles named), each against the profile's [config](#configs): one row per thing, one column per profile, a mark and the version in each cell. It reads files only, and starts no `claude`. Exit 0 even when a profile differs from its config (`doctor` is the check that fails). See [What each profile has](#what-each-profile-has). |
 | `claude-profile resume [--window here \| new] <session-uuid \| session-name \| generated-title>` | Resume a session in the profile that owns it, from the directory it was started in. A session that is running is refused, with where it runs. A name is one given with `/rename` or `--name`; when no session has that name, it is tried against the titles Claude Code generated (see [below](#names-and-generated-titles)). |
 | `claude-profile goto <session-uuid \| session-name \| generated-title \| pid>` | Go to the tmux window a running or suspended session is in. A name is one given with `/rename` or `--name`, else a generated title, as for `resume`; only the running and suspended sessions' titles are tried. |
 | `claude-profile chrome PROFILE [CHROME]` | Show a profile's Chromes, or make CHROME its default (edits `config.json`). |
@@ -1442,6 +1443,92 @@ rejects a `config.json` that holds them, and `new` always writes the last
 setup (`setups`, `profiles.<name>.setup`, `--setup`, `doctor --setups`),
 and `configs` held launch presets: see [Upgrading](#upgrading-launch-presets-and-setups).
 
+### What each profile has
+
+`claude-profile inventory` shows, in one table, what every profile has
+and whether that is what its config gives it: one row per plugin, MCP
+server, claude.ai connector or skill, one column per profile.
+`inventory PROFILE...` shows only the profiles named, in that order; a
+name that is no profile's is a usage error (exit 2).
+
+```
+                           work      personal
+                           standard  —
+Plugins
+  claude-plugins-official
+    clangd-lsp             - 1.0.0   - 1.0.0
+    code-review            ✓ 1.0.1   ✓ 1.0.1
+    playground             + 0.3.0
+    superpowers            ✗ 5.0.7   ✓ 5.0.7
+MCP servers
+  user scope
+    notes                  ✗
+    playwright             ✓ http    ✓ http
+  claude.ai connectors
+    Gmail                  ✓         ✓
+    Google Drive           ✗ denied  - denied
+    Slack                  +
+Skills
+  user scope
+    my-notes               + dir     ✓ dir
+    writing-plans          ✓ link
+  claude.ai synced
+    brand-guidelines       ✓ dir     ✓ dir
+
+Totals
+✓                          5         6
+✗                          3         0
++                          3         0
+-                          1         2
+
+Legend: ✓ on, as its config wants (or no config)  ✗ its config gives it: missing, off or different  + on, not in its config  - off, not wanted on
+```
+
+The header gives each profile's name, and under it the config it is
+checked against: `—` when none is recorded, and the config's name with
+`(unchecked)` when it cannot be worked out or is made from the profile
+itself (a warning says why). A profile that is not checked has only `✓`,
+`-` and empty cells. The rows are grouped: plugins by marketplace, then
+MCP servers (the profile's own, set for every project, then claude.ai
+connectors), then skills (the entries of the profile's own `skills`
+directory, then those Claude Code syncs from the account under
+`skills/synced`, by name). A skill that comes with a plugin is not a row:
+`--json` gives each plugin's skills. Under the rows are the totals of
+each mark for each profile, and a line that says what the marks mean:
+
+| Cell | Means |
+|---|---|
+| `✓ 1.6.0` | It has it, switched on, and that is what its config wants (or it has no config). |
+| `✗` | Its config gives it, and the profile lacks it, has it switched off or denied, or has another definition of it (an MCP server), or another link (a skill). |
+| `+ 1.6.0` | It has it, on, and its config does not give it. |
+| `- 1.6.0` | It has it switched off (a plugin installed or set to `false`, a connector denied), and its config does not want it on. |
+| empty | It neither has it nor is given it. |
+
+After the mark: a plugin's installed version, an MCP server's transport
+(`stdio`, `http`, `sse`), a connector's state when it is not on
+(`denied`, `off`), and a skill's kind: `link` (reached through a link in
+`skills`) or `dir` (the profile's own). Marks are coloured (✓ green, ✗
+red, + yellow) when the output is a terminal and `NO_COLOR` is not set.
+Each column is as wide as its widest cell; when the table is wider than
+the terminal (`COLUMNS`, else the terminal's own width), the headers are
+cut to fit with `…`, never the cells and never wrapped. When the width
+is not known (the output is not a terminal and `COLUMNS` is not set),
+nothing is cut.
+
+Nothing is run to find this out. A config is worked out from its base as
+it is now, as `doctor` does. The claude.ai connectors are those Claude
+Code last recorded in the profile (the ones it has connected to there,
+and the ones its settings deny), so one added on claude.ai since shows
+once Claude Code has run in the profile; one the config allows that the
+profile has no record of is no row of that profile's. Where the config
+names no connectors, every connector is as it wants. `default`, Claude
+Desktop's profile, is included: reading it changes nothing. An extra
+plugin or MCP server is `+` under an [exact config](#exact-configs) too,
+though `doctor` counts it there as a difference.
+
+`--json` prints the same as `{"profiles": [...]}`: see
+[For other tools](#for-other-tools).
+
 ### Updating plugins
 
 Claude Code's auto-updater is off where `DISABLE_AUTOUPDATER=1` is set
@@ -2198,6 +2285,33 @@ Edit the file by hand:
   that is not there, and the path is the one that is missing, also at
   the end of several links), `model` and `notes` (what could not be read)
   when there is something to say.
+- `claude-profile inventory --json [PROFILE...]` prints `{"profiles"}`,
+  a list with one object per profile, in the table's order. Each has
+  `profile`, `account` (`""` when not logged in), `config` (the recorded
+  config, `""` for none), `plugins`, `mcp_servers`, `connectors`,
+  `skills` and `notes` (what could not be read or checked), all always
+  present, the lists possibly empty. Every entry has `config`: `match`
+  (as the config wants it), `missing` (the config gives it and the
+  profile lacks it), `differs` (the config gives it and the profile has
+  it switched off, denied, defined otherwise or linked elsewhere),
+  `extra` (the profile has it and the config does not give it) or
+  `unchecked` (the profile has no config, or one that cannot be checked).
+  - Each of `plugins` is `{"id", "marketplace", "version", "state",
+    "installed", "config", "skills"}`: `state` is `show --json`'s
+    (`enabled`, `disabled`, `installed`), or `absent` for one the config
+    gives that the profile has no trace of; `version` is `""` when not
+    installed; `skills` are the skills the plugin brings (its `skills`
+    directory), possibly empty.
+  - Each of `mcp_servers` is `{"name", "scope", "type", "config"}`:
+    `scope` is `user` (set for every project); `type` is `stdio`, `http`
+    or `sse`, the config's for one that is `missing`.
+  - Each of `connectors` is `{"name", "state", "config"}`, a claude.ai
+    connector Claude Code has recorded for the profile, by name without
+    `claude.ai `; `state` is `show --json`'s (`on`, `denied`, `off`).
+  - Each of `skills` is `{"name", "kind", "target", "config"}`: `name`
+    is the skill's path below the profile's `skills` directory (the
+    synced ones' under `synced/`); `kind` is `link` or `dir`; `target`
+    is where the link leads (`""` for a `dir`).
 - `claude-profile migrate --json …` prints one object: `action` (`move` or
   `copy`), `dry_run`, `from` and `to` (profile names), `source_session_id`,
   `session_id` and `transcript` (both at the destination; `session_id`
