@@ -197,32 +197,48 @@ func (m Menu) draw(width int, colour bool) []string {
 // (both borders and one item) there is no box.
 func (m Menu) drawIn(width, height int, colour bool) []string {
 	bw := m.boxWidth(width)
+	iw := bw - 4
+	rows := make([]boxRow, len(m.Items))
+	for i, it := range m.Items {
+		head := term.Truncate(term.Printable(string(it.Key)+"  "+it.Label), iw)
+		rows[i] = boxRow{head: head}
+		if it.Why != "" {
+			rows[i].rest, rows[i].sgr = term.Fit(" — "+it.Why, iw-term.Width(head)), "2"
+		}
+	}
+	return drawBox(m.Title, rows, m.Cur, bw, height, colour)
+}
+
+// boxRow is one line in a box: head, then rest, which is drawn in sgr
+// (faint for a menu item's Why) unless it is the current line.
+type boxRow struct{ head, rest, sgr string }
+
+// drawBox draws rows in a box bw wide, with title in its top border, in at
+// most height lines: when they do not all fit, as many as do are shown,
+// cur among them, and the bottom border says with ↑ and ↓ which way there
+// are more. The current row is reversed with colour, marked with > without.
+// Under three lines, or five columns, there is no box.
+func drawBox(title string, rows []boxRow, cur, bw, height int, colour bool) []string {
 	if bw < 5 || height < 3 {
 		return nil
 	}
 	iw := bw - 4
-	title := term.Truncate(" "+term.Printable(m.Title)+" ", bw-2)
-	out := []string{"┌" + title + strings.Repeat("─", bw-2-term.Width(title)) + "┐"}
-	from, to := 0, len(m.Items)
+	top := term.Truncate(" "+term.Printable(title)+" ", bw-2)
+	out := []string{"┌" + top + strings.Repeat("─", bw-2-term.Width(top)) + "┐"}
+	from, to := 0, len(rows)
 	if n := height - 2; n < to {
-		from = max(0, min(m.Cur-n+1, len(m.Items)-n))
+		from = max(0, min(cur-n+1, len(rows)-n))
 		to = from + n
 	}
 	for i := from; i < to; i++ {
-		it := m.Items[i]
-		head := term.Truncate(term.Printable(string(it.Key)+"  "+it.Label), iw)
-		rest := ""
-		if it.Why != "" {
-			rest = term.Fit(" — "+it.Why, iw-term.Width(head))
-		}
+		head, rest := rows[i].head, rows[i].rest
 		rest += strings.Repeat(" ", max(iw-term.Width(head)-term.Width(rest), 0))
-		cur := i == m.Cur
 		switch {
-		case cur && colour:
+		case i == cur && colour:
 			out = append(out, "│"+sgr("7", " "+head+rest+" ")+"│")
-		case colour && it.Why != "":
-			out = append(out, "│ "+head+sgr("2", rest)+" │")
-		case cur:
+		case colour && rows[i].sgr != "":
+			out = append(out, "│ "+head+sgr(rows[i].sgr, rest)+" │")
+		case i == cur:
 			out = append(out, "│>"+head+rest+" │")
 		default:
 			out = append(out, "│ "+head+rest+" │")
@@ -232,7 +248,7 @@ func (m Menu) drawIn(width, height int, colour bool) []string {
 	if from > 0 {
 		more += "↑"
 	}
-	if to < len(m.Items) {
+	if to < len(rows) {
 		more += "↓"
 	}
 	if more != "" && bw-2 >= term.Width(more)+3 {
@@ -248,7 +264,11 @@ func (m Menu) drawIn(width, height int, colour bool) []string {
 // the screen: nothing of the table is cut in the middle of a coloured cell.
 // A box taller than last-first is shortened to fit (drawIn).
 func (m Menu) over(lines []string, first, last, anchor, width int, colour bool) {
-	box := m.drawIn(width-1, last-first, colour)
+	placeBox(lines, m.drawIn(width-1, last-first, colour), m.boxWidth(width-1), first, last, anchor, width)
+}
+
+// placeBox puts box, bw wide, on lines[first:last] as Menu.over does.
+func placeBox(lines, box []string, bw, first, last, anchor, width int) {
 	if len(box) == 0 {
 		return
 	}
@@ -257,7 +277,6 @@ func (m Menu) over(lines []string, first, last, anchor, width int, colour bool) 
 		start = anchor - len(box)
 	}
 	start = max(start, first)
-	bw := m.boxWidth(width - 1)
 	for i, l := range box {
 		if at := start + i; at >= first && at < last && at < len(lines) {
 			lines[at] = " " + l + strings.Repeat(" ", max(width-1-bw, 0))
