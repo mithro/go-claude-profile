@@ -290,3 +290,52 @@ func TestOpenKeyboardOnATerminal(t *testing.T) {
 		t.Errorf("a second Close: %v", err)
 	}
 }
+
+// A line drawn and not entered when the reading ends is ended with its
+// row, after its end: what is written next (the program's "Login
+// successful", an error) is not glued onto it.
+func TestReadMaskedEndsTheRowOfALineLeft(t *testing.T) {
+	for name, end := range map[string]func(kb *fakeKeyboard, stop chan struct{}){
+		"stopped": func(kb *fakeKeyboard, stop chan struct{}) { close(stop) },
+		"gone":    func(kb *fakeKeyboard, stop chan struct{}) { close(kb.keys) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			kb := newFakeKeyboard()
+			stop := make(chan struct{})
+			ended := make(chan MaskedEnd, 1)
+			go func() { ended <- ReadMasked(kb, &bytes.Buffer{}, stop) }()
+			kb.keys <- term.Parse([]byte("abcdefgh\x1b[D\x1b[D"))
+			wait(t, func() bool { _, before, ok := drawn(kb.echoed()); return ok && before == "***def" })
+			end(kb, stop)
+			<-ended
+			if want := "\x1b8***defgh\r\n"; !strings.HasSuffix(kb.echoed(), want) {
+				t.Errorf("the echo does not end with %q: %q", want, kb.echoed())
+			}
+		})
+	}
+}
+
+// A masked line holds maskedMax characters, more than a line typed
+// elsewhere, and rows are made below it as it grows, not before.
+func TestReadMaskedLongLine(t *testing.T) {
+	kb := newFakeKeyboard()
+	var lines bytes.Buffer
+	kb.keys <- term.Parse([]byte("ab"))
+	long := strings.Repeat("x", maskedMax+10)
+	kb.keys <- term.Parse([]byte("\x1b[200~" + long + "\x1b[201~\r"))
+	close(kb.keys)
+	ReadMasked(kb, &lines, nil)
+	if got := lines.String(); got != "ab"+long[:maskedMax-2]+"\n" {
+		t.Errorf("sent %d characters, want %d", len(got)-1, maskedMax)
+	}
+	echoed := kb.echoed()
+	first, _, _ := strings.Cut(echoed, "\x1b8\x1b[J")
+	// Two characters from at most column 79 of 80: one row below.
+	if first != "\x1bD\x1b[1A\x1b7" {
+		t.Errorf("rows made for a short line: %q", first)
+	}
+	// 1000 characters from at most column 79 of 80: 13 rows below.
+	if !strings.Contains(echoed, strings.Repeat("\x1bD", 13)+"\x1b[13A\x1b7") {
+		t.Errorf("no rows were made for the long line")
+	}
+}

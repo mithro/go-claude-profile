@@ -102,11 +102,17 @@ const (
 	MaskedGone
 )
 
+// maskedMax is how many characters a masked line holds: more than a
+// line typed elsewhere (maxLine), so that a long code is never cut.
+const maskedMax = 1000
+
 // maskedLine is a line typed with what it holds hidden: the line editor's
 // keys, and shown as mask shows it.
 type maskedLine struct {
 	ed lineEditor
 }
+
+func newMaskedLine() maskedLine { return maskedLine{ed: lineEditor{limit: maskedMax}} }
 
 // mask is how a hidden line is shown: a * for every character but the
 // last shownAtEnd, which are shown.
@@ -130,34 +136,55 @@ func (m *maskedLine) shown() (before, after string) {
 
 // maskedEcho draws a masked line on the terminal, after whatever is on
 // its row already (the prompt of the program that asked for it). The
-// place the line starts is saved (DECSC) when its first key comes, after
-// enough rows are made below it for the longest line (a long line wraps,
-// and the rows it takes must not scroll the saved place away). Each
-// drawing goes back there (DECRC), erases to the end of the screen, writes
-// the line, then goes back and writes again what is before the cursor, so
-// that the cursor is where it is in the line, however the line wrapped.
+// place the line starts is saved (DECSC) when its first key comes. A long
+// line wraps, and the rows it wraps onto must not scroll the saved place
+// away: before a line is drawn that may need more rows below its start
+// than were made, they are made (IND, which scrolls at the bottom, then
+// back up) and the place is saved again. Each drawing goes back there
+// (DECRC), erases to the end of the screen, writes the line, then goes
+// back and writes again what is before the cursor, so that the cursor is
+// where it is in the line, however the line wrapped. The width is the
+// terminal's when the line was read from: a terminal made narrower
+// meanwhile may leave a long line drawn out of place.
 type maskedEcho struct {
 	w        io.Writer
 	width    int
 	anchored bool
+	rows     int    // rows made below the line's start
+	last     string // the line as last drawn
 }
 
 func (e *maskedEcho) draw(before, after string) {
 	var b strings.Builder
-	if !e.anchored {
-		cols := e.width
-		if cols <= 0 {
-			cols = 80
+	cols := e.width
+	if cols <= 0 {
+		cols = 80
+	}
+	if e.anchored {
+		b.WriteString("\x1b8")
+	}
+	// The line starts at most at the row's last column.
+	if rows := (cols - 1 + term.Width(before+after)) / cols; rows > e.rows || !e.anchored {
+		if rows > 0 {
+			b.WriteString(strings.Repeat("\x1bD", rows)) // IND: down, scrolling at the bottom
+			fmt.Fprintf(&b, "\x1b[%dA", rows)
 		}
-		// The line starts somewhere on this row and takes at most
-		// maxLine characters, of which the last few may be two columns.
-		rows := 1 + (maxLine+2*shownAtEnd)/cols
-		b.WriteString(strings.Repeat("\x1bD", rows)) // IND: down, scrolling at the bottom
-		fmt.Fprintf(&b, "\x1b[%dA\x1b7", rows)
-		e.anchored = true
+		b.WriteString("\x1b7")
+		e.anchored, e.rows = true, max(rows, e.rows)
 	}
 	b.WriteString("\x1b8\x1b[J" + before + after + "\x1b8" + before)
+	e.last = before + after
 	_, _ = io.WriteString(e.w, b.String())
+}
+
+// endRow ends the rows a line is drawn on, if one is, after its end
+// (the cursor may be anywhere in it): what is written next starts on a
+// row of its own.
+func (e *maskedEcho) endRow() {
+	if e.anchored {
+		_, _ = io.WriteString(e.w, "\x1b8"+e.last+"\r\n")
+	}
+	e.anchored, e.rows, e.last = false, 0, ""
 }
 
 // ReadMasked reads lines typed on kb and writes each, with "\n", to
@@ -171,14 +198,16 @@ func (e *maskedEcho) draw(before, after string) {
 //
 // Closing kb is the caller's: ReadMasked neither opens nor closes it.
 func ReadMasked(kb Keyboard, lines io.Writer, stop <-chan struct{}) MaskedEnd {
-	var m maskedLine
+	m := newMaskedLine()
 	echo := maskedEcho{w: kb, width: kb.Width()}
 	for {
 		select {
 		case <-stop:
+			echo.endRow()
 			return MaskedStopped
 		case ks, ok := <-kb.Keys():
 			if !ok {
+				echo.endRow()
 				return MaskedGone
 			}
 			// Drawn once for what arrived together: a paste is not shown
@@ -187,7 +216,10 @@ func ReadMasked(kb Keyboard, lines io.Writer, stop <-chan struct{}) MaskedEnd {
 			for _, k := range ks {
 				switch k.Type {
 				case term.KeyCtrlC:
-					_, _ = io.WriteString(kb, "\r\n")
+					if !echo.anchored {
+						_, _ = io.WriteString(kb, "\r\n") // after the prompt
+					}
+					echo.endRow()
 					return MaskedInterrupted
 				case term.KeyEsc:
 					continue // the line editor's cancel: nothing here
@@ -195,11 +227,10 @@ func ReadMasked(kb Keyboard, lines io.Writer, stop <-chan struct{}) MaskedEnd {
 				if done, _ := m.ed.key(k); done {
 					// The whole line, with the cursor at its end, which
 					// the row then ends after.
-					before, after := m.shown()
-					echo.draw(before+after, "")
-					_, _ = io.WriteString(kb, "\r\n")
+					echo.draw(m.shown())
+					echo.endRow()
 					line := m.ed.String() + "\n"
-					m, echo.anchored, redraw = maskedLine{}, false, false
+					m, redraw = newMaskedLine(), false
 					if _, err := io.WriteString(lines, line); err != nil {
 						return MaskedGone
 					}
