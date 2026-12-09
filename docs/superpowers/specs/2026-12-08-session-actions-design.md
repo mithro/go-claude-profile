@@ -202,9 +202,39 @@ All of them go through `Deps.Run`, so the tests record the commands.
   migrate's own (into `default`, a session running elsewhere). When the
   move fails after the suspend, the session is left suspended in its old
   profile and the footer says so; Enter in its pane resumes it there.
+  Built: `moveSession` (`internal/cli/actions.go`) checks, before
+  anything is suspended, every refusal it can without acting: the
+  destination reserved, unknown, the session's own or not logged in
+  (`claude auth status`), the source reserved, what suspend would refuse
+  (`canSuspend`: no claude-suspend, no pane, a server it cannot reach),
+  a past or suspended session running anywhere, and migrate's plan
+  (`migrate.New`, which reads only). A running session is then suspended
+  and `sessions.Scan` polled (every 250 ms, at most 30 s) until it is no
+  longer running and its placeholder is in a pane; one still running then
+  moves nothing, and says so. The files are planned again (Claude may
+  have written more as it exited) and moved by `applyMigration`, migrate's
+  own core. The note is `moved <label> to <b>`; on a failure after the
+  suspend, `moved nothing: <why>; left suspended in <a>` only when the
+  source is intact and the copy taken away again, `not moved: …` when the
+  copy could not all be removed, and migrate's own words when the session
+  is in the new profile with part of it left in the old one; a resume
+  that fails once the files have moved says the session moved and how to
+  resume it there. The screens' box (`tui.MoveBox`, drawn with
+  `drawBox`) lists migrate's destinations (`destinations`: not reserved,
+  not its own) that have an account; opening it and its question are
+  each an `ActAsk`; the go-ahead is Enter alone, Esc moves nothing; it
+  takes every key while open and closes on a stale session
+  (`staleNote`). `m` is on past sessions always, on running and
+  suspended ones with claude-suspend. The `migrate` command still refuses
+  a running session: only the screens suspend.
 
 After an action the screen stays, says what was done (or why not) on its
-footer line, and reads everything again.
+footer line, and reads everything again. While one runs, nothing leaves
+the screen (`busy: <action> on <session>`): q, Esc, Ctrl-C, and in the
+picker a launch, a window gone to, a past session resumed, settings, a
+new profile (`actionRunning.holds` on every action `Update` returns that
+does not stay). The monitor's go-to-window, which leaves it running,
+still works.
 
 ### What changes in go-tmux-saver
 
