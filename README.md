@@ -1292,6 +1292,25 @@ synced from the account, or a marketplace pinned to a branch or a
 subdirectory) is left out, with a note. A step that fails is
 printed and the rest carry on; `new` then exits 1 and names the `apply`
 command that retries. The config is recorded as `profiles.<name>.config`.
+**The login.** Before it starts, `new` names the account to sign in
+with: `Logging in profile work (~/.claude-work) as work@example.com:
+sign in with that account.`, or, when it has none (no `--account`,
+nothing in `config.json` or the config), `…: no account is set for it;
+the one you sign in with becomes its account.` The login is Claude
+Code's own (`claude auth login --claudeai [--email ACCOUNT]`), with its
+output on the terminal. Where stdin is a terminal, the code it asks for
+(`Paste code here if prompted >`) is read by `claude-profile`, not by
+Claude Code: it is shown as `*` for every character but the last 5, after
+the prompt, with the keys of editing a line (as in the picker: arrows,
+Home, End, Backspace, Delete, Ctrl-A, Ctrl-E, Ctrl-U, Ctrl-K, Ctrl-W),
+and a paste is taken whole. Enter passes the line to Claude Code through
+a pipe; when it asks again (a code it does not take), the next line is
+read the same way. The code is printed and recorded nowhere. When the
+login ends (the browser may hand the sign-in back by itself), the
+reading stops at once and the terminal is as it was. Ctrl-C, or a
+signal, ends the login, and `new` fails as for any failed login. Where
+stdin is not a terminal, Claude Code reads it itself, as before.
+
 If the login fails before Claude Code has written anything, the
 directory is removed again. If it ends with nobody logged in, or fails
 after Claude Code wrote its own files, the directory is left with the

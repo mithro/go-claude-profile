@@ -224,8 +224,54 @@ there overwrote its login and settings. So `default` is reserved:
    config XXX (`2026-12-07-names-and-configs-design.md`, section 1).
 1. Refuses if the name is invalid, reserved or already exists.
 2. Creates `~/.claude-<name>` with mode 0700.
-3. Runs `claude auth login --claudeai [--email <email>]` with
-   `CLAUDE_CONFIG_DIR` set to the new directory, on the user's terminal.
+3. Says which account to sign in with (`Logging in profile NAME (DIR)
+   as ACCOUNT: sign in with that account.`, or `…: no account is set
+   for it; the one you sign in with becomes its account.`; the account
+   through `term.Printable`), then runs `claude auth login --claudeai
+   [--email <email>]` with `CLAUDE_CONFIG_DIR` set to the new directory,
+   its output on the user's terminal. Issue #91, the owner, 9 December
+   2026: "the account name you are logging in as should be shown on the
+   login to profile", and "the code should be hidden in the same way it
+   is in claude profile (uses `*` except for the last 5 characters)".
+   Claude Code 2.1.340 names no account itself (only in the URL's
+   `login_hint`) and echoes the pasted code in full; it takes the code
+   from a pipe, and asks again for one it does not take. So, where
+   stdin is a terminal (`loginMasked`, `internal/cli/login.go`):
+   - The login's stdin is a pipe from claude-profile. Its stdout and
+     stderr are the terminal, as before.
+   - The terminal is read key by key (`term.MakeKeys`: no echo, no line
+     editing, no signals from keys, but its output processed as before,
+     because Claude Code writes to it meanwhile; bracketed paste asked
+     for), through `Deps.Keyboard` (`tui.OpenKeyboard`), which writes the
+     echo on stdout, else stderr, whichever is a terminal. Neither being
+     one, or the terminal not taking the mode, leaves the login reading
+     the terminal itself, as before. *(Call: this session's.)*
+   - `tui.ReadMasked` reads lines with the line editor of the picker
+     (`lineEditor`), echoed as `*` for every character but the last 5,
+     after the prompt on the same row: the place the line starts is
+     saved (DECSC) when its first key comes, after rows enough for the
+     longest line are made below it, and each drawing goes back there,
+     erases to the end of the screen, writes the line, and writes again
+     what is before the cursor, which leaves the terminal's own cursor
+     where it is in the line however it wrapped. What arrives in one
+     read is drawn once (a paste is not drawn a character at a time). A
+     paste is taken whole; control characters are dropped; Esc does
+     nothing. *(Call: this session's.)*
+   - Enter writes the line and `\n` to the pipe, ends the row, and
+     starts a fresh line, for Claude Code asking again.
+   - When the login ends, whatever ends it, the reading stops (within
+     the tenth of a second the reader waits at a time) and the terminal
+     is put back; also on a panic. Ctrl-C ends the login (SIGTERM, then
+     SIGKILL 5 s later: `Deps.RunCtx`), and new fails with "login for
+     profile NAME failed: it was stopped with Ctrl-C", then takes back
+     what it made as after any failed login. SIGTERM, SIGHUP, SIGINT and
+     SIGQUIT (each unless the process started ignoring it) do the same.
+     *(Call: this session's: before, Ctrl-C killed claude-profile and
+     the login alike, leaving the directory.)*
+   - The code is written to the pipe and nowhere else: not printed, not
+     logged, in no error.
+
+   Where stdin is not a terminal, it is the login's own, as before.
 4. Reads the resulting account. When an account was expected
    (`--account`, the picker's account, else `profiles.<name>.account`,
    else the config's `account`) and it differs, compared without case,
