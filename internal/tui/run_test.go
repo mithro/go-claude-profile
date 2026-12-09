@@ -748,9 +748,9 @@ func TestRunMigrateLeavesNothingUnreadOnTheTerminal(t *testing.T) {
 // through the same decoder as migrate's picker: a paste arrives marked,
 // and then its line ends and control keys are no keys (before migrate's
 // picker, the marks were two unknown sequences and what was between them
-// was typed, an Enter that launches included). The printing characters
-// of the paste are still keys here (Model does not look at Key.Paste): a
-// pasted q quits.
+// was typed, an Enter that launches included). Its printing characters
+// are no keys either outside a text input: a pasted zq neither suspends
+// nor quits, and a q typed after it quits.
 func TestRunProfilePickerTakesNoKeyFromAMarkedPastesLineEnds(t *testing.T) {
 	p := openPty(t)
 	stayed := make(chan ActionKind, 8)
@@ -768,9 +768,17 @@ func TestRunProfilePickerTakesNoKeyFromAMarkedPastesLineEnds(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the key typed after the paste was never taken")
 	}
-	p.typed("\x1b[200~q\x1b[201~")
+	p.typed("\x1b[200~zq\x1b[201~")
+	select {
+	case kind := <-stayed:
+		t.Errorf("a pasted zq did %v", kind)
+	case r := <-done:
+		t.Fatalf("a pasted zq ended the picker: %+v, %v", r.act, r.err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	p.typed("q")
 	if r := p.ended(done); r.err != nil || r.act.Kind != ActQuit {
-		t.Errorf("Run = %+v, %v; want the quit of a pasted q", r.act, r.err)
+		t.Errorf("Run = %+v, %v; want the quit of a typed q", r.act, r.err)
 	}
 }
 

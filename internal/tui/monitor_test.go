@@ -992,3 +992,36 @@ func TestMonitorZSuspends(t *testing.T) {
 		t.Errorf("z: %+v", act)
 	}
 }
+
+// A pasted key is no key: a pasted zq neither suspends nor quits, menu or
+// not; typed, the same letters act. The limits form's value takes a paste.
+func TestMonitorTakesNoPastedKey(t *testing.T) {
+	m := monitorWithSuspended()
+	m.Can = Abilities{Suspend: true}
+	snap := monitorSnap(3)
+	snap.Sessions[0].Tmux = &tmux.Pane{PaneID: "%4"}
+	m.Update(MsgMonitor{Snap: snap, Full: true})
+	m.rowOf(t, "session:id-00")
+	pasted := func(r rune) term.Key { return term.Key{Type: term.KeyRune, Rune: r, Paste: true} }
+	for _, keys := range [][]term.Key{{pasted('z'), pasted('q')}, {kEnter, pasted('z'), pasted('q')}} {
+		for _, k := range keys {
+			if act := m.Update(k); act.Kind != ActNone {
+				t.Errorf("%+v: %+v", k, act)
+			}
+		}
+		m.menu = nil
+	}
+	if act := typeKeys(m, kRune('z')); act.Kind != ActSuspend {
+		t.Errorf("typed z: %+v", act)
+	}
+	m.running = ""
+	m.Update(MsgLimitsForm{Session: snap.Sessions[0].Session, Profile: "work", Scope: "run-p1.scope",
+		Values: map[string]string{"MemoryHigh": "6G", "MemoryMax": "8G", "MemorySwapMax": "2G", "CPUQuota": "infinity", "TasksMax": "4096"}})
+	if m.limits == nil {
+		t.Fatal("no form")
+	}
+	typeKeys(m, term.Key{Type: term.KeyCtrlU}, pasted('4'), pasted('G'))
+	if m.limits.text[0] != "4G" {
+		t.Errorf("the pasted value: %q", m.limits.text[0])
+	}
+}

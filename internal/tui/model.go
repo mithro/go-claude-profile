@@ -841,6 +841,12 @@ func (m *Model) key(k term.Key) Action {
 	if k.Type == term.KeyCtrlC {
 		return Action{Kind: ActQuit}
 	}
+	// What is pasted is text for a text input (the limits form's value, a
+	// new profile's name, the filter), and no key anywhere else: a pasted z
+	// or q does nothing.
+	if k.Paste && m.limits == nil && (m.move != nil || m.menu != nil || m.mode != modeName && m.mode != modeFilter) {
+		return Action{}
+	}
 	if k.Type == term.KeyUnknown || k.Type == term.KeyFocusIn || k.Type == term.KeyFocusOut {
 		return Action{}
 	}

@@ -1182,3 +1182,34 @@ func TestPickerReservedRefusesSessionActions(t *testing.T) {
 		}
 	}
 }
+
+// A pasted key is no key in the picker: a pasted zq neither suspends nor
+// quits, menu or not. The filter and a new profile's name take a paste.
+func TestPickerTakesNoPastedKey(t *testing.T) {
+	m := testModel("")
+	m.Can = Abilities{Suspend: true}
+	load(m)
+	sessionCursor(t, m, 4)
+	pasted := func(r rune) term.Key { return term.Key{Type: term.KeyRune, Rune: r, Paste: true} }
+	for _, keys := range [][]term.Key{{pasted('z'), pasted('q')}, {{Type: term.KeyEnter}, pasted('z'), pasted('q')}} {
+		for _, k := range keys {
+			if act := m.Update(k); act.Kind != ActNone {
+				t.Errorf("%+v: %+v", k, act)
+			}
+		}
+		m.menu = nil
+	}
+	if act := press(m, 'z'); act.Kind != ActSuspend {
+		t.Errorf("typed z: %+v", act)
+	}
+	m.running = ""
+	press(m, '/')
+	if m.mode != modeFilter {
+		t.Fatalf("mode %v", m.mode)
+	}
+	m.Update(pasted('z'))
+	m.Update(pasted('q'))
+	if m.filter != "zq" {
+		t.Errorf("the pasted filter: %q", m.filter)
+	}
+}

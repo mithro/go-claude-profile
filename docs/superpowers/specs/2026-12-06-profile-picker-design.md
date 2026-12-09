@@ -355,9 +355,12 @@ between the marks is no longer typing: its line ends,
 control characters and escape sequences are no keys (before, the marks
 were two ignored sequences and the rest was typed, so a pasted line end
 was Enter, which launches, or in the list of colours chooses one). Its
-printing characters are still keys to these three, which do not look at
-`Key.Paste`: a pasted `q` quits, and in the profile picker a pasted digit
-goes to a row. A start mark whose end never comes
+printing characters are no keys either to the profile picker and the
+monitor (`Model.key`, `Monitor.update`), which offer session actions: a
+pasted `z` or `q` does nothing there. A text input takes them: the
+filter, a new profile's name and the limits form's value
+(`TestPickerTakesNoPastedKey`, `TestMonitorTakesNoPastedKey`). The list
+of colours, which acts on nothing but a colour, still takes them as keys. A start mark whose end never comes
 holds the keys back until the terminal has sent nothing for 1 s
 (`pasteWait`). `TestRunProfilePickerTakesNoKeyFromAMarkedPastesLineEnds`
 pins this.

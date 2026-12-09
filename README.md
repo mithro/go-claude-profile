@@ -867,8 +867,10 @@ up, and show `·` until they are known.
   pasted (bracketed paste), as the profile picker and the monitor do too
   (where a question is likewise answered only by what is typed after
   it, and nothing else typed ahead is discarded). Marked text chooses nothing and leaves
-  nothing; while the filter is being typed its printing characters go
-  into the filter. A terminal that does not mark pastes delivers them as
+  nothing, in all three: a pasted `z` suspends nothing and a pasted `q`
+  does not leave. Only a text input takes it: while the filter, a new
+  profile's name or a value of the limits form is being typed, its
+  printing characters go there. A terminal that does not mark pastes delivers them as
   typing, which the two rules above are for.
 - **What the picker did not take, nothing else gets.** When it leaves,
   what was typed or pasted into it and not yet read is discarded, as it

@@ -223,6 +223,11 @@ func (m *Monitor) update(msg any) Action {
 			}
 		}
 	case term.Key:
+		// What is pasted is text for the limits form's value, and no key
+		// anywhere else: a pasted z or q does nothing.
+		if t.Paste && m.limits == nil {
+			return Action{}
+		}
 		if t.Type != term.KeyFocusIn && t.Type != term.KeyFocusOut {
 			m.note = ""
 		}
