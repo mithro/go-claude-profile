@@ -252,6 +252,22 @@ func TestMigrateNoTextSaysYes(t *testing.T) {
 			t.Errorf("%q and Enter: %+v, want a quit", text, act)
 		}
 	}
+	// Nor do the keys of a line being typed: no line is typed here.
+	edits := []term.Key{{Type: term.KeyCtrlA}, {Type: term.KeyCtrlE}, {Type: term.KeyCtrlK}, {Type: term.KeyCtrlW},
+		{Type: term.KeyDelete}, {Type: term.KeyAltB}, {Type: term.KeyAltF}, {Type: term.KeyAltBackspace}}
+	for _, k := range edits {
+		m := atGoAhead()
+		if act := m.Update(k); !act.Stays() {
+			t.Errorf("%+v did %+v", k, act)
+			continue
+		}
+		if !strings.Contains(screenM(m), " ▸ No: change nothing") {
+			t.Errorf("%+v moved the cursor off No:\n%s", k, screenM(m))
+		}
+		if act := m.Update(term.Key{Type: term.KeyEnter}); act.Kind != ActQuit {
+			t.Errorf("%+v and Enter: %+v, want a quit", k, act)
+		}
+	}
 	for name, keys := range map[string][]any{
 		"down": {term.KeyDown}, "End": {term.KeyEnd}, "PgDn": {term.KeyPgDn}, "up, down, up, down": {term.KeyUp, term.KeyDown, term.KeyUp, term.KeyDown},
 	} {

@@ -181,8 +181,6 @@ func TestDecoderJoinsAKeySplitAcrossReads(t *testing.T) {
 	}
 }
 
-// Alt+n is ESC and n at once: not Escape and then n, which in the picker
-// would go back and start a session.
 // Ctrl-Left and Ctrl-Right are Left and Right marked Ctrl: a line being
 // typed moves by a word with them, and everywhere else they are the
 // arrows they always were. No other key is marked.
@@ -202,6 +200,8 @@ func TestOtherAltKeysStayUnknown(t *testing.T) {
 	}
 }
 
+// Alt+n is ESC and n at once: not Escape and then n, which in the picker
+// would go back and start a session.
 func TestAltKeyIsNotEscapeThenTheKey(t *testing.T) {
 	if got := types(Parse([]byte("\x1bn"))); !reflect.DeepEqual(got, []KeyType{KeyUnknown}) {
 		t.Errorf("Alt+n = %v", got)
