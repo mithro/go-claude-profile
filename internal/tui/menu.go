@@ -34,7 +34,7 @@ type Menu struct {
 }
 
 // Abilities is what the machine can do beyond what claude-profile does
-// itself: plan C fills it in from claude-suspend being on PATH.
+// itself. The screens' Can field holds it.
 type Abilities struct{ Suspend bool }
 
 // menuKeys are the letters a session's menu answers to, in the order of
@@ -63,7 +63,8 @@ func SessionMenu(s sessions.Session, inPicker bool, can Abilities) Menu {
 		pane = whyNoPane
 	}
 	add('w', "go to its window", ActGoto, pane)
-	if s.State != sessions.Past {
+	// A suspended session is already suspended; restarting it is resuming.
+	if s.State == sessions.Running {
 		add('z', "suspend", ActSuspend, suspendWhy)
 	}
 	switch {

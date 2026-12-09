@@ -64,6 +64,12 @@ type Monitor struct {
 	// come between.
 	menu   *Menu
 	menuID string
+	// menuFor is the session as it was when the menu was built, to tell a
+	// session that has changed state or pane since.
+	menuFor monitor.Session
+	// Can is what the machine can do beyond claude-profile itself; the menus
+	// are made with it.
+	Can Abilities
 }
 
 func NewMonitor() *Monitor {
@@ -152,10 +158,14 @@ func (m *Monitor) Update(msg any) Action {
 					break
 				}
 			}
-			if m.menu != nil && m.sessionByID(m.menuID) == nil {
-				// What the menu was about has gone: nothing is done on
-				// whichever row is now under the cursor.
-				m.menu, m.note = nil, "That session has ended."
+			if m.menu != nil {
+				// What the menu was about has gone or changed: nothing is
+				// done on whichever row is now under the cursor.
+				if s := m.sessionByID(m.menuID); s == nil {
+					m.menu, m.note = nil, "That session has ended."
+				} else if s.State != m.menuFor.State || s.TmuxRef != m.menuFor.TmuxRef {
+					m.menu, m.note = nil, "That session is now "+s.State+"; open its menu again."
+				}
 			}
 		}
 	case term.Key:
@@ -191,24 +201,17 @@ func (m *Monitor) Update(msg any) Action {
 		case t.Type == term.KeyEnter:
 			// Only a session has a menu; on any other row Enter does nothing.
 			if s := m.cursorSession(); s != nil {
-				menu := SessionMenu(s.Session, false, Abilities{})
-				m.menu, m.menuID = &menu, s.ID
+				menu := SessionMenu(s.Session, false, m.Can)
+				m.menu, m.menuID, m.menuFor = &menu, s.ID, *s
 			}
-		case t.Type == term.KeyRune && strings.ContainsRune(menuKeys, t.Rune) && t.Rune != 'r' && m.cursorSession() != nil:
-			// A menu's letter does what choosing it in the menu does. (r
-			// is below: on a session that is not suspended it is the old
-			// note.)
+		case t.Type == term.KeyRune && m.menuLetter(t.Rune) != nil:
+			// A menu's letter does what choosing it in the menu does.
 			s := m.cursorSession()
-			if it := SessionMenu(s.Session, false, Abilities{}).Item(t.Rune); it != nil {
-				return m.choose(*it, *s)
-			}
+			return m.choose(*m.menuLetter(t.Rune), *s)
 		case t.Type == term.KeyRune && t.Rune == 'r':
-			// r is resume, as in the picker; it is no longer "read again".
-			if m.onSuspended() {
-				m.note = "Resume needs claude-suspend."
-			} else {
-				m.note = "Read again: Ctrl-R."
-			}
+			// r is resume, as in the picker, on a session whose menu has
+			// it; it is no longer "read again".
+			m.note = "Read again: Ctrl-R."
 		case t.Type == term.KeyCtrlR:
 			return Action{Kind: ActRefresh}
 		case t.Type == term.KeyUp, t.Type == term.KeyRune && t.Rune == 'k':
@@ -654,20 +657,14 @@ func shortDuration(d time.Duration) string {
 	}
 }
 
-// onSuspended is whether the cursor is on a suspended session's row. The
-// row knows its session by Key, "session:<id>".
-func (m *Monitor) onSuspended() bool {
-	rows := m.rows()
-	if m.snap == nil || m.cur >= len(rows) || rows[m.cur].Kind != "session" {
-		return false
+// menuLetter is the item of the cursor's session's menu that the letter
+// chooses; nil on a row that is no session or a letter the menu lacks.
+func (m *Monitor) menuLetter(r rune) *MenuItem {
+	s := m.cursorSession()
+	if s == nil || !strings.ContainsRune(menuKeys, r) {
+		return nil
 	}
-	id := strings.TrimPrefix(rows[m.cur].Key, "session:")
-	for _, s := range m.snap.Sessions {
-		if s.ID == id {
-			return s.State == sessions.Suspended
-		}
-	}
-	return false
+	return SessionMenu(s.Session, false, m.Can).Item(r)
 }
 
 // monitorKeys are the keys the help lists: the picker's, where the monitor
@@ -677,7 +674,7 @@ var monitorKeys = []helpKey{
 	{"← →  h l", "scroll the columns", nil},
 	{"Enter", "the menu of what can be done to the row", nil},
 	{"w", "go to the session's window", nil},
-	{"r", "resume a suspended session", nil},
+	{"r", "resume a suspended session (the menu says why not)", nil},
 	{"Ctrl-R", "read again", nil},
 	{"o", "the columns: order, show, hide", nil},
 	{"?", "this help", nil},

@@ -385,7 +385,7 @@ a full-screen picker:
 | Enter on `⌂ … + create` | Create the account's own profile, log it in and start a session in it (see above). → does nothing there, as on "+ new profile". A name that cannot be used (a directory in the way) is refused there, with the reason. |
 | `1`-`9` | That profile (`default`, which is Claude Desktop's, has no number, and an own profile to create has none). |
 | `n` / `N` | A new session: where the Tab switch says / in a new tmux window. |
-| `r` | Onto the newest session that can be resumed. |
+| `r` | On a past session, resumes it at once. On a suspended one it says why the menu's resume cannot be done (`needs claude-suspend`). On a profile or a running session it moves the cursor onto the newest past session. |
 | Enter on a session | Opens the session's menu: `w` go to its tmux window, `z` suspend, `r` resume, `R` restart, `L` limits, `m` move. The first item is what Enter did before the menu, so Enter, Enter goes to a running or suspended session's window, or resumes a past one from the directory it was started in. An item that cannot be done yet is faint, with why (`needs claude-suspend`, `not yet`, `no tmux pane`), and choosing it only says so. On a session the same letters work without the menu. Esc closes it. Enter on the profile or `r` and then Enter resumes at once, as before. |
 | `s` | Open the profile's `settings.json` in `$VISUAL` or `$EDITOR`; the picker comes back when the editor closes. |
 | `c` | Choose the profile's default Chrome. One logged in as another account than the profile is shown in yellow, and choosing it says so. |
@@ -746,8 +746,8 @@ something else meanwhile.
 
 Keys, as in the picker: `?` opens the help (keys and symbols; Esc, `?` or
 `q` close it), `o` the columns, `Ctrl-R` reads again, `q` or Esc quits.
-`Enter` on a session opens its menu, drawn over the table under its row (above it when there is no room): `w` go to its window (the monitor stays, and a window that cannot be reached is said on the footer), `z` suspend, `r` resume, `R` restart, `L` limits, `m` move; ↑↓ and Enter choose, a letter chooses its item, Esc closes, and no other key acts while it is open. An item that cannot be done yet is faint with why, and choosing it only says so; the menu closes, with a note, when its session has gone. Enter on any other row does nothing. The letters also work without the menu on a session. `r` on a suspended session says `Resume needs claude-suspend.`, on any
-other row `Read again: Ctrl-R.`; a note stays on the footer line until
+`Enter` on a session opens its menu, drawn over the table under its row (above it when there is no room): `w` go to its window (the monitor stays, and a window that cannot be reached is said on the footer), `z` suspend, `r` resume, `R` restart, `L` limits, `m` move; ↑↓ and Enter choose, a letter chooses its item, Esc closes, and no other key acts while it is open. An item that cannot be done yet is faint with why, and choosing it only says so; the menu closes, with a note, when its session has gone, is in another state or has moved to another tmux pane. Enter on any other row does nothing. The letters also work without the menu on a session. `r` on a session whose menu has a resume (a suspended one) does what the menu does, which says `needs claude-suspend` for now; on any
+other row it says `Read again: Ctrl-R.`; a note stays on the footer line until
 the next key.
 
 Where the screen cannot open (stdin

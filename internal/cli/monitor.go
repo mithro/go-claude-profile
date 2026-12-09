@@ -120,6 +120,7 @@ func monitorScreen(d Deps, w *world, read func(noTranscripts bool) monitor.Snaps
 	}
 	defer tty.Close()
 	m := tui.NewMonitor()
+	m.Can = abilities(d)
 	saved := loadMonitorColumns(statePath)
 	m.SetColumns(saved.Columns, saved.Hidden)
 	fast, slow := monitorFast, monitorSlow

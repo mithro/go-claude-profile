@@ -22,7 +22,7 @@ func monitorSnap(n int) monitor.Snapshot {
 			status = "busy"
 		}
 		snap.Sessions = append(snap.Sessions, monitor.Session{
-			Session: sessions.Session{Profile: "work", ID: fmt.Sprintf("id-%02d", i), Label: fmt.Sprintf("session-%02d", i), Status: status},
+			Session: sessions.Session{Profile: "work", State: sessions.Running, ID: fmt.Sprintf("id-%02d", i), Label: fmt.Sprintf("session-%02d", i), Status: status},
 			Model:   "claude-opus-5-5"})
 	}
 	return snap
@@ -623,10 +623,11 @@ func TestMonitorOldKeysSayWhere(t *testing.T) {
 	if act := m.Update(term.Key{Type: term.KeyCtrlR}); act.Kind != ActRefresh {
 		t.Errorf("Ctrl-R: %+v", act)
 	}
-	// On a suspended session, r is resume, which needs claude-suspend for now.
+	// On a suspended session, r is its menu's resume, which needs
+	// claude-suspend for now; on a running one it is the note.
 	m.Update(MsgResize{120, 20})
 	m.rowOf(t, "session:id-01")
-	if act := m.Update(term.Key{Type: term.KeyRune, Rune: 'r'}); act.Kind != ActNone || !strings.Contains(foot(), "Resume needs claude-suspend.") {
+	if act := m.Update(term.Key{Type: term.KeyRune, Rune: 'r'}); act.Kind != ActNone || !strings.Contains(foot(), "needs claude-suspend") {
 		t.Errorf("r on a suspended session: %+v, footer %q", act, foot())
 	}
 }
@@ -821,5 +822,48 @@ func TestMonitorMenuIsDrawnInPlace(t *testing.T) {
 				t.Errorf("%v: the title moved or the footer is not the menu's", size)
 			}
 		}
+	}
+}
+
+func TestMonitorMenuClosesWhenItsSessionChangesState(t *testing.T) {
+	m := monitorWithSuspended()
+	m.rowOf(t, "session:id-00")
+	foot := func() string { return stripSGR(m.View()[m.H-1]) }
+	typeKeys(m, kEnter)
+	if m.menu == nil {
+		t.Fatal("no menu")
+	}
+	snap := monitorSnap(3)
+	snap.Sessions[0].State = sessions.Suspended
+	snap.Sessions[1].State = sessions.Suspended
+	m.Update(MsgMonitor{Snap: snap, Full: true})
+	if m.menu != nil || !strings.Contains(foot(), "That session is now suspended; open its menu again.") {
+		t.Fatalf("menu open %v, footer %q", m.menu != nil, foot())
+	}
+	if act := typeKeys(m, kRune('w')); act.Kind != ActNone {
+		t.Errorf("a key after it closed acted: %+v", act)
+	}
+}
+
+func TestMonitorMenuClosesWhenItsPaneChanges(t *testing.T) {
+	m := monitorWithSuspended()
+	m.rowOf(t, "session:id-00")
+	typeKeys(m, kEnter)
+	snap := monitorSnap(3)
+	snap.Sessions[1].State = sessions.Suspended
+	snap.Sessions[0].TmuxRef = "main:@9.%9"
+	m.Update(MsgMonitor{Snap: snap, Full: true})
+	if m.menu != nil {
+		t.Error("the menu stays open on a session in another pane")
+	}
+}
+
+func TestMonitorCanReachesTheMenu(t *testing.T) {
+	m := monitorWithSuspended()
+	m.Can = Abilities{Suspend: true}
+	m.rowOf(t, "session:id-00")
+	typeKeys(m, kRune('z'))
+	if got := stripSGR(m.View()[m.H-1]); strings.Contains(got, "needs claude-suspend") {
+		t.Errorf("z still needs claude-suspend: %q", got)
 	}
 }
