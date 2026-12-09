@@ -293,6 +293,15 @@ type Model struct {
 	// to land on the first one that can be resumed. queuedEnter: Enter was
 	// pressed while it waited.
 	pendingResume, queuedEnter bool
+
+	// landed: the cursor was put on a past session by Enter on the profile or
+	// r, not moved there: the next Enter resumes it as it always did, with
+	// no menu, because resuming was already asked for.
+	landed bool
+	// menu is open over the session the cursor is on (menuSession), in the
+	// right pane.
+	menu        *Menu
+	menuSession sessions.Session
 }
 
 // New makes a model. last is the key of the row to start on.
@@ -420,6 +429,7 @@ func (m *Model) enterProfile() {
 	}
 	if i := m.firstPast(); i >= 0 {
 		m.rsel = numActions + i
+		m.landed = true
 	}
 }
 
@@ -517,7 +527,7 @@ func (m *Model) activate() Action {
 		if m.refuseReserved(r) {
 			return Action{}
 		}
-		return Action{Kind: ActResume, Profile: r.Profile, Session: s, Window: m.Window, WindowChoice: m.Window, Remember: r.Key(), Did: DoResume}
+		return m.resumeAction(r, s)
 	}
 	if s.Tmux == nil {
 		if s.State == sessions.Running {
@@ -526,6 +536,62 @@ func (m *Model) activate() Action {
 		return Action{}
 	}
 	return Action{Kind: ActGoto, Profile: r.Profile, Session: s}
+}
+
+func (m *Model) resumeAction(r Row, s sessions.Session) Action {
+	return Action{Kind: ActResume, Profile: r.Profile, Session: s, Window: m.Window, WindowChoice: m.Window, Remember: r.Key(), Did: DoResume}
+}
+
+// cursorSessionRow is the session the cursor is on in the right pane; ok
+// is false on an action row or with the list not shown.
+func (m *Model) cursorSessionRow() (s sessions.Session, ok bool) {
+	if m.focus != focusRight {
+		return s, false
+	}
+	list, _ := m.visible()
+	i := m.rsel - numActions
+	if i < 0 || i >= len(list) {
+		return s, false
+	}
+	return list[i], true
+}
+
+// openMenu opens the menu of the session under the cursor.
+func (m *Model) openMenu(s sessions.Session) {
+	menu := SessionMenu(s, true, Abilities{})
+	m.menu, m.menuSession = &menu, s
+}
+
+// keyMenu is a key while the menu is open: no other key reaches the picker.
+func (m *Model) keyMenu(k term.Key) Action {
+	chosen, closed := m.menu.Key(k)
+	if closed {
+		m.menu = nil
+	}
+	if chosen == nil {
+		return Action{}
+	}
+	return m.choose(*chosen, m.menuSession)
+}
+
+// choose does a menu item to s, or says why it cannot be done. Enter on
+// the first item is what Enter did before the menu.
+func (m *Model) choose(it MenuItem, s sessions.Session) Action {
+	if it.Why != "" {
+		m.note = it.Why
+		return Action{}
+	}
+	r := m.row()
+	switch it.Kind {
+	case ActGoto:
+		return Action{Kind: ActGoto, Profile: r.Profile, Session: s}
+	case ActResume:
+		if m.refuseReserved(r) {
+			return Action{}
+		}
+		return m.resumeAction(r, s)
+	}
+	return Action{}
 }
 
 // refuseReserved says, on a reserved profile's row, that nothing is done
@@ -639,6 +705,9 @@ func (m *Model) key(k term.Key) Action {
 		return Action{}
 	}
 	m.note = ""
+	if m.menu != nil {
+		return m.keyMenu(k)
+	}
 	switch m.mode {
 	case modeName:
 		return m.keyName(k)
@@ -655,6 +724,8 @@ func (m *Model) key(k term.Key) Action {
 }
 
 func (m *Model) keyMain(k term.Key) Action {
+	landed := m.landed
+	m.landed = false
 	r := m.row()
 	onProfile := r.Kind == RowProfile
 	page := max(1, m.sessionRows()-1)
@@ -730,9 +801,20 @@ func (m *Model) keyMain(k term.Key) Action {
 		case m.focus == focusRight && m.pendingResume:
 			m.queuedEnter = true
 		case m.focus == focusRight:
+			if s, ok := m.cursorSessionRow(); ok && !landed {
+				m.openMenu(s)
+				return Action{}
+			}
 			return m.activate()
 		}
 	case term.KeyRune:
+		// On a session the menu's letters are its menu's; elsewhere they
+		// are the shortcuts they were.
+		if s, ok := m.cursorSessionRow(); ok && strings.ContainsRune(menuKeys, k.Rune) {
+			if it := SessionMenu(s, true, Abilities{}).Item(k.Rune); it != nil {
+				return m.choose(*it, s)
+			}
+		}
 		return m.shortcut(k.Rune, r, onProfile)
 	}
 	return Action{}
@@ -820,6 +902,7 @@ func (m *Model) shortcut(c rune, r Row, onProfile bool) Action {
 			m.pendingResume = true
 		} else if i := m.firstPast(); i >= 0 {
 			m.rsel = numActions + i
+			m.landed = true
 		} else {
 			m.note = "No past session to resume in " + r.Profile + "."
 		}

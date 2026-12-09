@@ -368,20 +368,20 @@ func TestEnterOnASession(t *testing.T) {
 	load(m)
 	// Enter the profile, go down past the four actions to the sessions.
 	press(m, term.KeyEnter, term.KeyDown, term.KeyDown, term.KeyDown, term.KeyDown)
-	if act := press(m, term.KeyEnter); act.Kind != ActGoto || act.Session.ID != "id-busy" {
+	if act := press(m, term.KeyEnter, term.KeyEnter); act.Kind != ActGoto || act.Session.ID != "id-busy" {
 		t.Errorf("a running session: %+v", act)
 	}
 	press(m, term.KeyDown, term.KeyDown)
-	if act := press(m, term.KeyEnter); act.Kind != ActGoto || act.Session.ID != "id-susp" {
+	if act := press(m, term.KeyEnter, term.KeyEnter); act.Kind != ActGoto || act.Session.ID != "id-susp" {
 		t.Errorf("a suspended session: %+v", act)
 	}
 	press(m, term.KeyDown)
-	if act := press(m, term.KeyEnter); act.Kind != ActResume || act.Session.ID != "id-past1" {
+	if act := press(m, term.KeyEnter, term.KeyEnter); act.Kind != ActResume || act.Session.ID != "id-past1" {
 		t.Errorf("a past session: %+v", act)
 	}
 	// End goes to the last one, and Down stops there.
 	press(m, term.KeyEnd, term.KeyDown, term.KeyDown)
-	if act := press(m, term.KeyEnter); act.Session.ID != "id-past2" {
+	if act := press(m, term.KeyEnter, term.KeyEnter); act.Session.ID != "id-past2" {
 		t.Errorf("End: %+v", act)
 	}
 
@@ -391,7 +391,7 @@ func TestEnterOnASession(t *testing.T) {
 	list[0].Tmux = nil
 	m.Update(MsgSessions{"default", list})
 	press(m, term.KeyEnter, term.KeyDown, term.KeyDown, term.KeyDown, term.KeyDown)
-	if act := press(m, term.KeyEnter); act.Kind != ActNone || !strings.Contains(screen(m), "PID 4242") {
+	if act := press(m, term.KeyEnter, term.KeyEnter); act.Kind != ActNone || !strings.Contains(screen(m), "no tmux pane") {
 		t.Errorf("no tmux: %+v\n%s", act, screen(m))
 	}
 }
@@ -439,7 +439,7 @@ func TestFilter(t *testing.T) {
 	if s := screen(m); !strings.Contains(s, "session  (2) /WORK") {
 		t.Errorf("a kept filter is not shown:\n%s", s)
 	}
-	if act := press(m, term.KeyEnter); act.Kind != ActResume || act.Session.ID != "id-past1" {
+	if act := press(m, term.KeyEnter, term.KeyEnter); act.Kind != ActResume || act.Session.ID != "id-past1" {
 		t.Errorf("Enter Enter in a filter: %+v", act)
 	}
 	press(m, term.KeyEsc)
@@ -564,7 +564,7 @@ func TestLongListsScrollWithTheCursor(t *testing.T) {
 		t.Errorf("Home did not return to the top:\n%s", s)
 	}
 	press(m, term.KeyPgDn, term.KeyPgDn)
-	if act := press(m, term.KeyEnter); act.Kind != ActResume {
+	if act := press(m, term.KeyEnter, term.KeyEnter); act.Kind != ActResume {
 		t.Errorf("PgDn then Enter: %+v", act)
 	}
 }
@@ -872,7 +872,7 @@ func TestTheCursorStaysOnItsSessionWhenTheListChangesUnderIt(t *testing.T) {
 	if got := m.cursorSession(); got != "id-chosen" {
 		t.Errorf("after a label arrived the cursor is on %q", got)
 	}
-	if act := press(m, term.KeyEnter); act.Kind != ActResume || act.Session.ID != "id-chosen" {
+	if act := press(m, term.KeyEnter, term.KeyEnter); act.Kind != ActResume || act.Session.ID != "id-chosen" {
 		t.Errorf("Enter: %+v", act)
 	}
 
@@ -886,5 +886,108 @@ func TestTheCursorStaysOnItsSessionWhenTheListChangesUnderIt(t *testing.T) {
 	m.Update(MsgSessions{Profile: "default", List: reloaded})
 	if got := m.cursorSession(); got != "id-chosen" {
 		t.Errorf("after a reload the cursor is on %q", got)
+	}
+}
+
+func sessionCursor(t *testing.T, m *Model, downs int) {
+	t.Helper()
+	press(m, term.KeyEnter)
+	for range downs {
+		press(m, term.KeyDown)
+	}
+}
+
+// Enter on a session opens its menu; Enter on the first item is the old
+// Enter.
+func TestMenuEnterTwiceIsTheOldEnter(t *testing.T) {
+	m := testModel("")
+	load(m)
+	sessionCursor(t, m, 4) // id-busy, running in tmux
+	if act := press(m, term.KeyEnter); act.Kind != ActNone || m.menu == nil {
+		t.Fatalf("the first Enter: %+v, menu %v", act, m.menu != nil)
+	}
+	if s := screen(m); !strings.Contains(s, "go to its window") || !strings.Contains(s, "needs claude-suspend") {
+		t.Errorf("the menu is not drawn:\n%s", s)
+	}
+	checkSize(t, m, "menu open")
+	if act := press(m, term.KeyEnter); act.Kind != ActGoto || act.Session.ID != "id-busy" || m.menu != nil {
+		t.Errorf("Enter Enter on a running session: %+v", act)
+	}
+	// A past one: resume.
+	m = testModel("")
+	load(m)
+	sessionCursor(t, m, 7)
+	if act := press(m, term.KeyEnter, term.KeyEnter); act.Kind != ActResume || act.Session.ID != "id-past1" {
+		t.Errorf("Enter Enter on a past session: %+v", act)
+	}
+	// Its letter, from the closed menu, is the same.
+	m = testModel("")
+	load(m)
+	sessionCursor(t, m, 7)
+	if act := press(m, 'r'); act.Kind != ActResume || act.Session.ID != "id-past1" {
+		t.Errorf("r on a past session: %+v", act)
+	}
+	// Enter on the profile with resume remembered, then Enter: the cursor
+	// was landed there, and the menu is not asked.
+	m = testModel("")
+	m.LastDid["profile:default"] = DoResume
+	load(m)
+	if act := press(m, term.KeyEnter, term.KeyEnter); act.Kind != ActResume || act.Session.ID != "id-past1" {
+		t.Errorf("Enter Enter on a profile that is resumed: %+v", act)
+	}
+}
+
+func TestMenuWhyIsNotChosen(t *testing.T) {
+	m := testModel("")
+	load(m)
+	sessionCursor(t, m, 4)
+	// z by its letter, closed menu, and by Enter in the open one.
+	if act := press(m, 'z'); act.Kind != ActNone || m.note != "needs claude-suspend" {
+		t.Errorf("z: %+v, note %q", act, m.note)
+	}
+	if act := press(m, term.KeyEnter, term.KeyDown, term.KeyDown, term.KeyDown, term.KeyEnter); act.Kind != ActNone || m.menu != nil || m.note != "not yet" {
+		t.Errorf("L from the menu: %+v, note %q (%+v)", act, m.note, m.menu)
+	}
+	if !strings.Contains(screen(m), "not yet") {
+		t.Errorf("the note is not shown:\n%s", screen(m))
+	}
+	// A suspended session's r, and a letter that is a shortcut elsewhere.
+	press(m, term.KeyDown, term.KeyDown)
+	if act := press(m, 'r'); act.Kind != ActNone || m.note != "needs claude-suspend" || m.focus != focusRight {
+		t.Errorf("r on a suspended session: %+v, note %q", act, m.note)
+	}
+	// While the menu is open nothing else reaches the picker, and Esc closes.
+	press(m, term.KeyEnter)
+	if act := press(m, 'q', 'n', term.KeyLeft, '/'); act.Kind != ActNone || m.menu == nil || m.focus != focusRight || m.mode != modeMain {
+		t.Errorf("a key got through: %+v", act)
+	}
+	press(m, term.KeyEsc)
+	if m.menu != nil || m.focus != focusRight {
+		t.Error("Esc did not close the menu alone")
+	}
+	// On an action row r is still the jump to past sessions.
+	m = testModel("")
+	load(m)
+	if act := press(m, term.KeyEnter, 'r'); act.Kind != ActNone || m.cursorSession() != "id-past1" {
+		t.Errorf("r on the profile's actions: %+v, cursor on %q", act, m.cursorSession())
+	}
+}
+
+func TestMenuInThePickerFitsEachSize(t *testing.T) {
+	for _, size := range [][2]int{{minW, minH}, {100, 24}, {120, 30}} {
+		m := testModel("")
+		load(m)
+		m.Update(MsgResize{size[0], size[1]})
+		sessionCursor(t, m, 4)
+		before := screen(m)
+		press(m, term.KeyEnter)
+		checkSize(t, m, "menu")
+		if s := screen(m); !strings.Contains(s, "┌") || before == s {
+			t.Errorf("%v: no menu drawn:\n%s", size, s)
+		}
+		press(m, term.KeyEsc)
+		if screen(m) != before {
+			t.Errorf("%v: closing the menu did not give the screen back", size)
+		}
 	}
 }

@@ -171,18 +171,18 @@ func TestReservedProfileEnterDoesNothingButGoto(t *testing.T) {
 	m := onReserved(t)
 	press(m, term.KeyEnter, term.KeyDown, term.KeyDown, term.KeyDown, term.KeyDown)
 	// A running session's window can be gone to, and a suspended one's.
-	if act := press(m, term.KeyEnter); act.Kind != ActGoto || act.Session.ID != "id-busy" || act.Session.Tmux == nil || act.Profile != "default" {
+	if act := press(m, term.KeyEnter, term.KeyEnter); act.Kind != ActGoto || act.Session.ID != "id-busy" || act.Session.Tmux == nil || act.Profile != "default" {
 		t.Errorf("a running session: %+v", act)
 	}
 	press(m, term.KeyDown, term.KeyDown)
-	if act := press(m, term.KeyEnter); act.Kind != ActGoto || act.Session.ID != "id-susp" {
+	if act := press(m, term.KeyEnter, term.KeyEnter); act.Kind != ActGoto || act.Session.ID != "id-susp" {
 		t.Errorf("a suspended session: %+v", act)
 	}
 	// A past session is not resumed.
 	press(m, term.KeyDown)
-	wantRefused(t, m, "Enter on a past session", press(m, term.KeyEnter))
+	wantRefused(t, m, "Enter on a past session", press(m, term.KeyEnter, term.KeyEnter))
 	press(m, term.KeyEnd)
-	wantRefused(t, m, "Enter on the last past session", press(m, term.KeyEnter))
+	wantRefused(t, m, "Enter on the last past session", press(m, term.KeyEnter, term.KeyEnter))
 
 	// Enter Enter, which repeats the last use: a new session, or a resume.
 	m = onReserved(t)

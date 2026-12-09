@@ -224,6 +224,9 @@ func (m *Model) View() []string {
 	default:
 		right = m.rightPane(rw, rows)
 	}
+	if m.menu != nil && m.mode == modeMain {
+		m.menu.over(right, 0, rows, rightTop+m.rsel-numActions-m.roff, rw, m.Colour)
+	}
 	out := make([]string, 0, m.H)
 	out = append(out, m.header())
 	out = append(out, dim(border(leftW, m.leftUp, "↑")+"┬"+border(rw, m.rightUp, "↑")))
@@ -345,6 +348,9 @@ func (m *Model) footer() string {
 		l.add(" "+m.note, bold)
 		return render(l, m.W, false)
 	}
+	if m.menu != nil {
+		return dim(term.Fit(menuFoot(m.W), m.W))
+	}
 	// The keys that do something where the cursor is, in the longest form
 	// that fits.
 	var help []string
@@ -412,8 +418,8 @@ func (m *Model) helpLines(w int) []string {
 		k("q  Ctrl-C", "quit"),
 	})
 	out = helpSection(out, w, bold, "Enter on a session", []helpKey{
-		p(marks.For(marks.Busy).Text+" "+marks.For(marks.Idle).Text+" "+marks.For(marks.Suspended).Text, "goes to its tmux window"),
-		p(marks.For(marks.Past).Text, "resumes it, in its directory"),
+		p("Enter", "opens its menu: w window, z suspend, r resume, R restart, L limits, m move"),
+		p("Enter Enter", "the first item: a running or suspended one's window, a past one resumed"),
 	})
 	out_, st_ := m.mark(marks.Outdated)
 	rem, remStyle := m.mark(marks.Remote)
