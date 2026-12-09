@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -136,8 +138,9 @@ func TestInventoryColumns(t *testing.T) {
 		"mine": {"work": "+ stdio", "personal": "", "bare": ""},
 		// claude.ai connectors.
 		"Gmail": {"work": "✓", "personal": "", "bare": ""},
-		// Denied, though allowed: doctor reports deniedMcpServers.
-		"Drive": {"work": "- denied", "personal": "- denied", "bare": ""},
+		// Denied, though allowed: doctor reports deniedMcpServers, and
+		// the row carries it.
+		"Drive": {"work": "✗ denied", "personal": "- denied", "bare": ""},
 		// On, and not allowed: doctor fails it.
 		"Slack": {"work": "✗", "personal": "", "bare": ""},
 		// Skills.
@@ -146,7 +149,6 @@ func TestInventoryColumns(t *testing.T) {
 		// A skill directory of the profile's own: doctor counts only links.
 		"own": {"work": "✓ dir", "personal": "", "bare": ""},
 		// The other differences, by doctor's names.
-		"settings.json": {"work": "✗ differs", "personal": "", "bare": ""},
 		"skills/.trash": {"work": "✗ missing", "personal": "", "bare": ""},
 		"mine2":         {"work": "", "personal": "✓ dir", "bare": ""},
 		"syncy":         {"work": "✓ dir", "personal": "✓ dir", "bare": ""},
@@ -165,8 +167,10 @@ func TestInventoryColumns(t *testing.T) {
 	if strings.Contains(out, "old") {
 		t.Errorf("a hidden entry's skill is a row:\n%s", out)
 	}
-	if !strings.Contains(out, "\n  settings.json deniedMcpServers ") {
-		t.Errorf("no row for the settings key:\n%s", out)
+	// The connectors' rows carry deniedMcpServers' difference; a plugin
+	// off and not installed is in the JSON only.
+	if strings.Contains(out, "deniedMcpServers") || strings.Contains(out, "quiet") {
+		t.Errorf("a row too many:\n%s", out)
 	}
 	// The groups, in order, each under its heading.
 	at := func(s string) int {
@@ -187,7 +191,7 @@ func TestInventoryColumns(t *testing.T) {
 		"✓": {"work": "6", "personal": "3", "bare": "0"},
 		"✗": {"work": "9", "personal": "0", "bare": "0"},
 		"+": {"work": "1", "personal": "0", "bare": "0"},
-		"-": {"work": "2", "personal": "1", "bare": "0"},
+		"-": {"work": "1", "personal": "1", "bare": "0"},
 		"!": {"work": "0", "personal": "0", "bare": "0"},
 	} {
 		for p, n := range row {
@@ -297,7 +301,7 @@ func TestInventoryJSON(t *testing.T) {
 	want := map[string]map[string]string{
 		"plugins":     {"sp@mkt": "match", "dis@mkt": "differs", "gone@mkt": "missing", "extra@mkt": "extra", "idle@other": "match", "quiet@mkt": "match"},
 		"mcp_servers": {"srv": "match", "srv2": "differs", "srv3": "missing", "mine": "extra"},
-		"connectors":  {"Gmail": "match", "Drive": "match", "Slack": "differs"},
+		"connectors":  {"Gmail": "match", "Drive": "differs", "Slack": "differs"},
 		"skills":      {"linked": "match", "linked2": "missing", "own": "extra", "synced/acct-1/syncy": "match"},
 	}
 	for key, m := range want {
@@ -311,9 +315,8 @@ func TestInventoryJSON(t *testing.T) {
 		}
 	}
 	var others []map[string]string
-	if err := json.Unmarshal(byName["work"]["other_differences"], &others); err != nil || len(others) != 2 ||
-		others[0]["name"] != "settings.json deniedMcpServers" || others[0]["kind"] != "settings" || others[0]["what"] != "differs" ||
-		others[1]["name"] != "skills/.trash" || !strings.HasPrefix(others[1]["what"], "missing") {
+	if err := json.Unmarshal(byName["work"]["other_differences"], &others); err != nil || len(others) != 1 ||
+		others[0]["name"] != "skills/.trash" || others[0]["kind"] != "link" || !strings.HasPrefix(others[0]["what"], "missing") {
 		t.Errorf("work's other differences: %v %v", err, others)
 	}
 	var personal struct {
@@ -481,8 +484,11 @@ func TestInventorySkillsDirectoryLinked(t *testing.T) {
 	}
 }
 
-// The rule the marks keep: a profile doctor fails has at least one ✗, and
-// one it passes has none, whatever kind of difference it is.
+// The rule the marks keep: the differences behind a profile's ✗ cells and
+// its other differences are, by name, exactly the ones doctor reports for
+// it. One config gives settings, CLAUDE.md, an MCP server and links (an
+// agent, a skill); another limits the claude.ai connectors, for which
+// doctor asks the fake claude mcp list.
 func TestInventoryAgreesWithDoctor(t *testing.T) {
 	f := newFixture(t)
 	base := filepath.Join(f.home, "base")
@@ -490,31 +496,49 @@ func TestInventoryAgreesWithDoctor(t *testing.T) {
 	f.write(filepath.Join(base, "CLAUDE.md"), "be brief\n", 0o644)
 	f.write(filepath.Join(base, ".claude.json"), `{"mcpServers": {"srv": {"command": "srv"}}}`, 0o644)
 	f.write(filepath.Join(base, "agents", "helper.md"), "x", 0o644)
-	f.config(`{"configs": {"c": {"from": "~/base"}}, "profiles": {"good": {"config": "c"}, "model": {"config": "c"},
-		"claudemd": {"config": "c"}, "agent": {"config": "c"}, "plugin": {"config": "c"}}}`)
-	// good matches; each other profile differs from it in one way only.
-	for _, name := range []string{"good", "model", "claudemd", "agent", "plugin"} {
+	f.write(filepath.Join(base, "skills", "plan", "SKILL.md"), "x", 0o644)
+	f.write(filepath.Join(f.home, "elsewhere", "plan", "SKILL.md"), "x", 0o644)
+	f.config(`{"configs": {"c": {"from": "~/base"}, "lim": {"from": "~/base", "claude_ai": {"connectors": ["Gmail", "Google Drive"]}}},
+		"profiles": {"good": {"config": "c"}, "model": {"config": "c"}, "claudemd": {"config": "c"}, "agent": {"config": "c"},
+		"plugin": {"config": "c"}, "skill": {"config": "c"}, "conn": {"config": "lim"}, "connok": {"config": "lim"}}}`)
+	// The connectors the fake claude mcp list reports, for every profile:
+	// those connected to and not denied.
+	f.runOut = map[string]string{filepath.Join(f.bin, "claude") + " mcp list": "claude.ai Gmail: https://mcp.example.com/1 - ✔ Connected\n" +
+		"claude.ai Slack: https://mcp.example.com/2 - ✔ Connected\nlocal: srv - ✔ Connected\n"}
+	names := []string{"good", "model", "claudemd", "agent", "plugin", "skill", "conn", "connok"}
+	// good and connok match; each other profile differs in one way.
+	for _, name := range names {
 		dir := f.profile(name, name+"@example.com")
-		settings := `{"model": "opus", "enabledPlugins": {"p@m": false}}`
-		switch name {
-		case "model":
-			settings = `{"model": "sonnet", "enabledPlugins": {"p@m": false}}`
-		case "plugin":
-			settings = `{"model": "opus", "enabledPlugins": {"p@m": true}}`
-		}
-		f.write(filepath.Join(dir, "settings.json"), settings, 0o644)
+		settings := map[string]string{
+			"model":  `{"model": "sonnet", "enabledPlugins": {"p@m": false}}`,
+			"plugin": `{"model": "opus", "enabledPlugins": {"p@m": true}}`,
+			// Slack, on and not allowed, is not denied; Google Drive,
+			// allowed, is.
+			"conn":   `{"model": "opus", "enabledPlugins": {"p@m": false}, "deniedMcpServers": [{"serverName": "claude.ai Google Drive"}]}`,
+			"connok": `{"model": "opus", "enabledPlugins": {"p@m": false}, "deniedMcpServers": [{"serverName": "claude.ai Slack"}]}`,
+		}[name]
+		f.write(filepath.Join(dir, "settings.json"), cmp.Or(settings, `{"model": "opus", "enabledPlugins": {"p@m": false}}`), 0o644)
 		if name != "claudemd" {
 			f.write(filepath.Join(dir, "CLAUDE.md"), "be brief\n", 0o644)
 		}
 		f.write(filepath.Join(dir, ".claude.json"), `{"oauthAccount": {"emailAddress": "`+name+`@example.com"},
-			"mcpServers": {"srv": {"command": "srv"}, "own": {"command": "own"}}}`, 0o644)
+			"mcpServers": {"srv": {"command": "srv"}, "own": {"command": "own"}},
+			"claudeAiMcpEverConnected": ["claude.ai Gmail", "claude.ai Slack"]}`, 0o644)
+		link := func(target, at string) {
+			if err := os.MkdirAll(filepath.Dir(at), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, at); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if name != "agent" {
-			if err := os.MkdirAll(filepath.Join(dir, "agents"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Symlink(filepath.Join(base, "agents", "helper.md"), filepath.Join(dir, "agents", "helper.md")); err != nil {
-				t.Fatal(err)
-			}
+			link(filepath.Join(base, "agents", "helper.md"), filepath.Join(dir, "agents", "helper.md"))
+		}
+		if name == "skill" {
+			link(filepath.Join(f.home, "elsewhere", "plan"), filepath.Join(dir, "skills", "plan"))
+		} else {
+			link(filepath.Join(base, "skills", "plan"), filepath.Join(dir, "skills", "plan"))
 		}
 		// A skill of its own, and an MCP server the config does not give:
 		// doctor notes the server, and fails neither.
@@ -522,53 +546,104 @@ func TestInventoryAgreesWithDoctor(t *testing.T) {
 	}
 	f.run("claude-profile", "doctor", "--configs=warn")
 	doctor := f.out.String()
+	// doctor's differences for each profile: the lines under its check.
+	reported := map[string][]string{}
+	var at string
+	for _, line := range strings.Split(doctor, "\n") {
+		switch {
+		case strings.HasPrefix(line, "ok    profile ") || strings.HasPrefix(line, "warn  profile "):
+			at = strings.Fields(line)[2]
+			reported[at] = []string{}
+		case strings.HasPrefix(line, "       "):
+			// A line of a diff under a difference.
+		case strings.HasPrefix(line, "      ") && at != "":
+			name, _, _ := strings.Cut(strings.TrimSpace(line), ": ")
+			reported[at] = append(reported[at], name)
+		default:
+			at = ""
+		}
+	}
+	w, err := load(f.d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		want, ok := reported[name]
+		if !ok {
+			t.Fatalf("doctor says nothing of %s:\n%s", name, doctor)
+		}
+		p, err := w.lookup(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inv := profileInventory(w, p)
+		got := map[string]bool{}
+		add := func(mark string, diffs []string) {
+			if mark == markBad {
+				if len(diffs) == 0 {
+					t.Errorf("%s: a ✗ with no difference behind it", name)
+				}
+				for _, d := range diffs {
+					got[d] = true
+				}
+			}
+		}
+		for _, o := range inv.Plugins {
+			add(o.mark, o.diffs)
+		}
+		for _, o := range inv.MCPServers {
+			add(o.mark, o.diffs)
+		}
+		for _, o := range inv.Connectors {
+			add(o.mark, o.diffs)
+		}
+		for _, o := range inv.Skills {
+			add(o.mark, o.diffs)
+		}
+		for _, d := range inv.OtherDifferences {
+			got[d.Name] = true
+		}
+		slices.Sort(want)
+		if keys := slices.Sorted(maps.Keys(got)); !slices.Equal(keys, slices.Compact(want)) {
+			t.Errorf("%s: inventory's differences %q, doctor's %q\n%s", name, keys, want, doctor)
+		}
+	}
+	for _, name := range []string{"good", "connok"} {
+		if len(reported[name]) != 0 {
+			t.Errorf("the fixture's %s fails doctor:\n%s", name, doctor)
+		}
+	}
+	for _, name := range names[1:6] {
+		if len(reported[name]) != 1 {
+			t.Errorf("the fixture's %s does not differ in one way: %q", name, reported[name])
+		}
+	}
+
 	if code := f.run("claude-profile", "inventory"); code != exitOK {
 		t.Fatalf("exit %d: %s", code, f.errb)
 	}
 	table := f.out.String()
-	names := []string{"good", "model", "claudemd", "agent", "plugin"}
 	got := cells(t, table, names...)
-	for _, name := range names {
-		failed := strings.Contains(doctor, "warn  profile "+name+" config (c)")
-		if !failed && !strings.Contains(doctor, "ok    profile "+name+" config (c)") {
-			t.Fatalf("doctor says nothing of %s:\n%s", name, doctor)
-		}
-		if bad := got["✗"][name] != "0"; bad != failed {
-			t.Errorf("%s: doctor fails it %v, inventory has %s ✗\ndoctor:\n%s\ninventory:\n%s", name, failed, got["✗"][name], doctor, table)
-		}
-	}
-	if name := "good"; strings.Contains(doctor, "warn  profile "+name) {
-		t.Fatalf("the fixture's good profile fails doctor:\n%s", doctor)
-	}
-	for row, want := range map[string]string{"settings.json": "✗ differs", "CLAUDE.md": "✗ missing", "agents/helper.md": "✗ missing", "p": "✗"} {
-		found := false
-		for _, name := range names[1:] {
-			if strings.HasPrefix(got[row][name], want) {
-				found = true
+	for row, want := range map[string]map[string]string{
+		"settings.json":    {"model": "✗ differs"},
+		"CLAUDE.md":        {"claudemd": "✗ missing"},
+		"agents/helper.md": {"agent": "✗ missing"},
+		"p":                {"plugin": "✗"},
+		"plan":             {"skill": "✗ link", "good": "✓ link"},
+		"Slack":            {"conn": "✗", "connok": "- denied"},
+		"Google":           {"conn": "✗ denied", "connok": ""},
+		"own":              {"good": "+ stdio"},
+		"mine":             {"good": "✓ dir"},
+	} {
+		for p, cell := range want {
+			if got[row][p] != cell {
+				t.Errorf("%s in %s: %q, want %q\n%s", row, p, got[row][p], cell, table)
 			}
 		}
-		if !found {
-			t.Errorf("no %q in row %s:\n%s", want, row, table)
-		}
 	}
-	if got["own"]["good"] != "+ stdio" || got["mine"]["good"] != "✓ dir" {
-		t.Errorf("what doctor only notes, or does not count:\n%s", table)
-	}
-
-	f.run("claude-profile", "inventory", "--json")
-	var out struct {
-		Profiles []struct {
-			Profile          string
-			OtherDifferences []struct{ Kind, Name, What string } `json:"other_differences"`
-		}
-	}
-	if err := json.Unmarshal(f.out.Bytes(), &out); err != nil {
-		t.Fatal(err)
-	}
-	for _, p := range out.Profiles {
-		want := map[string]int{"model": 1, "claudemd": 1, "agent": 1}[p.Profile]
-		if len(p.OtherDifferences) != want {
-			t.Errorf("%s's other differences: %+v", p.Profile, p.OtherDifferences)
+	for _, name := range names {
+		if bad := got["✗"][name] != "0"; bad != (len(reported[name]) > 0) {
+			t.Errorf("%s: %s ✗, doctor reports %q", name, got["✗"][name], reported[name])
 		}
 	}
 }
@@ -633,7 +708,7 @@ func TestInventoryPluginsNotInstalled(t *testing.T) {
 	f.write(filepath.Join(work, "settings.json"), `{"enabledPlugins": {"known@mkt": true, "p@synced": true},
 		"extraKnownMarketplaces": {"mkt": {"source": {"source": "github", "repo": "example/mkt"}}}}`, 0o644)
 	loose := f.profile("loose", "me@example.com")
-	f.write(filepath.Join(loose, "settings.json"), `{"enabledPlugins": {"known@mkt": true, "off@mkt": false}}`, 0o644)
+	f.write(filepath.Join(loose, "settings.json"), `{"enabledPlugins": {"known@mkt": true, "off@mkt": false, "gone@lonely": false}}`, 0o644)
 	if code := f.run("claude-profile", "inventory"); code != exitOK {
 		t.Fatalf("exit %d: %s", code, f.errb)
 	}
@@ -649,8 +724,13 @@ func TestInventoryPluginsNotInstalled(t *testing.T) {
 			}
 		}
 	}
+	// A row with no mark in any column is left out, and so is a heading
+	// left with no row.
+	if strings.Contains(f.out.String(), "\n    off") || strings.Contains(f.out.String(), "lonely") {
+		t.Errorf("an empty row or heading:\n%s", f.out)
+	}
 	f.run("claude-profile", "inventory", "--json", "loose")
-	if !strings.Contains(f.out.String(), `"id": "off@mkt"`) || !strings.Contains(f.out.String(), `"installed": false`) {
+	if !strings.Contains(f.out.String(), `"id": "off@mkt"`) || !strings.Contains(f.out.String(), `"id": "gone@lonely"`) || !strings.Contains(f.out.String(), `"installed": false`) {
 		t.Errorf("an off plugin not installed is not in the JSON:\n%s", f.out)
 	}
 }

@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"bytes"
 	"cmp"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -83,7 +85,8 @@ type invPlugin struct {
 	// Skills are the skills the plugin brings (its skills/).
 	Skills []string `json:"skills"`
 	mark   string
-	note   string // shown after the mark in place of the version
+	diffs  []string // the names of doctor's differences behind the mark
+	note   string   // shown after the mark in place of the version
 }
 
 type invMCP struct {
@@ -92,14 +95,17 @@ type invMCP struct {
 	Type   string `json:"type"`
 	Config string `json:"config"`
 	mark   string
+	diffs  []string // the names of doctor's differences behind the mark
 }
 
 type invConnector struct {
 	Name string `json:"name"`
-	// State is inventory's (on, denied, off).
+	// State is inventory's (on, denied, off), or absent for one only the
+	// config's settings deny.
 	State  string `json:"state"`
 	Config string `json:"config"`
 	mark   string
+	diffs  []string // the names of doctor's differences behind the mark
 }
 
 type invSkill struct {
@@ -110,7 +116,8 @@ type invSkill struct {
 	Target string `json:"target"`
 	Config string `json:"config"`
 	mark   string
-	absent bool // a skill the config gives that the profile lacks
+	diffs  []string // the names of doctor's differences behind the mark
+	absent bool     // a skill the config gives that the profile lacks
 }
 
 // invDifference is one of doctor's differences that no row above is about.
@@ -182,20 +189,25 @@ type verdicts struct {
 }
 
 // take is the difference about the thing match picks out, a mismatch
-// before one that is only noted; every one it picks is marked taken.
-func (v *verdicts) take(match func(configs.Difference) bool) (configs.Difference, bool) {
+// before one that is only noted, and the names of the mismatches among
+// them; every one it picks is marked taken.
+func (v *verdicts) take(match func(configs.Difference) bool) (configs.Difference, bool, []string) {
 	var found configs.Difference
+	var names []string
 	ok := false
 	for i, d := range v.diffs {
 		if !match(d) {
 			continue
 		}
 		v.used[i] = true
+		if d.Mismatch() {
+			names = append(names, d.Name())
+		}
 		if !ok || d.Mismatch() && !found.Mismatch() {
 			found, ok = d, true
 		}
 	}
-	return found, ok
+	return found, ok, names
 }
 
 // verdict is the JSON's config and the mark for a difference.
@@ -254,7 +266,7 @@ func profileInventory(w *world, p profile.Profile) invProfile {
 	v := &verdicts{diffs: diffs, used: make([]bool, len(diffs))}
 	out.Plugins = pluginsAgainst(inv, e, v)
 	out.MCPServers = mcpAgainst(inv, e, v)
-	out.Connectors = connectorsAgainst(inv, e, v)
+	out.Connectors = connectorsAgainst(inv, p.Dir, e, v)
 	out.Skills = skillsAgainst(inv, p.Dir, e, v)
 	for i, d := range v.diffs {
 		if !v.used[i] && d.Mismatch() {
@@ -333,7 +345,8 @@ func pluginsAgainst(inv inventory.Inventory, e *configs.Expected, v *verdicts) [
 		if pl.Path != "" {
 			o.Skills = append(o.Skills, inventory.Skills(filepath.Join(pl.Path, "skills"))...)
 		}
-		d, found := v.take(func(d configs.Difference) bool { return isPluginDiff(d) && cmp.Or(d.Entry, d.Key) == id })
+		d, found, names := v.take(func(d configs.Difference) bool { return isPluginDiff(d) && cmp.Or(d.Entry, d.Key) == id })
+		o.diffs = names
 		on := has && pl.State == inventory.Enabled
 		switch {
 		case found:
@@ -395,9 +408,10 @@ func mcpAgainst(inv inventory.Inventory, e *configs.Expected, v *verdicts) []inv
 			o.Type, _ = def["type"].(string)
 			o.Type = cmp.Or(o.Type, "stdio")
 		}
-		d, found := v.take(func(d configs.Difference) bool {
+		d, found, names := v.take(func(d configs.Difference) bool {
 			return (d.Kind == configs.KindMCP || d.Kind == configs.KindExtraMCP) && d.Key == name
 		})
+		o.diffs = names
 		if found {
 			o.Config, o.mark = verdict(d)
 		} else {
@@ -409,16 +423,51 @@ func mcpAgainst(inv inventory.Inventory, e *configs.Expected, v *verdicts) []inv
 }
 
 // connectorsAgainst is each claude.ai connector Claude Code has recorded
-// for the profile. One a config allows that the profile has no record of
-// is not listed: doctor does not count it either.
-func connectorsAgainst(inv inventory.Inventory, e *configs.Expected, v *verdicts) []invConnector {
+// for the profile, and each one its config's settings deny that the
+// profile neither has nor denies. A connector is ✗ when doctor fails it
+// (on, and neither allowed nor denied), and when the profile's
+// deniedMcpServers and its config's deny it differently (compared
+// without case): that difference is then the connectors' own, unless the
+// entries that are no connector's differ too, which leaves it under
+// Settings and files. One a config allows that the profile has no record
+// of is not listed: doctor does not count it either.
+func connectorsAgainst(inv inventory.Inventory, dir string, e *configs.Expected, v *verdicts) []invConnector {
+	var deniedHave, deniedWant []string
+	othersAlike := false
+	if e != nil {
+		have := readSettingsObject(filepath.Join(dir, "settings.json"))
+		deniedHave, deniedWant = configs.DeniedConnectors(have), configs.DeniedConnectors(e.Settings)
+		othersAlike = configs.Equal(notConnectorEntries(have["deniedMcpServers"]), notConnectorEntries(e.Settings["deniedMcpServers"]))
+	}
+	differs := func(name string) bool { return containsFold(deniedHave, name) != containsFold(deniedWant, name) }
+	rows := slices.Clone(inv.ClaudeAI.Connectors)
+	for _, name := range deniedWant {
+		if !slices.ContainsFunc(rows, func(c inventory.Connector) bool { return strings.EqualFold(c.Name, name) }) {
+			rows = append(rows, inventory.Connector{Name: name, State: stateAbsent})
+		}
+	}
+	slices.SortFunc(rows, func(a, b inventory.Connector) int { return cmp.Compare(a.Name, b.Name) })
+	var settingsNames []string
+	if othersAlike && slices.ContainsFunc(rows, func(c inventory.Connector) bool { return differs(c.Name) }) {
+		_, _, settingsNames = v.take(func(d configs.Difference) bool {
+			return d.Kind == configs.KindSettings && d.Key == "deniedMcpServers" && d.Entry == ""
+		})
+	}
 	out := []invConnector{}
-	for _, c := range inv.ClaudeAI.Connectors {
+	for _, c := range rows {
 		o := invConnector{Name: c.Name, State: c.State}
-		d, found := v.take(func(d configs.Difference) bool {
+		d, found, names := v.take(func(d configs.Difference) bool {
 			return (d.Kind == configs.KindConnector || d.Kind == configs.KindUnknownConnector) && strings.EqualFold(d.Key, c.Name)
 		})
+		o.diffs = names
+		if differs(c.Name) {
+			o.diffs = append(o.diffs, settingsNames...)
+		}
 		switch {
+		case found && d.Mismatch():
+			o.Config, o.mark = verdict(d)
+		case differs(c.Name):
+			o.Config, o.mark = cfgDiffers, markBad
 		case found:
 			o.Config, o.mark = verdict(d)
 		case c.State == inventory.ConnectorOn:
@@ -429,6 +478,43 @@ func connectorsAgainst(inv inventory.Inventory, e *configs.Expected, v *verdicts
 		out = append(out, o)
 	}
 	return out
+}
+
+// readSettingsObject is the settings.json at path as configs reads it,
+// numbers kept as written; nil when it cannot be read.
+func readSettingsObject(path string) map[string]any {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	var out map[string]any
+	if dec.Decode(&out) != nil {
+		return nil
+	}
+	return out
+}
+
+// notConnectorEntries is a deniedMcpServers list without the entries that
+// name a claude.ai connector.
+func notConnectorEntries(list any) []any {
+	out := []any{}
+	entries, _ := list.([]any)
+	for _, entry := range entries {
+		m, _ := entry.(map[string]any)
+		name, _ := m["serverName"].(string)
+		if rest, ok := strings.CutPrefix(name, "claude.ai "); ok && rest != "" {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
+// containsFold reports whether list holds name, compared without case.
+func containsFold(list []string, name string) bool {
+	return slices.ContainsFunc(list, func(s string) bool { return strings.EqualFold(s, name) })
 }
 
 // skillsAgainst is each skill in the profile's skills/ (dir) and each one
@@ -491,9 +577,10 @@ func skillsAgainst(inv inventory.Inventory, dir string, e *configs.Expected, v *
 			out = append(out, o)
 			continue
 		}
-		d, found := v.take(func(d configs.Difference) bool {
+		d, found, names := v.take(func(d configs.Difference) bool {
 			return d.Kind == configs.KindLink && (d.Key == "skills/"+entry || d.Key == "skills")
 		})
+		o.diffs = names
 		switch {
 		case found:
 			o.Config, o.mark = verdict(d)
@@ -699,7 +786,41 @@ func inventoryLines(ps []invProfile) []invLine {
 		}
 		return invCell{}
 	})
-	return lines
+	return dropEmpty(lines)
+}
+
+// dropEmpty is lines without the rows whose every cell is empty (things
+// only the JSON lists, such as a plugin off and not installed), and
+// without the headings left with no row under them.
+func dropEmpty(lines []invLine) []invLine {
+	indent := func(l invLine) int { return len(l.label) - len(strings.TrimLeft(l.label, " ")) }
+	var rows []invLine
+	for _, l := range lines {
+		if l.cells != nil && !slices.ContainsFunc(l.cells, func(c invCell) bool { return c.text != "" }) {
+			continue
+		}
+		rows = append(rows, l)
+	}
+	var out []invLine
+	for i, l := range rows {
+		if l.cells == nil {
+			kept := false
+			for _, next := range rows[i+1:] {
+				if indent(next) <= indent(l) {
+					break
+				}
+				if next.cells != nil {
+					kept = true
+					break
+				}
+			}
+			if !kept {
+				continue
+			}
+		}
+		out = append(out, l)
+	}
+	return out
 }
 
 // inventoryLegend is the line under the table that says what the marks
