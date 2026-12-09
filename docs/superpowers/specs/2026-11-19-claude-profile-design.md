@@ -264,9 +264,10 @@ there overwrote its login and settings. So `default` is reserved:
      nothing. *(Call: this session's.)*
    - Enter writes the line and `\n` to the pipe, ends the row, and
      starts a fresh line, for Claude Code asking again. When the reading
-     ends with a line drawn and not entered, its row is ended after it,
-     so that what follows ("Login successful", an error) starts a row of
-     its own.
+     ends with a line drawn and not entered, the row the cursor is on is
+     ended where it is (not after the line: Claude Code may have written
+     "Login successful" after it since, which going back would draw
+     over), so that claude-profile's next words start a row of their own.
    - When the login ends, whatever ends it, the reading stops (within
      the tenth of a second the reader waits at a time) and the terminal
      is put back; also on a panic. The login runs in a process group of

@@ -291,9 +291,10 @@ func TestOpenKeyboardOnATerminal(t *testing.T) {
 	}
 }
 
-// A line drawn and not entered when the reading ends is ended with its
-// row, after its end: what is written next (the program's "Login
-// successful", an error) is not glued onto it.
+// A line drawn and not entered when the reading ends has its row ended
+// where the cursor is (the program may have written after it, which is
+// not drawn over): what is written next (claude-profile's error) is not
+// glued onto it.
 func TestReadMaskedEndsTheRowOfALineLeft(t *testing.T) {
 	for name, end := range map[string]func(kb *fakeKeyboard, stop chan struct{}){
 		"stopped": func(kb *fakeKeyboard, stop chan struct{}) { close(stop) },
@@ -308,7 +309,7 @@ func TestReadMaskedEndsTheRowOfALineLeft(t *testing.T) {
 			wait(t, func() bool { _, before, ok := drawn(kb.echoed()); return ok && before == "***def" })
 			end(kb, stop)
 			<-ended
-			if want := "\x1b8***defgh\r\n"; !strings.HasSuffix(kb.echoed(), want) {
+			if want := "\x1b8***def\r\n"; !strings.HasSuffix(kb.echoed(), want) {
 				t.Errorf("the echo does not end with %q: %q", want, kb.echoed())
 			}
 		})

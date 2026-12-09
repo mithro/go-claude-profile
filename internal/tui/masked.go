@@ -177,12 +177,22 @@ func (e *maskedEcho) draw(before, after string) {
 	_, _ = io.WriteString(e.w, b.String())
 }
 
-// endRow ends the rows a line is drawn on, if one is, after its end
-// (the cursor may be anywhere in it): what is written next starts on a
-// row of its own.
+// endRow ends the rows a line is drawn on, after its end (the cursor may
+// be anywhere in it): what is written next starts on a row of its own.
 func (e *maskedEcho) endRow() {
 	if e.anchored {
 		_, _ = io.WriteString(e.w, "\x1b8"+e.last+"\r\n")
+	}
+	e.anchored, e.rows, e.last = false, 0, ""
+}
+
+// leaveRow ends the row the cursor is on, if a line is drawn, where the
+// cursor is: the program may have written after the line since (its
+// "Login successful"), and going back to the line would draw over that.
+// What is written next starts on a row of its own, if after a blank one.
+func (e *maskedEcho) leaveRow() {
+	if e.anchored {
+		_, _ = io.WriteString(e.w, "\r\n")
 	}
 	e.anchored, e.rows, e.last = false, 0, ""
 }
@@ -203,11 +213,11 @@ func ReadMasked(kb Keyboard, lines io.Writer, stop <-chan struct{}) MaskedEnd {
 	for {
 		select {
 		case <-stop:
-			echo.endRow()
+			echo.leaveRow()
 			return MaskedStopped
 		case ks, ok := <-kb.Keys():
 			if !ok {
-				echo.endRow()
+				echo.leaveRow()
 				return MaskedGone
 			}
 			// Drawn once for what arrived together: a paste is not shown
@@ -216,10 +226,8 @@ func ReadMasked(kb Keyboard, lines io.Writer, stop <-chan struct{}) MaskedEnd {
 			for _, k := range ks {
 				switch k.Type {
 				case term.KeyCtrlC:
-					if !echo.anchored {
-						_, _ = io.WriteString(kb, "\r\n") // after the prompt
-					}
-					echo.endRow()
+					// Where the cursor is, as when the login ends.
+					_, _ = io.WriteString(kb, "\r\n")
 					return MaskedInterrupted
 				case term.KeyEsc:
 					continue // the line editor's cancel: nothing here
