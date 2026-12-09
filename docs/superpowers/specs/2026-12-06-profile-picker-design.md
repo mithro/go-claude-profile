@@ -1074,7 +1074,8 @@ its own columns file and, in tmux, its window's name.
   Each piece carries an SGR code where the cell says something (waiting,
   an outdated version, remote control, a selected Chrome, memory near
   its limit); `internal/tui.Monitor` adds the row's own and the cursor's
-  reverse, and draws again on every change of size, with the cursor's
+  reverse (without the row's faint or dark grey, which reversed would
+  leave the text nearly the colour of the bar), and draws again on every change of size, with the cursor's
   row kept on the screen.
 - **Versions, remote control and Chromes.** The installed version (see
   "Out of date") is asked for by `internal/cli` at most once a minute.

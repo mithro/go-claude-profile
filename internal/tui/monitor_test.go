@@ -246,6 +246,52 @@ func TestMonitorResizes(t *testing.T) {
 	}
 }
 
+// The cursor on an idle session is readable: reverse video with faint
+// would draw the text in nearly the colour of the bar, so the cursor's
+// row is drawn without faint and without dark grey.
+func TestMonitorCursorOnAnIdleSessionIsNotFaint(t *testing.T) {
+	m := NewMonitor()
+	m.Colour = true
+	m.Update(MsgResize{140, 10})
+	m.Update(MsgMonitor{Snap: monitorSnap(30), Full: true})
+	for range 4 { // the profile, its group, session-00 (busy), session-01 (idle)
+		m.Update(term.Key{Type: term.KeyDown})
+	}
+	var line string
+	for _, l := range m.View()[2:] {
+		if strings.Contains(l, ";7m") || strings.Contains(l, "[7m") {
+			line = l
+		}
+	}
+	if !strings.Contains(stripSGR(line), "session-01") {
+		t.Fatalf("the cursor is on %q, want session-01", stripSGR(line))
+	}
+	for _, seq := range strings.Split(line, "\x1b[")[1:] {
+		params := seq[:strings.IndexByte(seq, 'm')]
+		for _, p := range strings.Split(params, ";") {
+			if p == "2" || p == "90" {
+				t.Errorf("the cursor's row has %q in \\x1b[%sm: %q", p, params, line)
+			}
+		}
+	}
+}
+
+func TestCursorCode(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{"", "7"},
+		{"2", "7"},
+		{"90", "7"},
+		{"31;1", "31;1;7"},
+		{"33", "33;7"},
+		{"38;5;90;1", "38;5;90;1;7"}, // a 256-colour 90 is a colour, not dark grey
+		{"38;2;2;90;2;2", "38;2;2;90;2;7"},
+	} {
+		if got := cursorCode(c.in); got != c.want {
+			t.Errorf("cursorCode(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
 // The cursor: ↑↓ move it a row, PgUp PgDn a screen, Home End to the
 // ends, and the rows shown follow it. It is reversed in colour, and
 // marked with > without.
@@ -257,7 +303,8 @@ func TestMonitorCursor(t *testing.T) {
 		m.Update(MsgMonitor{Snap: monitorSnap(30), Full: true})
 		cursorLine := func() string {
 			for _, l := range m.View()[2:] {
-				if (colour && strings.Contains(l, ";7m")) || (!colour && strings.HasPrefix(l, ">")) {
+				reversed := strings.Contains(l, ";7m") || strings.Contains(l, "[7m")
+				if (colour && reversed) || (!colour && strings.HasPrefix(l, ">")) {
 					return stripSGR(l)
 				}
 			}

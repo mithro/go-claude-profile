@@ -707,7 +707,8 @@ not, `←` and `→` scroll the columns one at a time while the left part
 stays; the footer says how many columns are past each edge. The least is
 45 columns and 4 rows; smaller than that it says so.
 
-**The cursor** is the reversed row (`>` without colours): `↑` `↓` move it,
+**The cursor** is the reversed row (`>` without colours), drawn at full
+brightness even on a dimmed (idle or suspended) row: `↑` `↓` move it,
 `PgUp` `PgDn` a screen, `Home` `End` to the ends, and the rows shown
 follow it. It steps over the blank lines. A new reading leaves it on the same session (or profile, or
 Chrome), wherever that now is.
