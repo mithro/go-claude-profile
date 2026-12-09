@@ -146,19 +146,85 @@ All of them go through `Deps.Run`, so the tests record the commands.
   when the session is busy, waiting, has a draft in its input box or a
   dialog open: no question is asked, because nothing is ever interrupted.
   Without `claude-suspend` on `PATH`, suspend is refused with that reason.
-- **Resume** (suspended): `tmux send-keys -t <pane> Enter` to the
-  placeholder, after checking the pane still runs `claude-resume <id>`.
+  Built: `suspendSession` (`internal/cli/actions.go`) runs `claude-suspend
+  --pane %N --json [--restart]` and takes any result but `suspended` as the
+  error, with its `reason`; a session of a reserved profile is refused
+  there, and in the picker's `choose`. The commands `claude-profile
+  suspend|restart SESSION` print the note (exit 0), or exit 1 with the
+  reason. The screen's copy of the session may be seconds old (the
+  picker never reads it again, the monitor every 5 s), so just before
+  claude-suspend runs the session is scanned again by its ID
+  (`stillRunning`): it must still run as the same process (PID and
+  start), and its pane now is the one named; otherwise nothing is done
+  and the note says what is true (no longer running, suspended, or
+  running as another process). Afterwards each result's `session_id`,
+  when not empty, must be the session's: another is said as what was
+  suspended (`the pane held another session: suspended <id>, not
+  <session>`), and a move stops there, before any file is touched.
+  One session can be open in two terminals: two processes, two rows with
+  one ID. Every lookup of the session an action is for matches its ID and
+  its PID (`sameSession`: the menus, the forms and the move box of both
+  screens, `limitsOf`, `stillRunning`), never the first entry with the ID;
+  another process with the ID is said, not acted on.
+- **Resume** (suspended): `tmux -S <the pane's socket> send-keys -t <pane>
+  Enter` to the placeholder, after asking the pane for its process and
+  checking it still runs `claude-resume <id>` (else nothing is sent). It
+  needs no claude-suspend; `claude-profile resume <id>` does the same.
   (Past, picker only: as now.)
 - **Restart** (running, in a pane): `claude-suspend --pane <pane>
   --restart`, which types the placeholder with `--now`, so it resumes
   without waiting for Enter. Refused when suspend would be. Suspended: the
-  same as resume. Picks up the installed Claude Code, the profile's
+  same as resume (`resumeSuspended`, an Enter to the placeholder, with no
+  claude-suspend needed; its note is `restarted <session>`, or resume's
+  reason). Picks up the installed Claude Code, the profile's
   current settings and the session's own flags.
-- **Limits** (running in a scope of its own: `limited`, shared with no
-  other session): a small form with `MemoryHigh`, `MemoryMax`,
-  `CPUQuota` and `TasksMax`, filled with the values in force, applied
-  with `systemctl --user set-property --runtime <scope> K=V …`. Values
-  are checked first (sizes with K/M/G, a percentage, `max`).
+- **Limits** (running in a scope of its own: `limited`, and its
+  scope's `cgroup.procs` holding none of the session's ancestors (its
+  parent, the parent's parent, … up to pid 1, read from `/proc` at the
+  check: `monitor.ancestorIn`; a process forked since, or an orphan
+  adopted by pid 1, is no ancestor, so neither refuses it or flips its
+  usage between readings), checked when the form is asked for and again just before
+  set-property, with the same scope the form was filled from, else "the
+  session restarted; open the form again"; no rule on the scope's name,
+  which older systemd gives differently; a session started inside its
+  scope is refused with "its scope is <scope>, which it was started
+  inside (by PID <ancestor> <comm>); limits there would apply to that
+  too", and its usage is its processes'): a small form with `MemoryHigh`, `MemoryMax`,
+  `MemorySwapMax`, `CPUQuota` and `TasksMax`, filled with the values in
+  force, applied with `systemctl --user set-property --runtime <scope>
+  K=V …` (sorted; `CPUQuota=infinity` is sent as `CPUQuota=`, which
+  systemctl takes for none). Values are checked as typed
+  (`slice.ParseLiveLimit`: a size with K/M/G/T, `2g` read as `2G`, a
+  bare number refused, since it would be bytes; a whole percentage; a
+  whole number of tasks; `infinity`, `max` read as it; `2 G` and `150 %`
+  refused with the forms expected named; floors `MemoryHigh` and
+  `MemoryMax` 64M, `TasksMax` 16, `CPUQuota` 1%, `MemorySwapMax` 0, a
+  refusal naming the floor; a value in force left untouched in the form
+  is not checked, as it is not set again; the slices' `config.json`
+  limits are not read with it). Neither
+  screen holds the values in force (the picker has no scope data), so
+  `L` asks cli in the background (`ActLimits` with no `Limits`), which
+  finds the session's scope by its ID without reading transcripts
+  (`monitor.Input.NoTranscripts`) and answers `MsgLimitsForm` with the
+  values and the profile slice's, or `MsgDone` with why not; the form's
+  Enter is `ActLimits` with only the changed values. The form and what
+  it sets are one action (one at a time). Built: `internal/cli/limits.go`
+  (`limitsOf`, `setLimits`, the command `claude-profile limits SESSION
+  [PROP=VALUE…]`), `internal/tui/limits.go` (`LimitsForm`).
+  The form is a box drawn as the menu is (`drawBox`), one line a
+  property in fixed cells, `MemoryHigh    6G        (slice infinity)`,
+  then a mark: `✗` for a value that does not parse (its reason on the
+  footer; Enter waits), `! above the profile's limit` for one above the
+  slice's (still set; `infinity` is never marked, the slice's then
+  holds); on the monitor's narrowest screen the mark is its sign alone.
+  ↑↓ (Tab) move, typing edits the cursor's line (Backspace, Ctrl-U),
+  Enter sets, Esc leaves. `L` is on running sessions' menus only.
+  The form closes, ending its action, when its session ends or changes
+  state or pane (the menu's check and notes); values that arrive after
+  the person moved on (a menu on another session, a typing mode) open
+  no form (`not opened (you moved on)`); in the monitor `o` and `?` are
+  refused while the values are read, and close when they arrive, so the
+  form is never hidden while it takes the keys.
 - **Move**: choose the profile (the migrate picker's list), then: a
   running session is suspended (refused when suspend would be), moved with
   `internal/migrate` (`--move`), and resumed by Enter to its
@@ -167,9 +233,67 @@ All of them go through `Deps.Run`, so the tests record the commands.
   migrate's own (into `default`, a session running elsewhere). When the
   move fails after the suspend, the session is left suspended in its old
   profile and the footer says so; Enter in its pane resumes it there.
+  Built: `moveSession` (`internal/cli/actions.go`) checks, before
+  anything is suspended, every refusal it can without acting: the
+  destination reserved, unknown, the session's own or not logged in
+  (`claude auth status`), the source reserved, what suspend would refuse
+  (`canSuspend`: no claude-suspend, no pane, a server it cannot reach),
+  a past or suspended session running anywhere, and migrate's plan
+  (`migrate.New`, which reads only). A running session is then suspended
+  and `sessions.Scan` polled (every 250 ms, at most 30 s) until it is no
+  longer running and its placeholder is in a pane; one still running then
+  moves nothing, and says so. The files are planned again (Claude may
+  have written more as it exited) and moved by `applyMigration`, migrate's
+  own core. The note is `moved <label> to <b>`; on a failure after the
+  suspend, `moved nothing: <why>; left suspended in <a>` only when the
+  source is intact and the copy taken away again, `not moved: …` when the
+  copy could not all be removed, and migrate's own words when the session
+  is in the new profile with part of it left in the old one; a resume
+  that fails once the files have moved says the session moved and how to
+  resume it there. The screens' box (`tui.MoveBox`, drawn with
+  `drawBox`) lists migrate's destinations (`destinations`: not reserved,
+  not its own) that have an account; opening it and its question are
+  each an `ActAsk`; the go-ahead is Enter alone, Esc moves nothing; it
+  takes every key while open and closes on a stale session
+  (`staleNote`). `m` is on past and suspended sessions always (a suspended one is
+  resumed by Enter, as `r` does), on running ones with claude-suspend.
+  The wait counts the session running while its own process (`s.PID`
+  with its start time, `sessions.StartTime`) is alive, not only while it
+  is registered; a Claude other than its own with the session open
+  (`migrate.RunningSessionsExcept`), or an unreadable registry entry,
+  refuses before the suspend; after a failure the session is scanned
+  again (`nowNote`) and the note says where it is; a source only partly
+  removed is named and the session not resumed. A screen ended by a
+  signal or its terminal going away while an action runs waits for it
+  (`backgroundActions.end`, no time limit), first saying on stderr what
+  it waits for, then printing its note there (when the terminal is still
+  there); SIGINT and SIGQUIT do not end a busy screen's process until
+  the action has finished; then it ends as the signal would have. The
+  ending signals are caught (`backgroundActions.hold`) from before the
+  screen comes up until the wait is over, so a second one does not end
+  the process mid-move; after a wait, the process ends as the first
+  signal would have: the one that ended the screen while it was busy
+  (`Action.Signal`, said by `RunScreen` as it returns, so an action that
+  finishes before the wait looks still counts), else the first that came
+  while it waited. The monitor gives its tmux window its name back and
+  says its columns could not be kept before that. The picker lets the
+  signals go while `$EDITOR` has the terminal (`backgroundActions.release`:
+  no action runs then, as settings are refused while one does), so a
+  signal sent then is not swallowed, and catches them again afterwards
+  on a new channel, so an editor's Ctrl-C never becomes the signal it
+  ends as later; one caught before the editor starts ends the picker as
+  it would have. A timeout's note comes from a scan too: its own
+  Claude still running (`may yet stop and wait in its pane`), or where
+  the session is now. The `migrate` command still refuses
+  a running session: only the screens suspend.
 
 After an action the screen stays, says what was done (or why not) on its
-footer line, and reads everything again.
+footer line, and reads everything again. While one runs, nothing leaves
+the screen (`busy: <action> on <session>`): q, Esc, Ctrl-C, and in the
+picker a launch, a window gone to, a past session resumed, settings, a
+new profile (`actionRunning.holds` on every action `Update` returns that
+does not stay). The monitor's go-to-window, which leaves it running,
+still works.
 
 ### What changes in go-tmux-saver
 
@@ -235,7 +359,8 @@ claude-profile recognises the placeholder by its command line as now
 
 - The menu's look (a box over the table or a line at the foot), within
   the fixed-width rule.
-- The limits form's layout and how a value is typed.
+- The limits form's layout and how a value is typed (settled: see
+  Limits above).
 - How the footer's message is shown and for how long.
 
 ## Calls made in this design (for the owner to check)

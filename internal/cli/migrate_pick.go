@@ -78,14 +78,7 @@ func pickMigration(d Deps, w *world, c migrateChoice) (migrateChoice, error) {
 	for _, p := range w.profiles {
 		maps.Copy(running, migrate.RunningSessions(p.Dir, d.ProcRoot))
 	}
-	var profiles []tui.MigrateProfile
-	for _, g := range menu.Build(w.profiles, w.cfg) {
-		for _, e := range g.Entries {
-			if e.Item.Kind == menu.KindProfile {
-				profiles = append(profiles, tui.MigrateProfile{Name: e.Item.Profile, Account: g.Account, Xterm: w.xterm(g.Account), Reserved: e.Reserved})
-			}
-		}
-	}
+	profiles := migrateProfiles(w)
 	sessions := map[string][]tui.MigrateSession{}
 	for name, list := range lists {
 		for _, s := range list {
@@ -186,4 +179,18 @@ func migrateMustName(w *world, c migrateChoice, why string) error {
 	}
 	return usage.Errorf("%s: the session picker cannot open (%s). Use %s SESSION-UUID|SESSION-NAME (profiles: %s; sessions: %s sessions --state all)",
 		missing, why, use, names, toolName)
+}
+
+// migrateProfiles are the profiles as migrate's picker lists them, which
+// the screens' move offers too.
+func migrateProfiles(w *world) []tui.MigrateProfile {
+	var profiles []tui.MigrateProfile
+	for _, g := range menu.Build(w.profiles, w.cfg) {
+		for _, e := range g.Entries {
+			if e.Item.Kind == menu.KindProfile {
+				profiles = append(profiles, tui.MigrateProfile{Name: e.Item.Profile, Account: g.Account, Xterm: w.xterm(g.Account), Reserved: e.Reserved})
+			}
+		}
+	}
+	return profiles
 }

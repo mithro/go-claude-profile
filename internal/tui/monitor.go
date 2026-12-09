@@ -70,6 +70,20 @@ type Monitor struct {
 	// Can is what the machine can do beyond claude-profile itself; the menus
 	// are made with it.
 	Can Abilities
+	// running is the action in the background, until its MsgDone.
+	running actionRunning
+	// limits is the limits form, open from its MsgLimitsForm until it is
+	// left; running is its action all the while.
+	limits *LimitsForm
+	// limitsAsked: L was chosen and its form's values are being read.
+	// Nothing that would hide the form when it opens (the columns, the
+	// help) is opened meanwhile.
+	limitsAsked bool
+	// MoveTo are the profiles, as migrate's picker lists them, that a session
+	// can be moved to (m); the caller sets them.
+	MoveTo []MigrateProfile
+	// move is a session's move, open from m until it is done or left.
+	move *MoveBox
 }
 
 func NewMonitor() *Monitor {
@@ -133,10 +147,35 @@ func (m *Monitor) rows() []monitor.Row {
 	return monitor.Rows(*m.snap)
 }
 
+// Update applies one message. While an action runs, nothing leaves the
+// screen (q, Esc, Ctrl-C): cut off, a move would be left half done.
 func (m *Monitor) Update(msg any) Action {
+	return m.running.holds(m.update(msg), &m.note)
+}
+
+func (m *Monitor) update(msg any) Action {
 	switch t := msg.(type) {
 	case MsgNote:
 		m.note = t.Text
+	case MsgDone:
+		m.running, m.note, m.limitsAsked = "", t.Note, false
+		return Action{Kind: ActRefresh, Quiet: true}
+	case MsgLimitsForm:
+		m.limitsAsked = false
+		var now *sessions.Session
+		if s := m.sessionOf(t.Session); s != nil {
+			now = &s.Session
+		}
+		switch {
+		case m.menu != nil && (m.menuID != t.Session.ID || m.menuFor.PID != t.Session.PID), m.move != nil:
+			m.running, m.note = "", movedOn(t)
+		case staleNote(now, t.Session) != "":
+			m.running, m.note = "", staleNote(now, t.Session)
+		default:
+			// Nothing is left over it: keys go to the form, so it is drawn.
+			m.menu, m.settings, m.help = nil, false, false
+			m.limits, m.note = NewLimitsForm(t), ""
+		}
 	case MsgResize:
 		if t.W > 0 && t.H > 0 {
 			m.W, m.H = t.W, t.H
@@ -161,14 +200,38 @@ func (m *Monitor) Update(msg any) Action {
 			if m.menu != nil {
 				// What the menu was about has gone or changed: nothing is
 				// done on whichever row is now under the cursor.
-				if s := m.sessionByID(m.menuID); s == nil {
+				if s := m.sessionOf(m.menuFor.Session); s == nil {
 					m.menu, m.note = nil, "That session has ended."
+					if other := m.anyWithID(m.menuID); other != nil {
+						// Another process with its ID: said, never acted on.
+						m.note = "That session is now " + other.State + "; open its menu again."
+					}
 				} else if s.State != m.menuFor.State || !samePane(s.Session, m.menuFor.Session) {
 					m.menu, m.note = nil, "That session is now "+s.State+"; open its menu again."
 				}
 			}
+			if m.limits != nil {
+				// The same for the form, which ends its action.
+				var now *sessions.Session
+				if s := m.sessionOf(m.limits.Session); s != nil {
+					now = &s.Session
+				}
+				if note := staleNote(now, m.limits.Session); note != "" {
+					m.limits, m.running, m.note = nil, "", note
+				}
+			}
+			if m.move != nil {
+				if note := staleNote(m.sessionNow(m.move.Session), m.move.Session); note != "" {
+					m.move, m.note = nil, note
+				}
+			}
 		}
 	case term.Key:
+		// What is pasted is text for the limits form's value, and no key
+		// anywhere else: a pasted z or q does nothing.
+		if t.Paste && m.limits == nil {
+			return Action{}
+		}
 		if t.Type != term.KeyFocusIn && t.Type != term.KeyFocusOut {
 			m.note = ""
 		}
@@ -182,6 +245,10 @@ func (m *Monitor) Update(msg any) Action {
 			return Action{Kind: ActRefresh}
 		case t.Type == term.KeyFocusOut:
 			m.Viewed.Store(false)
+		case m.limits != nil:
+			return limitsKey(&m.limits, &m.running, &m.note, t)
+		case m.move != nil:
+			return moveKey(&m.move, &m.running, &m.note, m.sessionNow(m.move.Session), t)
 		case m.menu != nil:
 			return m.menuKey(t)
 		case m.settings:
@@ -192,6 +259,8 @@ func (m *Monitor) Update(msg any) Action {
 			}
 		case t.Type == term.KeyEsc, t.Type == term.KeyRune && t.Rune == 'q':
 			return Action{Kind: ActQuit}
+		case m.limitsAsked && t.Type == term.KeyRune && (t.Rune == 'o' || t.Rune == '?'):
+			m.note = "busy: " + string(m.running)
 		case t.Type == term.KeyRune && t.Rune == 'o':
 			m.settings, m.setCur = true, 0
 		case t.Type == term.KeyRune && t.Rune == '?':
@@ -281,13 +350,16 @@ func (m *Monitor) cursorSession() *monitor.Session {
 	return rows[m.cur].Session
 }
 
-// sessionByID is the session now in the reading with that ID; nil for none.
-func (m *Monitor) sessionByID(id string) *monitor.Session {
+// sessionOf is was as it is now in the reading: the session with its ID
+// and its process (PID; none for a suspended one); nil for none. One
+// session can be open in two terminals, two rows with one ID: an entry
+// with the ID but another process is not it.
+func (m *Monitor) sessionOf(was sessions.Session) *monitor.Session {
 	if m.snap == nil {
 		return nil
 	}
 	for i := range m.snap.Sessions {
-		if m.snap.Sessions[i].ID == id {
+		if sameSession(m.snap.Sessions[i].Session, was) {
 			return &m.snap.Sessions[i]
 		}
 	}
@@ -304,7 +376,7 @@ func (m *Monitor) menuKey(k term.Key) Action {
 	if chosen == nil {
 		return Action{}
 	}
-	s := m.sessionByID(m.menuID)
+	s := m.sessionOf(m.menuFor.Session)
 	if s == nil {
 		m.note = "That session has ended."
 		return Action{}
@@ -323,7 +395,18 @@ func (m *Monitor) choose(it MenuItem, s monitor.Session) Action {
 		// is still there to come back to.
 		return Action{Kind: ActGoto, Profile: s.Profile, Session: s.Session, Keeps: true}
 	}
-	return Action{}
+	if it.Kind == ActMove {
+		return m.openMove(s)
+	}
+	if ActionName(it.Kind) == "" {
+		return Action{}
+	}
+	act, note := m.running.start(it.Kind, s.Profile, s.Session)
+	m.note = note
+	if act.Kind == ActLimits {
+		m.limitsAsked = true
+	}
+	return act
 }
 
 // settingsKey is a key while the list of columns is open.
@@ -519,7 +602,20 @@ func (m *Monitor) View() []string {
 	}
 	blank()
 	if m.menu != nil {
-		m.menu.over(lines, 2, h-1, 2+m.cur-m.top, w, m.Colour)
+		// The box goes over the table's rows. On a screen with fewer than
+		// three of them, too few for both its borders and the cursor's
+		// item, it goes over the heading and then the title as well.
+		first := max(min(2, h-1-3), 0)
+		m.menu.over(lines, first, h-1, 2+m.cur-m.top, w, m.Colour)
+	}
+	if m.limits != nil {
+		// Over the table as the menu is, and as the menu made room.
+		first := max(min(2, h-1-3), 0)
+		m.limits.over(lines, first, h-1, 2+m.cur-m.top, w, m.Colour)
+	}
+	if m.move != nil {
+		first := max(min(2, h-1-3), 0)
+		m.move.over(lines, first, h-1, 2+m.cur-m.top, w, m.Colour)
 	}
 	// The footer says what fits: what is past the edges before the keys,
 	// and how to leave before the rest of them.
@@ -543,6 +639,12 @@ func (m *Monitor) View() []string {
 	}
 	if m.note != "" {
 		foot = " " + m.note
+	}
+	if m.limits != nil {
+		foot = m.limits.Foot(w)
+	}
+	if m.move != nil {
+		foot = m.move.Foot(w)
 	}
 	lines = append(lines, m.style("2")(term.Fit(foot, w)))
 	return lines
@@ -675,6 +777,7 @@ var monitorKeys = []helpKey{
 	{"Enter", "the menu of what can be done to the row", nil},
 	{"w", "go to the session's window", nil},
 	{"r", "resume a suspended session (the menu says why not)", nil},
+	{"m", "move the session to another profile (asks first)", nil},
 	{"Ctrl-R", "read again", nil},
 	{"o", "the columns: order, show, hide", nil},
 	{"?", "this help", nil},
@@ -702,4 +805,42 @@ func (m *Monitor) helpView(lines []string) []string {
 		}
 	}
 	return append(lines, m.style("2")(term.Fit(foot, w)))
+}
+
+// anyWithID is a session in the reading with that ID, whichever process;
+// only for saying what is there, never to act on.
+func (m *Monitor) anyWithID(id string) *monitor.Session {
+	if m.snap == nil {
+		return nil
+	}
+	for i := range m.snap.Sessions {
+		if m.snap.Sessions[i].ID == id {
+			return &m.snap.Sessions[i]
+		}
+	}
+	return nil
+}
+
+// sessionNow is was as it is now in the reading (sessionOf), as a
+// session; nil for none.
+func (m *Monitor) sessionNow(was sessions.Session) *sessions.Session {
+	if s := m.sessionOf(was); s != nil {
+		return &s.Session
+	}
+	return nil
+}
+
+// openMove opens the move of s: the profiles it can go to. It is a
+// question (ActAsk): nothing typed before it is drawn chooses one.
+func (m *Monitor) openMove(s monitor.Session) Action {
+	if m.running != "" {
+		m.note = "busy: " + string(m.running)
+		return Action{}
+	}
+	box, note := newMoveBox(s.Session, s.Profile, m.MoveTo)
+	m.move, m.note = box, note
+	if box == nil {
+		return Action{}
+	}
+	return Action{Kind: ActAsk}
 }

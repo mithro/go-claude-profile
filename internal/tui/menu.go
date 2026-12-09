@@ -11,7 +11,6 @@ import (
 // cannot be done yet has a Why and is never chosen.
 const (
 	whyNeedsSuspend = "needs claude-suspend"
-	whyNotYet       = "not yet"
 	whyNoPane       = "no tmux pane"
 )
 
@@ -48,12 +47,12 @@ const menuKeys = "wzrRLm"
 func SessionMenu(s sessions.Session, inPicker bool, can Abilities) Menu {
 	suspendWhy := whyNeedsSuspend
 	if can.Suspend {
-		suspendWhy = whyNotYet // plan C makes these real
+		suspendWhy = ""
+		if s.Tmux == nil {
+			suspendWhy = whyNoPane // claude-suspend works on a pane
+		}
 	}
-	title := s.Label
-	if title == "" {
-		title = s.ID
-	}
+	title := sessionTitle(s)
 	var items []MenuItem
 	add := func(key rune, label string, kind ActionKind, why string) {
 		items = append(items, MenuItem{Key: key, Label: label, Kind: kind, Why: why})
@@ -69,15 +68,33 @@ func SessionMenu(s sessions.Session, inPicker bool, can Abilities) Menu {
 	}
 	switch {
 	case s.State == sessions.Suspended:
-		add('r', "resume", ActResume, whyNeedsSuspend)
+		add('r', "resume", ActResume, pane)
 	case s.State == sessions.Past && inPicker:
 		add('r', "resume", ActResume, "")
 	}
-	if s.State != sessions.Past {
+	// Restarting a suspended session is resuming it: an Enter to its
+	// placeholder, which needs no claude-suspend.
+	switch s.State {
+	case sessions.Running:
 		add('R', "restart", ActRestart, suspendWhy)
+	case sessions.Suspended:
+		add('R', "restart", ActRestart, pane)
 	}
-	add('L', "limits", ActLimits, whyNotYet)
-	add('m', "move", ActMove, whyNotYet)
+	// Limits are a running session's own scope's: the screens' L asks for
+	// them, and is told why not when it has no scope of its own.
+	if s.State == sessions.Running {
+		add('L', "limits", ActLimits, "")
+	}
+	// A running session is moved through a suspend (claude-suspend); a
+	// suspended one is resumed after by Enter in its pane, as r does.
+	moveWhy := ""
+	switch s.State {
+	case sessions.Running:
+		moveWhy = suspendWhy
+	case sessions.Suspended:
+		moveWhy = pane
+	}
+	add('m', "move", ActMove, moveWhy)
 	// The old Enter goes first.
 	first := -1
 	switch {
@@ -91,6 +108,30 @@ func SessionMenu(s sessions.Session, inPicker bool, can Abilities) Menu {
 		items = append([]MenuItem{it}, append(items[:first:first], items[first+1:]...)...)
 	}
 	return Menu{Title: title, Items: items}
+}
+
+// sessionTitle is what the screens call s in its menu and their notes: its
+// label, else its ID.
+func sessionTitle(s sessions.Session) string {
+	if s.Label != "" {
+		return s.Label
+	}
+	return s.ID
+}
+
+// actionRunning is the action a screen has running in the background:
+// "" for none, else "<action> on <session>".
+type actionRunning string
+
+// start is the action kind on s, in profile, to run in the background. With
+// one running already it is no action, and note says which: a second is
+// refused, not queued (it would act on what the first has changed).
+func (r *actionRunning) start(kind ActionKind, profile string, s sessions.Session) (act Action, note string) {
+	if *r != "" {
+		return Action{}, "busy: " + string(*r)
+	}
+	*r = actionRunning(ActionName(kind) + " on " + sessionTitle(s))
+	return Action{Kind: kind, Profile: profile, Session: s, Keeps: true}, ""
 }
 
 func slicesIndexKey(items []MenuItem, key rune) int {
@@ -164,31 +205,72 @@ func (m Menu) Lines(width int) []string { return m.draw(width, false) }
 
 // draw is Lines, and with colour the current item reversed and a Why faint.
 func (m Menu) draw(width int, colour bool) []string {
+	return m.drawIn(width, len(m.Items)+2, colour)
+}
+
+// drawIn is draw in at most height lines. When the items do not all fit,
+// as many as do are shown, the current one among them, and the bottom
+// border says with ↑ and ↓ which way there are more. Under three lines
+// (both borders and one item) there is no box.
+func (m Menu) drawIn(width, height int, colour bool) []string {
 	bw := m.boxWidth(width)
-	if bw < 5 {
+	iw := bw - 4
+	rows := make([]boxRow, len(m.Items))
+	for i, it := range m.Items {
+		head := term.Truncate(term.Printable(string(it.Key)+"  "+it.Label), iw)
+		rows[i] = boxRow{head: head}
+		if it.Why != "" {
+			rows[i].rest, rows[i].sgr = term.Fit(" — "+it.Why, iw-term.Width(head)), "2"
+		}
+	}
+	return drawBox(m.Title, rows, m.Cur, bw, height, colour)
+}
+
+// boxRow is one line in a box: head, then rest, which is drawn in sgr
+// (faint for a menu item's Why) unless it is the current line.
+type boxRow struct{ head, rest, sgr string }
+
+// drawBox draws rows in a box bw wide, with title in its top border, in at
+// most height lines: when they do not all fit, as many as do are shown,
+// cur among them, and the bottom border says with ↑ and ↓ which way there
+// are more. The current row is reversed with colour, marked with > without.
+// Under three lines, or five columns, there is no box.
+func drawBox(title string, rows []boxRow, cur, bw, height int, colour bool) []string {
+	if bw < 5 || height < 3 {
 		return nil
 	}
 	iw := bw - 4
-	title := term.Truncate(" "+term.Printable(m.Title)+" ", bw-2)
-	out := []string{"┌" + title + strings.Repeat("─", bw-2-term.Width(title)) + "┐"}
-	for i, it := range m.Items {
-		head := term.Truncate(term.Printable(string(it.Key)+"  "+it.Label), iw)
-		rest := ""
-		if it.Why != "" {
-			rest = term.Fit(" — "+it.Why, iw-term.Width(head))
-		}
+	top := term.Truncate(" "+term.Printable(title)+" ", bw-2)
+	out := []string{"┌" + top + strings.Repeat("─", bw-2-term.Width(top)) + "┐"}
+	from, to := 0, len(rows)
+	if n := height - 2; n < to {
+		from = max(0, min(cur-n+1, len(rows)-n))
+		to = from + n
+	}
+	for i := from; i < to; i++ {
+		head, rest := rows[i].head, rows[i].rest
 		rest += strings.Repeat(" ", max(iw-term.Width(head)-term.Width(rest), 0))
-		cur := i == m.Cur
 		switch {
-		case cur && colour:
+		case i == cur && colour:
 			out = append(out, "│"+sgr("7", " "+head+rest+" ")+"│")
-		case colour && it.Why != "":
-			out = append(out, "│ "+head+sgr("2", rest)+" │")
-		case cur:
+		case colour && rows[i].sgr != "":
+			out = append(out, "│ "+head+sgr(rows[i].sgr, rest)+" │")
+		case i == cur:
 			out = append(out, "│>"+head+rest+" │")
 		default:
 			out = append(out, "│ "+head+rest+" │")
 		}
+	}
+	more := ""
+	if from > 0 {
+		more += "↑"
+	}
+	if to < len(rows) {
+		more += "↓"
+	}
+	if more != "" && bw-2 >= term.Width(more)+3 {
+		more = " " + more + " "
+		return append(out, "└"+strings.Repeat("─", bw-2-term.Width(more)-1)+more+"─┘")
 	}
 	return append(out, "└"+strings.Repeat("─", bw-2)+"┘")
 }
@@ -197,8 +279,13 @@ func (m Menu) draw(width int, colour bool) []string {
 // whose top is just under row anchor (the session's), or above it when it
 // does not fit below. Each line it covers is replaced whole, to the width of
 // the screen: nothing of the table is cut in the middle of a coloured cell.
+// A box taller than last-first is shortened to fit (drawIn).
 func (m Menu) over(lines []string, first, last, anchor, width int, colour bool) {
-	box := m.draw(width-1, colour)
+	placeBox(lines, m.drawIn(width-1, last-first, colour), m.boxWidth(width-1), first, last, anchor, width)
+}
+
+// placeBox puts box, bw wide, on lines[first:last] as Menu.over does.
+func placeBox(lines, box []string, bw, first, last, anchor, width int) {
 	if len(box) == 0 {
 		return
 	}
@@ -207,7 +294,6 @@ func (m Menu) over(lines []string, first, last, anchor, width int, colour bool) 
 		start = anchor - len(box)
 	}
 	start = max(start, first)
-	bw := m.boxWidth(width - 1)
 	for i, l := range box {
 		if at := start + i; at >= first && at < last && at < len(lines) {
 			lines[at] = " " + l + strings.Repeat(" ", max(width-1-bw, 0))
@@ -224,4 +310,31 @@ func samePane(a, b sessions.Session) bool {
 		return false
 	}
 	return a.Tmux == nil || (a.Tmux.Socket == b.Tmux.Socket && a.Tmux.PaneID == b.Tmux.PaneID)
+}
+
+// holds is act, unless an action is running and act would leave the
+// screen (quit, launch, go to a window from the picker, resume a past
+// session): that is refused, with a note, until the action has ended.
+// Cut off, a move would be left half done.
+func (r actionRunning) holds(act Action, note *string) Action {
+	if r != "" && !act.Stays() {
+		*note = "busy: " + string(r)
+		return Action{}
+	}
+	return act
+}
+
+// Busy reports whether an action is running: the screen's caller must let
+// it finish before the process ends, and a signal does not end it.
+func (m *Model) Busy() bool { return m.running != "" }
+
+// Busy reports whether an action is running, as Model.Busy.
+func (m *Monitor) Busy() bool { return m.running != "" }
+
+// sameSession reports whether now is the session was as a later reading
+// has it: the same ID and the same process (PID; none for a suspended or
+// past one). One session can be open in two terminals, two entries with
+// one ID: the other is not it, and nothing is done to it in its place.
+func sameSession(now, was sessions.Session) bool {
+	return now.ID == was.ID && now.PID == was.PID
 }

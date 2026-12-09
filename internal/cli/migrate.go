@@ -7,7 +7,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -29,6 +31,10 @@ func init() {
 // verifyPlan is where a migration's copy is checked; tests put what can
 // happen during that check in its place.
 var verifyPlan = (*migrate.Plan).Verify
+
+// removeSource is where a move's source is removed; tests put what can go
+// wrong there in its place.
+var removeSource = (*migrate.Plan).RemoveSource
 
 type migratePath struct {
 	From string `json:"from"`
@@ -115,15 +121,7 @@ func cmdMigrate(args []string, d Deps) int {
 	if pid, in, running := runningAnywhere(d, w, hit.SessionID); running {
 		return fail(d, fmt.Errorf("session %s is running (PID %d) in profile %s; exit it first", hit.SessionID, pid, in))
 	}
-	// The transcript's path is symlink-resolved; resolve the profile's
-	// directory too, so every source path is reported the same way.
-	srcDir := src.Dir
-	if r, err := filepath.EvalSymlinks(srcDir); err == nil {
-		srcDir = r
-	}
-	req := migrate.Request{SrcDir: srcDir, DstDir: dst.Dir, SessionID: hit.SessionID, Transcript: hit.Transcript,
-		// A destination profile may hold links into Claude Desktop's.
-		KeepOut: func(path string) bool { return profile.InsideDesktop(w.home, path) }}
+	req := migrateRequest(w, src, dst, hit)
 	res := migrateResult{Action: "move", DryRun: *dryRun, From: src.Name, To: dst.Name, SourceSessionID: hit.SessionID}
 	if *cp {
 		res.Action = "copy"
@@ -146,33 +144,11 @@ func cmdMigrate(args []string, d Deps) int {
 		warn(d, "session %s started in an organisation with limited retention; Claude Code may refuse to resume it on %s's sign-in", hit.SessionID, dst.Name)
 	}
 	if !*dryRun {
-		if err := plan.Apply(); err != nil {
-			return fail(d, fmt.Errorf("nothing was migrated, and profile %s is as it was: %w", src.Name, err))
-		}
-		// From here a failure takes the copy away again, so that the session
-		// is never left in two profiles under one ID.
-		undone := func() string {
-			if err := plan.Undo(); err != nil {
-				return fmt.Sprintf("the copy in profile %s could not be removed again (%v)", dst.Name, err)
-			}
-			return fmt.Sprintf("the copy in profile %s was removed again", dst.Name)
-		}
-		v, err := verifyPlan(plan)
+		v, err := applyMigration(d, w, plan, src, dst, *move)
 		if err != nil {
-			return fail(d, fmt.Errorf("session %s is still in profile %s, untouched: its copy did not check out, and %s: %w", hit.SessionID, src.Name, undone(), err))
+			return fail(d, err)
 		}
 		res.Verified = &v
-		if *move {
-			// Again, now that the copying is over: it can take a while.
-			if pid, in, running := runningAnywhere(d, w, hit.SessionID); running {
-				return fail(d, fmt.Errorf("session %s is still in profile %s, untouched: it was started (PID %d, in profile %s) while it was being copied, and %s", hit.SessionID, src.Name, pid, in, undone()))
-			}
-			if err := plan.RemoveSource(); errors.Is(err, migrate.ErrSourceChanged) {
-				return fail(d, fmt.Errorf("session %s is still in profile %s, untouched: %w; %s", hit.SessionID, src.Name, err, undone()))
-			} else if err != nil {
-				return fail(d, fmt.Errorf("session %s is now in profile %s, but not all of it could be removed from %s: %w", hit.SessionID, dst.Name, src.Name, err))
-			}
-		}
 	}
 	if *asJSON {
 		return writeJSON(d, res)
@@ -198,6 +174,87 @@ func cmdMigrate(args []string, d Deps) int {
 	fmt.Fprintf(d.Stdout, "verified: %d files, %s, identical to the source\n", res.Verified.Files, humanBytes(res.Verified.Bytes))
 	fmt.Fprintf(d.Stdout, "resume it with: %s run -- --resume %s\n", toolName, res.SessionID)
 	return exitOK
+}
+
+// migrateRequest is the request to migrate the session hit from profile src
+// to dst.
+func migrateRequest(w *world, src, dst profile.Profile, hit resume.Hit) migrate.Request {
+	// The transcript's path is symlink-resolved; resolve the profile's
+	// directory too, so every source path is reported the same way.
+	srcDir := src.Dir
+	if r, err := filepath.EvalSymlinks(srcDir); err == nil {
+		srcDir = r
+	}
+	return migrate.Request{SrcDir: srcDir, DstDir: dst.Dir, SessionID: hit.SessionID, Transcript: hit.Transcript,
+		// A destination profile may hold links into Claude Desktop's.
+		KeepOut: func(path string) bool { return profile.InsideDesktop(w.home, path) }}
+}
+
+// migrateError is applyMigration's error, which says what is true of the
+// two profiles now. With neither flag the source is untouched and the
+// destination as it was: nothing moved.
+type migrateError struct {
+	err error
+	// copyLeft: the source is untouched, but the copy could not all be
+	// taken out of the destination again.
+	copyLeft bool
+	// moved: the session is in the destination, and not all of it could
+	// be removed from the source.
+	moved bool
+	// left are the source's paths still there when moved.
+	left []string
+}
+
+func (e *migrateError) Error() string { return e.err.Error() }
+func (e *migrateError) Unwrap() error { return e.err }
+
+// applyMigration is migrate's work once plan is made, for the command and
+// the screens' move alike: the copy (Apply), checked against the source
+// (Verify), and for a move, once it is again found not running, the
+// source removed. Any failure before the source is removed takes the copy
+// away again, so that the session is never left in two profiles under one
+// ID. The error is a *migrateError.
+func applyMigration(d Deps, w *world, plan *migrate.Plan, src, dst profile.Profile, move bool) (migrate.Verified, error) {
+	id := plan.SessionID
+	if err := plan.Apply(); err != nil {
+		return migrate.Verified{}, &migrateError{err: fmt.Errorf("nothing was migrated, and profile %s is as it was: %w", src.Name, err)}
+	}
+	left := false
+	undone := func() string {
+		if err := plan.Undo(); err != nil {
+			left = true
+			return fmt.Sprintf("the copy in profile %s could not be removed again (%v)", dst.Name, err)
+		}
+		return fmt.Sprintf("the copy in profile %s was removed again", dst.Name)
+	}
+	v, err := verifyPlan(plan)
+	if err != nil {
+		err = fmt.Errorf("session %s is still in profile %s, untouched: its copy did not check out, and %s: %w", id, src.Name, undone(), err)
+		return v, &migrateError{err: err, copyLeft: left}
+	}
+	if !move {
+		return v, nil
+	}
+	// Again, now that the copying is over: it can take a while.
+	if pid, in, running := runningAnywhere(d, w, id); running {
+		err := fmt.Errorf("session %s is still in profile %s, untouched: it was started (PID %d, in profile %s) while it was being copied, and %s", id, src.Name, pid, in, undone())
+		return v, &migrateError{err: err, copyLeft: left}
+	}
+	if err := removeSource(plan); errors.Is(err, migrate.ErrSourceChanged) {
+		err = fmt.Errorf("session %s is still in profile %s, untouched: %w; %s", id, src.Name, err, undone())
+		return v, &migrateError{err: err, copyLeft: left}
+	} else if err != nil {
+		// Left is anything not known to be gone: a path that cannot be
+		// looked at may still be there.
+		var left []string
+		for _, it := range plan.Items {
+			if _, lerr := os.Lstat(it.Src); !errors.Is(lerr, fs.ErrNotExist) {
+				left = append(left, it.Src)
+			}
+		}
+		return v, &migrateError{err: fmt.Errorf("session %s is now in profile %s, but not all of it could be removed from %s: %w", id, dst.Name, src.Name, err), moved: true, left: left}
+	}
+	return v, nil
 }
 
 // runningAnywhere reports whether a live Claude has session id open, its PID,

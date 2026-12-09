@@ -167,8 +167,11 @@ make build      # ./claude-profile and ./claude-chrome
 | `claude-profile monitor [--once \| --json] [--sample DURATION]` | What every running session and Chrome uses, against its limits, with its Claude Code version, remote control, Chrome and tmux window: see [The monitor](#the-monitor). Bare, a screen that is read again every 5 s while its terminal has the focus and every 15 minutes while it has not; `--once` prints one reading as a table and `--json` as JSON, with CPU rates measured over `--sample` (1 s; 0 for none). |
 | `claude-profile show [--json] PROFILE` | One profile: its account, sessions, Chromes, remote control, settings file, plugins, skills, MCP servers, and its claude.ai connectors (`on` or `denied`) and synced plugins (see [claude.ai connectors and synced plugins](#claudeai-connectors-and-synced-plugins)). |
 | `claude-profile inventory [--json] [PROFILE...]` | Every profile's plugins, MCP servers, claude.ai connectors and skills (or those of the profiles named), each against the profile's [config](#configs): one row per thing, one column per profile, a mark and the version in each cell; `✗` exactly where `doctor` reports a difference, and every other difference it reports under "Settings and files". It reads files only, and starts no `claude`. Exit 0 even when a profile differs from its config (`doctor` is the check that fails). See [What each profile has](#what-each-profile-has). |
-| `claude-profile resume [--window here \| new] <session-uuid \| session-name \| generated-title>` | Resume a session in the profile that owns it, from the directory it was started in. A session that is running is refused, with where it runs. A name is one given with `/rename` or `--name`; when no session has that name, it is tried against the titles Claude Code generated (see [below](#names-and-generated-titles)). |
+| `claude-profile resume [--window here \| new] <session-uuid \| session-name \| generated-title>` | Resume a session in the profile that owns it, from the directory it was started in. A session that is running is refused, with where it runs. A session that is suspended is resumed where it waits: Enter is sent to its `claude-resume` placeholder in its tmux pane (no claude-suspend needed, no Claude started), after checking the pane still runs the placeholder; it says `resumed NAME`, or on stderr why not (exit 1). A name is one given with `/rename` or `--name`; when no session has that name, it is tried against the titles Claude Code generated (see [below](#names-and-generated-titles)). |
 | `claude-profile goto <session-uuid \| session-name \| generated-title \| pid>` | Go to the tmux window a running or suspended session is in. A name is one given with `/rename` or `--name`, else a generated title, as for `resume`; only the running and suspended sessions' titles are tried. |
+| `claude-profile suspend <session-uuid \| session-name \| generated-title \| pid>` | Suspend a running session in its tmux pane, through go-tmux-saver's `claude-suspend` (which must be on `PATH`). It prints `suspended <session>`; it exits 1 with claude-suspend's reason on stderr when the session is busy, waiting, has a draft or a dialog open, or is not in a tmux pane, and when its profile is the one reserved for Claude Desktop. Just before claude-suspend runs, the session is found again: if it no longer runs, or runs as another process (it was restarted), nothing is suspended and the reason says so; if claude-suspend reports it suspended another session than this one, it exits 1 with `the pane held another session: suspended <id>, not <session>`. The screens' `z`, `R` and `m` do the same, so a session shown seconds ago that has since ended never has another one in its pane suspended in its place. |
+| `claude-profile restart <session-uuid \| session-name \| generated-title \| pid>` | As `suspend`, and the session starts again at once (`claude-suspend --restart`), picking up the installed Claude Code and the profile's current settings. Prints `restarted <session>`. |
+| `claude-profile limits <session-uuid \| session-name \| generated-title \| pid> [PROPERTY=VALUE…]` | A running session's own limits, live. Bare, it prints the five it can be given (`MemoryHigh`, `MemoryMax`, `MemorySwapMax`, `CPUQuota`, `TasksMax`) as in force on its scope, beside its profile's slice's. With pairs it sets them on its scope with `systemctl --user set-property --runtime` until the session ends (they are not kept: the next session starts with `session_limits` again), and prints `limits of <session>: K=V …`. A value is a size with `K`, `M`, `G` or `T` (`2g` is `2G`; a bare number is refused, as it would be bytes: `MemoryMax=5` would stop Claude at once), a whole percentage for `CPUQuota` (`150%` is one and a half CPUs), a whole number for `TasksMax`, or `infinity` (`max` is read as `infinity`); nothing with a space in it (`2 G`, `150 %`). Each has a floor: `MemoryHigh` and `MemoryMax` at least `64M`, `TasksMax` at least `16`, `CPUQuota` at least `1%`; `MemorySwapMax` may be `0` (no swap). A refusal names the form expected and the floor. The slices' own limits in `config.json` are read as before. A session with no scope of its own is refused, exit 1, with why: one started outside claude-profile, one started from inside another session (its scope is shared), and one that was started inside a scope by a process still in it (`its scope is <scope>, which it was started inside (by PID <pid> <name>); limits there would apply to that too`: a tmux server started from another Claude puts the sessions in its panes in that Claude's scope). Its own is a scope that none of the processes above it (its parent, the parent's parent, and so on) is in, whatever systemd named it; what it starts itself, and what it leaves running behind it, do not count; a pair that is not `PROPERTY=VALUE`, an unknown property or a value that does not parse is a usage error, exit 2. A value above the slice's is set, and has no effect beyond the slice's, which holds for all of the profile's sessions together. |
 | `claude-profile chrome PROFILE [CHROME]` | Show a profile's Chromes, or make CHROME its default (edits `config.json`). |
 | `claude-profile colour ACCOUNT [VALUE] [--light HEX] [--dark HEX] [--xterm N]`<br>`claude-profile colour ACCOUNT --show [--json]`<br>`claude-profile colour ACCOUNT --clear` | Set, show or remove an account's colour (edits `config.json`). VALUE is one hex value or one xterm number, from which the other values are made; with none, at a terminal, the colour is chosen from a list. `color` is the same command. See [Setting an account's colour](#setting-an-accounts-colour). |
 | `claude-profile settings [--path] PROFILE` | Open the profile's `settings.json` in `$VISUAL` or `$EDITOR` (split into words as a shell would, so a path with a space may be quoted; no shell is run); `--path` prints where it is. |
@@ -386,8 +389,8 @@ a full-screen picker:
 | Enter on `⌂ … + create` | Create the account's own profile, log it in and start a session in it (see above). → does nothing there, as on "+ new profile". A name that cannot be used (a directory in the way) is refused there, with the reason. |
 | `1`-`9` | That profile (`default`, which is Claude Desktop's, has no number, and an own profile to create has none). |
 | `n` / `N` | A new session: where the Tab switch says / in a new tmux window. |
-| `r` | On a past session, resumes it at once. On a suspended one it says why the menu's resume cannot be done (`needs claude-suspend`). On a profile or a running session it moves the cursor onto the newest past session. |
-| Enter on a session | Opens the session's menu: `w` go to its tmux window, `z` suspend, `r` resume, `R` restart, `L` limits, `m` move. The first item is what Enter did before the menu, so Enter, Enter goes to a running or suspended session's window, or resumes a past one from the directory it was started in. An item that cannot be done yet is faint, with why (`needs claude-suspend`, `not yet`, `no tmux pane`), and choosing it only says so. On a session the same letters work without the menu. Esc closes it. Enter on the profile or `r` and then Enter resumes at once, as before. |
+| `r` | On a past session, resumes it at once. On a suspended one it resumes it where it waits, as the menu's resume does (no claude-suspend needed; a session with no tmux pane says `no tmux pane`). On a profile or a running session it moves the cursor onto the newest past session. |
+| Enter on a session | Opens the session's menu: `w` go to its tmux window, `z` suspend and `R` restart (through go-tmux-saver's `claude-suspend`, needed for them: without it they say `needs claude-suspend`; `R` on a suspended session resumes it as `r` does, with no claude-suspend, and says `restarted <session>`; a session with no tmux pane says `no tmux pane`; a profile reserved for Claude Desktop refuses them), `r` resume, `L` limits, `m` move (see [Moving a session from the screens](#moving-a-session-from-the-screens)). The first item is what Enter did before the menu, so Enter, Enter goes to a running or suspended session's window, or resumes a past one from the directory it was started in. An item that cannot be done yet is faint, with why (`needs claude-suspend`, `no tmux pane`), and choosing it only says so. On a session the same letters work without the menu. Esc closes it. `L` (running sessions only) opens the limits form over the screen once their values are read: one line a property, as `MemoryHigh    6G        (slice infinity)`, the value in force on the session's own scope and its profile's slice's. ↑↓ move between the lines, typing changes the cursor's value (Backspace, Ctrl-U clears it), Enter sets what was changed as `claude-profile limits` does, until the session ends, and Esc leaves with nothing set. A value that does not parse is marked `✗`, why is on the footer, and Enter waits for it; one above the slice's is marked `! above the profile's limit` (`!` on a narrow screen) and is still set. A session with no scope of its own opens no form: the footer says why. The form and what it sets are one action: no other starts until it is left or done. The form closes, as the menu does and with its notes, when its session ends or changes state or pane; values read after you have moved on (a menu on another session, or typing a name or a filter) open no form, and the footer says `not opened (you moved on)`. Enter on the profile or `r` and then Enter resumes at once, as before. An action chosen from the menu runs in the background: the screen stays, says on its footer what was done or why not, and reads everything again. While one runs, another is refused with what runs and on what (`busy: restart on <session>`), not queued, and nothing leaves the picker (`q`, Ctrl-C, Esc on the left, a launch, going to a window, resuming a past session, a profile's settings): they say the same until it is done. On a short screen the menu shows as many items as fit, the chosen one among them, with `↑` and `↓` in its bottom border where there are more. |
 | `s` | Open the profile's `settings.json` in `$VISUAL` or `$EDITOR`; the picker comes back when the editor closes. |
 | `c` | Choose the profile's default Chrome. One logged in as another account than the profile is shown in yellow, and choosing it says so. |
 | `p` | The profile's plugins (on, off, installed), skills, MCP servers, marketplaces, claude.ai connectors (on or denied) and whether plugins synced from claude.ai are on. |
@@ -678,8 +681,10 @@ and marked `⌂`), each account's Chromes after its profiles:
   `claude`, or by Claude Desktop: every session of `default`). Such a
   session's CPU, memory and threads are its processes' added up from
   `/proc`, and it has no peak. The same adding up is done for a session
-  started from inside another one, which shares that one's scope: the
-  limit shown is then on both together.
+  started from inside another one, which shares that one's scope, and for
+  one started inside a scope by a process still in it (a tmux server
+  started from another Claude puts its panes' sessions in that Claude's
+  scope): the limit shown is then on them all together.
 - **`MODEL`, `OUT`, `CTX`** come from the transcript: the model of the
   last request, the output tokens of the whole session, and the size of
   the conversation as the last request sent it (input and cached input).
@@ -756,7 +761,7 @@ something else meanwhile.
 
 Keys, as in the picker: `?` opens the help (keys and symbols; Esc, `?` or
 `q` close it), `o` the columns, `Ctrl-R` reads again, `q` or Esc quits.
-`Enter` on a session opens its menu, drawn over the table under its row (above it when there is no room): `w` go to its window (the monitor stays, and a window that cannot be reached is said on the footer), `z` suspend, `r` resume, `R` restart, `L` limits, `m` move; ↑↓ and Enter choose, a letter chooses its item, Esc closes, and no other key acts while it is open. An item that cannot be done yet is faint with why, and choosing it only says so; the menu closes, with a note, when its session has gone, is in another state or has moved to another tmux pane. Enter on any other row does nothing. The letters also work without the menu on a session. `r` on a session whose menu has a resume (a suspended one) does what the menu does, which says `needs claude-suspend` for now; on any
+`Enter` on a session opens its menu, drawn over the table under its row (above it when there is no room): `w` go to its window (the monitor stays, and a window that cannot be reached is said on the footer), `z` suspend and `R` restart (through go-tmux-saver's `claude-suspend`, needed for them; `R` on a suspended session resumes it as `r` does, with no claude-suspend; the reserved profile's sessions are refused), `r` resume, `L` limits, `m` move (see [Moving a session from the screens](#moving-a-session-from-the-screens)); ↑↓ and Enter choose, a letter chooses its item, Esc closes, and no other key acts while it is open. An item that cannot be done yet is faint with why, and choosing it only says so; the menu closes, with a note, when its session has gone, is in another state or has moved to another tmux pane. Enter on any other row does nothing. The letters also work without the menu on a session. `L` (running sessions only) opens the limits form over the screen once their values are read: one line a property, as `MemoryHigh    6G        (slice infinity)`, the value in force on the session's own scope and its profile's slice's. ↑↓ move between the lines, typing changes the cursor's value (Backspace, Ctrl-U clears it), Enter sets what was changed as `claude-profile limits` does, until the session ends, and Esc leaves with nothing set. A value that does not parse is marked `✗`, why is on the footer, and Enter waits for it; one above the slice's is marked `! above the profile's limit` (`!` on a narrow screen) and is still set. A session with no scope of its own opens no form: the footer says why. The form and what it sets are one action: no other starts until it is left or done. The form closes, as the menu does and with its notes, when its session ends or changes state or pane; values read after you have moved on (a menu on another session, or typing a name or a filter) open no form, and the footer says `not opened (you moved on)`. While the values are read, `o` and `?` say `busy: limits on <session>`. An action chosen from the menu runs in the background: the screen stays, says on its footer what was done or why not, and reads everything again. While one runs, another is refused with what runs and on what (`busy: restart on <session>`), not queued, and the monitor is not left (`q`, Esc, Ctrl-C say the same until it is done; going to a window, which leaves the monitor running, still works). On a short screen the menu shows as many items as fit, the chosen one among them, with `↑` and `↓` in its bottom border where there are more. `r` on a session whose menu has a resume (a suspended one) does what the menu does: sends Enter to its placeholder (no claude-suspend needed); on any
 other row it says `Read again: Ctrl-R.`; a note stays on the footer line until
 the next key.
 
@@ -870,9 +875,13 @@ up, and show `·` until they are known.
   line of text pasted into the picker cannot walk through it. Keys that
   stay within a question (`↓` `↓` Enter) all count, however fast.
 - **A paste is not keys.** The picker asks the terminal to mark what is
-  pasted (bracketed paste). Marked text chooses nothing and leaves
-  nothing; while the filter is being typed its printing characters go
-  into the filter. A terminal that does not mark pastes delivers them as
+  pasted (bracketed paste), as the profile picker and the monitor do too
+  (where a question is likewise answered only by what is typed after
+  it, and nothing else typed ahead is discarded). Marked text chooses nothing and leaves
+  nothing, in all three: a pasted `z` suspends nothing and a pasted `q`
+  does not leave. Only a text input takes it: while the filter, a new
+  profile's name or a value of the limits form is being typed, its
+  printing characters go there. A terminal that does not mark pastes delivers them as
   typing, which the two rules above are for.
 - **What the picker did not take, nothing else gets.** When it leaves,
   what was typed or pasted into it and not yet read is discarded, as it
@@ -949,7 +958,7 @@ so `claude --resume` lists it where it was.
 
 It refuses, changing nothing, when:
 
-- the session is running (exit it first). The registry of running sessions
+- the session is running (exit it first, or move it from the picker or the monitor, which suspend it first: see below). The registry of running sessions
   is read in every profile, since one profile can reach another's
   transcript through a symlink; an entry it cannot make sense of counts as
   running while its process is alive.
@@ -983,6 +992,74 @@ Limits:
 - A fork's records carry the new ID in their `sessionId` fields; message
   text is copied byte for byte, and so are the user's own files (uploads
   and rewind checkpoints) and persisted tool results.
+
+#### Moving a session from the screens
+
+`m` on a session, in the picker or the monitor, moves it to another
+profile as `migrate --move` does, and a running one too, through a
+suspend:
+
+1. A box lists the profiles it can go to: not the one reserved for Claude
+   Desktop, not its own, and only those logged in. ↑↓ choose, Enter takes
+   one, Esc moves nothing.
+2. It asks `Move <session> from <a> to <b>?`. Enter alone goes ahead; Esc
+   says no, and no other key answers it. Keys typed before the box or the
+   question was drawn are dropped, not taken for an answer, and a pasted
+   line end is no Enter.
+3. A running session is suspended in its tmux pane by go-tmux-saver's
+   `claude-suspend` (refused, with its reason, when the session is busy,
+   waiting, or has a draft or a dialog open), and claude-profile waits, at
+   most 30 s, for its Claude's process to have exited and the
+   `claude-resume` placeholder to be in its pane. Its files are moved, verified and removed from the
+   old profile as `migrate --move` does them. Enter is then sent to the
+   placeholder, which runs `claude-profile run -- --resume <id>`: that
+   finds the session in its new profile (the profile that owns a resumed
+   session comes before `CLAUDE_PROFILE`), and the session goes on there.
+   A suspended session is moved and resumed the same way, with no
+   claude-suspend needed (`m` on it is offered without it; on a running
+   one it says `needs claude-suspend`); a past one is only moved.
+
+   A placeholder whose `PATH` has no `claude-profile` cannot run it: it
+   fixed the profile it resumes in when it was started, before the move,
+   so Enter in its pane resumes the session in the old profile, where its
+   files no longer are. Resume it with `claude-profile resume <id>`
+   instead: claude-profile cannot tell such a placeholder from another.
+
+The footer says `moved <session> to <profile>`, or why not. Everything
+that would refuse the move (a reserved, unknown, logged-out or own
+destination, a running session in no tmux pane or on a tmux server
+claude-suspend cannot reach, no claude-suspend, a destination that has
+the session already, the session open in another Claude too, or a running
+Claude whose registry entry cannot be read) is checked before anything is
+suspended. When the move fails after the suspend, the session is looked
+for again and the footer says what is true: `moved nothing: <why>; left
+suspended in <profile>; Enter in its pane resumes it` (its files are all
+still in the old profile), or that it was started again, and where. A
+running session whose Claude has not exited within the 30 s is not moved;
+the footer says it is still running and may yet stop and wait in its
+pane, or, when it has gone, where the session is now. When
+the files have moved but not all could be removed from the old profile,
+the footer names what is left there, to be removed before the session is
+resumed in the new one, and it is not resumed. When the files have moved
+but the Enter cannot be sent, the footer says the session moved and how
+to resume it in its new profile. While the move runs, neither screen can
+be left (`busy: move on <session>`): cut off half-way, it would leave the
+files half moved. A screen ended anyway, by a signal (SIGTERM, SIGHUP,
+SIGINT from another process) or by its terminal going away (its tmux
+window closed), says `claude-profile: waiting for move of <session> to
+finish…` and waits for it before the program ends, as long as that
+takes; it then prints what the move did on stderr (when the terminal is
+still there). Further signals while it waits (closing a tmux window can
+send SIGHUP more than once; Ctrl-C at the terminal given back) do not
+end it; once the move has finished, the program ends as the first signal
+would have ended it, even when the move finished before the screen was
+gone, and after the monitor has given its tmux window its name back.
+While the picker has `$EDITOR` open on a profile's settings (no action
+runs then), it does not catch these signals: one sent then acts as on
+any program.
+
+`migrate` itself still refuses a running session: only the screens
+suspend one.
 
 ## Profiles and accounts
 

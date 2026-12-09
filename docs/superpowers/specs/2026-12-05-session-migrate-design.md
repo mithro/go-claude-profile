@@ -46,8 +46,14 @@ claude-profile migrate [--move | --copy] [--to PROFILE] [--from PROFILE]
 
 ## Non-goals
 
-- Migrating a running session. It is refused in both modes: its transcript is
-  still being written.
+- Migrating a running session from the command line. It is refused in both
+  modes: its transcript is still being written. The picker's and the
+  monitor's move (`m`, the session-actions design) moves a running session
+  through a suspend instead: go-tmux-saver's `claude-suspend` ends its
+  Claude and leaves the `claude-resume` placeholder in its pane, the session
+  is moved once it is found no longer running (at most 30 s), and Enter to
+  the placeholder resumes it, through `claude-profile run -- --resume`, in
+  its new profile. The command does not suspend.
 - Moving anything that belongs to the project rather than the session
   (`projects/<project>/memory`, `.claude.json` project entries, settings).
 - Credentials, plugins, MCP configuration. The destination profile uses its
@@ -152,6 +158,13 @@ For the fork's identity:
 - **Same directory.** A destination directory that is the source's own
   (both profiles linking a project directory to one shared place) is
   refused, as a link into the source profile is.
+- **One core.** `applyMigration` (`internal/cli/migrate.go`) is the work
+  after the plan: Apply, Verify, for a move the second check and
+  `RemoveSource`, with the undo. The command and the screens' move
+  (`moveSession`, `internal/cli/actions.go`) both call it. Its error says
+  what is true: nothing moved, the source untouched but a copy left at the
+  destination (`Undo` failed), or the session in the destination with part
+  of it left in the source.
 - **The login check** gives `claude auth status` 15 seconds; no answer is
   treated as no information.
 - **Warnings.** The destination profile is not logged in: it names no

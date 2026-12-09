@@ -12,6 +12,7 @@
 package tui
 
 import (
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -124,15 +125,17 @@ const (
 	ActSetChrome  // make Chrome the default of Profile; the picker stays
 	ActRefresh    // load everything again; the picker stays
 	ActMigrate    // migrate's picker only: everything is chosen (Migrate.Chosen)
-	// ActAsk: migrate's picker only. Another question is now the one shown;
-	// the picker stays. Nothing typed before that question is drawn may
-	// answer it: the loop drops it (see run).
+	// ActAsk: another question is now the one shown; the screen stays.
+	// Nothing typed before that question is drawn may answer it: the loop
+	// drops it (see RunScreen and RunMigrate).
 	ActAsk
 	// ActColumns: the monitor only. Its columns were put in another order
 	// or shown or hidden (Monitor.Columns), to be kept; it stays.
 	ActColumns
-	// The session menu's actions that plan C makes real; no screen returns
-	// them yet, because the items that carry them have a Why.
+	// The session menu's actions on Session. Chosen from a screen they
+	// keep it (Keeps) and run in the background (Background), one at a
+	// time; MsgDone says when one has ended. ActResume is also the
+	// picker's resume of a past session, which ends it.
 	ActSuspend
 	ActRestart
 	ActLimits
@@ -158,9 +161,43 @@ type Action struct {
 	Remember string
 	Did      string
 	// Keeps: the screen goes on although Kind alone would end it (the
-	// monitor, going to a session's window).
+	// monitor, going to a session's window; an action in the background).
 	Keeps bool
+	// Limits are ActLimits' values, by property (MemoryHigh, CPUQuota…).
+	Limits map[string]string
+	// Scope is ActLimits' scope, the one the form was filled from: the
+	// values are set only on it.
+	Scope string
+	// To is ActMove's profile.
+	To string
+	// Quiet: an ActRefresh that says nothing when it is done, because the
+	// footer has something to say already (an action's MsgDone).
+	Quiet bool
+	// Signal is the signal that ended the screen while an action ran in the
+	// background (a quit): the caller waits for the action, then ends as
+	// the signal would have. Nil otherwise.
+	Signal os.Signal
 }
+
+// Background reports whether the action is one a screen stays for while it
+// runs, which it shows the end of with MsgDone: only one such runs at a time.
+func (a Action) Background() bool {
+	return a.Keeps && actionNames[a.Kind] != ""
+}
+
+// actionNames are the session actions that run in the background, by the
+// name the screens give them.
+var actionNames = map[ActionKind]string{
+	ActSuspend: "suspend",
+	ActResume:  "resume",
+	ActRestart: "restart",
+	ActLimits:  "limits",
+	ActMove:    "move",
+}
+
+// ActionName is the name of a session action ("suspend"), "" for another
+// kind.
+func ActionName(k ActionKind) string { return actionNames[k] }
 
 // Stays reports whether the picker goes on after the action.
 func (a Action) Stays() bool {
@@ -202,6 +239,11 @@ type (
 	}
 	// MsgNote is a line for the bottom of the screen.
 	MsgNote struct{ Text string }
+	// MsgDone is sent when an action in the background has ended: Note is
+	// its one line, what was done or why not, for the footer. Session is
+	// the ID of the session it was on. The screen reads everything again
+	// (ActRefresh), and may start another action.
+	MsgDone struct{ Session, Note string }
 	// MsgTmux is the tmux session the picker itself runs in.
 	MsgTmux struct{ Session string }
 	// MsgResize is the terminal's new size.
@@ -305,6 +347,16 @@ type Model struct {
 	// Can is what the machine can do beyond claude-profile itself; the menus
 	// are made with it.
 	Can Abilities
+	// running is the action in the background, until its MsgDone.
+	running actionRunning
+	// limits is the limits form, open from its MsgLimitsForm until it is
+	// left; running is its action all the while.
+	limits *LimitsForm
+	// MoveTo are the profiles, as migrate's picker lists them, that a session
+	// can be moved to (m); the caller sets them.
+	MoveTo []MigrateProfile
+	// move is a session's move, open from m until it is done or left.
+	move *MoveBox
 }
 
 // New makes a model. last is the key of the row to start on.
@@ -576,10 +628,18 @@ func (m *Model) closeStaleMenu() bool {
 		return false
 	}
 	for _, s := range m.lists[m.Selected()] {
-		if s.ID == m.menuSession.ID {
+		if sameSession(s, m.menuSession) {
 			if s.State == m.menuSession.State && samePane(s, m.menuSession) {
 				return false
 			}
+			m.menu, m.note = nil, "That session is now "+s.State+"; open its menu again."
+			return true
+		}
+	}
+	// Another process with its ID (started again, or the same session
+	// open in another terminal) is not it: said, never acted on.
+	for _, s := range m.lists[m.Selected()] {
+		if s.ID == m.menuSession.ID {
 			m.menu, m.note = nil, "That session is now "+s.State+"; open its menu again."
 			return true
 		}
@@ -588,12 +648,33 @@ func (m *Model) closeStaleMenu() bool {
 	return true
 }
 
+// closeStaleLimits closes the limits form, as closeStaleMenu closes the
+// menu, when its session has left its profile's list or changed state or
+// pane; its action ends. It reports whether it closed.
+func (m *Model) closeStaleLimits() bool {
+	if m.limits == nil {
+		return false
+	}
+	var now *sessions.Session
+	for i, s := range m.lists[m.limits.Profile] {
+		if sameSession(s, m.limits.Session) {
+			now = &m.lists[m.limits.Profile][i]
+		}
+	}
+	note := staleNote(now, m.limits.Session)
+	if note == "" {
+		return false
+	}
+	m.limits, m.running, m.note = nil, "", note
+	return true
+}
+
 // menuSessionNow is the menu's session as the list has it now: what is
 // acted on is never the copy taken when the menu opened. Only called after
 // closeStaleMenu found it still there.
 func (m *Model) menuSessionNow() sessions.Session {
 	for _, s := range m.lists[m.Selected()] {
-		if s.ID == m.menuSession.ID {
+		if sameSession(s, m.menuSession) {
 			return s
 		}
 	}
@@ -627,12 +708,26 @@ func (m *Model) choose(it MenuItem, s sessions.Session) Action {
 	case ActGoto:
 		return Action{Kind: ActGoto, Profile: r.Profile, Session: s}
 	case ActResume:
+		if s.State != sessions.Past {
+			break // a suspended session, resumed where it is
+		}
 		if m.refuseReserved(r) {
 			return Action{}
 		}
 		return m.resumeAction(r, s)
 	}
-	return Action{}
+	if ActionName(it.Kind) == "" {
+		return Action{}
+	}
+	if m.refuseReserved(r) {
+		return Action{}
+	}
+	if it.Kind == ActMove {
+		return m.openMove(r.Profile, s)
+	}
+	act, note := m.running.start(it.Kind, r.Profile, s)
+	m.note = note
+	return act
 }
 
 // refuseReserved says, on a reserved profile's row, that nothing is done
@@ -655,8 +750,15 @@ func (m *Model) openChrome() {
 	}
 }
 
-// Update applies one message: a key press or data that arrived.
+// Update applies one message: a key press or data that arrived. While an
+// action runs, nothing leaves the picker (q, Esc, Ctrl-C, a launch, a
+// window gone to, a past session resumed): cut off, a move would be left
+// half done.
 func (m *Model) Update(msg any) Action {
+	return m.running.holds(m.update(msg), &m.note)
+}
+
+func (m *Model) update(msg any) Action {
 	switch t := msg.(type) {
 	case term.Key:
 		return m.key(t)
@@ -664,7 +766,7 @@ func (m *Model) Update(msg any) Action {
 		if t.Load != m.Load {
 			return Action{}
 		}
-		return m.Update(t.Msg)
+		return m.update(t.Msg)
 	case MsgResize:
 		if t.W > 0 && t.H > 0 {
 			m.W, m.H = t.W, t.H
@@ -683,6 +785,8 @@ func (m *Model) Update(msg any) Action {
 			}
 		}
 		defer m.closeStaleMenu()
+		defer m.closeStaleLimits()
+		defer m.closeStaleMove()
 		if t.Profile == m.Selected() && m.pendingResume && m.focus == focusRight {
 			m.pendingResume = false
 			if i := m.firstPast(); i >= 0 {
@@ -731,6 +835,17 @@ func (m *Model) Update(msg any) Action {
 		m.TmuxSession = t.Session
 	case MsgNote:
 		m.note = t.Text
+	case MsgDone:
+		m.running, m.note = "", t.Note
+		return Action{Kind: ActRefresh, Quiet: true}
+	case MsgLimitsForm:
+		switch {
+		case m.mode == modeName, m.mode == modeFilter, m.menu != nil && !sameSession(m.menuSession, t.Session), m.move != nil:
+			m.running, m.note = "", movedOn(t)
+		default:
+			m.menu, m.limits, m.note = nil, NewLimitsForm(t), ""
+			m.closeStaleLimits()
+		}
 	}
 	return Action{}
 }
@@ -738,6 +853,12 @@ func (m *Model) Update(msg any) Action {
 func (m *Model) key(k term.Key) Action {
 	if k.Type == term.KeyCtrlC {
 		return Action{Kind: ActQuit}
+	}
+	// What is pasted is text for a text input (the limits form's value, a
+	// new profile's name, the filter), and no key anywhere else: a pasted z
+	// or q does nothing.
+	if k.Paste && m.limits == nil && (m.move != nil || m.menu != nil || m.mode != modeName && m.mode != modeFilter) {
+		return Action{}
 	}
 	if k.Type == term.KeyUnknown || k.Type == term.KeyFocusIn || k.Type == term.KeyFocusOut {
 		return Action{}
@@ -750,6 +871,15 @@ func (m *Model) key(k term.Key) Action {
 		return Action{}
 	}
 	m.note = ""
+	if m.limits != nil {
+		if m.closeStaleLimits() {
+			return Action{}
+		}
+		return limitsKey(&m.limits, &m.running, &m.note, k)
+	}
+	if m.move != nil {
+		return moveKey(&m.move, &m.running, &m.note, m.sessionIn(m.move.From, m.move.Session), k)
+	}
 	if m.menu != nil {
 		return m.keyMenu(k)
 	}
@@ -1117,4 +1247,41 @@ func (m *Model) keyChrome(k term.Key) Action {
 	}
 	m.csel = max(0, m.csel)
 	return Action{}
+}
+
+// sessionIn is was as profile's list has it now (sameSession); nil for
+// none.
+func (m *Model) sessionIn(profile string, was sessions.Session) *sessions.Session {
+	for i, s := range m.lists[profile] {
+		if sameSession(s, was) {
+			return &m.lists[profile][i]
+		}
+	}
+	return nil
+}
+
+// closeStaleMove closes the move box, as closeStaleMenu closes the menu,
+// when its session has left its profile's list or changed state or pane.
+func (m *Model) closeStaleMove() {
+	if m.move == nil {
+		return
+	}
+	if note := staleNote(m.sessionIn(m.move.From, m.move.Session), m.move.Session); note != "" {
+		m.move, m.note = nil, note
+	}
+}
+
+// openMove opens the move of s, in profile: the profiles it can go to. It
+// is a question (ActAsk): nothing typed before it is drawn chooses one.
+func (m *Model) openMove(profile string, s sessions.Session) Action {
+	if m.running != "" {
+		m.note = "busy: " + string(m.running)
+		return Action{}
+	}
+	box, note := newMoveBox(s, profile, m.MoveTo)
+	m.move, m.note = box, note
+	if box == nil {
+		return Action{}
+	}
+	return Action{Kind: ActAsk}
 }

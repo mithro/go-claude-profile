@@ -202,7 +202,7 @@ func TestRunEndsOnASignalWithTheTerminalPutBack(t *testing.T) {
 		if err := syscall.Kill(os.Getpid(), sig); err != nil {
 			t.Fatal(err)
 		}
-		if r := p.ended(done); r.err != nil || r.act.Kind != ActQuit {
+		if r := p.ended(done); r.err != nil || r.act.Kind != ActQuit || r.act.Signal != nil {
 			t.Errorf("%v: Run = %+v, %v; want quit", sig, r.act, r.err)
 		}
 		if after := p.termios(); after != before {
@@ -668,8 +668,9 @@ func TestRunMigrateTakesAYesOnlyFromEnterOnYes(t *testing.T) {
 	}
 }
 
-// The profile picker is as it was: it asks for no marked pastes, and keys
-// typed before it came up are taken (Enter, Enter repeats the last choice).
+// The profile picker is as it was: keys typed before it came up are taken
+// (Enter, Enter repeats the last choice). It asks for marked pastes, as
+// every screen that may ask a question does, and no longer once it has gone.
 func TestRunLeavesTheProfilePickersInputAlone(t *testing.T) {
 	p := openPty(t)
 	p.typed("q") // before the picker is up
@@ -681,12 +682,8 @@ func TestRunLeavesTheProfilePickersInputAlone(t *testing.T) {
 	if r := p.ended(done); r.err != nil || r.act.Kind != ActQuit {
 		t.Errorf("Run = %+v, %v; want quit", r.act, r.err)
 	}
-	p.shown(leaveScreen)
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if out := p.out.String(); strings.Contains(out, term.PasteOn) || strings.Contains(out, term.PasteOff) {
-		t.Errorf("the profile picker asked for marked pastes: %q", out)
-	}
+	p.shown(enterScreen + term.PasteOn)
+	p.shown(term.PasteOff + leaveScreen)
 }
 
 // unread is what the terminal holds that nothing has read: what the next
@@ -747,14 +744,13 @@ func TestRunMigrateLeavesNothingUnreadOnTheTerminal(t *testing.T) {
 	}
 }
 
-// The profile picker does not ask for marked pastes, but it reads the
-// terminal through the same decoder as migrate's picker. On a terminal
-// that another program left in bracketed-paste mode, a paste arrives
-// marked all the same, and then its line ends and control keys are no
-// keys: before migrate's picker, the marks were two unknown sequences and
-// what was between them was typed, an Enter that launches included. The
-// printing characters of the paste are still keys here (Model does not
-// look at Key.Paste): a pasted q quits.
+// The profile picker asks for marked pastes and reads the terminal
+// through the same decoder as migrate's picker: a paste arrives marked,
+// and then its line ends and control keys are no keys (before migrate's
+// picker, the marks were two unknown sequences and what was between them
+// was typed, an Enter that launches included). Its printing characters
+// are no keys either outside a text input: a pasted zq neither suspends
+// nor quits, and a q typed after it quits.
 func TestRunProfilePickerTakesNoKeyFromAMarkedPastesLineEnds(t *testing.T) {
 	p := openPty(t)
 	stayed := make(chan ActionKind, 8)
@@ -772,9 +768,17 @@ func TestRunProfilePickerTakesNoKeyFromAMarkedPastesLineEnds(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the key typed after the paste was never taken")
 	}
-	p.typed("\x1b[200~q\x1b[201~")
+	p.typed("\x1b[200~zq\x1b[201~")
+	select {
+	case kind := <-stayed:
+		t.Errorf("a pasted zq did %v", kind)
+	case r := <-done:
+		t.Fatalf("a pasted zq ended the picker: %+v, %v", r.act, r.err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	p.typed("q")
 	if r := p.ended(done); r.err != nil || r.act.Kind != ActQuit {
-		t.Errorf("Run = %+v, %v; want the quit of a pasted q", r.act, r.err)
+		t.Errorf("Run = %+v, %v; want the quit of a typed q", r.act, r.err)
 	}
 }
 
@@ -790,5 +794,99 @@ func TestRunProfilePickerLeavesWhatItDidNotReadOnTheTerminal(t *testing.T) {
 	}
 	if left := p.unread(); !strings.Contains(left, "echo next") {
 		t.Errorf("the profile picker discarded what was typed after its q: %q is left", left)
+	}
+}
+
+// asker is a screen with one question: a brings it up (ActAsk), q leaves.
+// It keeps every key it takes.
+type asker struct {
+	mu   sync.Mutex
+	took string
+	asks int
+}
+
+func (a *asker) Update(msg any) Action {
+	k, ok := msg.(term.Key)
+	if !ok || k.Type != term.KeyRune {
+		return Action{}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.took += string(k.Rune)
+	switch k.Rune {
+	case 'a':
+		a.asks++
+		return Action{Kind: ActAsk}
+	case 'q':
+		return Action{Kind: ActQuit}
+	}
+	return Action{}
+}
+
+func (a *asker) View() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.asks == 0 {
+		return []string{"No question"}
+	}
+	return []string{fmt.Sprintf("Question %d", a.asks)}
+}
+
+// RunScreen (the picker's and the monitor's loop) discards what was typed
+// ahead only at a question: keys typed before the screen came up and keys
+// typed together with no question among them are all taken; of keys that
+// arrive with the one that brings a question up, those after it are not
+// its answer. Nothing is discarded on leaving either.
+func TestRunScreenDiscardsOnlyAtAQuestion(t *testing.T) {
+	p := openPty(t)
+	before := p.termios()
+	s := &asker{}
+	p.typed("xy") // before the screen is up
+	done := make(chan ran, 1)
+	go func() {
+		act, err := RunScreen(p.tty, s, make(chan any), nil, "", "")
+		done <- ran{act, err}
+	}()
+	p.shown(enterScreen + term.PasteOn)
+	p.typed("a" + "bcd")
+	p.asked("Question 1")
+	p.typed("ef" + "a" + "gh")
+	p.asked("Question 2")
+	p.typed("q" + strings.Repeat("echo next\r", 120)) // more than one read
+	if r := p.ended(done); r.err != nil || r.act.Kind != ActQuit {
+		t.Fatalf("RunScreen = %+v, %v; want quit", r.act, r.err)
+	}
+	s.mu.Lock()
+	took := s.took
+	s.mu.Unlock()
+	if took != "xyaefaq" {
+		t.Errorf("the screen took %q, want %q", took, "xyaefaq")
+	}
+	if after := p.termios(); after != before {
+		t.Error("the terminal was not put back as it was")
+	}
+	p.shown(term.PasteOff + leaveScreen)
+	if left := p.unread(); !strings.Contains(left, "echo next") {
+		t.Errorf("what was typed after q was discarded: %q is left", left)
+	}
+}
+
+// A screen with an action running is ended by SIGINT and SIGQUIT from
+// another process as by SIGTERM: Run returns a quit, so that its caller
+// can wait for the action (a move cut off would be half done), and the
+// signal is not given back to end the process. The quit carries the signal,
+// known while the action runs, for the caller to end as once it is done.
+func TestRunBusyIsNotKilledByASignal(t *testing.T) {
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP} {
+		p := openPty(t)
+		m := testModel("default")
+		m.running = "move on x"
+		done := runOn(p, m, nil)
+		if err := syscall.Kill(os.Getpid(), sig); err != nil {
+			t.Fatal(err)
+		}
+		if r := p.ended(done); r.err != nil || r.act.Kind != ActQuit || r.act.Signal != sig {
+			t.Errorf("%v: Run = %+v, %v; want quit with the signal", sig, r.act, r.err)
+		}
 	}
 }

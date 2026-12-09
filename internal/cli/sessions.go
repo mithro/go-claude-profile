@@ -2,6 +2,7 @@ package cli
 
 import (
 	"cmp"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -503,12 +504,22 @@ func cmdGoto(args []string, d Deps) int {
 	if err != nil {
 		return fail(d, err)
 	}
+	s, err := findOneActive(d, w, args[0])
+	if err != nil {
+		return fail(d, err)
+	}
+	return gotoSession(d, s)
+}
+
+// findOneActive is the one running or suspended session arg names (ID,
+// name, generated title or PID), or the error saying why not.
+func findOneActive(d Deps, w *world, arg string) (sessions.Session, error) {
 	snap := sessions.Scan(w.profiles, d.ProcRoot, d.panes())
-	found := findActive(snap, args[0])
+	found := findActive(snap, arg)
 	if len(found) == 0 {
 		// A suspended session has no name in any registry: its name is
 		// in its transcript, where resume looks too.
-		if hits, err := resume.Lookup(w.profiles, args[0]); err == nil {
+		if hits, err := resume.Lookup(w.profiles, arg); err == nil {
 			for _, h := range hits {
 				for _, s := range findActive(snap, h.SessionID) {
 					if !slices.ContainsFunc(found, func(f sessions.Session) bool { return f.ID == s.ID }) {
@@ -518,7 +529,7 @@ func cmdGoto(args []string, d Deps) int {
 			}
 		}
 	}
-	if len(found) == 0 && !resume.IsUUID(args[0]) {
+	if len(found) == 0 && !resume.IsUUID(arg) {
 		// No session has that name: the title Claude Code generated for
 		// one that is running or suspended, whole or its start. A past
 		// session's transcript is not read for its title.
@@ -528,10 +539,10 @@ func cmdGoto(args []string, d Deps) int {
 			return !ok
 		})
 		if err != nil {
-			return fail(d, err)
+			return sessions.Session{}, err
 		}
 		var matches []resume.Titled
-		for _, t := range matchTitle(titled, args[0]) {
+		for _, t := range matchTitle(titled, arg) {
 			// A session two profiles hold a transcript of is one session.
 			if s := active[[2]string{t.Profile, t.SessionID}]; !slices.ContainsFunc(found, func(f sessions.Session) bool { return f.ID == s.ID }) {
 				found = append(found, s)
@@ -539,20 +550,20 @@ func cmdGoto(args []string, d Deps) int {
 			}
 		}
 		if len(matches) > 1 {
-			return fail(d, ambiguousTitle(args[0], matches))
+			return sessions.Session{}, ambiguousTitle(arg, matches)
 		}
 	}
 	switch len(found) {
 	case 0:
-		return fail(d, fmt.Errorf("no running or suspended session %q (see %s sessions)", args[0], toolName))
+		return sessions.Session{}, fmt.Errorf("no running or suspended session %q (see %s sessions)", arg, toolName)
 	case 1:
-		return gotoSession(d, found[0])
+		return found[0], nil
 	}
 	var ids []string
 	for _, s := range found {
 		ids = append(ids, s.ID)
 	}
-	return fail(d, fmt.Errorf("%q names several sessions: %s", args[0], strings.Join(ids, ", ")))
+	return sessions.Session{}, fmt.Errorf("%q names several sessions: %s", arg, strings.Join(ids, ", "))
 }
 
 func cmdResume(args []string, d Deps) int {
@@ -654,6 +665,16 @@ func cmdResume(args []string, d Deps) int {
 	}
 	if s, ok := running(hit.SessionID); ok {
 		return refuse(s)
+	}
+	// A session waiting in a placeholder is resumed there, not started a
+	// second time.
+	if i := slices.IndexFunc(snap.Suspended, func(s sessions.Session) bool { return s.ID == hit.SessionID }); i >= 0 {
+		note, err := resumeSuspended(d, snap.Suspended[i])
+		if err != nil {
+			return fail(d, errors.New(err.Error()))
+		}
+		fmt.Fprintln(d.Stdout, note)
+		return exitOK
 	}
 	dir := sessions.LaunchDir(sessions.Session{ID: hit.SessionID, Transcript: hit.Transcript})
 	if dir == "" {

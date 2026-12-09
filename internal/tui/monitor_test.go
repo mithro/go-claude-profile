@@ -623,11 +623,11 @@ func TestMonitorOldKeysSayWhere(t *testing.T) {
 	if act := m.Update(term.Key{Type: term.KeyCtrlR}); act.Kind != ActRefresh {
 		t.Errorf("Ctrl-R: %+v", act)
 	}
-	// On a suspended session, r is its menu's resume, which needs
-	// claude-suspend for now; on a running one it is the note.
+	// On a suspended session, r is its menu's resume (which needs no
+	// claude-suspend; this one has no tmux pane); on a running one it is the note.
 	m.Update(MsgResize{120, 20})
 	m.rowOf(t, "session:id-01")
-	if act := m.Update(term.Key{Type: term.KeyRune, Rune: 'r'}); act.Kind != ActNone || !strings.Contains(foot(), "needs claude-suspend") {
+	if act := m.Update(term.Key{Type: term.KeyRune, Rune: 'r'}); act.Kind != ActNone || !strings.Contains(foot(), "no tmux pane") {
 		t.Errorf("r on a suspended session: %+v, footer %q", act, foot())
 	}
 }
@@ -751,7 +751,7 @@ func TestMonitorMenuWhy(t *testing.T) {
 	m.rowOf(t, "session:id-00")
 	foot := func() string { return stripSGR(m.View()[m.H-1]) }
 	// Items with a Why take no action, from the menu or by their letter.
-	for r, why := range map[rune]string{'z': "needs claude-suspend", 'R': "needs claude-suspend", 'L': "not yet", 'm': "not yet"} {
+	for r, why := range map[rune]string{'z': "needs claude-suspend", 'R': "needs claude-suspend", 'm': "needs claude-suspend"} {
 		if act := typeKeys(m, kRune(r)); act.Kind != ActNone || !strings.Contains(foot(), why) {
 			t.Errorf("%c: %+v %q", r, act, foot())
 		}
@@ -895,5 +895,159 @@ func TestMonitorCanReachesTheMenu(t *testing.T) {
 	typeKeys(m, kRune('z'))
 	if got := stripSGR(m.View()[m.H-1]); strings.Contains(got, "needs claude-suspend") {
 		t.Errorf("z still needs claude-suspend: %q", got)
+	}
+}
+
+// The end of an action in the background is said on the footer, which
+// keeps it through the readings that follow until a key is pressed, and
+// everything is read again.
+func TestDoneShowsItsNote(t *testing.T) {
+	m := monitorWithSuspended()
+	foot := func() string { return stripSGR(m.View()[m.H-1]) }
+	if act := m.Update(MsgDone{Session: "id-00", Note: "suspended session-00"}); act.Kind != ActRefresh || !act.Stays() || !act.Quiet {
+		t.Errorf("MsgDone: %+v", act)
+	}
+	m.Update(MsgMonitor{Snap: monitorSnap(3), Full: true})
+	if !strings.Contains(foot(), "suspended session-00") {
+		t.Errorf("the footer: %q", foot())
+	}
+	typeKeys(m, kDown)
+	if strings.Contains(foot(), "suspended session-00") {
+		t.Errorf("a key left the note: %q", foot())
+	}
+
+	p := testModel("")
+	load(p)
+	if act := p.Update(MsgDone{Session: "id-busy", Note: "restart: input box not empty"}); act.Kind != ActRefresh || !act.Quiet {
+		t.Errorf("the picker's MsgDone: %+v", act)
+	}
+	load(p)
+	if s := screen(p); !strings.Contains(s, "restart: input box not empty") {
+		t.Errorf("the picker does not show the note:\n%s", s)
+	}
+	checkSize(t, p, "with the note")
+}
+
+// On the shortest screens the menu still shows both its borders and the
+// cursor's item, which it scrolls to; every line is the screen's width.
+func TestMenuFitsTheShortestScreens(t *testing.T) {
+	plainBox := func(t *testing.T, lines []string, w int) string {
+		t.Helper()
+		for i, l := range lines {
+			if got := term.Width(stripSGR(l)); got != w {
+				t.Errorf("line %d is %d wide, want %d: %q", i, got, w, stripSGR(l))
+			}
+		}
+		return stripSGR(strings.Join(lines, "\n"))
+	}
+	wantBox := func(t *testing.T, s, cur string) {
+		t.Helper()
+		if !strings.Contains(s, "┌") || !strings.Contains(s, "└") || !strings.Contains(s, "│>"+cur) {
+			t.Errorf("not both borders and the cursor's item %q:\n%s", cur, s)
+		}
+	}
+	for h := minMonitorRows; h <= 8; h++ {
+		m := NewMonitor()
+		m.Update(MsgResize{monitor.MinWidth, h})
+		snap := monitorSnap(1)
+		snap.Sessions[0].Tmux = &tmux.Pane{Socket: "/s", WindowID: "@1", PaneID: "%1"}
+		m.Update(MsgMonitor{Snap: snap, Full: true})
+		m.rowOf(t, "session:id-00")
+		typeKeys(m, kEnter)
+		if m.menu == nil {
+			t.Fatalf("height %d: no menu", h)
+		}
+		wantBox(t, plainBox(t, m.View(), monitor.MinWidth), "w  go to")
+		s := ""
+		for range m.menu.Items {
+			typeKeys(m, kDown)
+			s = plainBox(t, m.View(), monitor.MinWidth)
+		}
+		wantBox(t, s, "m  move")
+		if h < 7 && !strings.Contains(s, "↑") {
+			t.Errorf("height %d: the box does not say there is more above:\n%s", h, s)
+		}
+	}
+	p := testModel("")
+	load(p)
+	p.Colour = false // the cursor's item marked with >, not reversed
+	p.Update(MsgResize{minW, minH})
+	sessionCursor(t, p, 4)
+	press(p, term.KeyEnter)
+	wantBox(t, plainBox(t, p.View(), minW), "w  go to")
+	for range p.menu.Items {
+		press(p, term.KeyDown)
+	}
+	wantBox(t, plainBox(t, p.View(), minW), "m  move")
+}
+
+func TestMonitorZSuspends(t *testing.T) {
+	m := monitorWithSuspended()
+	m.Can = Abilities{Suspend: true}
+	snap := monitorSnap(3)
+	snap.Sessions[0].Tmux = &tmux.Pane{PaneID: "%4"}
+	m.Update(MsgMonitor{Snap: snap, Full: true})
+	m.rowOf(t, "session:id-00")
+	if act := typeKeys(m, kRune('z')); act.Kind != ActSuspend || !act.Background() || act.Session.ID != "id-00" {
+		t.Errorf("z: %+v", act)
+	}
+}
+
+// A pasted key is no key: a pasted zq neither suspends nor quits, menu or
+// not; typed, the same letters act. The limits form's value takes a paste.
+func TestMonitorTakesNoPastedKey(t *testing.T) {
+	m := monitorWithSuspended()
+	m.Can = Abilities{Suspend: true}
+	snap := monitorSnap(3)
+	snap.Sessions[0].Tmux = &tmux.Pane{PaneID: "%4"}
+	m.Update(MsgMonitor{Snap: snap, Full: true})
+	m.rowOf(t, "session:id-00")
+	pasted := func(r rune) term.Key { return term.Key{Type: term.KeyRune, Rune: r, Paste: true} }
+	for _, keys := range [][]term.Key{{pasted('z'), pasted('q')}, {kEnter, pasted('z'), pasted('q')}} {
+		for _, k := range keys {
+			if act := m.Update(k); act.Kind != ActNone {
+				t.Errorf("%+v: %+v", k, act)
+			}
+		}
+		m.menu = nil
+	}
+	if act := typeKeys(m, kRune('z')); act.Kind != ActSuspend {
+		t.Errorf("typed z: %+v", act)
+	}
+	m.running = ""
+	m.Update(MsgLimitsForm{Session: snap.Sessions[0].Session, Profile: "work", Scope: "run-p1.scope",
+		Values: map[string]string{"MemoryHigh": "6G", "MemoryMax": "8G", "MemorySwapMax": "2G", "CPUQuota": "infinity", "TasksMax": "4096"}})
+	if m.limits == nil {
+		t.Fatal("no form")
+	}
+	typeKeys(m, term.Key{Type: term.KeyCtrlU}, pasted('4'), pasted('G'))
+	if m.limits.text[0] != "4G" {
+		t.Errorf("the pasted value: %q", m.limits.text[0])
+	}
+}
+
+// One session open in two terminals is two rows with one ID. The menu
+// opened on the second acts on the second: its PID and its pane, never the
+// first entry with that ID.
+func TestMonitorMenuActsOnItsOwnProcess(t *testing.T) {
+	m := monitorWithSuspended()
+	m.Can = Abilities{Suspend: true}
+	snap := monitorSnap(2)
+	snap.Sessions[0].PID, snap.Sessions[0].Tmux = 500, &tmux.Pane{Socket: "/s", PaneID: "%4"}
+	snap.Sessions[1].ID, snap.Sessions[1].PID, snap.Sessions[1].Tmux = "id-00", 600, &tmux.Pane{Socket: "/s", PaneID: "%5"}
+	m.Update(MsgMonitor{Snap: snap, Full: true})
+	m.rowOf(t, "session:id-00/600")
+	act := typeKeys(m, kEnter, kRune('z'))
+	if act.Kind != ActSuspend || act.Session.PID != 600 || act.Session.Tmux == nil || act.Session.Tmux.PaneID != "%5" {
+		t.Errorf("z from the menu of the second: %+v", act)
+	}
+	// The second has gone; the first, with its ID, is still there: the menu
+	// closes and says so, and acts on nothing.
+	m.running = ""
+	typeKeys(m, kEnter)
+	snap.Sessions = snap.Sessions[:1]
+	m.Update(MsgMonitor{Snap: snap, Full: true})
+	if m.menu != nil || !strings.Contains(m.note, "open its menu again") {
+		t.Errorf("menu %v, note %q", m.menu != nil, m.note)
 	}
 }

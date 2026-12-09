@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -227,7 +228,7 @@ func TestEnterOnTheRowToCreateCreatesIt(t *testing.T) {
 	checkSize(t, m, "on the row to create")
 	act := press(m, term.KeyEnter)
 	want := Action{Kind: ActNewProfile, Account: "me@example.com", Name: "me@example.com", Config: "me@example.com", Window: Here, WindowChoice: Here}
-	if act != want {
+	if !reflect.DeepEqual(act, want) {
 		t.Errorf("Enter: %+v\nwant %+v", act, want)
 	}
 	// → and l do nothing there: only Enter creates, as on "+ new profile".

@@ -667,6 +667,12 @@ var uuidAnywhereRE = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 // process, named by the file if need be, is alive; and so does one whose
 // start time cannot be compared.
 func RunningSessions(dir, procRoot string) map[string]int {
+	return RunningSessionsExcept(dir, procRoot, 0)
+}
+
+// RunningSessionsExcept is RunningSessions without the process except: what
+// else has a session open besides it (0: nothing left out).
+func RunningSessionsExcept(dir, procRoot string, except int) map[string]int {
 	out := map[string]int{}
 	files, _ := names(filepath.Join(dir, "sessions"), func(n string) bool { return strings.HasSuffix(n, ".json") })
 	for _, name := range files {
@@ -675,7 +681,7 @@ func RunningSessions(dir, procRoot string) map[string]int {
 			continue // it exited between the listing and now
 		}
 		if err != nil {
-			if pid, _ := strconv.Atoi(strings.TrimSuffix(name, ".json")); pid > 0 {
+			if pid, _ := strconv.Atoi(strings.TrimSuffix(name, ".json")); pid > 0 && pid != except {
 				if _, alive := startTime(procRoot, pid); alive {
 					out[AnySession] = pid
 				}
@@ -701,7 +707,7 @@ func RunningSessions(dir, procRoot string) map[string]int {
 			}
 			ids, procStart = uuidAnywhereRE.FindAllString(string(data), -1), ""
 		}
-		if pid <= 0 {
+		if pid <= 0 || pid == except {
 			continue
 		}
 		start, alive := startTime(procRoot, pid)

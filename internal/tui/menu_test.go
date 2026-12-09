@@ -26,11 +26,11 @@ func TestSessionMenuOrder(t *testing.T) {
 		keys     string
 		whys     map[rune]string
 	}{
-		{"running in tmux", list[0], true, "wzRLm", map[rune]string{'z': whyNeedsSuspend, 'R': whyNeedsSuspend, 'L': whyNotYet, 'm': whyNotYet}},
+		{"running in tmux", list[0], true, "wzRLm", map[rune]string{'z': whyNeedsSuspend, 'R': whyNeedsSuspend, 'L': "", 'm': whyNeedsSuspend}},
 		{"running in tmux, monitor", list[0], false, "wzRLm", nil},
-		{"suspended", list[2], false, "wrRLm", map[rune]string{'r': whyNeedsSuspend}},
-		{"past in the picker", list[3], true, "rwLm", map[rune]string{'w': whyNoPane, 'L': whyNotYet}},
-		{"past, not the picker", list[3], false, "wLm", nil},
+		{"suspended", list[2], false, "wrRm", map[rune]string{'r': "", 'R': ""}}, // R resumes: no claude-suspend needed,
+		{"past in the picker", list[3], true, "rwm", map[rune]string{'w': whyNoPane}},
+		{"past, not the picker", list[3], false, "wm", nil},
 	}
 	for _, c := range cases {
 		m := SessionMenu(c.s, c.inPicker, Abilities{})
@@ -48,6 +48,12 @@ func TestSessionMenuOrder(t *testing.T) {
 	s.Tmux = nil
 	if it := SessionMenu(s, true, Abilities{}).Item('w'); it == nil || it.Why != whyNoPane {
 		t.Errorf("w without a pane: %+v", it)
+	}
+	// R on a suspended session with no pane says so, as r does.
+	s = list[2]
+	s.Tmux = nil
+	if it := SessionMenu(s, false, Abilities{}).Item('R'); it == nil || it.Why != whyNoPane {
+		t.Errorf("R on a suspended session without a pane: %+v", it)
 	}
 	// The first item is chosen by Enter and acts, in the picker.
 	if m := SessionMenu(list[3], true, Abilities{}); m.Items[0].Kind != ActResume || m.Items[0].Why != "" {
@@ -102,6 +108,27 @@ func TestMenuFitsMinWidth(t *testing.T) {
 	for _, l := range lines {
 		if term.Width(l) != first {
 			t.Errorf("lines of different widths: %q", l)
+		}
+	}
+}
+
+// With claude-suspend, z and R on a running session in a pane have no Why;
+// without a pane they say so.
+func TestSuspendItemsWhenAbleToSuspend(t *testing.T) {
+	list := defaultList()
+	can := Abilities{Suspend: true}
+	m := SessionMenu(list[0], true, can)
+	for _, k := range "zR" {
+		if it := m.Item(k); it == nil || it.Why != "" {
+			t.Errorf("%c in a pane: %+v", k, it)
+		}
+	}
+	s := list[0]
+	s.Tmux = nil
+	m = SessionMenu(s, true, can)
+	for _, k := range "zR" {
+		if it := m.Item(k); it == nil || it.Why != whyNoPane {
+			t.Errorf("%c without a pane: %+v", k, it)
 		}
 	}
 }

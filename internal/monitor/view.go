@@ -281,7 +281,8 @@ const AlertAt = 0.9
 type Row struct {
 	Kind string // "blank", "account", "profile", "chrome", "tmux", "session" or "note"
 	// Key names what the row is about, the same from one reading to the
-	// next: a session's ID, a profile's or a Chrome's name.
+	// next: a session's ID (and its PID when it runs: one session open in
+	// two terminals is two rows), a profile's or a Chrome's name.
 	Key     string
 	Account string
 	// Mark and Name are the frozen part (a profile's and a Chrome's name
@@ -467,7 +468,11 @@ func sessionRow(s Session, account string, now time.Time) Row {
 			chrome = cell{text: "✓" + s.Chrome.Name, code: "36"}
 		}
 	}
-	r := Row{Kind: "session", Session: &s, Key: "session:" + s.ID, Account: account, Busy: s.Status == "busy", Alert: alert, Mark: mark, Where: term.Clean(where(s)), Name: term.Clean(label),
+	key := "session:" + s.ID
+	if s.PID > 0 {
+		key += "/" + strconv.Itoa(s.PID)
+	}
+	r := Row{Kind: "session", Session: &s, Key: key, Account: account, Busy: s.Status == "busy", Alert: alert, Mark: mark, Where: term.Clean(where(s)), Name: term.Clean(label),
 		Cells: map[string]cell{
 			"state": state, "cpu": {text: percent(s.CPUPercent)}, "mem": mem, "peak": {text: peak},
 			"tasks": {text: tasks(int64(s.Tasks))}, "model": {text: model}, "out": {text: out}, "ctx": {text: ctx},

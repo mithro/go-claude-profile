@@ -3,6 +3,7 @@ package monitor
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -94,6 +95,8 @@ func TestSessionInItsOwnScope(t *testing.T) {
 	w := newWorld(t)
 	scope := w.scope("run-p500-i1.scope")
 	w.process(500, 1, 0, 1, 0, scope)
+	w.process(501, 500, 0, 1, 0, scope)
+	w.process(502, 501, 0, 1, 0, scope)
 	files := map[string]string{
 		"cpu.stat": "usage_usec 1000000\nuser_usec 1", "memory.current": "1048576", "memory.peak": "2097152",
 		"memory.swap.current": "4096", "pids.current": "53", "cgroup.procs": "500\n501\n502",
@@ -121,6 +124,11 @@ func TestSessionInItsOwnScope(t *testing.T) {
 		l.SwapMaxBytes != nil || l.TasksMax == nil || *l.TasksMax != 4096 || l.CPUQuotaPercent == nil || *l.CPUQuotaPercent != 200 {
 		t.Errorf("limits: %+v", l)
 	}
+	// As systemctl set-property takes them, for the limits form.
+	if got, want := l.Props(), map[string]string{"MemoryHigh": "6G", "MemoryMax": "8G", "MemorySwapMax": "infinity",
+		"CPUQuota": "200%", "TasksMax": "4096"}; !maps.Equal(got, want) {
+		t.Errorf("props %v, want %v", got, want)
+	}
 	if len(snap.Profiles) != 1 {
 		t.Fatalf("profiles: %+v", snap.Profiles)
 	}
@@ -146,6 +154,45 @@ func TestSessionInItsOwnScope(t *testing.T) {
 	w.cg(scope, files)
 	if s = w.take(m, t0.Add(4*time.Second), live(sidA, 500)).Sessions[0]; s.CPUPercent != nil {
 		t.Errorf("cpu_percent = %v after the count went down", *s.CPUPercent)
+	}
+}
+
+// A claude-profile scope that a process above the session is in (a tmux
+// server started from another Claude, whose panes are in that Claude's
+// scope) is not the session's own: its numbers are its processes', and
+// that process is said. A process forked in the scope after the walk of
+// /proc, or one its tree left behind and pid 1 adopted, is no ancestor:
+// the scope is still its own, from one reading to the next.
+func TestScopeOwnUnlessStartedInsideIt(t *testing.T) {
+	w := newWorld(t)
+	scope := w.scope("run-p400-i1.scope")
+	w.process(400, 1, 0, 1, 0, scope)     // the Claude the scope was made for, not a session here
+	w.process(410, 400, 0, 1, 0, scope)   // a tmux server it started
+	w.process(500, 410, 100, 2, 0, scope) // a session in one of its panes
+	w.process(501, 500, 0, 1, 0, scope)
+	files := map[string]string{"cgroup.procs": "400\n410\n500\n501", "cpu.stat": "usage_usec 99000000",
+		"memory.current": "999999", "memory.max": "8589934592", "memory.events": "oom_kill 3"}
+	w.cg(scope, files)
+	s := w.take(New(), t0, live(sidA, 500)).Sessions[0]
+	if !s.Limited || s.SharedWith != 0 || s.OwnScope || s.Inside != 410 || s.InsideComm != "cl aude) x" {
+		t.Errorf("an ancestor in the scope: %+v", s)
+	}
+	if s.UsageFrom != FromProcesses || s.CPUUsec != 1000000 || s.Procs != 2 || s.OOMKills != 3 || s.Limits.MemoryMaxBytes == nil {
+		t.Errorf("usage: %+v", s)
+	}
+	// Its own scope: a process forked since /proc was walked (in
+	// cgroup.procs, not in /proc), and an orphan of its tree adopted by
+	// pid 1, are both in it, and it is still its own.
+	w.process(500, 1, 100, 2, 0, scope)
+	w.process(503, 1, 0, 1, 0, scope) // nohup … &: its parent has gone
+	files["cgroup.procs"] = "500\n501\n502\n503"
+	w.cg(scope, files)
+	m := New()
+	for i := range 2 {
+		s := w.take(m, t0.Add(time.Duration(i)*time.Second), live(sidA, 500)).Sessions[0]
+		if !s.OwnScope || s.Inside != 0 || s.UsageFrom != FromScope || s.CPUUsec != 99000000 {
+			t.Errorf("reading %d, own scope with a fork and an orphan: %+v", i, s)
+		}
 	}
 }
 

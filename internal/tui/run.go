@@ -87,8 +87,29 @@ func Run(tty *os.File, m *Model, msgs <-chan any, stay func(Action)) (Action, er
 //     rest of a paste that was not marked, with a q in it, is not left
 //     for the shell to run.
 func RunMigrate(tty *os.File, m *Migrate, msgs <-chan any) (Action, error) {
-	return runScreen(tty, m, msgs, nil, term.PasteOn, term.PasteOff, true)
+	return runScreen(tty, m, msgs, nil, term.PasteOn, term.PasteOff, guardAll)
 }
+
+// guard is how much of what is typed ahead runScreen discards.
+type guard int
+
+const (
+	// guardNone: nothing typed is ever discarded, ActAsk is an action
+	// like any other that stays, and there is no pipe to wake the reader
+	// with.
+	guardNone guard = iota
+	// guardAsk: the profile picker's, the monitor's and the list of
+	// colours'. Only when Update returns ActAsk (a question came up) is
+	// what was typed before it was drawn discarded, as RunMigrate does;
+	// nothing is discarded when the screen comes up or leaves, so a
+	// screen that asks nothing discards nothing. Pastes are asked for
+	// marked, so that a pasted line end answers no question.
+	guardAsk
+	// guardAll: RunMigrate's. As guardAsk, and also what was typed before
+	// the screen came up (its first question) and what the terminal
+	// holds unread when it leaves.
+	guardAll
+)
 
 // Screen is what RunScreen shows: the picker's Model, the monitor's, the
 // list of colours (Colours), or migrate's.
@@ -103,22 +124,25 @@ type Screen interface {
 // it is put on the alternate screen and leave before it is taken off: what
 // a screen asks of the terminal beyond that (to report focus, say), and
 // the taking back of it.
+//
+// A question the screen asks (Update returns ActAsk) is answered only by
+// keys typed after it was drawn, as in RunMigrate; at any other time every
+// key typed is taken, those typed before the screen came up included, and
+// what is left unread when it leaves stays on the terminal (guardAsk).
 func RunScreen(tty *os.File, m Screen, msgs <-chan any, stay func(Action), enter, leave string) (Action, error) {
-	return runScreen(tty, m, msgs, stay, enter, leave, false)
+	return runScreen(tty, m, msgs, stay, term.PasteOn+enter, leave+term.PasteOff, guardAsk)
 }
 
-// runScreen is the one loop behind RunScreen and RunMigrate. guarded is
-// RunMigrate's care that a question is answered only by what is typed
-// after it is drawn: without it nothing typed is ever discarded, ActAsk
-// is an action like any other that stays, and there is no pipe to wake
-// the reader with.
-func runScreen(tty *os.File, m Screen, msgs <-chan any, stay func(Action), enter, leave string, guarded bool) (Action, error) {
+// runScreen is the one loop behind RunScreen and RunMigrate. g is how much
+// care it takes that a question is answered only by what is typed after it
+// is drawn (see guard).
+func runScreen(tty *os.File, m Screen, msgs <-chan any, stay func(Action), enter, leave string, g guard) (Action, error) {
 	fd := int(tty.Fd())
 	// What wakes the reader for a fresh start; the reader never blocks on
 	// it. Only a guarded screen has one, and only it sends on fresh.ask.
 	wake := [2]int{-1, -1}
 	closeWake := func() {}
-	if guarded {
+	if g != guardNone {
 		if err := syscall.Pipe2(wake[:], syscall.O_CLOEXEC|syscall.O_NONBLOCK); err != nil {
 			return Action{}, err
 		}
@@ -145,7 +169,7 @@ func runScreen(tty *os.File, m Screen, msgs <-chan any, stay func(Action), enter
 			<-readerDone
 			closeWake()
 			_, _ = tty.WriteString(leave + leaveScreen)
-			if guarded {
+			if g == guardAll {
 				// What was typed for this picker and not taken by it is
 				// not the next program's either: see RunMigrate. Nothing
 				// can be done about an error (the terminal has gone).
@@ -213,7 +237,7 @@ func runScreen(tty *os.File, m Screen, msgs <-chan any, stay func(Action), enter
 		_, _ = tty.WriteString(frame(m.View()))
 	}
 	draw()
-	if guarded {
+	if g == guardAll {
 		open()
 	}
 	for {
@@ -236,7 +260,7 @@ func runScreen(tty *os.File, m Screen, msgs <-chan any, stay func(Action), enter
 				if act = m.Update(k); !act.Stays() {
 					break
 				}
-				if guarded && act.Kind == ActAsk {
+				if g != guardNone && act.Kind == ActAsk {
 					// The keys after this one were typed before the new
 					// question is drawn: they are not its answer.
 					asked, act = true, Action{}
@@ -263,7 +287,14 @@ func runScreen(tty *os.File, m Screen, msgs <-chan any, stay func(Action), enter
 			}
 		case sig := <-ending:
 			restore()
-			if sig == syscall.SIGINT || sig == syscall.SIGQUIT {
+			// A screen with an action running in the background (a move) is
+			// not ended by the signal: it returns a quit, and its caller
+			// waits for the action, which cut off would be left half done.
+			busy := false
+			if b, ok := m.(interface{ Busy() bool }); ok {
+				busy = b.Busy()
+			}
+			if (sig == syscall.SIGINT || sig == syscall.SIGQUIT) && !busy {
 				// Not Ctrl-C or Ctrl-\, which are keys here: another
 				// process sent it. It is given back to the process to end
 				// it the usual way (SIGQUIT with Go's dump of every
@@ -273,6 +304,11 @@ func runScreen(tty *os.File, m Screen, msgs <-chan any, stay func(Action), enter
 				if syscall.Kill(syscall.Getpid(), sig.(syscall.Signal)) == nil {
 					time.Sleep(endWait)
 				}
+			}
+			if busy {
+				// Said now, while it is known: the action may be over
+				// before the caller looks.
+				return Action{Kind: ActQuit, Signal: sig}, nil
 			}
 			return Action{Kind: ActQuit}, nil
 		case <-winch:

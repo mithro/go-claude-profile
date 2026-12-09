@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/mithro/go-claude-profile/internal/chromeproc"
 	"github.com/mithro/go-claude-profile/internal/config"
@@ -347,6 +348,7 @@ func pick(d Deps, w *world, o launchOpts, note string, tty *os.File) (selection,
 	st := lastSeen(d, w)
 	m := tui.New(pickerRows(w), pickerProfiles(w), st.Last)
 	m.Can = abilities(d)
+	m.MoveTo = migrateProfiles(w)
 	m.Chromes, m.Home, m.Title = pickerChromes(w), w.home, note
 	m.Configs = pickerConfigs(w)
 	m.StartConfig = w.cfg.StartingConfig
@@ -365,7 +367,12 @@ func pick(d Deps, w *world, o launchOpts, note string, tty *os.File) (selection,
 
 	msgs := make(chan any, 64)
 	done := make(chan struct{})
-	defer close(done)
+	var stopOnce sync.Once
+	stop := func() { stopOnce.Do(func() { close(done) }) }
+	defer stop()
+	// From before the picker is up until what it started has finished.
+	var bg backgroundActions
+	bg.hold()
 	// The loaders read a copy: choosing a Chrome replaces w.cfg below.
 	loaded := *w
 	cancel := make(chan struct{})
@@ -380,6 +387,22 @@ func pick(d Deps, w *world, o launchOpts, note string, tty *os.File) (selection,
 		}()
 	}
 	stay := func(a tui.Action) {
+		if a.Background() {
+			bg.start(d, a, func(msg any) bool {
+				select {
+				case <-done:
+					return false
+				default:
+				}
+				select {
+				case msgs <- msg:
+					return true
+				case <-done:
+					return false
+				}
+			})
+			return
+		}
 		switch a.Kind {
 		case tui.ActRefresh:
 			again := *w
@@ -392,7 +415,9 @@ func pick(d Deps, w *world, o launchOpts, note string, tty *os.File) (selection,
 			cancel = make(chan struct{})
 			m.Load++
 			loadPicker(d, &again, d.Env, m.Selected(), m.Load, msgs, done, cancel)
-			send(tui.MsgNote{Text: "Reloaded."})
+			if !a.Quiet {
+				send(tui.MsgNote{Text: "Reloaded."})
+			}
 		case tui.ActSetChrome:
 			if p, _ := profile.Find(w.profiles, a.Profile); p.Reserved() {
 				send(tui.MsgNote{Text: "Not changed: " + w.reserved(p, "sets no Chrome").Error()})
@@ -434,12 +459,44 @@ func pick(d Deps, w *world, o launchOpts, note string, tty *os.File) (selection,
 			break
 		}
 		// The editor has the terminal, then the picker again, with what
-		// was changed.
-		if err := editSettings(d, w, act.Profile, tty); err != nil {
+		// was changed. Nothing runs in the background (the picker gives
+		// no settings while an action does), so the ending signals are let
+		// go meanwhile: one sent then is not swallowed. One that came
+		// before ends the picker as it would have.
+		if sig := bg.release(); sig != nil {
+			act = tui.Action{Kind: tui.ActQuit}
+			if sig == syscall.SIGINT || sig == syscall.SIGQUIT {
+				act.Signal = sig
+			}
+			break
+		}
+		err := editSettings(d, w, act.Profile, tty)
+		bg.hold()
+		if err != nil {
 			send(tui.MsgNote{Text: err.Error()})
 			continue
 		}
 		stay(tui.Action{Kind: tui.ActRefresh})
+	}
+	// An action still running (the picker was ended by a signal or by its
+	// terminal going away) is waited for, and says on stderr what it did,
+	// as does one whose end the picker did not take: once they have all
+	// ended, what is left unread in msgs is all they will put there.
+	stop()
+	sig := bg.end(d, func() {
+		for {
+			select {
+			case msg := <-msgs:
+				if dm, ok := msg.(tui.MsgDone); ok {
+					bg.addLate(dm.Note)
+				}
+			default:
+				return
+			}
+		}
+	}, act.Signal)
+	if sig != nil {
+		raiseSignal(sig)
 	}
 	if newCfg != nil {
 		w.cfg = newCfg // the launch below passes the profile's new Chromes on
@@ -753,6 +810,9 @@ func startWindow(inTmux bool, remembered, asked string) string {
 }
 
 // abilities is what the screens' menus may offer beyond what claude-profile
-// does itself. Nothing yet: claude-suspend is not used until the next plan,
-// which fills Suspend from d.LookPath("claude-suspend").
-func abilities(d Deps) tui.Abilities { return tui.Abilities{} }
+// does itself: suspend and restart when claude-suspend (go-tmux-saver) is on
+// PATH.
+func abilities(d Deps) tui.Abilities {
+	_, err := d.LookPath("claude-suspend")
+	return tui.Abilities{Suspend: err == nil}
+}

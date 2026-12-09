@@ -1,6 +1,7 @@
 package monitor
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -188,4 +189,67 @@ func onlyTree(dir string, procs map[int]proc, children map[int][]int, pid int) b
 		}
 	}
 	return true
+}
+
+// ancestorIn is the nearest process above pid (its parent, the parent's
+// parent, … up to pid 1) that is in the cgroup dir, with its command name:
+// pid was started inside that cgroup by it (a tmux server started from
+// another Claude, whose scope its panes are in), so the cgroup is not
+// pid's own. 0 for none. The parents are read from procRoot now, not from
+// an earlier walk: a process forked since, or one left by pid's tree and
+// given to pid 1, is never an ancestor, so neither counts. ok is false
+// when the cgroup's processes cannot be read.
+func ancestorIn(dir, procRoot string, pid int) (anc int, comm string, ok bool) {
+	data, err := os.ReadFile(filepath.Join(dir, "cgroup.procs"))
+	if err != nil {
+		return 0, "", false
+	}
+	in := map[int]bool{}
+	for _, f := range strings.Fields(string(data)) {
+		n, err := strconv.Atoi(f)
+		if err != nil {
+			return 0, "", false
+		}
+		in[n] = true
+	}
+	seen := map[int]bool{pid: true}
+	for p := parentOf(procRoot, pid); p > 0 && !seen[p]; p = parentOf(procRoot, p) {
+		if in[p] {
+			return p, commOf(procRoot, p), true
+		}
+		seen[p] = true
+	}
+	return 0, "", true
+}
+
+// parentOf is pid's parent as /proc says it now; 0 when it cannot be read.
+func parentOf(procRoot string, pid int) int {
+	data, err := os.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return 0
+	}
+	i := bytes.LastIndexByte(data, ')')
+	if i < 0 {
+		return 0
+	}
+	f := strings.Fields(string(data[i+1:]))
+	if len(f) < 2 {
+		return 0
+	}
+	n, _ := strconv.Atoi(f[1])
+	return n
+}
+
+// commOf is pid's command name, from its stat line; "" when it cannot be
+// read.
+func commOf(procRoot string, pid int) string {
+	data, err := os.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return ""
+	}
+	i, j := bytes.IndexByte(data, '('), bytes.LastIndexByte(data, ')')
+	if i < 0 || j < i {
+		return ""
+	}
+	return string(data[i+1 : j])
 }

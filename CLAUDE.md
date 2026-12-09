@@ -192,11 +192,17 @@ with a fake home, never in the real one. `migrate` has a picker of its own
 in the same package (`tui.Migrate`, shown by the same loop), held to the
 same rules, and to one more because it ends in a move: a question is
 answered only by keys typed after it was drawn (`ActAsk` and the discard
-of what was typed ahead, which `runScreen` does only for `RunMigrate`, its
-`guarded` argument, and once more on leaving; no `y` and no letter that
-moves the cursor at the go-ahead; a bracketed paste is no key). The
-profile picker, the monitor and the list of colours go through the same
-loop unguarded and discard nothing: keep the tests that say so. The tests type each answer
+of what was typed ahead, `runScreen`'s `guard` argument: `guardAll` for
+`RunMigrate`, which also discards at its first question and once more on
+leaving; no `y` and no letter that moves the cursor at the go-ahead; a
+bracketed paste is no key). The profile picker, the monitor and the list
+of colours go through the same loop with `guardAsk` (`RunScreen`): they
+discard typed-ahead keys at a question, and only then, so with no
+question they discard nothing: keep the tests that say so. A session
+action chosen in either screen runs in the background (`stay` starts it
+in a goroutine, `internal/cli/background.go`), ends with `MsgDone`, and
+only one runs at a time (`busy: …`); meanwhile nothing leaves the screen
+(`actionRunning.holds`), since a move cut off would be half done. The tests type each answer
 after `asked` has seen the question open for input: keep them so, and
 keep the ones that type everything at once and must move nothing.
 `term.FlushInput` is built only on the architectures whose `TCFLSH`
@@ -237,7 +243,9 @@ a scratch directory: its settings write the real columns file otherwise.
 `migrate` is beside the pipeline, not in it: it starts no Claude. It moves or
 forks one session's files between two profiles (`internal/migrate`: plan,
 apply with rollback, verify against the source, and only then remove the
-source of a move), and refuses a session that is running. Named no
+source of a move), and refuses a session that is running; the screens'
+move (`m`, `moveSession`) suspends a running one first and resumes it in
+its new profile, through the same core (`applyMigration`). Named no
 session, it asks in its picker, and only where `pickerTerminal` gives a
 terminal: anywhere else it is a usage error. Nothing in claude-profile
 asks a numbered question.

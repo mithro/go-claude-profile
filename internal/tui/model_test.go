@@ -946,15 +946,15 @@ func TestMenuWhyIsNotChosen(t *testing.T) {
 	if act := press(m, 'z'); act.Kind != ActNone || m.note != "needs claude-suspend" {
 		t.Errorf("z: %+v, note %q", act, m.note)
 	}
-	if act := press(m, term.KeyEnter, term.KeyDown, term.KeyDown, term.KeyDown, term.KeyEnter); act.Kind != ActNone || m.menu != nil || m.note != "not yet" {
-		t.Errorf("L from the menu: %+v, note %q (%+v)", act, m.note, m.menu)
+	if act := press(m, term.KeyEnter, term.KeyDown, term.KeyDown, term.KeyDown, term.KeyDown, term.KeyEnter); act.Kind != ActNone || m.menu != nil || m.note != "needs claude-suspend" {
+		t.Errorf("m from the menu: %+v, note %q (%+v)", act, m.note, m.menu)
 	}
-	if !strings.Contains(screen(m), "not yet") {
+	if !strings.Contains(screen(m), "needs claude-suspend") {
 		t.Errorf("the note is not shown:\n%s", screen(m))
 	}
 	// A suspended session's r, and a letter that is a shortcut elsewhere.
 	press(m, term.KeyDown, term.KeyDown)
-	if act := press(m, 'r'); act.Kind != ActNone || m.note != "needs claude-suspend" || m.focus != focusRight {
+	if act := press(m, 'r'); act.Kind != ActResume || act.Session.State != sessions.Suspended || m.note != "" {
 		t.Errorf("r on a suspended session: %+v, note %q", act, m.note)
 	}
 	// While the menu is open nothing else reaches the picker, and Esc closes.
@@ -1076,5 +1076,162 @@ func TestPickerCanReachesTheMenu(t *testing.T) {
 	press(m, 'z')
 	if m.note == "needs claude-suspend" {
 		t.Errorf("z still needs claude-suspend")
+	}
+}
+
+// Review focus 5: a second action chosen while one is still running in the
+// background is refused, with what runs and on what, and not queued; once
+// the first has ended (MsgDone) another may start. In both screens.
+func TestOneActionAtATime(t *testing.T) {
+	suspend := MenuItem{Key: 'z', Label: "suspend", Kind: ActSuspend}
+	restart := MenuItem{Key: 'R', Label: "restart", Kind: ActRestart}
+	check := func(t *testing.T, choose func(MenuItem, string) Action, update func(any) Action, note func() string) {
+		t.Helper()
+		act := choose(suspend, "id-a")
+		if act.Kind != ActSuspend || act.Session.ID != "id-a" || !act.Stays() || !act.Background() {
+			t.Fatalf("the first action: %+v", act)
+		}
+		for _, id := range []string{"id-b", "id-a"} {
+			if act := choose(restart, id); act.Kind != ActNone || note() != "busy: suspend on first" {
+				t.Errorf("a second action on %s: %+v, note %q", id, act, note())
+			}
+		}
+		if act := update(MsgDone{Session: "id-a", Note: "suspended first"}); act.Kind != ActRefresh || !act.Quiet || note() != "suspended first" {
+			t.Errorf("MsgDone: %+v, note %q", act, note())
+		}
+		// Nothing was queued: the refused one is not started now.
+		if act := update(MsgNote{Text: "later"}); act.Kind != ActNone {
+			t.Errorf("after MsgDone: %+v", act)
+		}
+		if act := choose(restart, "id-b"); act.Kind != ActRestart || act.Session.ID != "id-b" || !act.Background() {
+			t.Errorf("an action after the first ended: %+v", act)
+		}
+	}
+	sessionsAB := []sessions.Session{
+		sess("default", "id-a", sessions.Running, "idle", "first", time.Minute),
+		sess("default", "id-b", sessions.Running, "idle", "", time.Minute),
+	}
+	t.Run("picker", func(t *testing.T) {
+		m := testModel("")
+		load(m)
+		m.Update(MsgSessions{"default", sessionsAB})
+		sessionCursor(t, m, 0)
+		byID := func(id string) sessions.Session {
+			for _, s := range sessionsAB {
+				if s.ID == id {
+					return s
+				}
+			}
+			t.Fatalf("no session %s", id)
+			return sessions.Session{}
+		}
+		check(t, func(it MenuItem, id string) Action { return m.choose(it, byID(id)) }, m.Update, func() string { return m.note })
+		// The refusal is drawn on the footer.
+		m.choose(restart, byID("id-a"))
+		if s := screen(m); !strings.Contains(s, "busy: restart on id-b") {
+			t.Errorf("the refusal is not shown:\n%s", s)
+		}
+	})
+	t.Run("monitor", func(t *testing.T) {
+		m := NewMonitor()
+		m.Update(MsgResize{120, 20})
+		snap := monitorSnap(2)
+		snap.Sessions[0].ID, snap.Sessions[0].Label = "id-a", "first"
+		snap.Sessions[1].ID, snap.Sessions[1].Label = "id-b", ""
+		m.Update(MsgMonitor{Snap: snap, Full: true})
+		check(t, func(it MenuItem, id string) Action { return m.choose(it, *m.sessionOf(sessions.Session{ID: id})) }, m.Update, func() string { return m.note })
+		m.choose(restart, *m.sessionOf(sessions.Session{ID: "id-a"}))
+		if got := stripSGR(m.View()[m.H-1]); !strings.Contains(got, "busy: restart on id-b") {
+			t.Errorf("the refusal is not shown: %q", got)
+		}
+	})
+}
+
+// A resume of a past session still ends the picker, as it did; it is not
+// an action in the background.
+func TestPickerResumeOfAPastSessionEndsIt(t *testing.T) {
+	m := testModel("")
+	load(m)
+	sessionCursor(t, m, 7)
+	if act := press(m, 'r'); act.Kind != ActResume || act.Stays() || act.Background() {
+		t.Errorf("r on a past session: %+v", act)
+	}
+}
+
+// z on a running session in the picker is the suspend action, in the
+// background, and not on a reserved profile's session.
+func TestPickerZSuspends(t *testing.T) {
+	m := testModel("")
+	m.Can = Abilities{Suspend: true}
+	load(m)
+	sessionCursor(t, m, 4)
+	act := press(m, 'z')
+	if act.Kind != ActSuspend || !act.Background() || act.Session.ID == "" {
+		t.Errorf("z: %+v", act)
+	}
+}
+
+func TestPickerReservedRefusesSessionActions(t *testing.T) {
+	m := onReserved(t)
+	m.Can = Abilities{Suspend: true}
+	sessionCursor(t, m, 4)
+	for _, k := range []rune{'z', 'R'} {
+		m.note = ""
+		if act := press(m, k); act.Kind != ActNone || !strings.Contains(m.note, ReservedNote) {
+			t.Errorf("%c on a reserved profile: %+v, note %q", k, act, m.note)
+		}
+	}
+}
+
+// A pasted key is no key in the picker: a pasted zq neither suspends nor
+// quits, menu or not. The filter and a new profile's name take a paste.
+func TestPickerTakesNoPastedKey(t *testing.T) {
+	m := testModel("")
+	m.Can = Abilities{Suspend: true}
+	load(m)
+	sessionCursor(t, m, 4)
+	pasted := func(r rune) term.Key { return term.Key{Type: term.KeyRune, Rune: r, Paste: true} }
+	for _, keys := range [][]term.Key{{pasted('z'), pasted('q')}, {{Type: term.KeyEnter}, pasted('z'), pasted('q')}} {
+		for _, k := range keys {
+			if act := m.Update(k); act.Kind != ActNone {
+				t.Errorf("%+v: %+v", k, act)
+			}
+		}
+		m.menu = nil
+	}
+	if act := press(m, 'z'); act.Kind != ActSuspend {
+		t.Errorf("typed z: %+v", act)
+	}
+	m.running = ""
+	press(m, '/')
+	if m.mode != modeFilter {
+		t.Fatalf("mode %v", m.mode)
+	}
+	m.Update(pasted('z'))
+	m.Update(pasted('q'))
+	if m.filter != "zq" {
+		t.Errorf("the pasted filter: %q", m.filter)
+	}
+}
+
+// One session open in two terminals is two entries with one ID. The menu
+// opened on the second acts on the second, with its PID and its pane.
+func TestPickerMenuActsOnItsOwnProcess(t *testing.T) {
+	m := testModel("")
+	m.Can = Abilities{Suspend: true}
+	load(m)
+	list := defaultList()
+	twin := list[0]
+	twin.PID, twin.Tmux = 4343, &tmux.Pane{Socket: "/sock", Session: "main", WindowID: "@6", WindowIndex: "6", PaneID: "%6"}
+	list = append([]sessions.Session{list[0], twin}, list[1:]...)
+	m.Update(MsgSessions{"default", list})
+	sessionCursor(t, m, 5) // the second id-busy
+	press(m, term.KeyEnter)
+	if m.menu == nil {
+		t.Fatal("no menu")
+	}
+	act := press(m, 'z')
+	if act.Kind != ActSuspend || act.Session.PID != 4343 || act.Session.Tmux == nil || act.Session.Tmux.PaneID != "%6" {
+		t.Errorf("z from the menu of the second: %+v", act)
 	}
 }
