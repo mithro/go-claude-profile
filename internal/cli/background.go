@@ -12,6 +12,13 @@ import (
 // must give up once the screen has gone.
 func background(d Deps, a tui.Action, send func(any)) {
 	go func() {
+		if a.Kind == tui.ActLimits && a.Limits == nil {
+			// L: the form's values first (tui.MsgLimitsForm), or why
+			// there is no form (MsgDone). Its Enter comes back here
+			// with the values to set.
+			send(limitsForm(d, a))
+			return
+		}
 		send(tui.MsgDone{Session: a.Session.ID, Note: sessionAction(d, a)})
 	}()
 }
@@ -29,6 +36,12 @@ func sessionAction(d Deps, a tui.Action) string {
 			}
 			return note
 		}
+	case tui.ActLimits:
+		note, err := applyLimits(d, a)
+		if err != nil {
+			return err.Error()
+		}
+		return note
 	case tui.ActSuspend, tui.ActRestart:
 		note, err := suspendSession(d, a.Session, a.Kind == tui.ActRestart)
 		if err != nil {

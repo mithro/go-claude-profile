@@ -11,7 +11,7 @@ import (
 // An action chosen in a screen ends with one MsgDone for its session; one
 // not made yet says so rather than doing anything.
 func TestBackgroundEndsWithMsgDone(t *testing.T) {
-	for _, kind := range []tui.ActionKind{tui.ActResume, tui.ActLimits, tui.ActMove} {
+	for _, kind := range []tui.ActionKind{tui.ActResume, tui.ActMove} {
 		got := make(chan any, 2)
 		a := tui.Action{Kind: kind, Keeps: true, Session: sessions.Session{ID: "id-1"}}
 		if !a.Background() {

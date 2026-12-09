@@ -1,0 +1,171 @@
+package cli
+
+import (
+	"maps"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mithro/go-claude-profile/internal/monitor"
+	"github.com/mithro/go-claude-profile/internal/sessions"
+	"github.com/mithro/go-claude-profile/internal/tui"
+)
+
+const limitsScope = "/user.slice/user-1000.slice/user@1000.service/claude.slice/claude-work.slice/run-p500-i1.scope"
+
+func systemctlRuns(f *fixture) []string {
+	var out []string
+	for _, r := range f.runs {
+		if r[0] == "systemctl" {
+			out = append(out, strings.Join(r, " "))
+		}
+	}
+	return out
+}
+
+// limitsWorld is monitorWorld with limits on the profile's slice.
+func limitsWorld(t *testing.T) *fixture {
+	f := monitorWorld(t)
+	for name, body := range map[string]string{"memory.high": "max", "memory.max": "17179869184", "memory.swap.max": "max",
+		"pids.max": "max", "cpu.max": "400000 100000"} {
+		f.write(filepath.Join(f.d.CgroupRoot, filepath.Dir(limitsScope), name), body+"\n", 0o644)
+	}
+	return f
+}
+
+func TestSetLimitsArgv(t *testing.T) {
+	f := newFixture(t)
+	s := monitor.Session{Session: sessions.Session{ID: sidRun, Label: "running-one"}, Scope: "run-p500-i1.scope", Limited: true}
+	note, err := setLimits(f.d, s, map[string]string{"TasksMax": "100", "MemoryMax": "2g", "CPUQuota": "max"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Sorted; CPUQuota's infinity is the empty value systemctl takes.
+	want := "systemctl --user set-property --runtime run-p500-i1.scope CPUQuota= MemoryMax=2G TasksMax=100"
+	if got := systemctlRuns(f); len(got) != 1 || got[0] != want {
+		t.Errorf("ran %q, want %q", got, want)
+	}
+	if note != "limits of running-one: CPUQuota=infinity MemoryMax=2G TasksMax=100" {
+		t.Errorf("note %q", note)
+	}
+	// A value that does not parse runs nothing.
+	f.runs = nil
+	if _, err := setLimits(f.d, s, map[string]string{"MemoryMax": "2 G"}); err == nil || len(systemctlRuns(f)) != 0 {
+		t.Errorf("err %v, ran %q", err, systemctlRuns(f))
+	}
+}
+
+func TestLimitsCommandSets(t *testing.T) {
+	f := limitsWorld(t)
+	if code := f.run("claude-profile", "limits", sidRun, "MemoryHigh=3g", "TasksMax=max"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	if got := systemctlRuns(f); len(got) != 1 || got[0] != "systemctl --user set-property --runtime run-p500-i1.scope MemoryHigh=3G TasksMax=infinity" {
+		t.Errorf("ran %q", got)
+	}
+	if !strings.HasPrefix(f.out.String(), "limits of ") || !strings.HasSuffix(f.out.String(), ": MemoryHigh=3G TasksMax=infinity\n") {
+		t.Errorf("stdout %q", f.out)
+	}
+}
+
+func TestLimitsCommandPrints(t *testing.T) {
+	f := limitsWorld(t)
+	if code := f.run("claude-profile", "limits", sidRun); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	want := "" +
+		"               session     profile's slice\n" +
+		"MemoryHigh     infinity    infinity\n" +
+		"MemoryMax      8G          16G\n" +
+		"MemorySwapMax  infinity    infinity\n" +
+		"CPUQuota       infinity    400%\n" +
+		"TasksMax       4096        infinity\n"
+	if f.out.String() != want {
+		t.Errorf("stdout:\n%s\nwant:\n%s", f.out, want)
+	}
+	if got := systemctlRuns(f); len(got) != 0 {
+		t.Errorf("ran %q", got)
+	}
+}
+
+func TestLimitsCommandUsage(t *testing.T) {
+	f := limitsWorld(t)
+	for _, args := range [][]string{{}, {sidRun, "MemoryMax"}, {sidRun, "CPUWeight=100"}, {sidRun, "MemoryMax=2 G"},
+		{sidRun, "CPUQuota=150 %"}, {sidRun, "TasksMax=1", "TasksMax=2"}} {
+		if code := f.run("claude-profile", append([]string{"limits"}, args...)...); code != exitUsage {
+			t.Errorf("%q: exit %d: %s", args, code, f.errb)
+		}
+	}
+	if !strings.Contains(f.errb.String(), "TasksMax is given twice") {
+		t.Errorf("stderr %q", f.errb)
+	}
+	if got := systemctlRuns(f); len(got) != 0 {
+		t.Errorf("ran %q", got)
+	}
+}
+
+func TestLimitsRefusedWithoutOwnScope(t *testing.T) {
+	for _, c := range []struct {
+		name, want string
+		setup      func(f *fixture)
+	}{
+		{"no scope of its own", "has no scope of its own", func(f *fixture) {
+			f.write(filepath.Join(f.d.ProcRoot, "500", "cgroup"), "0::/user.slice/user-1000.slice/session-1.scope\n", 0o644)
+		}},
+		{"a scope outside claude.slice", "has no scope of its own", func(f *fixture) {
+			f.write(filepath.Join(f.d.ProcRoot, "500", "cgroup"), "0::/user.slice/user-1000.slice/user@1000.service/app.slice/run-x.scope\n", 0o644)
+		}},
+		{"shared", "shares its scope with 1 other", func(f *fixture) {
+			work := filepath.Join(f.home, ".claude-work")
+			f.process(510, 500, "4343", "claude")
+			f.write(filepath.Join(f.d.ProcRoot, "510", "cgroup"), "0::"+limitsScope+"\n", 0o644)
+			f.write(filepath.Join(work, "sessions", "510.json"), `{"pid":510,"sessionId":"`+sidPast+`","procStart":"4343","status":"idle"}`, 0o644)
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := limitsWorld(t)
+			c.setup(f)
+			if code := f.run("claude-profile", "limits", sidRun, "MemoryMax=2G"); code != exitFail || !strings.Contains(f.errb.String(), c.want) {
+				t.Errorf("exit %d: %s", code, f.errb)
+			}
+			// The screens get no form, but the reason, and the action ends.
+			msg := limitsForm(f.d, tui.Action{Kind: tui.ActLimits, Profile: "work", Session: sessions.Session{ID: sidRun, Profile: "work"}})
+			if done, ok := msg.(tui.MsgDone); !ok || !strings.Contains(done.Note, c.want) || done.Session != sidRun {
+				t.Errorf("form: %#v", msg)
+			}
+			if got := systemctlRuns(f); len(got) != 0 {
+				t.Errorf("ran %q", got)
+			}
+		})
+	}
+}
+
+func TestLimitsFormData(t *testing.T) {
+	f := limitsWorld(t)
+	s := sessions.Session{ID: sidRun, Profile: "work", Label: "running-one"}
+	msg := limitsForm(f.d, tui.Action{Kind: tui.ActLimits, Profile: "work", Session: s})
+	form, ok := msg.(tui.MsgLimitsForm)
+	if !ok {
+		t.Fatalf("%#v", msg)
+	}
+	if form.Session.ID != sidRun || form.Profile != "work" ||
+		!maps.Equal(form.Values, map[string]string{"MemoryHigh": "infinity", "MemoryMax": "8G", "MemorySwapMax": "infinity", "CPUQuota": "infinity", "TasksMax": "4096"}) ||
+		!maps.Equal(form.Slice, map[string]string{"MemoryHigh": "infinity", "MemoryMax": "16G", "MemorySwapMax": "infinity", "CPUQuota": "400%", "TasksMax": "infinity"}) {
+		t.Errorf("form %+v", form)
+	}
+	// The form's Enter: the values set, the note for the footer.
+	note := sessionAction(f.d, tui.Action{Kind: tui.ActLimits, Profile: "work", Session: s, Keeps: true, Limits: map[string]string{"MemoryMax": "4G"}})
+	if note != "limits of running-one: MemoryMax=4G" {
+		t.Errorf("note %q", note)
+	}
+	if got := systemctlRuns(f); len(got) != 1 || got[0] != "systemctl --user set-property --runtime run-p500-i1.scope MemoryMax=4G" {
+		t.Errorf("ran %q", got)
+	}
+	// A session that has ended since the form opened.
+	f.processGone(500)
+	f.runs = nil
+	note = sessionAction(f.d, tui.Action{Kind: tui.ActLimits, Profile: "work", Session: s, Keeps: true, Limits: map[string]string{"MemoryMax": "4G"}})
+	if note != "limits: running-one is not running" || len(systemctlRuns(f)) != 0 {
+		t.Errorf("note %q, ran %q", note, systemctlRuns(f))
+	}
+}
