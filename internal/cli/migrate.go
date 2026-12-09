@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -195,6 +196,8 @@ type migrateError struct {
 	// moved: the session is in the destination, and not all of it could
 	// be removed from the source.
 	moved bool
+	// left are the source's paths still there when moved.
+	left []string
 }
 
 func (e *migrateError) Error() string { return e.err.Error() }
@@ -236,7 +239,13 @@ func applyMigration(d Deps, w *world, plan *migrate.Plan, src, dst profile.Profi
 		err = fmt.Errorf("session %s is still in profile %s, untouched: %w; %s", id, src.Name, err, undone())
 		return v, &migrateError{err: err, copyLeft: left}
 	} else if err != nil {
-		return v, &migrateError{err: fmt.Errorf("session %s is now in profile %s, but not all of it could be removed from %s: %w", id, dst.Name, src.Name, err), moved: true}
+		var left []string
+		for _, it := range plan.Items {
+			if _, lerr := os.Lstat(it.Src); lerr == nil {
+				left = append(left, it.Src)
+			}
+		}
+		return v, &migrateError{err: fmt.Errorf("session %s is now in profile %s, but not all of it could be removed from %s: %w", id, dst.Name, src.Name, err), moved: true, left: left}
 	}
 	return v, nil
 }

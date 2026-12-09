@@ -217,6 +217,11 @@ func Live(profiles []profile.Profile, procRoot string, panes []tmux.Pane) []Sess
 	return out
 }
 
+// StartTime is the start time of process pid as /proc says it (field 22 of
+// its stat), and whether it is alive: a process seen again with the same
+// start time is the same process.
+func StartTime(procRoot string, pid int) (start string, alive bool) { return startTime(procRoot, pid) }
+
 // startTime is field 22 of /proc/<pid>/stat, counted from after the command
 // name, which may itself hold spaces and brackets.
 func startTime(procRoot string, pid int) (start string, alive bool) {

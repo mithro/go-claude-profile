@@ -28,6 +28,9 @@ type moveWorld struct {
 	sock       string
 	events     []string
 	stays      bool // claude-suspend leaves the Claude running
+	// lingers: claude-suspend leaves the placeholder and takes the Claude out
+	// of the registry, but its process is still exiting.
+	lingers bool
 }
 
 func newMoveWorld(t *testing.T) *moveWorld {
@@ -42,7 +45,11 @@ func newMoveWorld(t *testing.T) *moveWorld {
 		switch {
 		case strings.HasSuffix(argv[0], "claude-suspend"):
 			w.events = append(w.events, "claude-suspend "+w.where(sidRun))
-			if !w.stays {
+			switch {
+			case w.lingers:
+				os.Remove(filepath.Join(w.work, "sessions", "500.json"))
+				f.process(502, 490, "3", "/usr/bin/go-tmux-saver claude-resume "+sidRun)
+			case !w.stays:
 				f.processGone(500)
 				f.process(502, 490, "3", "/usr/bin/go-tmux-saver claude-resume "+sidRun)
 			}
@@ -73,7 +80,7 @@ func (w *moveWorld) where(id string) string {
 }
 
 func (w *moveWorld) running() sessions.Session {
-	return sessions.Session{Profile: "work", ID: sidRun, State: sessions.Running, Label: "running-one",
+	return sessions.Session{Profile: "work", ID: sidRun, State: sessions.Running, Label: "running-one", PID: 500,
 		Tmux: &tmux.Pane{Socket: w.sock, PaneID: "%4", PID: 490}}
 }
 
@@ -221,7 +228,7 @@ func TestMoveFailsLeavesSuspended(t *testing.T) {
 	_, err := moveSession(w.d, w.running(), "home")
 	if err == nil || !strings.HasPrefix(err.Error(), "moved nothing: ") ||
 		!strings.Contains(err.Error(), "the copy in profile home was removed again: a file differs") ||
-		!strings.HasSuffix(err.Error(), "; left suspended in work") {
+		!strings.HasSuffix(err.Error(), "; left suspended in work; Enter in its pane resumes it") {
 		t.Fatalf("err %v", err)
 	}
 	// Suspended, and nothing else: no Enter, and it is all still in work.
@@ -248,7 +255,7 @@ func TestMoveWhenItNeverStops(t *testing.T) {
 	w.stays = true
 	shortMoveWait(t, 200*time.Millisecond)
 	_, err := moveSession(w.d, w.running(), "home")
-	if err == nil || err.Error() != "moved nothing: running-one is still running 200ms after it was suspended" {
+	if err == nil || err.Error() != "moved nothing: running-one is still running 200ms after it was suspended; it may yet be left suspended in work; Enter in its pane resumes it" {
 		t.Fatalf("err %v", err)
 	}
 	if strings.Join(w.events, "|") != "claude-suspend work" || w.where(sidRun) != "work" {
@@ -345,5 +352,112 @@ func TestMonitorWaitsForItsActionWhenItEnds(t *testing.T) {
 		}
 		close(stop)
 		runAction = old
+	}
+}
+
+// Out of the registry is not stopped: a Claude whose process is still
+// exiting counts as running, and when the wait is over nothing is moved.
+func TestMoveWaitsForTheProcessToExit(t *testing.T) {
+	w := newMoveWorld(t)
+	w.lingers = true
+	shortMoveWait(t, 200*time.Millisecond)
+	_, err := moveSession(w.d, w.running(), "home")
+	if err == nil || !strings.HasPrefix(err.Error(), "moved nothing: running-one is still running 200ms after it was suspended") {
+		t.Fatalf("err %v", err)
+	}
+	if w.where(sidRun) != "work" || len(tmuxVerbRuns(w.fixture, "send-keys")) != 0 {
+		t.Errorf("transcript in %s, sent %q", w.where(sidRun), tmuxVerbRuns(w.fixture, "send-keys"))
+	}
+	// A process of another start time under its PID is not it.
+	w = newMoveWorld(t)
+	w.lingers = true
+	run := w.d.Run
+	w.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
+		err := run(argv, env, stdin, stdout, stderr)
+		if strings.HasSuffix(argv[0], "claude-suspend") {
+			w.process(500, 1, "9999", "bash")
+		}
+		return err
+	}
+	if note, err := moveSession(w.d, w.running(), "home"); err != nil || note != "moved running-one to home" {
+		t.Errorf("a reused PID: note %q err %v", note, err)
+	}
+}
+
+// The session running somewhere else too, or a running Claude whose
+// registry entry cannot be read: refused before the suspend.
+func TestMoveRefusesASessionRunningElsewhere(t *testing.T) {
+	w := newMoveWorld(t)
+	w.process(700, 1, "77", "claude")
+	w.write(filepath.Join(w.home, "sessions", "700.json"), `{"pid":700,"sessionId":"`+sidRun+`","procStart":"77"}`, 0o644)
+	_, err := moveSession(w.d, w.running(), "home")
+	if err == nil || err.Error() != "running-one is also running elsewhere (PID 700, in profile home)" {
+		t.Errorf("err %v", err)
+	}
+	w = newMoveWorld(t)
+	w.process(701, 1, "78", "claude")
+	if os.Geteuid() == 0 {
+		t.Skip("root reads an entry of mode 000")
+	}
+	w.write(filepath.Join(w.work, "sessions", "701.json"), "{}", 0o000)
+	_, err = moveSession(w.d, w.running(), "home")
+	if err == nil || !strings.Contains(err.Error(), "a running Claude (PID 701, in profile work) may have running-one open") {
+		t.Errorf("unreadable: err %v", err)
+	}
+	if len(w.events) != 0 || suspendRuns(w.fixture) != nil {
+		t.Errorf("ran %q", w.events)
+	}
+}
+
+// A failure after the suspend says what is true then: here the session was
+// started again while its files were being copied, so it is not "left
+// suspended".
+func TestMoveFailedSaysWhereItIsNow(t *testing.T) {
+	w := newMoveWorld(t)
+	shortMoveWait(t, 5*time.Second)
+	real := verifyPlan
+	defer func() { verifyPlan = real }()
+	verifyPlan = func(p *migrate.Plan) (migrate.Verified, error) {
+		w.processGone(502)
+		w.process(503, 490, "5", "claude")
+		w.write(filepath.Join(w.work, "sessions", "503.json"), `{"pid":503,"sessionId":"`+sidRun+`","procStart":"5"}`, 0o644)
+		return migrate.Verified{}, errors.New("a file differs")
+	}
+	_, err := moveSession(w.d, w.running(), "home")
+	if err == nil || !strings.HasPrefix(err.Error(), "moved nothing: ") || !strings.HasSuffix(err.Error(), "; it was started again (PID 503) in work") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+// Moved, but not all of it could be removed from the old profile: the
+// note names what is left and asks for it to be removed, and the session
+// is not resumed.
+func TestMovePartlyRemoved(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root removes from a read-only directory")
+	}
+	w := newMoveWorld(t)
+	shortMoveWait(t, 5*time.Second)
+	m, _ := filepath.Glob(filepath.Join(w.work, "projects", "*", sidRun+".jsonl"))
+	if len(m) != 1 {
+		t.Fatal(m)
+	}
+	project := filepath.Dir(m[0])
+	real := verifyPlan
+	defer func() { verifyPlan = real }()
+	verifyPlan = func(p *migrate.Plan) (migrate.Verified, error) {
+		v, err := real(p)
+		os.Chmod(project, 0o555)
+		return v, err
+	}
+	t.Cleanup(func() { os.Chmod(project, 0o755) })
+	_, err := moveSession(w.d, w.running(), "home")
+	want := "moved running-one to home, but not all of it could be removed from work ("
+	if err == nil || !strings.HasPrefix(err.Error(), want) || !strings.Contains(err.Error(), "left there: "+m[0]) ||
+		!strings.HasSuffix(err.Error(), "; remove them before resuming it in home") {
+		t.Fatalf("err %v", err)
+	}
+	if len(tmuxVerbRuns(w.fixture, "send-keys")) != 0 {
+		t.Errorf("resumed: %q", tmuxVerbRuns(w.fixture, "send-keys"))
 	}
 }

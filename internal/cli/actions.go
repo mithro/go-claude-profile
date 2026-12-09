@@ -229,20 +229,26 @@ func moveSession(d Deps, s sessions.Session, to string) (string, error) {
 	case dst.Name == src.Name:
 		return "", fmt.Errorf("%s is already in profile %s", title, dst.Name)
 	}
+	// What else has the session open: for a running one, any Claude but
+	// its own (an entry that cannot be read counts as having it open).
+	except := 0
 	switch s.State {
 	case sessions.Running:
 		if _, err := canSuspend(d, s, "move"); err != nil {
 			return "", err
 		}
+		except = s.PID
 	case sessions.Suspended:
 		if s.Tmux == nil || s.Tmux.PaneID == "" {
 			return "", errors.New("not in a tmux pane")
 		}
-		fallthrough
-	default:
-		if pid, in, running := runningAnywhere(d, w, s.ID); running {
-			return "", fmt.Errorf("%s is running (PID %d) in profile %s", title, pid, in)
-		}
+	}
+	if pid, in, unread, running := runningBesides(d, w, s.ID, except); unread {
+		return "", fmt.Errorf("a running Claude (PID %d, in profile %s) may have %s open: its registry entry cannot be read", pid, in, title)
+	} else if running && except != 0 {
+		return "", fmt.Errorf("%s is also running elsewhere (PID %d, in profile %s)", title, pid, in)
+	} else if running {
+		return "", fmt.Errorf("%s is running (PID %d) in profile %s", title, pid, in)
 	}
 	// migrate's plan reads only: what it would refuse (a destination that
 	// has the session already) is refused before the suspend.
@@ -259,34 +265,41 @@ func moveSession(d Deps, s sessions.Session, to string) (string, error) {
 
 	parked := s
 	if s.State == sessions.Running {
+		// Taken before the suspend: the Claude that is waited for is this
+		// one, not a later process given its PID.
+		started, _ := sessions.StartTime(d.ProcRoot, s.PID)
 		if _, err := suspendSession(d, s, false); err != nil {
-			return "", fmt.Errorf("moved nothing: %w", err)
+			return "", fmt.Errorf("moved nothing: %w%s", err, nowNote(d, w, s.ID, src.Name, s.PID))
 		}
-		if parked, err = awaitSuspended(d, w, s, title); err != nil {
-			return "", fmt.Errorf("moved nothing: %w", err)
+		if parked, err = awaitSuspended(d, w, s, started, title); err != nil {
+			return "", fmt.Errorf("moved nothing: %w; it may yet be left suspended in %s; Enter in its pane resumes it", err, src.Name)
 		}
 	}
-	leftIn := ""
-	if parked.State == sessions.Suspended {
-		leftIn = "; left suspended in " + src.Name
+	// What is true of the session after a failure from here on, found
+	// again, not assumed.
+	now := func() string {
+		if parked.State != sessions.Suspended {
+			return ""
+		}
+		return nowNote(d, w, s.ID, src.Name, 0)
 	}
 	// Planned again: Claude may have written more as it exited.
 	plan, err := migrate.New(migrateRequest(w, src, dst, hit))
 	if err != nil {
-		return "", fmt.Errorf("moved nothing: %w%s", err, leftIn)
+		return "", fmt.Errorf("moved nothing: %w%s", err, now())
 	}
 	if _, err := applyMigration(d, w, plan, src, dst, true); err != nil {
 		var me *migrateError
 		switch {
 		case errors.As(err, &me) && me.moved:
-			if parked.State == sessions.Suspended {
-				return "", fmt.Errorf("%w; left suspended (Enter in its pane resumes it)", err)
-			}
-			return "", err
+			// Not resumed: where it would resume is not certain while
+			// part of it is in both.
+			return "", fmt.Errorf("moved %s to %s, but not all of it could be removed from %s (%w); left there: %s; remove them before resuming it in %s",
+				title, dst.Name, src.Name, errors.Unwrap(me.err), strings.Join(me.left, ", "), dst.Name)
 		case errors.As(err, &me) && me.copyLeft:
-			return "", fmt.Errorf("not moved: %w%s", err, leftIn)
+			return "", fmt.Errorf("not moved: %w%s", err, now())
 		}
-		return "", fmt.Errorf("moved nothing: %w%s", err, leftIn)
+		return "", fmt.Errorf("moved nothing: %w%s", err, now())
 	}
 	done := "moved " + title + " to " + dst.Name
 	if parked.State != sessions.Suspended {
@@ -301,14 +314,55 @@ func moveSession(d Deps, s sessions.Session, to string) (string, error) {
 	return done, nil
 }
 
+// runningBesides reports a live Claude, other than the process except (0:
+// none left out), that has session id open in any profile, and in which;
+// unread: its registry entry cannot be read, so it may have any session.
+func runningBesides(d Deps, w *world, id string, except int) (pid int, in string, unread, running bool) {
+	for _, p := range w.profiles {
+		all := migrate.RunningSessionsExcept(p.Dir, d.ProcRoot, except)
+		if pid, ok := all[id]; ok {
+			return pid, p.Name, false, true
+		}
+		if pid, ok := all[migrate.AnySession]; ok {
+			return pid, p.Name, true, true
+		}
+	}
+	return 0, "", false, false
+}
+
+// nowNote is what is true of session id now, after a move from profile
+// from failed, as the end of the note: left suspended, started again (by
+// another process than ignore), or neither.
+func nowNote(d Deps, w *world, id, from string, ignore int) string {
+	snap := sessions.Scan(w.profiles, d.ProcRoot, d.panes())
+	for _, l := range snap.Live {
+		if l.ID == id {
+			if l.PID == ignore {
+				return "" // still running as it was: nothing to add
+			}
+			return fmt.Sprintf("; it was started again (PID %d) in %s", l.PID, l.Profile)
+		}
+	}
+	if slices.ContainsFunc(snap.Suspended, func(p sessions.Session) bool { return p.ID == id }) {
+		return "; left suspended in " + from + "; Enter in its pane resumes it"
+	}
+	return "; it is neither running nor suspended now"
+}
+
 // awaitSuspended waits, at most moveWait, for the session s that has just
 // been suspended to stop running and its placeholder to be in a pane, and
-// gives the session as it is then.
-func awaitSuspended(d Deps, w *world, s sessions.Session, title string) (sessions.Session, error) {
+// gives the session as it is then. Stopped means out of the registry and
+// its process (s.PID, which started at started) gone.
+func awaitSuspended(d Deps, w *world, s sessions.Session, started, title string) (sessions.Session, error) {
 	deadline := time.Now().Add(moveWait)
 	for {
 		snap := sessions.Scan(w.profiles, d.ProcRoot, d.panes())
 		running := slices.ContainsFunc(snap.Live, func(l sessions.Session) bool { return l.ID == s.ID })
+		if s.PID > 0 {
+			if now, alive := sessions.StartTime(d.ProcRoot, s.PID); alive && now == started {
+				running = true
+			}
+		}
 		if !running {
 			if i := slices.IndexFunc(snap.Suspended, func(p sessions.Session) bool { return p.ID == s.ID }); i >= 0 {
 				p := snap.Suspended[i]
