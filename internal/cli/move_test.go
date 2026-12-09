@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -255,7 +256,7 @@ func TestMoveWhenItNeverStops(t *testing.T) {
 	w.stays = true
 	shortMoveWait(t, 200*time.Millisecond)
 	_, err := moveSession(w.d, w.running(), "home")
-	if err == nil || err.Error() != "moved nothing: running-one is still running 200ms after it was suspended; it may yet be left suspended in work; Enter in its pane resumes it" {
+	if err == nil || err.Error() != "moved nothing: running-one is still running 200ms after it was asked to stop; it may yet stop and wait in its pane" {
 		t.Fatalf("err %v", err)
 	}
 	if strings.Join(w.events, "|") != "claude-suspend work" || w.where(sidRun) != "work" {
@@ -300,61 +301,6 @@ func TestMoveFromTheScreen(t *testing.T) {
 	}
 }
 
-// A monitor ended by its terminal going away (its tmux window closed) or by
-// a signal while an action runs waits for the action, however long, before
-// the process ends, and says on stderr what it did.
-func TestMonitorWaitsForItsActionWhenItEnds(t *testing.T) {
-	for _, how := range []string{"hang-up", "SIGTERM"} {
-		f := monitorWorld(t)
-		started, release := make(chan struct{}), make(chan struct{})
-		old := runAction
-		runAction = func(d Deps, a tui.Action) any {
-			close(started)
-			<-release
-			return tui.MsgDone{Session: a.Session.ID, Note: "moved running-one to home"}
-		}
-		p := openTerminal(t)
-		d := f.pickerDeps(p)
-		done := make(chan int, 1)
-		go func() { done <- RunMultiCall("claude-profile", []string{"monitor"}, d) }()
-		stop := make(chan struct{})
-		if !p.shown("running-one", stop) {
-			t.Fatalf("%s: no reading was shown:\n%q", how, p.screen())
-		}
-		if _, err := p.master.WriteString("GL"); err != nil {
-			t.Fatal(err)
-		}
-		select {
-		case <-started:
-		case <-time.After(10 * time.Second):
-			t.Fatalf("%s: the action did not start", how)
-		}
-		if how == "SIGTERM" {
-			if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
-				t.Fatal(err)
-			}
-		} else {
-			p.master.Close()
-		}
-		select {
-		case code := <-done:
-			t.Fatalf("%s: the monitor ended (exit %d) with its action running", how, code)
-		case <-time.After(300 * time.Millisecond):
-		}
-		close(release)
-		select {
-		case <-done:
-		case <-time.After(10 * time.Second):
-			t.Fatalf("%s: the monitor did not end once its action had", how)
-		}
-		if !strings.Contains(f.errb.String(), "claude-profile: moved running-one to home\n") {
-			t.Errorf("%s: stderr %q", how, f.errb)
-		}
-		close(stop)
-		runAction = old
-	}
-}
-
 // Out of the registry is not stopped: a Claude whose process is still
 // exiting counts as running, and when the wait is over nothing is moved.
 func TestMoveWaitsForTheProcessToExit(t *testing.T) {
@@ -362,7 +308,7 @@ func TestMoveWaitsForTheProcessToExit(t *testing.T) {
 	w.lingers = true
 	shortMoveWait(t, 200*time.Millisecond)
 	_, err := moveSession(w.d, w.running(), "home")
-	if err == nil || !strings.HasPrefix(err.Error(), "moved nothing: running-one is still running 200ms after it was suspended") {
+	if err == nil || !strings.HasPrefix(err.Error(), "moved nothing: running-one is still running 200ms after it was asked to stop") {
 		t.Fatalf("err %v", err)
 	}
 	if w.where(sidRun) != "work" || len(tmuxVerbRuns(w.fixture, "send-keys")) != 0 {
@@ -459,5 +405,130 @@ func TestMovePartlyRemoved(t *testing.T) {
 	}
 	if len(tmuxVerbRuns(w.fixture, "send-keys")) != 0 {
 		t.Errorf("resumed: %q", tmuxVerbRuns(w.fixture, "send-keys"))
+	}
+}
+
+// lockedBuffer is a stderr that the program writes while the test reads.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// A monitor ended by its terminal going away (its tmux window closed) or by
+// a signal while an action runs says it is waiting, waits for the action
+// however long it takes, and a second signal meanwhile does not end it.
+// Then it says what the action did, and ends as the first signal would
+// have ended it.
+func TestMonitorWaitsForItsActionWhenItEnds(t *testing.T) {
+	for _, how := range []string{"hang-up", "SIGTERM"} {
+		f := monitorWorld(t)
+		started, release := make(chan struct{}), make(chan struct{})
+		oldAction, oldRaise := runAction, raiseSignal
+		runAction = func(d Deps, a tui.Action) any {
+			close(started)
+			<-release
+			return tui.MsgDone{Session: a.Session.ID, Note: "moved running-one to home"}
+		}
+		raised := make(chan os.Signal, 2)
+		raiseSignal = func(sig os.Signal) { raised <- sig }
+		p := openTerminal(t)
+		d := f.pickerDeps(p)
+		stderr := &lockedBuffer{}
+		d.Stderr = stderr
+		done := make(chan int, 1)
+		go func() { done <- RunMultiCall("claude-profile", []string{"monitor"}, d) }()
+		stop := make(chan struct{})
+		if !p.shown("running-one", stop) {
+			t.Fatalf("%s: no reading was shown:\n%q", how, p.screen())
+		}
+		if _, err := p.master.WriteString("GL"); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-started:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s: the action did not start", how)
+		}
+		first := syscall.SIGTERM
+		if how == "SIGTERM" {
+			if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			first = syscall.SIGHUP
+			p.master.Close()
+		}
+		const waiting = "claude-profile: waiting for limits of running-one to finish…\n"
+		for end := time.Now().Add(10 * time.Second); !strings.Contains(stderr.String(), waiting); time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%s: never said it waits: %q", how, stderr)
+			}
+		}
+		// A second signal, or the first after a hang-up, while it waits.
+		if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case code := <-done:
+			t.Fatalf("%s: the monitor ended (exit %d) with its action running", how, code)
+		case <-time.After(300 * time.Millisecond):
+		}
+		close(release)
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s: the monitor did not end once its action had", how)
+		}
+		if got := stderr.String(); !strings.HasSuffix(got, waiting+"claude-profile: moved running-one to home\n") {
+			t.Errorf("%s: stderr %q", how, got)
+		}
+		select {
+		case sig := <-raised:
+			if sig != first {
+				t.Errorf("%s: ended as %v, want %v", how, sig, first)
+			}
+		default:
+			t.Errorf("%s: not ended as the signal would have", how)
+		}
+		close(stop)
+		runAction, raiseSignal = oldAction, oldRaise
+	}
+}
+
+// A Claude that exits, but whose session another Claude has meanwhile
+// opened, is not taken for one that is still stopping: the note says so.
+func TestMoveTimeoutSaysWhatIsTrue(t *testing.T) {
+	w := newMoveWorld(t)
+	w.stays = true
+	shortMoveWait(t, 200*time.Millisecond)
+	run := w.d.Run
+	w.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
+		err := run(argv, env, stdin, stdout, stderr)
+		if strings.HasSuffix(argv[0], "claude-suspend") {
+			w.processGone(500)
+			os.Remove(filepath.Join(w.work, "sessions", "500.json"))
+			w.process(503, 1, "5", "claude")
+			w.write(filepath.Join(w.home, "sessions", "503.json"), `{"pid":503,"sessionId":"`+sidRun+`","procStart":"5"}`, 0o644)
+		}
+		return err
+	}
+	_, err := moveSession(w.d, w.running(), "home")
+	if err == nil || err.Error() != "moved nothing: running-one did not come to wait in its pane within 200ms; it was started again (PID 503) in home" {
+		t.Fatalf("err %v", err)
+	}
+	if w.where(sidRun) != "work" {
+		t.Errorf("transcript in %s", w.where(sidRun))
 	}
 }

@@ -271,8 +271,14 @@ func moveSession(d Deps, s sessions.Session, to string) (string, error) {
 		if _, err := suspendSession(d, s, false); err != nil {
 			return "", fmt.Errorf("moved nothing: %w%s", err, nowNote(d, w, s.ID, src.Name, s.PID))
 		}
-		if parked, err = awaitSuspended(d, w, s, started, title); err != nil {
-			return "", fmt.Errorf("moved nothing: %w; it may yet be left suspended in %s; Enter in its pane resumes it", err, src.Name)
+		var ok bool
+		if parked, ok = awaitSuspended(d, w, s, started); !ok {
+			// What is true now, looked for again: its own Claude still
+			// there, or another registered, or a placeholder come late.
+			if now, alive := sessions.StartTime(d.ProcRoot, s.PID); alive && now == started {
+				return "", fmt.Errorf("moved nothing: %s is still running %s after it was asked to stop; it may yet stop and wait in its pane", title, moveWait)
+			}
+			return "", fmt.Errorf("moved nothing: %s did not come to wait in its pane within %s%s", title, moveWait, nowNote(d, w, s.ID, src.Name, 0))
 		}
 	}
 	// What is true of the session after a failure from here on, found
@@ -291,6 +297,10 @@ func moveSession(d Deps, s sessions.Session, to string) (string, error) {
 	if _, err := applyMigration(d, w, plan, src, dst, true); err != nil {
 		var me *migrateError
 		switch {
+		case errors.As(err, &me) && me.moved && len(me.left) == 0:
+			// RemoveSource failed, yet nothing of it is left: it moved.
+			return "", fmt.Errorf("moved %s to %s, but removing it from %s reported %v, though none of its files are left there; not resumed: %s resume %s resumes it in %s",
+				title, dst.Name, src.Name, errors.Unwrap(me.err), toolName, s.ID, dst.Name)
 		case errors.As(err, &me) && me.moved:
 			// Not resumed: where it would resume is not certain while
 			// part of it is in both.
@@ -351,9 +361,10 @@ func nowNote(d Deps, w *world, id, from string, ignore int) string {
 
 // awaitSuspended waits, at most moveWait, for the session s that has just
 // been suspended to stop running and its placeholder to be in a pane, and
-// gives the session as it is then. Stopped means out of the registry and
-// its process (s.PID, which started at started) gone.
-func awaitSuspended(d Deps, w *world, s sessions.Session, started, title string) (sessions.Session, error) {
+// gives the session as it is then; ok is false when the wait is over first.
+// Stopped means out of the registry and its process (s.PID, which started
+// at started) gone.
+func awaitSuspended(d Deps, w *world, s sessions.Session, started string) (_ sessions.Session, ok bool) {
 	deadline := time.Now().Add(moveWait)
 	for {
 		snap := sessions.Scan(w.profiles, d.ProcRoot, d.panes())
@@ -367,14 +378,11 @@ func awaitSuspended(d Deps, w *world, s sessions.Session, started, title string)
 			if i := slices.IndexFunc(snap.Suspended, func(p sessions.Session) bool { return p.ID == s.ID }); i >= 0 {
 				p := snap.Suspended[i]
 				p.Profile, p.Label = s.Profile, s.Label
-				return p, nil
+				return p, true
 			}
 		}
 		if time.Now().After(deadline) {
-			if running {
-				return s, fmt.Errorf("%s is still running %s after it was suspended", title, moveWait)
-			}
-			return s, fmt.Errorf("%s has stopped, but no placeholder came up in its pane within %s", title, moveWait)
+			return s, false
 		}
 		time.Sleep(movePoll)
 	}

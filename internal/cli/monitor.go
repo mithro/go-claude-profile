@@ -211,6 +211,8 @@ func monitorScreen(d Deps, w *world, read func(noTranscripts bool) monitor.Snaps
 	// Deferred: a panic in the screen ends it too, and the window gets
 	// its name back.
 	defer nameTmuxWindow(d)()
+	// From before the screen is up until what it started has finished.
+	bg.hold()
 	_, err := tui.RunScreen(tty, m, msgs, stay, tui.MonitorEnter, tui.MonitorLeave)
 	// The reader is not waited for: a reading in hand may take seconds,
 	// and it only reads.
@@ -218,7 +220,7 @@ func monitorScreen(d Deps, w *world, read func(noTranscripts bool) monitor.Snaps
 	// An action still running (the monitor was ended by a signal or by its
 	// terminal going away: closing its tmux window) is waited for, and
 	// says on stderr what it did.
-	bg.finish(d)
+	bg.end(d, nil)
 	if err != nil {
 		return fail(d, err)
 	}

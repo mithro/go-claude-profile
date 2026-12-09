@@ -234,8 +234,15 @@ All of them go through `Deps.Run`, so the tests record the commands.
   again (`nowNote`) and the note says where it is; a source only partly
   removed is named and the session not resumed. A screen ended by a
   signal or its terminal going away while an action runs waits for it
-  (`backgroundActions.finish`, no time limit) and prints its note on
-  stderr; SIGINT and SIGQUIT do not end a busy screen's process. The `migrate` command still refuses
+  (`backgroundActions.end`, no time limit), first saying on stderr what
+  it waits for, then printing its note there (when the terminal is still
+  there); SIGINT and SIGQUIT do not end a busy screen's process. The
+  ending signals are caught (`backgroundActions.hold`) from before the
+  screen comes up until the wait is over, so a second one does not end
+  the process mid-move; after a wait, the process ends as the first
+  signal would have. A timeout's note comes from a scan too: its own
+  Claude still running (`may yet stop and wait in its pane`), or where
+  the session is now. The `migrate` command still refuses
   a running session: only the screens suspend.
 
 After an action the screen stays, says what was done (or why not) on its

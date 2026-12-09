@@ -1015,7 +1015,8 @@ for again and the footer says what is true: `moved nothing: <why>; left
 suspended in <profile>; Enter in its pane resumes it` (its files are all
 still in the old profile), or that it was started again, and where. A
 running session whose Claude has not exited within the 30 s is not moved;
-the footer says it is still running and may yet be left suspended. When
+the footer says it is still running and may yet stop and wait in its
+pane, or, when it has gone, where the session is now. When
 the files have moved but not all could be removed from the old profile,
 the footer names what is left there, to be removed before the session is
 resumed in the new one, and it is not resumed. When the files have moved
@@ -1024,8 +1025,13 @@ to resume it in its new profile. While the move runs, neither screen can
 be left (`busy: move on <session>`): cut off half-way, it would leave the
 files half moved. A screen ended anyway, by a signal (SIGTERM, SIGHUP,
 SIGINT from another process) or by its terminal going away (its tmux
-window closed), waits for the move to finish before the program ends, as
-long as that takes, and prints what it did on stderr.
+window closed), says `claude-profile: waiting for move of <session> to
+finish…` and waits for it before the program ends, as long as that
+takes; it then prints what the move did on stderr (when the terminal is
+still there). Further signals while it waits (closing a tmux window can
+send SIGHUP more than once; Ctrl-C at the terminal given back) do not
+end it; once the move has finished, the program ends as the first signal
+would have ended it.
 
 `migrate` itself still refuses a running session: only the screens
 suspend one.

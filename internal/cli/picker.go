@@ -369,7 +369,9 @@ func pick(d Deps, w *world, o launchOpts, note string, tty *os.File) (selection,
 	var stopOnce sync.Once
 	stop := func() { stopOnce.Do(func() { close(done) }) }
 	defer stop()
+	// From before the picker is up until what it started has finished.
 	var bg backgroundActions
+	bg.hold()
 	// The loaders read a copy: choosing a Chrome replaces w.cfg below.
 	loaded := *w
 	cancel := make(chan struct{})
@@ -465,19 +467,21 @@ func pick(d Deps, w *world, o launchOpts, note string, tty *os.File) (selection,
 	}
 	// An action still running (the picker was ended by a signal or by its
 	// terminal going away) is waited for, and says on stderr what it did,
-	// as does one whose end the picker did not take.
+	// as does one whose end the picker did not take: once they have all
+	// ended, what is left unread in msgs is all they will put there.
 	stop()
-	for drained := false; !drained; {
-		select {
-		case msg := <-msgs:
-			if dm, ok := msg.(tui.MsgDone); ok {
-				bg.late = append(bg.late, dm.Note)
+	bg.end(d, func() {
+		for {
+			select {
+			case msg := <-msgs:
+				if dm, ok := msg.(tui.MsgDone); ok {
+					bg.addLate(dm.Note)
+				}
+			default:
+				return
 			}
-		default:
-			drained = true
 		}
-	}
-	bg.finish(d)
+	})
 	if newCfg != nil {
 		w.cfg = newCfg // the launch below passes the profile's new Chromes on
 	}
