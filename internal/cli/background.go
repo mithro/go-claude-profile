@@ -25,8 +25,6 @@ func background(d Deps, a tui.Action, send func(any)) {
 
 // sessionAction does a and says what was done, or why not, in one line.
 func sessionAction(d Deps, a tui.Action) string {
-	// Each action is added here as it is made (resume of a suspended
-	// session, limits, move); until then it does nothing and says so.
 	switch a.Kind {
 	case tui.ActResume:
 		if a.Session.State == sessions.Suspended {
@@ -38,6 +36,12 @@ func sessionAction(d Deps, a tui.Action) string {
 		}
 	case tui.ActLimits:
 		note, err := applyLimits(d, a)
+		if err != nil {
+			return err.Error()
+		}
+		return note
+	case tui.ActMove:
+		note, err := moveSession(d, a.Session, a.To)
 		if err != nil {
 			return err.Error()
 		}
