@@ -131,6 +131,12 @@ const (
 	// ActColumns: the monitor only. Its columns were put in another order
 	// or shown or hidden (Monitor.Columns), to be kept; it stays.
 	ActColumns
+	// The session menu's actions that plan C makes real; no screen returns
+	// them yet, because the items that carry them have a Why.
+	ActSuspend
+	ActRestart
+	ActLimits
+	ActMove
 )
 
 // Action is one request from the picker.
