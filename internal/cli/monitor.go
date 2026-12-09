@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mithro/go-claude-profile/internal/monitor"
@@ -209,23 +210,31 @@ func monitorScreen(d Deps, w *world, read func(noTranscripts bool) monitor.Snaps
 		}
 	}
 	// Deferred: a panic in the screen ends it too, and the window gets
-	// its name back.
-	defer nameTmuxWindow(d)()
+	// its name back. Given back once, and before a signal ends the
+	// process.
+	rename := sync.OnceFunc(nameTmuxWindow(d))
+	defer rename()
 	// From before the screen is up until what it started has finished.
 	bg.hold()
-	_, err := tui.RunScreen(tty, m, msgs, stay, tui.MonitorEnter, tui.MonitorLeave)
+	act, err := tui.RunScreen(tty, m, msgs, stay, tui.MonitorEnter, tui.MonitorLeave)
 	// The reader is not waited for: a reading in hand may take seconds,
 	// and it only reads.
 	close(done)
 	// An action still running (the monitor was ended by a signal or by its
 	// terminal going away: closing its tmux window) is waited for, and
 	// says on stderr what it did.
-	bg.end(d, nil)
-	if err != nil {
-		return fail(d, err)
-	}
+	// What is put back and said on leaving is done before a signal that
+	// ended it ends the process.
+	sig := bg.end(d, nil, act.Signal)
+	rename()
 	if saveErr != nil {
 		fmt.Fprintf(d.Stderr, "%s: the columns' order could not be kept: %v\n", toolName, saveErr)
+	}
+	if sig != nil {
+		raiseSignal(sig)
+	}
+	if err != nil {
+		return fail(d, err)
 	}
 	return exitOK
 }

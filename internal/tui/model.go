@@ -12,6 +12,7 @@
 package tui
 
 import (
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -172,6 +173,10 @@ type Action struct {
 	// Quiet: an ActRefresh that says nothing when it is done, because the
 	// footer has something to say already (an action's MsgDone).
 	Quiet bool
+	// Signal is the signal that ended the screen while an action ran in the
+	// background (a quit): the caller waits for the action, then ends as
+	// the signal would have. Nil otherwise.
+	Signal os.Signal
 }
 
 // Background reports whether the action is one a screen stays for while it

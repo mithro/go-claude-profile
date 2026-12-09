@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/mithro/go-claude-profile/internal/chromeproc"
 	"github.com/mithro/go-claude-profile/internal/config"
@@ -458,8 +459,20 @@ func pick(d Deps, w *world, o launchOpts, note string, tty *os.File) (selection,
 			break
 		}
 		// The editor has the terminal, then the picker again, with what
-		// was changed.
-		if err := editSettings(d, w, act.Profile, tty); err != nil {
+		// was changed. Nothing runs in the background (the picker gives
+		// no settings while an action does), so the ending signals are let
+		// go meanwhile: one sent then is not swallowed. One that came
+		// before ends the picker as it would have.
+		if sig := bg.release(); sig != nil {
+			act = tui.Action{Kind: tui.ActQuit}
+			if sig == syscall.SIGINT || sig == syscall.SIGQUIT {
+				act.Signal = sig
+			}
+			break
+		}
+		err := editSettings(d, w, act.Profile, tty)
+		bg.hold()
+		if err != nil {
 			send(tui.MsgNote{Text: err.Error()})
 			continue
 		}
@@ -470,7 +483,7 @@ func pick(d Deps, w *world, o launchOpts, note string, tty *os.File) (selection,
 	// as does one whose end the picker did not take: once they have all
 	// ended, what is left unread in msgs is all they will put there.
 	stop()
-	bg.end(d, func() {
+	sig := bg.end(d, func() {
 		for {
 			select {
 			case msg := <-msgs:
@@ -481,7 +494,10 @@ func pick(d Deps, w *world, o launchOpts, note string, tty *os.File) (selection,
 				return
 			}
 		}
-	})
+	}, act.Signal)
+	if sig != nil {
+		raiseSignal(sig)
+	}
 	if newCfg != nil {
 		w.cfg = newCfg // the launch below passes the profile's new Chromes on
 	}

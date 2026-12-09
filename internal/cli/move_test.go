@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -430,10 +431,15 @@ func (l *lockedBuffer) String() string {
 // a signal while an action runs says it is waiting, waits for the action
 // however long it takes, and a second signal meanwhile does not end it.
 // Then it says what the action did, and ends as the first signal would
-// have ended it.
+// have ended it. Its tmux window has its name back before that.
 func TestMonitorWaitsForItsActionWhenItEnds(t *testing.T) {
 	for _, how := range []string{"hang-up", "SIGTERM"} {
 		f := monitorWorld(t)
+		f.d.Env["TMUX"], f.d.Env["TMUX_PANE"] = "/s/default,1,0", "%3"
+		f.runOut = map[string]string{}
+		f.runOut["tmux -S /s/default display-message -p -t %3 #{automatic-rename} #{window_name}"] = "1 bash\n"
+		f.runOut["tmux -S /s/default display-message -p -t %3 #{window_name}"] = monitorWindowName + "\n"
+		namedBack := false
 		started, release := make(chan struct{}), make(chan struct{})
 		oldAction, oldRaise := runAction, raiseSignal
 		runAction = func(d Deps, a tui.Action) any {
@@ -442,7 +448,14 @@ func TestMonitorWaitsForItsActionWhenItEnds(t *testing.T) {
 			return tui.MsgDone{Session: a.Session.ID, Note: "moved running-one to home"}
 		}
 		raised := make(chan os.Signal, 2)
-		raiseSignal = func(sig os.Signal) { raised <- sig }
+		raiseSignal = func(sig os.Signal) {
+			f.runMu.Lock()
+			for _, r := range f.runs {
+				namedBack = namedBack || strings.Join(r, " ") == "tmux -S /s/default set-option -w -u -t %3 automatic-rename"
+			}
+			f.runMu.Unlock()
+			raised <- sig
+		}
 		p := openTerminal(t)
 		d := f.pickerDeps(p)
 		stderr := &lockedBuffer{}
@@ -501,6 +514,9 @@ func TestMonitorWaitsForItsActionWhenItEnds(t *testing.T) {
 			}
 		default:
 			t.Errorf("%s: not ended as the signal would have", how)
+		}
+		if !namedBack {
+			t.Errorf("%s: the window's name was not given back before the signal: %q", how, f.runs)
 		}
 		close(stop)
 		runAction, raiseSignal = oldAction, oldRaise
@@ -617,5 +633,103 @@ func TestMoveRemovalErrorWithNothingLeft(t *testing.T) {
 	}
 	if w.where(sidRun) != "home" || len(tmuxVerbRuns(w.fixture, "send-keys")) != 0 {
 		t.Errorf("transcript in %s, resumed %q", w.where(sidRun), tmuxVerbRuns(w.fixture, "send-keys"))
+	}
+}
+
+// The picker, ended while an action runs, waits for it as the monitor
+// does: it says it waits, a signal meanwhile does not end it, and then it
+// says what the action did and ends as that signal would have. A Ctrl-C
+// sent while $EDITOR had the terminal earlier (settings) was not caught
+// for the picker, so it is not the signal it ends as.
+func TestPickerWaitsForItsActionWhenItEnds(t *testing.T) {
+	f := monitorWorld(t)
+	f.d.Env["EDITOR"] = "vi"
+	started, release := make(chan struct{}), make(chan struct{})
+	oldAction, oldRaise := runAction, raiseSignal
+	t.Cleanup(func() { runAction, raiseSignal = oldAction, oldRaise })
+	runAction = func(d Deps, a tui.Action) any {
+		close(started)
+		<-release
+		return tui.MsgDone{Session: a.Session.ID, Note: "limits of running-one: MemoryMax=4G"}
+	}
+	raised := make(chan os.Signal, 2)
+	raiseSignal = func(sig os.Signal) { raised <- sig }
+	// The test's own catch: a signal the picker has let go must not end
+	// the test's process.
+	caught := make(chan os.Signal, 4)
+	signal.Notify(caught, syscall.SIGINT, syscall.SIGHUP)
+	t.Cleanup(func() { signal.Stop(caught) })
+	run := f.d.Run
+	f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
+		if argv[0] == "/usr/bin/vi" {
+			// A Ctrl-C at the editor, as the terminal sends it.
+			syscall.Kill(os.Getpid(), syscall.SIGINT)
+			select {
+			case <-caught:
+			case <-time.After(5 * time.Second):
+			}
+			return nil
+		}
+		return run(argv, env, stdin, stdout, stderr)
+	}
+	p := openTerminal(t)
+	d := f.pickerDeps(p)
+	stderr := &lockedBuffer{}
+	d.Stderr = stderr
+	done := make(chan int, 1)
+	go func() { done <- RunMultiCall("claude-profile", nil, d) }()
+	stop := make(chan struct{})
+	defer close(stop)
+	typed := func(keys, then string) {
+		t.Helper()
+		if _, err := p.master.WriteString(keys); err != nil {
+			t.Fatal(err)
+		}
+		if then != "" && !p.shown(then, stop) {
+			t.Fatalf("after %q, %q was never shown:\n%q", keys, then, p.screen())
+		}
+	}
+	if !p.shown(pickerUp, stop) {
+		t.Fatalf("no picker:\n%q", p.screen())
+	}
+	typed("2", "running-one")
+	typed("s", "Reloaded.")
+	typed("\r\x1b[B\x1b[B\x1b[B\x1b[BL", "")
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("the action did not start:\n%q", p.screen())
+	}
+	p.master.Close()
+	const waiting = "claude-profile: waiting for limits of running-one to finish…\n"
+	for end := time.Now().Add(10 * time.Second); !strings.Contains(stderr.String(), waiting); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("never said it waits: %q", stderr)
+		}
+	}
+	if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case code := <-done:
+		t.Fatalf("the picker ended (exit %d) with its action running", code)
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the picker did not end once its action had")
+	}
+	if got := stderr.String(); !strings.Contains(got, waiting+"claude-profile: limits of running-one: MemoryMax=4G\n") {
+		t.Errorf("stderr %q", got)
+	}
+	select {
+	case sig := <-raised:
+		if sig != syscall.SIGHUP {
+			t.Errorf("ended as %v, want SIGHUP", sig)
+		}
+	default:
+		t.Error("not ended as the signal would have")
 	}
 }

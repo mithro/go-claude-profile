@@ -256,11 +256,22 @@ All of them go through `Deps.Run`, so the tests record the commands.
   signal or its terminal going away while an action runs waits for it
   (`backgroundActions.end`, no time limit), first saying on stderr what
   it waits for, then printing its note there (when the terminal is still
-  there); SIGINT and SIGQUIT do not end a busy screen's process. The
+  there); SIGINT and SIGQUIT do not end a busy screen's process until
+  the action has finished; then it ends as the signal would have. The
   ending signals are caught (`backgroundActions.hold`) from before the
   screen comes up until the wait is over, so a second one does not end
   the process mid-move; after a wait, the process ends as the first
-  signal would have. A timeout's note comes from a scan too: its own
+  signal would have: the one that ended the screen while it was busy
+  (`Action.Signal`, said by `RunScreen` as it returns, so an action that
+  finishes before the wait looks still counts), else the first that came
+  while it waited. The monitor gives its tmux window its name back and
+  says its columns could not be kept before that. The picker lets the
+  signals go while `$EDITOR` has the terminal (`backgroundActions.release`:
+  no action runs then, as settings are refused while one does), so a
+  signal sent then is not swallowed, and catches them again afterwards
+  on a new channel, so an editor's Ctrl-C never becomes the signal it
+  ends as later; one caught before the editor starts ends the picker as
+  it would have. A timeout's note comes from a scan too: its own
   Claude still running (`may yet stop and wait in its pane`), or where
   the session is now. The `migrate` command still refuses
   a running session: only the screens suspend.

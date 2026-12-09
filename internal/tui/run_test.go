@@ -202,7 +202,7 @@ func TestRunEndsOnASignalWithTheTerminalPutBack(t *testing.T) {
 		if err := syscall.Kill(os.Getpid(), sig); err != nil {
 			t.Fatal(err)
 		}
-		if r := p.ended(done); r.err != nil || r.act.Kind != ActQuit {
+		if r := p.ended(done); r.err != nil || r.act.Kind != ActQuit || r.act.Signal != nil {
 			t.Errorf("%v: Run = %+v, %v; want quit", sig, r.act, r.err)
 		}
 		if after := p.termios(); after != before {
@@ -874,9 +874,10 @@ func TestRunScreenDiscardsOnlyAtAQuestion(t *testing.T) {
 // A screen with an action running is ended by SIGINT and SIGQUIT from
 // another process as by SIGTERM: Run returns a quit, so that its caller
 // can wait for the action (a move cut off would be half done), and the
-// signal is not given back to end the process.
+// signal is not given back to end the process. The quit carries the signal,
+// known while the action runs, for the caller to end as once it is done.
 func TestRunBusyIsNotKilledByASignal(t *testing.T) {
-	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGQUIT} {
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP} {
 		p := openPty(t)
 		m := testModel("default")
 		m.running = "move on x"
@@ -884,8 +885,8 @@ func TestRunBusyIsNotKilledByASignal(t *testing.T) {
 		if err := syscall.Kill(os.Getpid(), sig); err != nil {
 			t.Fatal(err)
 		}
-		if r := p.ended(done); r.err != nil || r.act.Kind != ActQuit {
-			t.Errorf("%v: Run = %+v, %v; want quit", sig, r.act, r.err)
+		if r := p.ended(done); r.err != nil || r.act.Kind != ActQuit || r.act.Signal != sig {
+			t.Errorf("%v: Run = %+v, %v; want quit with the signal", sig, r.act, r.err)
 		}
 	}
 }

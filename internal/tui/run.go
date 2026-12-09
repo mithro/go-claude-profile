@@ -305,6 +305,11 @@ func runScreen(tty *os.File, m Screen, msgs <-chan any, stay func(Action), enter
 					time.Sleep(endWait)
 				}
 			}
+			if busy {
+				// Said now, while it is known: the action may be over
+				// before the caller looks.
+				return Action{Kind: ActQuit, Signal: sig}, nil
+			}
 			return Action{Kind: ActQuit}, nil
 		case <-winch:
 			if w, h, err := term.Size(fd); err == nil {

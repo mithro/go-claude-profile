@@ -1035,7 +1035,11 @@ takes; it then prints what the move did on stderr (when the terminal is
 still there). Further signals while it waits (closing a tmux window can
 send SIGHUP more than once; Ctrl-C at the terminal given back) do not
 end it; once the move has finished, the program ends as the first signal
-would have ended it.
+would have ended it, even when the move finished before the screen was
+gone, and after the monitor has given its tmux window its name back.
+While the picker has `$EDITOR` open on a profile's settings (no action
+runs then), it does not catch these signals: one sent then acts as on
+any program.
 
 `migrate` itself still refuses a running session: only the screens
 suspend one.

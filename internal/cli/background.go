@@ -109,13 +109,35 @@ func (b *backgroundActions) addLate(note string) {
 	b.mu.Unlock()
 }
 
+// release stops catching the ending signals, as before hold, and gives the
+// first that came while they were caught (nil for none); none is kept for
+// later. The picker lets them go while $EDITOR has the terminal (nothing
+// runs then: no settings while an action does), so that one sent meanwhile
+// is not swallowed, nor an editor's Ctrl-C taken later for one.
+func (b *backgroundActions) release() os.Signal {
+	if b.held == nil {
+		return nil
+	}
+	signal.Stop(b.held)
+	var first os.Signal
+	select {
+	case first = <-b.held:
+	default:
+	}
+	b.held = nil
+	return first
+}
+
 // end is called once the screen has gone and its send gives up. It says
 // on stderr what is still running, waits for it with no time limit (a
 // move must finish), takes what drain (nil for none) finds the screen did
 // not read, and says on stderr what each action the screen did not show
-// did. Then it stops catching the signals: if one came while an action was
-// waited for, the process ends as that signal would have ended it.
-func (b *backgroundActions) end(d Deps, drain func()) {
+// did. Then it stops catching the signals, and gives the signal the
+// process is to end as, once the caller has put things back (nil for
+// none): endedBy, the one that ended the screen while an action ran
+// (Action.Signal: known then, though the action may be over by now), else
+// the first that came while an action was waited for.
+func (b *backgroundActions) end(d Deps, drain func(), endedBy os.Signal) os.Signal {
 	b.mu.Lock()
 	var waiting []string
 	for _, what := range b.running {
@@ -136,19 +158,14 @@ func (b *backgroundActions) end(d Deps, drain func()) {
 	}
 	b.late = nil
 	b.mu.Unlock()
-	if b.held == nil {
-		return
+	first := b.release()
+	switch {
+	case endedBy != nil:
+		return endedBy
+	case first != nil && len(waiting) > 0:
+		return first
 	}
-	signal.Stop(b.held)
-	var first os.Signal
-	select {
-	case first = <-b.held:
-	default:
-	}
-	b.held = nil
-	if first != nil && len(waiting) > 0 {
-		raiseSignal(first)
-	}
+	return nil
 }
 
 // sessionAction does a and says what was done, or why not, in one line.
