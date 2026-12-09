@@ -1305,10 +1305,17 @@ the prompt, with the keys of editing a line (as in the picker: arrows,
 Home, End, Backspace, Delete, Ctrl-A, Ctrl-E, Ctrl-U, Ctrl-K, Ctrl-W),
 and a paste is taken whole. Enter passes the line to Claude Code through
 a pipe; when it asks again (a code it does not take), the next line is
-read the same way. The code is printed and recorded nowhere. When the
-login ends (the browser may hand the sign-in back by itself), the
-reading stops at once and the terminal is as it was. Ctrl-C, or a
-signal, ends the login, and `new` fails as for any failed login. Where
+read the same way. Nothing of the code but its last 5 characters is
+shown, and `claude-profile` writes it nowhere but to the pipe. Typing or
+deleting it a character at a time does pass each character through the
+5 that are shown (something that records the terminal would see them),
+and a code of 5 characters or fewer is shown whole. When the login ends
+(the browser may hand the sign-in back by itself), the reading stops at
+once and the terminal is as it was. Ctrl-C, or SIGTERM, SIGHUP, SIGINT
+or SIGQUIT, ends the login (SIGTERM to it and to whatever it started,
+SIGKILL 5 seconds later, or at once on a second signal), and `new`
+fails as for any failed login, with exit status 1: `login for profile
+NAME failed: it was stopped with Ctrl-C` (or `by SIGTERM`, …). Where
 stdin is not a terminal, Claude Code reads it itself, as before.
 
 If the login fails before Claude Code has written anything, the

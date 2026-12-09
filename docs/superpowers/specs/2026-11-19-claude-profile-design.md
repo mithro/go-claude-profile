@@ -247,29 +247,48 @@ there overwrote its login and settings. So `default` is reserved:
      one, or the terminal not taking the mode, leaves the login reading
      the terminal itself, as before. *(Call: this session's.)*
    - `tui.ReadMasked` reads lines with the line editor of the picker
-     (`lineEditor`), echoed as `*` for every character but the last 5,
+     (`lineEditor`, here holding 1000 characters, not 200, so that no
+     code is cut), echoed as `*` for every character but the last 5,
      after the prompt on the same row: the place the line starts is
-     saved (DECSC) when its first key comes, after rows enough for the
-     longest line are made below it, and each drawing goes back there,
-     erases to the end of the screen, writes the line, and writes again
-     what is before the cursor, which leaves the terminal's own cursor
-     where it is in the line however it wrapped. What arrives in one
+     saved (DECSC) when its first key comes. Rows are made below it (IND,
+     then back up, then saved again) only when the line may need more of
+     them than were made, counting from the row's last column, so a
+     short code scrolls the prompt by at most a row. Each drawing goes
+     back there, erases to the end of the screen, writes the line, and
+     writes again what is before the cursor, which leaves the terminal's
+     own cursor where it is in the line however it wrapped. The width
+     is read once, when the reading starts: a terminal made narrower
+     meanwhile may draw a long line out of place. What arrives in one
      read is drawn once (a paste is not drawn a character at a time). A
      paste is taken whole; control characters are dropped; Esc does
      nothing. *(Call: this session's.)*
    - Enter writes the line and `\n` to the pipe, ends the row, and
-     starts a fresh line, for Claude Code asking again.
+     starts a fresh line, for Claude Code asking again. When the reading
+     ends with a line drawn and not entered, its row is ended after it,
+     so that what follows ("Login successful", an error) starts a row of
+     its own.
    - When the login ends, whatever ends it, the reading stops (within
      the tenth of a second the reader waits at a time) and the terminal
-     is put back; also on a panic. Ctrl-C ends the login (SIGTERM, then
-     SIGKILL 5 s later: `Deps.RunCtx`), and new fails with "login for
-     profile NAME failed: it was stopped with Ctrl-C", then takes back
-     what it made as after any failed login. SIGTERM, SIGHUP, SIGINT and
-     SIGQUIT (each unless the process started ignoring it) do the same.
-     *(Call: this session's: before, Ctrl-C killed claude-profile and
-     the login alike, leaving the directory.)*
-   - The code is written to the pipe and nowhere else: not printed, not
-     logged, in no error.
+     is put back; also on a panic. The login runs in a process group of
+     its own (`Deps.RunCtx`, `runGroup`), so that ending it ends what it
+     started too (a wrapper that runs node without exec): Ctrl-C sends
+     SIGTERM to the group, and SIGKILL to whatever of it is left 5 s
+     later; the group is waited for until it is empty. new then fails
+     with "login for profile NAME failed: it was stopped with Ctrl-C",
+     exit 1, and takes back what it made as after any failed login.
+     SIGTERM, SIGHUP, SIGINT and SIGQUIT (each unless the process started
+     ignoring it; `loginSignals`) do the same ("it was stopped by
+     SIGTERM"), and a second one, or one after Ctrl-C, sends SIGKILL at
+     once. They are asked for before the terminal is changed and given
+     back only after it is put back; one that arrived and was not taken
+     fails the login too, so new goes no further. *(Call: this
+     session's: before, Ctrl-C killed claude-profile and the login
+     alike, leaving the directory.)*
+   - Nothing of the code but its last 5 characters is shown, and it is
+     written to the pipe and nowhere else: not printed, not logged, in
+     no error. Typing or deleting a character at a time passes each one
+     through the 5 shown, and a code of 5 characters or fewer is shown
+     whole.
 
    Where stdin is not a terminal, it is the login's own, as before.
 4. Reads the resulting account. When an account was expected
