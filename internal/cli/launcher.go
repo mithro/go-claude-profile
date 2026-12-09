@@ -780,8 +780,8 @@ func createProfile(d Deps, w *world, name, account, configName string) error {
 	}
 	env := maps.Clone(d.Env)
 	env["CLAUDE_CONFIG_DIR"] = dir
-	fmt.Fprintf(d.Stderr, "Logging in profile %s (%s)...\n", name, dir)
-	if err := d.Run(argv, launch.EnvList(env), d.Stdin, d.Stdout, d.Stderr); err != nil {
+	fmt.Fprint(d.Stderr, loginLine(name, dir, account))
+	if err := runLogin(d, argv, launch.EnvList(env)); err != nil {
 		return fmt.Errorf("login for profile %s failed: %w (%s)", name, err, takeBack())
 	}
 	got, note := profile.ReadAccount(filepath.Join(dir, ".claude.json"))

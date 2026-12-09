@@ -24,6 +24,7 @@ import (
 	"github.com/mithro/go-claude-profile/internal/profile"
 	"github.com/mithro/go-claude-profile/internal/term"
 	"github.com/mithro/go-claude-profile/internal/tmpdir"
+	"github.com/mithro/go-claude-profile/internal/tui"
 	"github.com/mithro/go-claude-profile/internal/usage"
 )
 
@@ -57,6 +58,14 @@ type Deps struct {
 	Exec func(path string, argv, env []string) error
 	// Run runs a command to completion.
 	Run func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error
+	// RunCtx is Run, stopped (SIGTERM, then SIGKILL) when ctx is done:
+	// the login of new, which is ended when Ctrl-C is typed at it.
+	RunCtx func(ctx context.Context, argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error
+	// Keyboard reads standard input, a terminal, key by key, and echoes
+	// on whichever of standard output and standard error is a terminal:
+	// for the login code new reads (loginMasked). Its Close puts the
+	// terminal back.
+	Keyboard func() (tui.Keyboard, error)
 	// RunIn is Run in the working directory dir, with no stdin, stopped
 	// when ctx is done.
 	RunIn func(ctx context.Context, dir string, argv, env []string, stdout, stderr io.Writer) error
@@ -100,6 +109,22 @@ func OSDeps() Deps {
 			cmd.Env = env
 			cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
 			return cmd.Run()
+		},
+		RunCtx: func(ctx context.Context, argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
+			cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+			cmd.Env = env
+			cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
+			cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+			cmd.WaitDelay = 5 * time.Second
+			return cmd.Run()
+		},
+		Keyboard: func() (tui.Keyboard, error) {
+			for _, out := range []*os.File{os.Stdout, os.Stderr} {
+				if term.IsTerminal(int(out.Fd())) {
+					return tui.OpenKeyboard(os.Stdin, out)
+				}
+			}
+			return nil, errors.New("neither standard output nor standard error is a terminal")
 		},
 		RunIn: func(ctx context.Context, dir string, argv, env []string, stdout, stderr io.Writer) error {
 			cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
