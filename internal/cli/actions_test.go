@@ -188,7 +188,7 @@ func TestBackgroundSuspendSaysTheNote(t *testing.T) {
 	f.runOut["/usr/bin/claude-suspend"] = suspendedJSON
 	s := sessions.Session{Profile: "work", ID: sidRun, State: sessions.Running, Label: "running-one", Tmux: &tmux.Pane{PaneID: "%4", Socket: filepath.Join(tmux.SocketDir(f.d.Env, f.d.UID), "other")}}
 	got := make(chan any, 1)
-	background(f.d, tui.Action{Kind: tui.ActSuspend, Keeps: true, Session: s}, func(m any) { got <- m })
+	new(backgroundActions).start(f.d, tui.Action{Kind: tui.ActSuspend, Keeps: true, Session: s}, func(m any) bool { got <- m; return true })
 	select {
 	case m := <-got:
 		if want := (tui.MsgDone{Session: sidRun, Note: "suspended running-one"}); m != want {

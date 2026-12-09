@@ -315,3 +315,10 @@ func (r actionRunning) holds(act Action, note *string) Action {
 	}
 	return act
 }
+
+// Busy reports whether an action is running: the screen's caller must let
+// it finish before the process ends, and a signal does not end it.
+func (m *Model) Busy() bool { return m.running != "" }
+
+// Busy reports whether an action is running, as Model.Busy.
+func (m *Monitor) Busy() bool { return m.running != "" }

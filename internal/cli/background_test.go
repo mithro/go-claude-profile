@@ -18,7 +18,7 @@ func TestBackgroundEndsWithMsgDone(t *testing.T) {
 		if !a.Background() {
 			t.Fatalf("%v is not a background action", kind)
 		}
-		background(Deps{}, a, func(msg any) { got <- msg })
+		new(backgroundActions).start(Deps{}, a, func(msg any) bool { got <- msg; return true })
 		select {
 		case msg := <-got:
 			if want := (tui.MsgDone{Session: "id-1", Note: note}); msg != want {

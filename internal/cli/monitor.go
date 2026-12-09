@@ -176,6 +176,7 @@ func monitorScreen(d Deps, w *world, read func(noTranscripts bool) monitor.Snaps
 			}
 		}
 	}()
+	var bg backgroundActions
 	var saveErr error
 	stay := func(a tui.Action) {
 		if a.Kind == tui.ActColumns {
@@ -198,7 +199,7 @@ func monitorScreen(d Deps, w *world, read func(noTranscripts bool) monitor.Snaps
 			}
 		}
 		if a.Background() {
-			background(d, a, func(msg any) { send(msg) })
+			bg.start(d, a, send)
 		}
 		if a.Kind == tui.ActRefresh {
 			select {
@@ -214,6 +215,10 @@ func monitorScreen(d Deps, w *world, read func(noTranscripts bool) monitor.Snaps
 	// The reader is not waited for: a reading in hand may take seconds,
 	// and it only reads.
 	close(done)
+	// An action still running (the monitor was ended by a signal or by its
+	// terminal going away: closing its tmux window) is waited for, and
+	// says on stderr what it did.
+	bg.finish(d)
 	if err != nil {
 		return fail(d, err)
 	}

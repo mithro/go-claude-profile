@@ -287,7 +287,14 @@ func runScreen(tty *os.File, m Screen, msgs <-chan any, stay func(Action), enter
 			}
 		case sig := <-ending:
 			restore()
-			if sig == syscall.SIGINT || sig == syscall.SIGQUIT {
+			// A screen with an action running in the background (a move) is
+			// not ended by the signal: it returns a quit, and its caller
+			// waits for the action, which cut off would be left half done.
+			busy := false
+			if b, ok := m.(interface{ Busy() bool }); ok {
+				busy = b.Busy()
+			}
+			if (sig == syscall.SIGINT || sig == syscall.SIGQUIT) && !busy {
 				// Not Ctrl-C or Ctrl-\, which are keys here: another
 				// process sent it. It is given back to the process to end
 				// it the usual way (SIGQUIT with Go's dump of every

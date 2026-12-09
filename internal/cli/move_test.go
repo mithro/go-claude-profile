@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -289,5 +290,60 @@ func TestMoveFromTheScreen(t *testing.T) {
 	s := sessions.Session{Profile: "work", ID: sidPast, State: sessions.Past, Label: "past-one"}
 	if got := sessionAction(w.d, tui.Action{Kind: tui.ActMove, Session: s, To: "home"}); got != "moved past-one to home" {
 		t.Errorf("note %q", got)
+	}
+}
+
+// A monitor ended by its terminal going away (its tmux window closed) or by
+// a signal while an action runs waits for the action, however long, before
+// the process ends, and says on stderr what it did.
+func TestMonitorWaitsForItsActionWhenItEnds(t *testing.T) {
+	for _, how := range []string{"hang-up", "SIGTERM"} {
+		f := monitorWorld(t)
+		started, release := make(chan struct{}), make(chan struct{})
+		old := runAction
+		runAction = func(d Deps, a tui.Action) any {
+			close(started)
+			<-release
+			return tui.MsgDone{Session: a.Session.ID, Note: "moved running-one to home"}
+		}
+		p := openTerminal(t)
+		d := f.pickerDeps(p)
+		done := make(chan int, 1)
+		go func() { done <- RunMultiCall("claude-profile", []string{"monitor"}, d) }()
+		stop := make(chan struct{})
+		if !p.shown("running-one", stop) {
+			t.Fatalf("%s: no reading was shown:\n%q", how, p.screen())
+		}
+		if _, err := p.master.WriteString("GL"); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-started:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s: the action did not start", how)
+		}
+		if how == "SIGTERM" {
+			if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			p.master.Close()
+		}
+		select {
+		case code := <-done:
+			t.Fatalf("%s: the monitor ended (exit %d) with its action running", how, code)
+		case <-time.After(300 * time.Millisecond):
+		}
+		close(release)
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s: the monitor did not end once its action had", how)
+		}
+		if !strings.Contains(f.errb.String(), "claude-profile: moved running-one to home\n") {
+			t.Errorf("%s: stderr %q", how, f.errb)
+		}
+		close(stop)
+		runAction = old
 	}
 }

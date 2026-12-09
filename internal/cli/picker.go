@@ -366,7 +366,10 @@ func pick(d Deps, w *world, o launchOpts, note string, tty *os.File) (selection,
 
 	msgs := make(chan any, 64)
 	done := make(chan struct{})
-	defer close(done)
+	var stopOnce sync.Once
+	stop := func() { stopOnce.Do(func() { close(done) }) }
+	defer stop()
+	var bg backgroundActions
 	// The loaders read a copy: choosing a Chrome replaces w.cfg below.
 	loaded := *w
 	cancel := make(chan struct{})
@@ -382,7 +385,19 @@ func pick(d Deps, w *world, o launchOpts, note string, tty *os.File) (selection,
 	}
 	stay := func(a tui.Action) {
 		if a.Background() {
-			background(d, a, send)
+			bg.start(d, a, func(msg any) bool {
+				select {
+				case <-done:
+					return false
+				default:
+				}
+				select {
+				case msgs <- msg:
+					return true
+				case <-done:
+					return false
+				}
+			})
 			return
 		}
 		switch a.Kind {
@@ -448,6 +463,21 @@ func pick(d Deps, w *world, o launchOpts, note string, tty *os.File) (selection,
 		}
 		stay(tui.Action{Kind: tui.ActRefresh})
 	}
+	// An action still running (the picker was ended by a signal or by its
+	// terminal going away) is waited for, and says on stderr what it did,
+	// as does one whose end the picker did not take.
+	stop()
+	for drained := false; !drained; {
+		select {
+		case msg := <-msgs:
+			if dm, ok := msg.(tui.MsgDone); ok {
+				bg.late = append(bg.late, dm.Note)
+			}
+		default:
+			drained = true
+		}
+	}
+	bg.finish(d)
 	if newCfg != nil {
 		w.cfg = newCfg // the launch below passes the profile's new Chromes on
 	}

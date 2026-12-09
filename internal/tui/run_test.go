@@ -862,3 +862,22 @@ func TestRunScreenDiscardsOnlyAtAQuestion(t *testing.T) {
 		t.Errorf("what was typed after q was discarded: %q is left", left)
 	}
 }
+
+// A screen with an action running is ended by SIGINT and SIGQUIT from
+// another process as by SIGTERM: Run returns a quit, so that its caller
+// can wait for the action (a move cut off would be half done), and the
+// signal is not given back to end the process.
+func TestRunBusyIsNotKilledByASignal(t *testing.T) {
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGQUIT} {
+		p := openPty(t)
+		m := testModel("default")
+		m.running = "move on x"
+		done := runOn(p, m, nil)
+		if err := syscall.Kill(os.Getpid(), sig); err != nil {
+			t.Fatal(err)
+		}
+		if r := p.ended(done); r.err != nil || r.act.Kind != ActQuit {
+			t.Errorf("%v: Run = %+v, %v; want quit", sig, r.act, r.err)
+		}
+	}
+}
