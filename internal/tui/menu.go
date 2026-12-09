@@ -214,3 +214,14 @@ func (m Menu) over(lines []string, first, last, anchor, width int, colour bool) 
 		}
 	}
 }
+
+// samePane reports whether two readings of a session have it in the same
+// tmux pane: the registry's record and the pane found, which a suspended
+// session's placeholder has without the record, and which is gone when the
+// pane can no longer be reached.
+func samePane(a, b sessions.Session) bool {
+	if a.TmuxRef != b.TmuxRef || (a.Tmux == nil) != (b.Tmux == nil) {
+		return false
+	}
+	return a.Tmux == nil || (a.Tmux.Socket == b.Tmux.Socket && a.Tmux.PaneID == b.Tmux.PaneID)
+}

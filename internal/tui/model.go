@@ -577,7 +577,7 @@ func (m *Model) closeStaleMenu() bool {
 	}
 	for _, s := range m.lists[m.Selected()] {
 		if s.ID == m.menuSession.ID {
-			if s.State == m.menuSession.State && s.TmuxRef == m.menuSession.TmuxRef {
+			if s.State == m.menuSession.State && samePane(s, m.menuSession) {
 				return false
 			}
 			m.menu, m.note = nil, "That session is now "+s.State+"; open its menu again."

@@ -858,6 +858,36 @@ func TestMonitorMenuClosesWhenItsPaneChanges(t *testing.T) {
 	}
 }
 
+// A suspended session has no registry record of its pane: the pane found is
+// what tells that its placeholder moved, or can no longer be reached.
+func TestMonitorMenuClosesWhenTheFoundPaneChanges(t *testing.T) {
+	for name, after := range map[string]*tmux.Pane{
+		"moved": {Socket: "/s", PaneID: "%7"},
+		"gone":  nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			snap := monitorSnap(3)
+			snap.Sessions[1].State = sessions.Suspended
+			snap.Sessions[1].Tmux = &tmux.Pane{Socket: "/s", PaneID: "%3"}
+			m := NewMonitor()
+			m.Update(MsgResize{120, 20})
+			m.Update(MsgMonitor{Snap: snap, Full: true})
+			m.rowOf(t, "session:id-01")
+			typeKeys(m, kEnter)
+			if m.menu == nil {
+				t.Fatal("no menu")
+			}
+			next := monitorSnap(3)
+			next.Sessions[1].State = sessions.Suspended
+			next.Sessions[1].Tmux = after
+			m.Update(MsgMonitor{Snap: next, Full: true})
+			if m.menu != nil {
+				t.Error("the menu stays open on a session whose pane changed")
+			}
+		})
+	}
+}
+
 func TestMonitorCanReachesTheMenu(t *testing.T) {
 	m := monitorWithSuspended()
 	m.Can = Abilities{Suspend: true}

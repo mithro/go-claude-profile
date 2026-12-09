@@ -163,7 +163,7 @@ func (m *Monitor) Update(msg any) Action {
 				// done on whichever row is now under the cursor.
 				if s := m.sessionByID(m.menuID); s == nil {
 					m.menu, m.note = nil, "That session has ended."
-				} else if s.State != m.menuFor.State || s.TmuxRef != m.menuFor.TmuxRef {
+				} else if s.State != m.menuFor.State || !samePane(s.Session, m.menuFor.Session) {
 					m.menu, m.note = nil, "That session is now "+s.State+"; open its menu again."
 				}
 			}
