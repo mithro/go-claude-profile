@@ -386,7 +386,7 @@ a full-screen picker:
 | `1`-`9` | That profile (`default`, which is Claude Desktop's, has no number, and an own profile to create has none). |
 | `n` / `N` | A new session: where the Tab switch says / in a new tmux window. |
 | `r` | Onto the newest session that can be resumed. |
-| Enter on a session | Running or suspended: go to its tmux window. Past: resume it, from the directory it was started in. |
+| Enter on a session | Opens the session's menu: `w` go to its tmux window, `z` suspend, `r` resume, `R` restart, `L` limits, `m` move. The first item is what Enter did before the menu, so Enter, Enter goes to a running or suspended session's window, or resumes a past one from the directory it was started in. An item that cannot be done yet is faint, with why (`needs claude-suspend`, `not yet`, `no tmux pane`), and choosing it only says so. On a session the same letters work without the menu. Esc closes it. Enter on the profile or `r` and then Enter resumes at once, as before. |
 | `s` | Open the profile's `settings.json` in `$VISUAL` or `$EDITOR`; the picker comes back when the editor closes. |
 | `c` | Choose the profile's default Chrome. One logged in as another account than the profile is shown in yellow, and choosing it says so. |
 | `p` | The profile's plugins (on, off, installed), skills, MCP servers, marketplaces, claude.ai connectors (on or denied) and whether plugins synced from claude.ai are on. |
@@ -746,8 +746,7 @@ something else meanwhile.
 
 Keys, as in the picker: `?` opens the help (keys and symbols; Esc, `?` or
 `q` close it), `o` the columns, `Ctrl-R` reads again, `q` or Esc quits.
-`Enter` is listed and does nothing yet. `r` is resume, as in the picker:
-on a suspended session it says `Resume needs claude-suspend.`, on any
+`Enter` on a session opens its menu, drawn over the table under its row (above it when there is no room): `w` go to its window (the monitor stays, and a window that cannot be reached is said on the footer), `z` suspend, `r` resume, `R` restart, `L` limits, `m` move; ↑↓ and Enter choose, a letter chooses its item, Esc closes, and no other key acts while it is open. An item that cannot be done yet is faint with why, and choosing it only says so; the menu closes, with a note, when its session has gone. Enter on any other row does nothing. The letters also work without the menu on a session. `r` on a suspended session says `Resume needs claude-suspend.`, on any
 other row `Read again: Ctrl-R.`; a note stays on the footer line until
 the next key.
 
@@ -1079,7 +1078,7 @@ reserved: it reports on it, and starts and changes nothing in it.
   starts with the cursor on it when there is another profile, and on it
   `n`, `N`, `r`, `s`, `c` and Enter on a past session only say that it is
   reserved. Its sessions and its plugins can still be looked at, and
-  Enter on a running one goes to its tmux window.
+  Enter, Enter on a running one goes to its tmux window.
 - **Still reported:** `list`, `sessions`, `show`, `which` and `doctor`
   show it, its account and its sessions; `chrome default` and `settings
   --path default` print what is set. The JSON of `list`, `which` and
