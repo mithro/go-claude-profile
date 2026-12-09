@@ -3,11 +3,13 @@ package cli
 import (
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/mithro/go-claude-profile/internal/migrate"
 	"github.com/mithro/go-claude-profile/internal/sessions"
 	"github.com/mithro/go-claude-profile/internal/tmux"
 	"github.com/mithro/go-claude-profile/internal/tui"
@@ -131,6 +133,26 @@ func TestMovePastIsOnlyMoved(t *testing.T) {
 	}
 }
 
+// After a move, the placeholder's Enter runs claude-profile run --
+// --resume ID, and that starts the session in its new profile even with
+// the old one inherited in CLAUDE_PROFILE: the profile that owns a --resume
+// session comes first (selectProfile).
+func TestResumeAfterMoveStartsInTheNewProfile(t *testing.T) {
+	w := newMoveWorld(t)
+	s := sessions.Session{Profile: "work", ID: sidPast, State: sessions.Past, Label: "past-one"}
+	if _, err := moveSession(w.d, s, "home"); err != nil {
+		t.Fatal(err)
+	}
+	w.d.Env["CLAUDE_PROFILE"] = "work"
+	w.run("claude-profile", "run", "--", "--resume", sidPast)
+	if len(w.execs) != 1 {
+		t.Fatalf("no exec; stderr %s", w.errb)
+	}
+	if got := envOf(w.execs[0].env)["CLAUDE_CONFIG_DIR"]; got != w.home {
+		t.Errorf("CLAUDE_CONFIG_DIR = %q, want %q", got, w.home)
+	}
+}
+
 func TestMoveRefusals(t *testing.T) {
 	w := newMoveWorld(t)
 	w.profile("out", "")
@@ -184,5 +206,88 @@ func TestMoveRefusals(t *testing.T) {
 	}
 	if w.where(sidRun) != "work" {
 		t.Errorf("the running session's transcript is in %s", w.where(sidRun))
+	}
+}
+
+func TestMoveFailsLeavesSuspended(t *testing.T) {
+	w := newMoveWorld(t)
+	shortMoveWait(t, 5*time.Second)
+	real := verifyPlan
+	defer func() { verifyPlan = real }()
+	verifyPlan = func(p *migrate.Plan) (migrate.Verified, error) {
+		return migrate.Verified{}, errors.New("a file differs")
+	}
+	_, err := moveSession(w.d, w.running(), "home")
+	if err == nil || !strings.HasPrefix(err.Error(), "moved nothing: ") ||
+		!strings.Contains(err.Error(), "the copy in profile home was removed again: a file differs") ||
+		!strings.HasSuffix(err.Error(), "; left suspended in work") {
+		t.Fatalf("err %v", err)
+	}
+	// Suspended, and nothing else: no Enter, and it is all still in work.
+	if strings.Join(w.events, "|") != "claude-suspend work" {
+		t.Errorf("events %q", w.events)
+	}
+	if w.where(sidRun) != "work" {
+		t.Errorf("transcript in %s", w.where(sidRun))
+	}
+	if _, err := os.Stat(filepath.Join(w.home, "projects")); err == nil {
+		entries, _ := os.ReadDir(filepath.Join(w.home, "projects"))
+		for _, e := range entries {
+			if sub, _ := os.ReadDir(filepath.Join(w.home, "projects", e.Name())); len(sub) > 0 {
+				t.Errorf("home keeps %s: %v", e.Name(), sub)
+			}
+		}
+	}
+}
+
+// A session that claude-suspend says it suspended, but whose Claude is
+// still running when the wait is over, is not moved.
+func TestMoveWhenItNeverStops(t *testing.T) {
+	w := newMoveWorld(t)
+	w.stays = true
+	shortMoveWait(t, 200*time.Millisecond)
+	_, err := moveSession(w.d, w.running(), "home")
+	if err == nil || err.Error() != "moved nothing: running-one is still running 200ms after it was suspended" {
+		t.Fatalf("err %v", err)
+	}
+	if strings.Join(w.events, "|") != "claude-suspend work" || w.where(sidRun) != "work" {
+		t.Errorf("events %q, transcript in %s", w.events, w.where(sidRun))
+	}
+}
+
+// A suspend that claude-suspend refuses moves nothing and says why.
+func TestMoveSuspendRefused(t *testing.T) {
+	w := newMoveWorld(t)
+	w.stays = true
+	w.runOut["/usr/bin/claude-suspend"] = `[{"pane":"%4","target":"main:@3","session_id":"` + sidRun + `","result":"failed","reason":"input box not empty"}]` + "\n"
+	_, err := moveSession(w.d, w.running(), "home")
+	if err == nil || err.Error() != "moved nothing: input box not empty" {
+		t.Fatalf("err %v", err)
+	}
+	if w.where(sidRun) != "work" {
+		t.Errorf("transcript in %s", w.where(sidRun))
+	}
+}
+
+// Moved, but the pane has been given back to a shell before the Enter: the
+// note says it moved, and how to resume it.
+func TestMoveResumeFails(t *testing.T) {
+	w := newMoveWorld(t)
+	w.runOut["tmux -S /sock display-message -p -t %9 #{pane_pid}"] = "480\n"
+	_, err := moveSession(w.d, suspendedSession(w.fixture), "home")
+	want := "moved suspended-one to home, not resumed: suspended-one: its pane no longer holds the placeholder; nothing sent; claude-profile resume " + sidSusp + " resumes it there"
+	if err == nil || err.Error() != want {
+		t.Fatalf("err %v\nwant %s", err, want)
+	}
+	if w.where(sidSusp) != "home" {
+		t.Errorf("transcript in %s", w.where(sidSusp))
+	}
+}
+
+func TestMoveFromTheScreen(t *testing.T) {
+	w := newMoveWorld(t)
+	s := sessions.Session{Profile: "work", ID: sidPast, State: sessions.Past, Label: "past-one"}
+	if got := sessionAction(w.d, tui.Action{Kind: tui.ActMove, Session: s, To: "home"}); got != "moved past-one to home" {
+		t.Errorf("note %q", got)
 	}
 }
