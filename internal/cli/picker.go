@@ -346,6 +346,7 @@ func pick(d Deps, w *world, o launchOpts, note string, tty *os.File) (selection,
 	// This terminal's last choice, else the machine's: lastSeen.
 	st := lastSeen(d, w)
 	m := tui.New(pickerRows(w), pickerProfiles(w), st.Last)
+	m.Can = abilities(d)
 	m.Chromes, m.Home, m.Title = pickerChromes(w), w.home, note
 	m.Configs = pickerConfigs(w)
 	m.StartConfig = w.cfg.StartingConfig
@@ -750,3 +751,8 @@ func startWindow(inTmux bool, remembered, asked string) string {
 	}
 	return ""
 }
+
+// abilities is what the screens' menus may offer beyond what claude-profile
+// does itself. Nothing yet: claude-suspend is not used until the next plan,
+// which fills Suspend from d.LookPath("claude-suspend").
+func abilities(d Deps) tui.Abilities { return tui.Abilities{} }

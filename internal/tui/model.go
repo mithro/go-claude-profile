@@ -302,6 +302,9 @@ type Model struct {
 	// right pane.
 	menu        *Menu
 	menuSession sessions.Session
+	// Can is what the machine can do beyond claude-profile itself; the menus
+	// are made with it.
+	Can Abilities
 }
 
 // New makes a model. last is the key of the row to start on.
@@ -560,7 +563,7 @@ func (m *Model) cursorSessionRow() (s sessions.Session, ok bool) {
 
 // openMenu opens the menu of the session under the cursor.
 func (m *Model) openMenu(s sessions.Session) {
-	menu := SessionMenu(s, true, Abilities{})
+	menu := SessionMenu(s, true, m.Can)
 	m.menu, m.menuSession = &menu, s
 }
 
@@ -574,7 +577,7 @@ func (m *Model) closeStaleMenu() bool {
 	}
 	for _, s := range m.lists[m.Selected()] {
 		if s.ID == m.menuSession.ID {
-			if s.State == m.menuSession.State {
+			if s.State == m.menuSession.State && s.TmuxRef == m.menuSession.TmuxRef {
 				return false
 			}
 			m.menu, m.note = nil, "That session is now "+s.State+"; open its menu again."
@@ -583,6 +586,18 @@ func (m *Model) closeStaleMenu() bool {
 	}
 	m.menu, m.note = nil, "That session has ended."
 	return true
+}
+
+// menuSessionNow is the menu's session as the list has it now: what is
+// acted on is never the copy taken when the menu opened. Only called after
+// closeStaleMenu found it still there.
+func (m *Model) menuSessionNow() sessions.Session {
+	for _, s := range m.lists[m.Selected()] {
+		if s.ID == m.menuSession.ID {
+			return s
+		}
+	}
+	return m.menuSession
 }
 
 // keyMenu is a key while the menu is open: no other key reaches the picker.
@@ -597,7 +612,7 @@ func (m *Model) keyMenu(k term.Key) Action {
 	if chosen == nil {
 		return Action{}
 	}
-	return m.choose(*chosen, m.menuSession)
+	return m.choose(*chosen, m.menuSessionNow())
 }
 
 // choose does a menu item to s, or says why it cannot be done. Enter on
@@ -841,7 +856,7 @@ func (m *Model) keyMain(k term.Key) Action {
 		// On a session the menu's letters are its menu's; elsewhere they
 		// are the shortcuts they were.
 		if s, ok := m.cursorSessionRow(); ok && strings.ContainsRune(menuKeys, k.Rune) {
-			if it := SessionMenu(s, true, Abilities{}).Item(k.Rune); it != nil {
+			if it := SessionMenu(s, true, m.Can).Item(k.Rune); it != nil {
 				return m.choose(*it, s)
 			}
 		}

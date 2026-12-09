@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1034,5 +1035,46 @@ func TestMenuClosesWhenItsSessionChanges(t *testing.T) {
 	}
 	if act := press(m, 'r'); act.Kind == ActResume {
 		t.Errorf("resumed a running session: %+v", act)
+	}
+}
+
+func TestMenuClosesWhenItsSessionMovesPane(t *testing.T) {
+	m := testModel("")
+	load(m)
+	sessionCursor(t, m, 4)
+	press(m, term.KeyEnter)
+	if m.menu == nil {
+		t.Fatal("no menu")
+	}
+	moved := slices.Clone(m.lists[m.Selected()])
+	moved[0].TmuxRef = "main:@9.%9"
+	m.Update(MsgSessions{Profile: m.Selected(), List: moved})
+	if m.menu != nil {
+		t.Errorf("the menu stays open over a session in another pane")
+	}
+	if act := press(m, 'w'); act.Kind == ActGoto && act.Session.TmuxRef != "main:@9.%9" {
+		t.Errorf("sent to the old window: %+v", act.Session)
+	}
+}
+
+func TestMenuChoosesTheSessionAsItIsNow(t *testing.T) {
+	m := testModel("")
+	load(m)
+	sessionCursor(t, m, 4)
+	press(m, term.KeyEnter)
+	m.menuSession.Cwd = "/stale"
+	if act := press(m, term.KeyEnter); act.Kind != ActGoto || act.Session.Cwd == "/stale" {
+		t.Errorf("acted on the copy taken when the menu opened: %+v", act)
+	}
+}
+
+func TestPickerCanReachesTheMenu(t *testing.T) {
+	m := testModel("")
+	m.Can = Abilities{Suspend: true}
+	load(m)
+	sessionCursor(t, m, 4)
+	press(m, 'z')
+	if m.note == "needs claude-suspend" {
+		t.Errorf("z still needs claude-suspend")
 	}
 }
