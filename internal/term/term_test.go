@@ -119,6 +119,9 @@ func TestNotATerminal(t *testing.T) {
 	if _, err := MakeRaw(int(f.Fd())); err == nil {
 		t.Error("MakeRaw on /dev/null should fail")
 	}
+	if _, err := MakeKeys(int(f.Fd())); err == nil {
+		t.Error("MakeKeys on /dev/null should fail")
+	}
 }
 
 func TestPrintableLeavesNothingATerminalActsOn(t *testing.T) {

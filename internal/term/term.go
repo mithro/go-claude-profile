@@ -47,7 +47,30 @@ func MakeRaw(fd int) (*State, error) {
 	return &State{old}, nil
 }
 
-// Restore puts back the settings MakeRaw returned.
+// MakeKeys puts the terminal in a mode where what is typed is read key by
+// key, as MakeRaw does (no echo, no line editing, no signals from keys:
+// Ctrl-C arrives as a key), but leaves its output as it was: another
+// program writes to the terminal meanwhile, and the end of each of its
+// lines must still bring the cursor back to the first column. It returns
+// what the terminal was, for Restore.
+func MakeKeys(fd int) (*State, error) {
+	var old syscall.Termios
+	if err := ioctl(fd, syscall.TCGETS, unsafe.Pointer(&old)); err != nil {
+		return nil, err
+	}
+	keys := old
+	keys.Iflag &^= syscall.IGNBRK | syscall.BRKINT | syscall.PARMRK | syscall.ISTRIP |
+		syscall.INLCR | syscall.IGNCR | syscall.ICRNL | syscall.IXON
+	keys.Lflag &^= syscall.ECHO | syscall.ECHONL | syscall.ICANON | syscall.ISIG | syscall.IEXTEN
+	keys.Cc[syscall.VMIN] = 1
+	keys.Cc[syscall.VTIME] = 0
+	if err := ioctl(fd, syscall.TCSETS, unsafe.Pointer(&keys)); err != nil {
+		return nil, err
+	}
+	return &State{old}, nil
+}
+
+// Restore puts back the settings MakeRaw or MakeKeys returned.
 func Restore(fd int, s *State) error {
 	if s == nil {
 		return nil
