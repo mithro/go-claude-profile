@@ -10,6 +10,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mithro/go-claude-profile/internal/sessions"
+	"github.com/mithro/go-claude-profile/internal/tmux"
 )
 
 // monitorWorld is one profile with a session running in a scope of its
@@ -626,5 +629,16 @@ func TestMonitorGotoStays(t *testing.T) {
 			t.Fatal("q did not end the monitor")
 		}
 		close(stop)
+	}
+}
+
+func TestGotoElsewhereSaysWhichServer(t *testing.T) {
+	s := sessions.Session{Tmux: &tmux.Pane{Socket: "/run/other", PaneID: "%1"}}
+	inside := map[string]string{"TMUX": "/run/mine,1,0", "TMUX_PANE": "%2"}
+	if got := gotoElsewhere(inside, s).Error(); !strings.Contains(got, "another tmux server (/run/other)") {
+		t.Errorf("inside another server: %q", got)
+	}
+	if got := gotoElsewhere(map[string]string{}, s).Error(); !strings.Contains(got, "not inside tmux") {
+		t.Errorf("outside tmux: %q", got)
 	}
 }

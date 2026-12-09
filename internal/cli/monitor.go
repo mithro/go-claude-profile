@@ -11,6 +11,7 @@ import (
 	"github.com/mithro/go-claude-profile/internal/monitor"
 	"github.com/mithro/go-claude-profile/internal/sessions"
 	"github.com/mithro/go-claude-profile/internal/term"
+	"github.com/mithro/go-claude-profile/internal/tmux"
 	"github.com/mithro/go-claude-profile/internal/tui"
 	"github.com/mithro/go-claude-profile/internal/usage"
 )
@@ -189,7 +190,7 @@ func monitorScreen(d Deps, w *world, read func(noTranscripts bool) monitor.Snaps
 			// here, which is the loop that reads msgs.
 			attach, _, err := gotoWindow(d, a.Session)
 			if err == nil && attach != nil {
-				err = errors.New("not inside tmux: the window is selected; attach to tmux to see it")
+				err = gotoElsewhere(d.Env, a.Session)
 			}
 			if err != nil {
 				go send(tui.MsgNote{Text: err.Error()})
@@ -216,4 +217,14 @@ func monitorScreen(d Deps, w *world, read func(noTranscripts bool) monitor.Snaps
 		fmt.Fprintf(d.Stderr, "%s: the columns' order could not be kept: %v\n", toolName, saveErr)
 	}
 	return exitOK
+}
+
+// gotoElsewhere is the monitor's note when the session's window was selected
+// but cannot be shown here: the monitor is outside tmux, or in another tmux
+// server than the session's.
+func gotoElsewhere(env map[string]string, s sessions.Session) error {
+	if _, _, inside := tmux.Current(env); inside && s.Tmux != nil {
+		return fmt.Errorf("in another tmux server (%s): the window is selected; attach to it to see it", s.Tmux.Socket)
+	}
+	return errors.New("not inside tmux: the window is selected; attach to tmux to see it")
 }
