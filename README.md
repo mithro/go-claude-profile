@@ -1012,8 +1012,7 @@ suspend:
    fixed the profile it resumes in when it was started, before the move,
    so Enter in its pane resumes the session in the old profile, where its
    files no longer are. Resume it with `claude-profile resume <id>`
-   instead (go-tmux-saver finds `claude-profile` on the placeholder's
-   `PATH`; nothing here can tell when it did not).
+   instead: claude-profile cannot tell such a placeholder from another.
 
 The footer says `moved <session> to <profile>`, or why not. Everything
 that would refuse the move (a reserved, unknown, logged-out or own
