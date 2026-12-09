@@ -294,6 +294,9 @@ type Row struct {
 	// limit, or with a process killed for memory. Dim is a row of less
 	// interest (a Chrome that is not running).
 	Busy, Alert, Dim bool
+	// Session is the session a "session" row is about, for what is done
+	// to it; nil on every other row.
+	Session *Session
 }
 
 // Line lays a row out in v: the pieces of exactly v.Width columns (or
@@ -464,7 +467,7 @@ func sessionRow(s Session, account string, now time.Time) Row {
 			chrome = cell{text: "✓" + s.Chrome.Name, code: "36"}
 		}
 	}
-	r := Row{Kind: "session", Key: "session:" + s.ID, Account: account, Busy: s.Status == "busy", Alert: alert, Mark: mark, Where: term.Clean(where(s)), Name: term.Clean(label),
+	r := Row{Kind: "session", Session: &s, Key: "session:" + s.ID, Account: account, Busy: s.Status == "busy", Alert: alert, Mark: mark, Where: term.Clean(where(s)), Name: term.Clean(label),
 		Cells: map[string]cell{
 			"state": state, "cpu": {text: percent(s.CPUPercent)}, "mem": mem, "peak": {text: peak},
 			"tasks": {text: tasks(int64(s.Tasks))}, "model": {text: model}, "out": {text: out}, "ctx": {text: ctx},

@@ -59,6 +59,11 @@ type Monitor struct {
 	setCur   int
 	help     bool   // the help is open
 	note     string // shown on the footer line until the next key
+	// menu is open over the cursor's session, the one with menuID: it is
+	// looked up again when an item is chosen, since a reading may have
+	// come between.
+	menu   *Menu
+	menuID string
 }
 
 func NewMonitor() *Monitor {
@@ -124,6 +129,8 @@ func (m *Monitor) rows() []monitor.Row {
 
 func (m *Monitor) Update(msg any) Action {
 	switch t := msg.(type) {
+	case MsgNote:
+		m.note = t.Text
 	case MsgResize:
 		if t.W > 0 && t.H > 0 {
 			m.W, m.H = t.W, t.H
@@ -145,6 +152,11 @@ func (m *Monitor) Update(msg any) Action {
 					break
 				}
 			}
+			if m.menu != nil && m.sessionByID(m.menuID) == nil {
+				// What the menu was about has gone: nothing is done on
+				// whichever row is now under the cursor.
+				m.menu, m.note = nil, "That session has ended."
+			}
 		}
 	case term.Key:
 		if t.Type != term.KeyFocusIn && t.Type != term.KeyFocusOut {
@@ -160,6 +172,8 @@ func (m *Monitor) Update(msg any) Action {
 			return Action{Kind: ActRefresh}
 		case t.Type == term.KeyFocusOut:
 			m.Viewed.Store(false)
+		case m.menu != nil:
+			return m.menuKey(t)
 		case m.settings:
 			return m.settingsKey(t)
 		case m.help:
@@ -174,6 +188,20 @@ func (m *Monitor) Update(msg any) Action {
 			m.help = true
 		case t.Type == term.KeyRune && (t.Rune == 's' || t.Rune == 'c'):
 			m.note = "Columns: o."
+		case t.Type == term.KeyEnter:
+			// Only a session has a menu; on any other row Enter does nothing.
+			if s := m.cursorSession(); s != nil {
+				menu := SessionMenu(s.Session, false, Abilities{})
+				m.menu, m.menuID = &menu, s.ID
+			}
+		case t.Type == term.KeyRune && strings.ContainsRune(menuKeys, t.Rune) && t.Rune != 'r' && m.cursorSession() != nil:
+			// A menu's letter does what choosing it in the menu does. (r
+			// is below: on a session that is not suspended it is the old
+			// note.)
+			s := m.cursorSession()
+			if it := SessionMenu(s.Session, false, Abilities{}).Item(t.Rune); it != nil {
+				return m.choose(*it, *s)
+			}
 		case t.Type == term.KeyRune && t.Rune == 'r':
 			// r is resume, as in the picker; it is no longer "read again".
 			if m.onSuspended() {
@@ -238,6 +266,61 @@ func (m *Monitor) clamp() {
 	m.top = max(0, min(m.top, n-room))
 	m.left = max(0, min(m.left, m.view().MaxLeft()))
 	m.setCur = max(0, min(m.setCur, len(m.order)-1))
+}
+
+// cursorSession is the session the cursor's row is about; nil on any other
+// row.
+func (m *Monitor) cursorSession() *monitor.Session {
+	rows := m.rows()
+	if m.cur < 0 || m.cur >= len(rows) {
+		return nil
+	}
+	return rows[m.cur].Session
+}
+
+// sessionByID is the session now in the reading with that ID; nil for none.
+func (m *Monitor) sessionByID(id string) *monitor.Session {
+	if m.snap == nil {
+		return nil
+	}
+	for i := range m.snap.Sessions {
+		if m.snap.Sessions[i].ID == id {
+			return &m.snap.Sessions[i]
+		}
+	}
+	return nil
+}
+
+// menuKey is a key while the session's menu is open: no other key reaches
+// the screen.
+func (m *Monitor) menuKey(k term.Key) Action {
+	chosen, closed := m.menu.Key(k)
+	if closed {
+		m.menu = nil
+	}
+	if chosen == nil {
+		return Action{}
+	}
+	s := m.sessionByID(m.menuID)
+	if s == nil {
+		m.note = "That session has ended."
+		return Action{}
+	}
+	return m.choose(*chosen, *s)
+}
+
+// choose does a menu item to s, or says why it cannot be done.
+func (m *Monitor) choose(it MenuItem, s monitor.Session) Action {
+	if it.Why != "" {
+		m.note = it.Why
+		return Action{}
+	}
+	if it.Kind == ActGoto {
+		// The monitor goes on: the window is switched to and the monitor
+		// is still there to come back to.
+		return Action{Kind: ActGoto, Profile: s.Profile, Session: s.Session, Keeps: true}
+	}
+	return Action{}
 }
 
 // settingsKey is a key while the list of columns is open.
@@ -432,6 +515,9 @@ func (m *Monitor) View() []string {
 		lines = append(lines, m.line(rows[i], v, i == m.cur))
 	}
 	blank()
+	if m.menu != nil {
+		m.menu.over(lines, 2, h-1, 2+m.cur-m.top, w, m.Colour)
+	}
 	// The footer says what fits: what is past the edges before the keys,
 	// and how to leave before the rest of them.
 	more := ""
@@ -449,11 +535,25 @@ func (m *Monitor) View() []string {
 			break
 		}
 	}
+	if m.menu != nil {
+		foot = menuFoot(w)
+	}
 	if m.note != "" {
 		foot = " " + m.note
 	}
 	lines = append(lines, m.style("2")(term.Fit(foot, w)))
 	return lines
+}
+
+// menuFoot is the footer while a session's menu is open, in the longest
+// form that fits.
+func menuFoot(w int) string {
+	for _, keys := range []string{" ↑↓ choose  Enter or its letter does it  Esc closes", " ↑↓  Enter  letter  Esc", " Esc closes"} {
+		if term.Width(keys) <= w {
+			return keys
+		}
+	}
+	return " Esc"
 }
 
 // titleLine is the first line: the monitor's name, and on the right how

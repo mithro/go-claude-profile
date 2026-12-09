@@ -157,11 +157,14 @@ type Action struct {
 	// Remember is the row's key and what was done there, for next time.
 	Remember string
 	Did      string
+	// Keeps: the screen goes on although Kind alone would end it (the
+	// monitor, going to a session's window).
+	Keeps bool
 }
 
 // Stays reports whether the picker goes on after the action.
 func (a Action) Stays() bool {
-	return a.Kind == ActNone || a.Kind == ActSetChrome || a.Kind == ActRefresh || a.Kind == ActAsk || a.Kind == ActColumns
+	return a.Keeps || a.Kind == ActNone || a.Kind == ActSetChrome || a.Kind == ActRefresh || a.Kind == ActAsk || a.Kind == ActColumns
 }
 
 // Messages: data that arrived.

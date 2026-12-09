@@ -10,6 +10,7 @@ import (
 	"github.com/mithro/go-claude-profile/internal/monitor"
 	"github.com/mithro/go-claude-profile/internal/sessions"
 	"github.com/mithro/go-claude-profile/internal/term"
+	"github.com/mithro/go-claude-profile/internal/tmux"
 )
 
 func monitorSnap(n int) monitor.Snapshot {
@@ -668,5 +669,157 @@ func TestMonitorHelp(t *testing.T) {
 	m.Update(term.Key{Type: term.KeyRune, Rune: '?'})
 	if v := m.View(); len(v) != 6 || term.Width(v[3]) != 45 {
 		t.Errorf("a small help: %q", v)
+	}
+}
+
+func typeKeys(m *Monitor, keys ...term.Key) Action {
+	var act Action
+	for _, k := range keys {
+		act = m.Update(k)
+	}
+	return act
+}
+
+var (
+	kEnter = term.Key{Type: term.KeyEnter}
+	kEsc   = term.Key{Type: term.KeyEsc}
+	kDown  = term.Key{Type: term.KeyDown}
+)
+
+func kRune(r rune) term.Key { return term.Key{Type: term.KeyRune, Rune: r} }
+
+// Review focus 3: Enter opens a menu on a session's row and does nothing on
+// an account, profile, tmux or Chrome row.
+func TestMonitorEnterOnlyOnSessions(t *testing.T) {
+	m := monitorWithSuspended()
+	snap := monitorSnap(3)
+	snap.Sessions[0].Tmux = &tmux.Pane{Socket: "/s", Session: "main", WindowID: "@1", PaneID: "%1"}
+	snap.Chromes = []monitor.Chrome{{Name: "chrome-w", Account: "w@example.com", Running: true}}
+	m.Update(MsgMonitor{Snap: snap, Full: true})
+	seen := map[string]bool{}
+	for i, r := range m.rows() {
+		m.cur = i
+		m.clamp()
+		if m.cur != i {
+			continue // the blank line the cursor skips
+		}
+		seen[r.Kind] = true
+		act := m.Update(kEnter)
+		if act.Kind != ActNone {
+			t.Errorf("Enter on a %s row: %+v", r.Kind, act)
+		}
+		if opened := m.menu != nil; opened != (r.Kind == "session") {
+			t.Errorf("Enter on a %s row: menu open %v", r.Kind, opened)
+		}
+		m.Update(kEsc)
+		if m.menu != nil {
+			t.Errorf("Esc leaves the menu open on a %s row", r.Kind)
+		}
+	}
+	if !seen["account"] || !seen["profile"] || !seen["session"] || !seen["tmux"] || !seen["chrome"] {
+		t.Errorf("the test saw only %v", seen)
+	}
+}
+
+func TestMonitorMenuGotoStays(t *testing.T) {
+	m := monitorWithSuspended()
+	m.rowOf(t, "session:id-02")
+	// id-02 has no pane here: w says why.
+	typeKeys(m, kEnter)
+	if act := typeKeys(m, kRune('w')); act.Kind != ActNone || m.menu != nil || !strings.Contains(stripSGR(m.View()[m.H-1]), "no tmux pane") {
+		t.Errorf("w without a pane: %+v, %q", act, m.View()[m.H-1])
+	}
+	snap := monitorSnap(3)
+	snap.Sessions[2].Tmux = &tmux.Pane{Socket: "/s", WindowID: "@1", PaneID: "%1"}
+	m.Update(MsgMonitor{Snap: snap, Full: true})
+	m.rowOf(t, "session:id-02")
+	// Enter, Enter, and w from the closed menu, both go and keep the screen.
+	for _, keys := range [][]term.Key{{kEnter, kEnter}, {kRune('w')}} {
+		act := typeKeys(m, keys...)
+		if act.Kind != ActGoto || act.Session.ID != "id-02" || !act.Stays() {
+			t.Errorf("%v: %+v", keys, act)
+		}
+		if m.menu != nil {
+			t.Errorf("%v: the menu stays open", keys)
+		}
+	}
+}
+
+func TestMonitorMenuWhy(t *testing.T) {
+	m := monitorWithSuspended()
+	m.rowOf(t, "session:id-00")
+	foot := func() string { return stripSGR(m.View()[m.H-1]) }
+	// Items with a Why take no action, from the menu or by their letter.
+	for r, why := range map[rune]string{'z': "needs claude-suspend", 'R': "needs claude-suspend", 'L': "not yet", 'm': "not yet"} {
+		if act := typeKeys(m, kRune(r)); act.Kind != ActNone || !strings.Contains(foot(), why) {
+			t.Errorf("%c: %+v %q", r, act, foot())
+		}
+		typeKeys(m, kEnter, kRune(r))
+		if m.menu != nil || !strings.Contains(foot(), why) {
+			t.Errorf("%c in the menu: open %v, %q", r, m.menu != nil, foot())
+		}
+	}
+	// While the menu is open nothing else reaches the screen.
+	order, _ := m.Columns()
+	cur := m.cur
+	typeKeys(m, kEnter, kRune('o'), kRune('?'), kRune('q'), kRune('G'))
+	after, _ := m.Columns()
+	if m.menu == nil || m.settings || m.help || strings.Join(order, ",") != strings.Join(after, ",") || m.cur != cur {
+		t.Errorf("a key got through the open menu: cur %d settings %v help %v", m.cur, m.settings, m.help)
+	}
+	// ... but Ctrl-C quits.
+	if act := m.Update(term.Key{Type: term.KeyCtrlC}); act.Kind != ActQuit {
+		t.Errorf("Ctrl-C: %+v", act)
+	}
+}
+
+// Review focus 4.
+func TestMonitorMenuClosesWhenTheSessionGoes(t *testing.T) {
+	m := monitorWithSuspended()
+	m.rowOf(t, "session:id-02")
+	typeKeys(m, kEnter)
+	if m.menu == nil {
+		t.Fatal("no menu")
+	}
+	snap := monitorSnap(2)
+	snap.Sessions[1].State = sessions.Suspended
+	m.Update(MsgMonitor{Snap: snap, Full: true})
+	if m.menu != nil || !strings.Contains(stripSGR(m.View()[m.H-1]), "ended") {
+		t.Errorf("menu %v, footer %q", m.menu != nil, m.View()[m.H-1])
+	}
+	if act := typeKeys(m, kEnter); act.Kind != ActNone {
+		t.Errorf("Enter after the session went: %+v", act)
+	}
+}
+
+// The menu is drawn over the table with every line the screen's width,
+// under the cursor's row or above it, and the table's rows stay where they
+// were.
+func TestMonitorMenuIsDrawnInPlace(t *testing.T) {
+	for _, size := range [][2]int{{monitor.MinWidth, 14}, {120, 24}, {80, 8}} {
+		for _, colour := range []bool{false, true} {
+			m := monitorWithSuspended()
+			m.Colour = colour
+			m.Update(MsgResize{size[0], size[1]})
+			m.rowOf(t, "session:id-02")
+			before := m.View()
+			typeKeys(m, kEnter)
+			lines := m.View()
+			if len(lines) != size[1] {
+				t.Fatalf("%v: %d lines", size, len(lines))
+			}
+			for i, l := range lines {
+				if term.Width(stripSGR(l)) != size[0] {
+					t.Errorf("%v colour %v: line %d is %d wide: %q", size, colour, i, term.Width(stripSGR(l)), stripSGR(l))
+				}
+			}
+			s := stripSGR(strings.Join(lines, "\n"))
+			if !strings.Contains(s, "go to its window") && size[0] > monitor.MinWidth || !strings.Contains(s, "┌") {
+				t.Errorf("%v: no menu drawn:\n%s", size, s)
+			}
+			if lines[0] != before[0] || lines[len(lines)-1] == before[len(before)-1] {
+				t.Errorf("%v: the title moved or the footer is not the menu's", size)
+			}
+		}
 	}
 }
