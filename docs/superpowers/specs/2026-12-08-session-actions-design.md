@@ -224,8 +224,18 @@ All of them go through `Deps.Run`, so the tests record the commands.
   not its own) that have an account; opening it and its question are
   each an `ActAsk`; the go-ahead is Enter alone, Esc moves nothing; it
   takes every key while open and closes on a stale session
-  (`staleNote`). `m` is on past sessions always, on running and
-  suspended ones with claude-suspend. The `migrate` command still refuses
+  (`staleNote`). `m` is on past and suspended sessions always (a suspended one is
+  resumed by Enter, as `r` does), on running ones with claude-suspend.
+  The wait counts the session running while its own process (`s.PID`
+  with its start time, `sessions.StartTime`) is alive, not only while it
+  is registered; a Claude other than its own with the session open
+  (`migrate.RunningSessionsExcept`), or an unreadable registry entry,
+  refuses before the suspend; after a failure the session is scanned
+  again (`nowNote`) and the note says where it is; a source only partly
+  removed is named and the session not resumed. A screen ended by a
+  signal or its terminal going away while an action runs waits for it
+  (`backgroundActions.finish`, no time limit) and prints its note on
+  stderr; SIGINT and SIGQUIT do not end a busy screen's process. The `migrate` command still refuses
   a running session: only the screens suspend.
 
 After an action the screen stays, says what was done (or why not) on its

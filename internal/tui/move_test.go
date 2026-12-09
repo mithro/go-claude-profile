@@ -124,8 +124,8 @@ func TestMonitorMoveClosesWhenStale(t *testing.T) {
 	}
 }
 
-// m is offered on a running or suspended session with claude-suspend,
-// and on a past one always.
+// m is offered on a running session with claude-suspend, on a suspended
+// one (moving it sends Enter, as r does) and on a past one always.
 func TestMoveInTheMenu(t *testing.T) {
 	list := defaultList()
 	for _, c := range []struct {
@@ -135,7 +135,7 @@ func TestMoveInTheMenu(t *testing.T) {
 	}{
 		{list[0], false, whyNeedsSuspend},
 		{list[0], true, ""},
-		{list[2], false, whyNeedsSuspend},
+		{list[2], false, ""},
 		{list[2], true, ""},
 		{list[3], false, ""},
 	} {

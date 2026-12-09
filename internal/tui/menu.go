@@ -80,11 +80,14 @@ func SessionMenu(s sessions.Session, inPicker bool, can Abilities) Menu {
 	if s.State == sessions.Running {
 		add('L', "limits", ActLimits, "")
 	}
-	// A running session is moved through a suspend; a suspended one (and so
-	// any that is not past) only with claude-suspend, as the screens offer it.
+	// A running session is moved through a suspend (claude-suspend); a
+	// suspended one is resumed after by Enter in its pane, as r does.
 	moveWhy := ""
-	if s.State != sessions.Past {
+	switch s.State {
+	case sessions.Running:
 		moveWhy = suspendWhy
+	case sessions.Suspended:
+		moveWhy = pane
 	}
 	add('m', "move", ActMove, moveWhy)
 	// The old Enter goes first.

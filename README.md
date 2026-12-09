@@ -994,28 +994,38 @@ suspend:
 3. A running session is suspended in its tmux pane by go-tmux-saver's
    `claude-suspend` (refused, with its reason, when the session is busy,
    waiting, or has a draft or a dialog open), and claude-profile waits, at
-   most 30 s, for its Claude to exit and the `claude-resume` placeholder
-   to be in its pane. Its files are moved, verified and removed from the
+   most 30 s, for its Claude's process to have exited and the
+   `claude-resume` placeholder to be in its pane. Its files are moved, verified and removed from the
    old profile as `migrate --move` does them. Enter is then sent to the
    placeholder, which runs `claude-profile run -- --resume <id>`: that
    finds the session in its new profile (the profile that owns a resumed
    session comes before `CLAUDE_PROFILE`), and the session goes on there.
-   A suspended session is moved and resumed the same way; a past one is
-   only moved.
+   A suspended session is moved and resumed the same way, with no
+   claude-suspend needed (`m` on it is offered without it; on a running
+   one it says `needs claude-suspend`); a past one is only moved.
 
 The footer says `moved <session> to <profile>`, or why not. Everything
 that would refuse the move (a reserved, unknown, logged-out or own
 destination, a running session in no tmux pane or on a tmux server
 claude-suspend cannot reach, no claude-suspend, a destination that has
-the session already) is checked before anything is suspended. When the
-move fails after the suspend, the footer says `moved nothing: <why>; left
-suspended in <profile>`: its files are all still in the old profile, and
-Enter in its pane resumes it there. A running session whose Claude has
-not exited within the 30 s is not moved, and the footer says it is still
-running. When the files have moved but the Enter cannot be sent, the
-footer says the session moved and how to resume it in its new profile.
-While the move runs, neither screen can be left (`busy: move on
-<session>`): cut off half-way, it would leave the files half moved.
+the session already, the session open in another Claude too, or a running
+Claude whose registry entry cannot be read) is checked before anything is
+suspended. When the move fails after the suspend, the session is looked
+for again and the footer says what is true: `moved nothing: <why>; left
+suspended in <profile>; Enter in its pane resumes it` (its files are all
+still in the old profile), or that it was started again, and where. A
+running session whose Claude has not exited within the 30 s is not moved;
+the footer says it is still running and may yet be left suspended. When
+the files have moved but not all could be removed from the old profile,
+the footer names what is left there, to be removed before the session is
+resumed in the new one, and it is not resumed. When the files have moved
+but the Enter cannot be sent, the footer says the session moved and how
+to resume it in its new profile. While the move runs, neither screen can
+be left (`busy: move on <session>`): cut off half-way, it would leave the
+files half moved. A screen ended anyway, by a signal (SIGTERM, SIGHUP,
+SIGINT from another process) or by its terminal going away (its tmux
+window closed), waits for the move to finish before the program ends, as
+long as that takes, and prints what it did on stderr.
 
 `migrate` itself still refuses a running session: only the screens
 suspend one.
