@@ -1075,7 +1075,9 @@ its own columns file and, in tmux, its window's name.
   an outdated version, remote control, a selected Chrome, memory near
   its limit); `internal/tui.Monitor` adds the row's own and the cursor's
   reverse, and draws again on every change of size, with the cursor's
-  row kept on the screen.
+  row kept on the screen. The cursor's row drops the row's faint and
+  dark grey: reversed, they would leave the text nearly the colour of
+  the bar.
 - **Versions, remote control and Chromes.** The installed version (see
   "Out of date") is asked for by `internal/cli` at most once a minute.
   `VERSION` is `<version>*` (yellow) for another version, `<version>!`

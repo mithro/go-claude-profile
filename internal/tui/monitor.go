@@ -348,11 +348,36 @@ func (m *Monitor) line(r monitor.Row, v monitor.View, cursor bool) string {
 			code = base
 		}
 		if cursor {
-			code = strings.TrimPrefix(code+";7", ";")
+			code = cursorCode(code)
 		}
 		b.WriteString(m.style(code)(s.Text))
 	}
 	return b.String()
+}
+
+// cursorCode is code reversed for the cursor's row, without faint (2)
+// and dark grey (90): reversed, they colour the bar, and the text on it,
+// drawn in the terminal's background, is then barely readable. The
+// numbers of a 256-colour or RGB colour (38;5;N, 38;2;R;G;B, and 48
+// alike) are kept as they are.
+func cursorCode(code string) string {
+	var out []string
+	ps := strings.Split(code, ";")
+	for i := 0; i < len(ps); i++ {
+		p := ps[i]
+		if (p == "38" || p == "48") && i+1 < len(ps) {
+			n := map[string]int{"5": 2, "2": 4}[ps[i+1]]
+			end := min(i+n, len(ps)-1)
+			out = append(out, ps[i:end+1]...)
+			i = end
+			continue
+		}
+		if p == "" || p == "2" || p == "90" {
+			continue
+		}
+		out = append(out, p)
+	}
+	return strings.Join(append(out, "7"), ";")
 }
 
 func (m *Monitor) View() []string {
