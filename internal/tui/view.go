@@ -142,6 +142,51 @@ func render(l line, w int, selected bool) string {
 	return b.String()
 }
 
+// minTyped is the fewest columns a line being typed is given.
+const minTyped = 12
+
+// typedLine draws, in exactly w columns, a line being typed: its label in
+// bold, the line with its cursor, and the hint after it. The cursor is a
+// block at the end of the line, and anywhere else the character under it
+// in reverse video. The line has the columns the label and the hint leave
+// it, all of them whatever is typed, and scrolls in them to keep the
+// cursor in sight: the hint is at the right edge.
+//
+// Where that leaves the line under minTyped columns, the line has
+// minTyped (the label's end is cut when it must be, to give them), and
+// the hint is cut to what is left. How much of the hint shows, and where,
+// depends on the terminal and the label, never on what is typed; a hint
+// that is an error shows as long as a column is left for it.
+func typedLine(w int, label string, in *lineEditor, hint string, hintStyle styler) string {
+	label, hint = term.Printable(label), term.Printable(hint)
+	if w-term.Width(label) < minTyped {
+		label = term.Truncate(label, max(0, w-minTyped))
+	}
+	free := w - term.Width(label) // for the line and the hint
+	room := free - term.Width(hint)
+	if room < minTyped {
+		room = max(2, min(minTyped, free))
+		hint = term.Truncate(" "+strings.TrimLeft(hint, " "), free-room)
+	}
+	before, under, after := in.view(room)
+	var l line
+	l.add(label, bold)
+	l.add(before, plain)
+	if under == "" {
+		l.add("█", plain)
+	} else {
+		l.add(under, rev)
+	}
+	l.add(after, plain)
+	// The line takes all its room, wherever the cursor is in it and
+	// however long it is: the hint never moves.
+	if drawn := term.Width(before) + max(1, term.Width(under)) + term.Width(after); drawn < room {
+		l.add(strings.Repeat(" ", room-drawn), plain)
+	}
+	l.add(hint, hintStyle)
+	return render(l, w, false)
+}
+
 func (m *Model) bodyRows() int    { return max(1, m.H-4) }
 func (m *Model) sessionRows() int { return max(1, m.bodyRows()-rightTop) }
 func (m *Model) rightW() int      { return max(1, m.W-m.leftW()-1) }
@@ -327,21 +372,13 @@ func (m *Model) footer() string {
 		if who == "" {
 			who = "any account"
 		}
-		var l line
-		l.add(" Name for the new profile ("+who+"): ", bold)
-		l.add(m.input+"█", plain)
+		label := " Name for the new profile (" + who + "): "
 		if m.note != "" {
-			l.add("   not a name that can be used", m.fg(red))
-		} else {
-			l.add("   Enter create and log in · Esc cancel", dim)
+			return typedLine(m.W, label, &m.input, "   not a name that can be used", m.fg(red))
 		}
-		return render(l, m.W, false)
+		return typedLine(m.W, label, &m.input, "   Enter create and log in · Esc cancel", dim)
 	case modeFilter:
-		var l line
-		l.add(" Filter sessions: ", bold)
-		l.add(m.input+"█", plain)
-		l.add("   Enter keep · Esc clear", dim)
-		return render(l, m.W, false)
+		return typedLine(m.W, " Filter sessions: ", &m.input, "   Enter keep · Esc clear", dim)
 	}
 	if m.note != "" {
 		var l line

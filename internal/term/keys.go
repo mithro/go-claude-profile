@@ -34,6 +34,17 @@ const (
 	// has been asked to say (ESC [ ? 1004 h). They are not key presses.
 	KeyFocusIn
 	KeyFocusOut
+	// The keys of editing a line, which nothing else uses: Delete, Ctrl-A,
+	// Ctrl-E, Ctrl-K, Ctrl-W, and the only Alt keys that are keys
+	// (Alt-B, Alt-F, Alt-Backspace; every other is KeyUnknown).
+	KeyDelete
+	KeyCtrlA
+	KeyCtrlE
+	KeyCtrlK
+	KeyCtrlW
+	KeyAltB
+	KeyAltF
+	KeyAltBackspace
 )
 
 // Key is one key press.
@@ -44,6 +55,10 @@ type Key struct {
 	// marks of a bracketed paste (see Decoder), and it is always a KeyRune:
 	// nothing pasted is Enter, Escape or any other key.
 	Paste bool
+	// Ctrl: Ctrl was held with Left or Right (ESC [ 1 ; 5 D and C). A line
+	// being typed moves by a word for it; everywhere else the key is the
+	// arrow it is. No other key is marked.
+	Ctrl bool
 }
 
 // What a terminal in bracketed paste mode sends before and after what is
@@ -58,7 +73,15 @@ var pasteStart, pasteEnd = []byte("\x1b[200~"), []byte("\x1b[201~")
 // csiKeys are the final bytes (and the ~ codes) of the escape sequences
 // terminals send for the keys the picker uses.
 var csiFinal = map[byte]KeyType{'A': KeyUp, 'B': KeyDown, 'C': KeyRight, 'D': KeyLeft, 'H': KeyHome, 'F': KeyEnd, 'Z': KeyBackTab, 'I': KeyFocusIn, 'O': KeyFocusOut}
-var csiTilde = map[string]KeyType{"1": KeyHome, "7": KeyHome, "4": KeyEnd, "8": KeyEnd, "5": KeyPgUp, "6": KeyPgDn}
+var csiTilde = map[string]KeyType{"1": KeyHome, "7": KeyHome, "4": KeyEnd, "8": KeyEnd, "5": KeyPgUp, "6": KeyPgDn, "3": KeyDelete}
+
+// altKeys are the Alt keys that are keys: those of editing a line.
+var altKeys = map[byte]KeyType{'b': KeyAltB, 'f': KeyAltF, 0x7f: KeyAltBackspace, 0x08: KeyAltBackspace}
+
+// ctrlKeys are the control characters that are keys, other than Enter,
+// Tab and Backspace.
+var ctrlKeys = map[byte]KeyType{0x01: KeyCtrlA, 0x03: KeyCtrlC, 0x04: KeyCtrlD, 0x05: KeyCtrlE, 0x0b: KeyCtrlK,
+	0x0c: KeyCtrlL, 0x12: KeyCtrlR, 0x15: KeyCtrlU, 0x17: KeyCtrlW}
 
 // Parse decodes input that is known to be whole: an ESC that ends it is
 // the Escape key itself.
@@ -199,13 +222,17 @@ func parse(buf []byte) (keys []Key, rest []byte) {
 			}
 			if buf[i+1] != '[' && buf[i+1] != 'O' {
 				// Alt+key, which a terminal sends as ESC and the key at
-				// once: not a key the picker has, and never Escape
-				// followed by that key.
+				// once: one of the line editor's (altKeys) or not a key
+				// the picker has, and never Escape followed by that key.
 				_, n := utf8.DecodeRune(buf[i+1:])
 				if !utf8.FullRune(buf[i+1:]) {
 					return keys, buf[i:]
 				}
-				keys = append(keys, Key{Type: KeyUnknown})
+				t, ok := altKeys[buf[i+1]]
+				if !ok {
+					t = KeyUnknown
+				}
+				keys = append(keys, Key{Type: t})
 				i += 1 + n
 				continue
 			}
@@ -225,7 +252,8 @@ func parse(buf []byte) (keys []Key, rest []byte) {
 			} else if k, ok := csiFinal[final]; ok {
 				t = k
 			}
-			keys = append(keys, Key{Type: t})
+			ctrl := params == "1;5" && (t == KeyLeft || t == KeyRight)
+			keys = append(keys, Key{Type: t, Ctrl: ctrl})
 			i = j + 1
 		case b == '\r' || b == '\n':
 			keys = append(keys, Key{Type: KeyEnter})
@@ -236,23 +264,12 @@ func parse(buf []byte) (keys []Key, rest []byte) {
 		case b == 0x7f || b == 0x08:
 			keys = append(keys, Key{Type: KeyBackspace})
 			i++
-		case b == 0x03:
-			keys = append(keys, Key{Type: KeyCtrlC})
-			i++
-		case b == 0x04:
-			keys = append(keys, Key{Type: KeyCtrlD})
-			i++
-		case b == 0x0c:
-			keys = append(keys, Key{Type: KeyCtrlL})
-			i++
-		case b == 0x12:
-			keys = append(keys, Key{Type: KeyCtrlR})
-			i++
-		case b == 0x15:
-			keys = append(keys, Key{Type: KeyCtrlU})
-			i++
 		case b < 0x20:
-			keys = append(keys, Key{Type: KeyUnknown})
+			t, ok := ctrlKeys[b]
+			if !ok {
+				t = KeyUnknown
+			}
+			keys = append(keys, Key{Type: t})
 			i++
 		default:
 			if !utf8.FullRune(buf[i:]) {

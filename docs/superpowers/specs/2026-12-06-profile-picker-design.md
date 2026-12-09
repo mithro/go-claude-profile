@@ -304,6 +304,43 @@ a session`).
 | Ctrl-R | load everything again |
 | q, Ctrl-C | quit: no session is started, nothing is printed, exit status 1 |
 
+### A line being typed
+
+The new profile's name (after `+`), the filter (after `/`) and
+`migrate`'s filter are one line editor (`lineEditor`), with a cursor and
+the keys of a shell's line:
+
+| Key | Does |
+|---|---|
+| ← →, Home End, Ctrl-A Ctrl-E | move a character, to the start, to the end |
+| Alt-B Alt-F, Ctrl-← Ctrl-→ | move back to the start of a word, on to its end (a word is letters and digits) |
+| Backspace, Delete | delete the character before the cursor, under it |
+| Ctrl-U, Ctrl-K | delete to the start, to the end |
+| Ctrl-W | delete back to a space |
+| Alt-Backspace | delete back to the start of a word |
+| a character, typed or pasted | goes in at the cursor (at most 200 characters) |
+| Enter, Esc | as before: take the line, or cancel it |
+
+While a line is typed every other key does nothing, and ← and → are
+the line's: they do not move between panes or go back. Where no line is
+typed (the config chooser, the inventory, the Chrome list) ← is back as
+before. A key that only moves the cursor in the filter leaves the session
+cursor where it is.
+
+The cursor is drawn where it is: a block after the line's end, and on a
+character that character in reverse video. A character is a rune with
+the zero-width runes after it (combining marks, the jamo of a Hangul
+syllable): the cursor moves over it, Backspace and Delete delete it, and
+the cursor is drawn on it, as one (the 200 counts runes). The line has
+a fixed room: what the label and the hint leave it, whatever is typed
+and wherever the cursor is, so the hint, at the right edge, never moves.
+A line longer than its room scrolls in it to keep the cursor in sight,
+moving only as far as the cursor makes it. Where the room would be under
+12 columns it is 12 (cutting the label's end if it must), and the hint
+is cut to what is left, not dropped: how much of it shows depends on the
+terminal and the label, never on what is typed, and "not a name that can
+be used" shows as long as a column is left for it.
+
 Quitting (`q`, Esc on the left pane, Ctrl-C; also the terminal hanging
 up, SIGTERM and SIGHUP) puts the terminal back, prints nothing and exits
 1: it is what was asked for, not an error to report, and the status
@@ -342,7 +379,11 @@ A key's escape sequence, or the bytes of one character, can arrive in two
 reads over a slow link. The reader keeps an unfinished end back for 50 ms
 and takes it for what it is alone (an ESC for Escape) only when nothing
 follows; otherwise an arrow would be Escape, which quits, and two
-letters. ESC and a key in one read is Alt+key, which the picker ignores.
+letters. ESC and a key in one read is Alt+key, which the picker ignores,
+except Alt-B, Alt-F and Alt-Backspace, which are keys of a line being
+typed. Ctrl-← and Ctrl-→ (`ESC [ 1 ; 5 D` and `C`) are ← and → marked
+Ctrl (`term.Key.Ctrl`): a line being typed moves a word for them, and
+everywhere else they are the arrows.
 Every key of a read is acted on, also those after one the picker stays
 open for.
 
@@ -885,7 +926,8 @@ the picker:
   message); names and paths go through `term.Printable`. Under 72×14 it
   says so and only `q`, Esc and Ctrl-C do anything.
 - **The same keys where they mean the same**: arrows and `j`/`k`, PgUp,
-  PgDn, Home, End, Enter, `/` to filter the sessions, `←`/`h` back, `q`
+  PgDn, Home, End, Enter, `/` to filter the sessions (typed with the
+  same line editor, in which `←` edits), `←`/`h` back, `q`
   and Ctrl-C to leave. Esc differs: here it leaves (after clearing a
   filter), because the screen is one question, not two panes. And at the
   go-ahead `j` and `k` do nothing, and there is no `y`: yes is Enter on

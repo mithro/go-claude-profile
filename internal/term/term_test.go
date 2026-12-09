@@ -33,6 +33,11 @@ func TestParseKeys(t *testing.T) {
 		{"an unknown sequence is one ignored key", "\x1b[99~x", []KeyType{KeyUnknown, KeyRune}},
 		{"a sequence cut short", "\x1b[1;", []KeyType{KeyUnknown}},
 		{"modified arrow still an arrow", "\x1b[1;5A", []KeyType{KeyUp}},
+		{"delete", "\x1b[3~", []KeyType{KeyDelete}},
+		{"home and end every way", "\x1b[H\x1b[F\x1b[1~\x1b[4~\x1b[7~\x1b[8~\x1bOH\x1bOF", []KeyType{KeyHome, KeyEnd, KeyHome, KeyEnd, KeyHome, KeyEnd, KeyHome, KeyEnd}},
+		{"line-editing control keys", "\x01\x05\x0b\x17", []KeyType{KeyCtrlA, KeyCtrlE, KeyCtrlK, KeyCtrlW}},
+		{"alt keys of line editing", "\x1bb\x1bf\x1b\x7f\x1b\x08", []KeyType{KeyAltB, KeyAltF, KeyAltBackspace, KeyAltBackspace}},
+		{"ctrl arrows are still arrows", "\x1b[1;5D\x1b[1;5C", []KeyType{KeyLeft, KeyRight}},
 	}
 	for _, c := range cases {
 		if got := types(Parse([]byte(c.in))); !reflect.DeepEqual(got, c.want) {
@@ -173,6 +178,25 @@ func TestDecoderJoinsAKeySplitAcrossReads(t *testing.T) {
 	}
 	if got := d.Flush(); got != nil {
 		t.Errorf("Flush with nothing kept back = %v", got)
+	}
+}
+
+// Ctrl-Left and Ctrl-Right are Left and Right marked Ctrl: a line being
+// typed moves by a word with them, and everywhere else they are the
+// arrows they always were. No other key is marked.
+func TestCtrlArrowsAreMarked(t *testing.T) {
+	got := Parse([]byte("\x1b[1;5D\x1b[1;5C\x1b[D\x1b[C\x1b[1;2D\x1b[1;5A"))
+	want := []Key{{Type: KeyLeft, Ctrl: true}, {Type: KeyRight, Ctrl: true}, {Type: KeyLeft}, {Type: KeyRight}, {Type: KeyLeft}, {Type: KeyUp}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Parse = %+v, want %+v", got, want)
+	}
+}
+
+// Only the Alt keys a line editor uses are keys; every other Alt key is
+// still one ignored key, and never Escape followed by the key.
+func TestOtherAltKeysStayUnknown(t *testing.T) {
+	if got := types(Parse([]byte("\x1bB\x1bF\x1bd\x1b\x01"))); !reflect.DeepEqual(got, []KeyType{KeyUnknown, KeyUnknown, KeyUnknown, KeyUnknown}) {
+		t.Errorf("other Alt keys = %v", got)
 	}
 }
 

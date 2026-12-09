@@ -76,8 +76,8 @@ type Migrate struct {
 	session   string // the ID chosen at stepSession
 	described map[[2]string]bool
 	filter    string
-	typing    bool // the filter is being typed
-	input     string
+	typing    bool       // the filter is being typed
+	input     lineEditor // the filter being typed
 	note      string
 	up, down  int // rows of the list out of sight
 }
@@ -305,7 +305,8 @@ func (m *Migrate) key(k term.Key) Action {
 			return m.back()
 		case '/':
 			if m.step == stepSession {
-				m.typing, m.input = true, m.filter
+				m.typing = true
+				m.input.set(m.filter)
 			}
 		case 'n':
 			if m.step == stepConfirm {
@@ -322,12 +323,12 @@ func (m *Migrate) setFilter(text string) {
 }
 
 func (m *Migrate) keyFilter(k term.Key) {
-	var done, cancelled bool
-	m.input, done, cancelled = editLine(m.input, k)
-	if m.input != m.filter {
-		// Not for a key that leaves the text as it is (Enter, to keep it):
-		// the cursor stays on the session it was moved to.
-		m.setFilter(m.input)
+	done, cancelled := m.input.key(k)
+	if text := m.input.String(); text != m.filter {
+		// Not for a key that leaves the text as it is (Enter, to keep it,
+		// or one that moves the cursor in the line): the cursor stays on
+		// the session it was moved to.
+		m.setFilter(text)
 	}
 	switch {
 	case cancelled:
@@ -460,11 +461,7 @@ func (m *Migrate) header() string {
 
 func (m *Migrate) footer() string {
 	if m.typing {
-		var l line
-		l.add(" Filter sessions: ", bold)
-		l.add(m.input+"█", plain)
-		l.add("   Enter keep · Esc clear", dim)
-		return render(l, m.W, false)
+		return typedLine(m.W, " Filter sessions: ", &m.input, "   Enter keep · Esc clear", dim)
 	}
 	if m.note != "" {
 		var l line

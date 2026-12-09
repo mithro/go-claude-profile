@@ -674,8 +674,8 @@ func TestABadProfileNameKeepsThePrompt(t *testing.T) {
 		return ""
 	}
 	act := press(m, '+', "a b", term.KeyEnter)
-	if act.Kind != ActNone || m.mode != modeName || m.input != "a b" {
-		t.Fatalf("a refused name left the prompt: %+v mode %d input %q", act, m.mode, m.input)
+	if act.Kind != ActNone || m.mode != modeName || m.input.String() != "a b" {
+		t.Fatalf("a refused name left the prompt: %+v mode %d input %q", act, m.mode, m.input.String())
 	}
 	if s := screen(m); !strings.Contains(s, "a b█") || !strings.Contains(s, "invalid profile name") {
 		t.Errorf("the reason is not shown beside the name:\n%s", s)
