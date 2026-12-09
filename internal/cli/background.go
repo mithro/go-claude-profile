@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -191,7 +192,23 @@ func sessionAction(d Deps, a tui.Action) string {
 			return err.Error()
 		}
 		return note
-	case tui.ActSuspend, tui.ActRestart:
+	case tui.ActRestart:
+		// A suspended session is restarted by resuming it: the Claude
+		// the placeholder starts is the installed one, with the
+		// profile's settings as they are now.
+		if a.Session.State == sessions.Suspended {
+			note, err := resumeSuspended(d, a.Session)
+			if err != nil {
+				return err.Error()
+			}
+			return "restarted " + strings.TrimPrefix(note, "resumed ")
+		}
+		note, err := suspendSession(d, a.Session, true)
+		if err != nil {
+			return err.Error()
+		}
+		return note
+	case tui.ActSuspend:
 		note, err := suspendSession(d, a.Session, a.Kind == tui.ActRestart)
 		if err != nil {
 			return err.Error()

@@ -72,8 +72,13 @@ func SessionMenu(s sessions.Session, inPicker bool, can Abilities) Menu {
 	case s.State == sessions.Past && inPicker:
 		add('r', "resume", ActResume, "")
 	}
-	if s.State != sessions.Past {
+	// Restarting a suspended session is resuming it: an Enter to its
+	// placeholder, which needs no claude-suspend.
+	switch s.State {
+	case sessions.Running:
 		add('R', "restart", ActRestart, suspendWhy)
+	case sessions.Suspended:
+		add('R', "restart", ActRestart, pane)
 	}
 	// Limits are a running session's own scope's: the screens' L asks for
 	// them, and is told why not when it has no scope of its own.

@@ -320,6 +320,25 @@ func TestResumeFromTheScreen(t *testing.T) {
 	}
 }
 
+// R on a suspended session restarts it by resuming it: an Enter to its
+// placeholder, with no claude-suspend, needed or run (Ruling 16).
+func TestRestartOfASuspendedSessionResumesIt(t *testing.T) {
+	f := resumeWorld(t)
+	f.d.LookPath = func(name string) (string, error) { return "", errors.New("not found") }
+	got := sessionAction(f.d, tui.Action{Kind: tui.ActRestart, Session: suspendedSession(f)})
+	if got != "restarted suspended-one" {
+		t.Errorf("note %q", got)
+	}
+	if sent := tmuxVerbRuns(f, "send-keys"); len(sent) != 1 || sent[0] != "tmux -S /sock send-keys -t %9 Enter" || len(suspendRuns(f)) != 0 {
+		t.Errorf("sent %q, ran %q", sent, suspendRuns(f))
+	}
+	// Its pane given back to a shell: resume's reason.
+	f.processGone(601)
+	if got := sessionAction(f.d, tui.Action{Kind: tui.ActRestart, Session: suspendedSession(f)}); got != "suspended-one: its pane no longer holds the placeholder; nothing sent" {
+		t.Errorf("note %q", got)
+	}
+}
+
 // The screen's copy of a session may be stale. Its pane is found again
 // before claude-suspend runs, and what is in it now must be the same Claude
 // (its ID, PID and start), else nothing is suspended and the note says what

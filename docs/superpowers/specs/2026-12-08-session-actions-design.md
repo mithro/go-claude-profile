@@ -169,7 +169,9 @@ All of them go through `Deps.Run`, so the tests record the commands.
 - **Restart** (running, in a pane): `claude-suspend --pane <pane>
   --restart`, which types the placeholder with `--now`, so it resumes
   without waiting for Enter. Refused when suspend would be. Suspended: the
-  same as resume. Picks up the installed Claude Code, the profile's
+  same as resume (`resumeSuspended`, an Enter to the placeholder, with no
+  claude-suspend needed; its note is `restarted <session>`, or resume's
+  reason). Picks up the installed Claude Code, the profile's
   current settings and the session's own flags.
 - **Limits** (running in a scope of its own: `limited`, and its
   scope's `cgroup.procs` holding only the session's PID and those below

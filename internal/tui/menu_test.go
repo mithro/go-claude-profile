@@ -28,7 +28,7 @@ func TestSessionMenuOrder(t *testing.T) {
 	}{
 		{"running in tmux", list[0], true, "wzRLm", map[rune]string{'z': whyNeedsSuspend, 'R': whyNeedsSuspend, 'L': "", 'm': whyNeedsSuspend}},
 		{"running in tmux, monitor", list[0], false, "wzRLm", nil},
-		{"suspended", list[2], false, "wrRm", map[rune]string{'r': ""}},
+		{"suspended", list[2], false, "wrRm", map[rune]string{'r': "", 'R': ""}}, // R resumes: no claude-suspend needed,
 		{"past in the picker", list[3], true, "rwm", map[rune]string{'w': whyNoPane}},
 		{"past, not the picker", list[3], false, "wm", nil},
 	}
@@ -48,6 +48,12 @@ func TestSessionMenuOrder(t *testing.T) {
 	s.Tmux = nil
 	if it := SessionMenu(s, true, Abilities{}).Item('w'); it == nil || it.Why != whyNoPane {
 		t.Errorf("w without a pane: %+v", it)
+	}
+	// R on a suspended session with no pane says so, as r does.
+	s = list[2]
+	s.Tmux = nil
+	if it := SessionMenu(s, false, Abilities{}).Item('R'); it == nil || it.Why != whyNoPane {
+		t.Errorf("R on a suspended session without a pane: %+v", it)
 	}
 	// The first item is chosen by Enter and acts, in the picker.
 	if m := SessionMenu(list[3], true, Abilities{}); m.Items[0].Kind != ActResume || m.Items[0].Why != "" {
