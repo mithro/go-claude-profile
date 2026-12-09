@@ -216,7 +216,7 @@ func reservedName(what, name string) *ReservedError {
 }
 
 // nameRule is a profile's or a config's name as an error says it.
-const nameRule = "use lower-case letters, digits, dashes and dots, starting with a letter or digit, with a dot or an @ never last or beside another, and one @ at most (work, platform.example.com, me@example.com)"
+const nameRule = "use lower-case letters, digits, dashes, dots and one @, starting with a letter or digit, with a dot or the @ never last or beside another (work, platform.example.com, me@example.com)"
 
 // ValidProfileName reports whether name may name a profile. Discovery
 // takes a directory ~/.claude-<name> as a profile under the same rule, so
