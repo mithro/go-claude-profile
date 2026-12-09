@@ -337,7 +337,7 @@ func (r Row) Line(v View) []Seg {
 		case c.Right:
 			text = term.FitRight(v.text, c.Width)
 		case c.Centre:
-			text = term.Fit(strings.Repeat(" ", (c.Width-term.Width(v.text))/2)+v.text, c.Width)
+			text = term.Fit(strings.Repeat(" ", max(0, c.Width-term.Width(v.text))/2)+v.text, c.Width)
 		}
 		segs = append(segs, Seg{Text: " "}, Seg{Text: text, Code: v.code})
 		used += 1 + c.Width
