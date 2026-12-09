@@ -76,10 +76,7 @@ type Line = struct {
 
 // Legend is one line per state, in the order of the states, for both help
 // screens.
-func Legend() []struct {
-	Mark          Mark
-	Word, Meaning string
-} {
+func Legend() []Line {
 	return []Line{
 		{For(Busy), "busy", "running, and working now"},
 		{For(Idle), "idle", "running, waiting for you"},

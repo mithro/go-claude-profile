@@ -14,10 +14,23 @@ type helpKey struct {
 	Style     styler
 }
 
-// helpSection is a heading and its lines, each w wide, after a blank line
-// when out already has some. Both help screens build their lines from it,
-// so a line looks the same on each.
-func helpSection(out []string, w int, heading styler, title string, keys []helpKey) []string {
+// keyWidth is the width of the key column of a help screen: its widest key
+// and a space, over all the sections, so every line has its text in the
+// same column and no key runs into its text.
+func keyWidth(sections ...[]helpKey) int {
+	w := 0
+	for _, keys := range sections {
+		for _, k := range keys {
+			w = max(w, term.Width(k.Key))
+		}
+	}
+	return w + 1
+}
+
+// helpSection is a heading and its lines, each w wide with a key column kw
+// wide (keyWidth), after a blank line when out already has some. Both help
+// screens build their lines from it, so a line looks the same on each.
+func helpSection(out []string, w, kw int, heading styler, title string, keys []helpKey) []string {
 	if len(out) > 0 {
 		out = append(out, strings.Repeat(" ", w))
 	}
@@ -28,7 +41,7 @@ func helpSection(out []string, w int, heading styler, title string, keys []helpK
 			style = plain
 		}
 		var l line
-		l.add("  "+term.Fit(k.Key, 11), style)
+		l.add("  "+term.Fit(k.Key, kw), style)
 		l.add(k.Text, plain)
 		out = append(out, render(l, w, false))
 	}
@@ -49,6 +62,8 @@ func legendKeys(mark func(marks.Mark) (string, styler)) []helpKey {
 // helpLines is the "Keys" and the "Symbols" of a help screen, w wide: the
 // keys given, and what each mark in marks.Legend means, in plain text.
 func helpLines(w int, keys []helpKey) []string {
-	out := helpSection(nil, w, bold, "Keys", keys)
-	return helpSection(out, w, bold, "Symbols", legendKeys(func(m marks.Mark) (string, styler) { return m.Text, plain }))
+	symbols := legendKeys(func(m marks.Mark) (string, styler) { return m.Text, plain })
+	kw := keyWidth(keys, symbols)
+	out := helpSection(nil, w, kw, bold, "Keys", keys)
+	return helpSection(out, w, kw, bold, "Symbols", symbols)
 }

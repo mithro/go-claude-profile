@@ -55,8 +55,8 @@ func TestPickerWaitingMark(t *testing.T) {
 	if got, want := runeIndex(stripSGR(l), symWaiting), m.leftW()-12; got != want {
 		t.Errorf("the counts start at %d, want %d: %q", got, want, stripSGR(l))
 	}
-	// A profile with nothing running has its cell in the same column: the cells after
-	// it are in the same columns.
+	// A profile with nothing running draws its count cell in the same column
+	// as one with sessions, so the cells after it stay where they are.
 	other := stripSGR(row(" other"))
 	work := stripSGR(l)
 	if got, want := runeIndex(other, symNone), runeIndex(work, symWaiting); got != want {
