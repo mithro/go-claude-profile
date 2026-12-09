@@ -328,12 +328,18 @@ before. A key that only moves the cursor in the filter leaves the session
 cursor where it is.
 
 The cursor is drawn where it is: a block after the line's end, and on a
-character that character in reverse video. The line takes as many
-columns wherever the cursor is, so the hint after it does not move as
-the cursor does. A line longer than its room scrolls in it to keep the
-cursor in sight, moving only as far as the cursor makes it. Its room is
-what the label and the hint leave; where that is under 12 columns the
-hint goes, and then the label's end.
+character that character in reverse video. A character is a rune with
+the zero-width runes after it (combining marks, the jamo of a Hangul
+syllable): the cursor moves over it, Backspace and Delete delete it, and
+the cursor is drawn on it, as one (the 200 counts runes). The line has
+a fixed room: what the label and the hint leave it, whatever is typed
+and wherever the cursor is, so the hint, at the right edge, never moves.
+A line longer than its room scrolls in it to keep the cursor in sight,
+moving only as far as the cursor makes it. Where the room would be under
+12 columns it is 12 (cutting the label's end if it must), and the hint
+is cut to what is left, not dropped: how much of it shows depends on the
+terminal and the label, never on what is typed, and "not a name that can
+be used" shows as long as a column is left for it.
 
 Quitting (`q`, Esc on the left pane, Ctrl-C; also the terminal hanging
 up, SIGTERM and SIGHUP) puts the terminal back, prints nothing and exits

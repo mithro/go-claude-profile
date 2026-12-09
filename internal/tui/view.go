@@ -149,19 +149,25 @@ const minTyped = 12
 // bold, the line with its cursor, and the hint after it. The cursor is a
 // block at the end of the line, and anywhere else the character under it
 // in reverse video. The line has the columns the label and the hint leave
-// it (the hint goes in a terminal too narrow for both, and then the end
-// of the label), and scrolls in them to keep the cursor in sight.
+// it, all of them whatever is typed, and scrolls in them to keep the
+// cursor in sight: the hint is at the right edge.
+//
+// Where that leaves the line under minTyped columns, the line has
+// minTyped (the label's end is cut when it must be, to give them), and
+// the hint is cut to what is left. How much of the hint shows, and where,
+// depends on the terminal and the label, never on what is typed; a hint
+// that is an error shows as long as a column is left for it.
 func typedLine(w int, label string, in *lineEditor, hint string, hintStyle styler) string {
 	label, hint = term.Printable(label), term.Printable(hint)
-	room := w - term.Width(label) - term.Width(hint)
-	if room < minTyped {
-		hint, room = "", w-term.Width(label)
-	}
-	if room < minTyped {
+	if w-term.Width(label) < minTyped {
 		label = term.Truncate(label, max(0, w-minTyped))
-		room = w - term.Width(label)
 	}
-	room = max(2, room)
+	free := w - term.Width(label) // for the line and the hint
+	room := free - term.Width(hint)
+	if room < minTyped {
+		room = max(2, min(minTyped, free))
+		hint = term.Truncate(" "+strings.TrimLeft(hint, " "), free-room)
+	}
 	before, under, after := in.view(room)
 	var l line
 	l.add(label, bold)
@@ -172,11 +178,10 @@ func typedLine(w int, label string, in *lineEditor, hint string, hintStyle style
 		l.add(under, rev)
 	}
 	l.add(after, plain)
-	// The line takes as many columns wherever the cursor is in it: the
-	// hint does not move as the cursor does.
-	field := min(room, runesWidth(in.text)+1)
-	if drawn := term.Width(before) + max(1, term.Width(under)) + term.Width(after); drawn < field {
-		l.add(strings.Repeat(" ", field-drawn), plain)
+	// The line takes all its room, wherever the cursor is in it and
+	// however long it is: the hint never moves.
+	if drawn := term.Width(before) + max(1, term.Width(under)) + term.Width(after); drawn < room {
+		l.add(strings.Repeat(" ", room-drawn), plain)
 	}
 	l.add(hint, hintStyle)
 	return render(l, w, false)

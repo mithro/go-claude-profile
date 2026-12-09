@@ -107,16 +107,16 @@ func TestALongLineScrollsToTheCursor(t *testing.T) {
 		press(m, '+', long)
 		checkSize(t, m, fmt.Sprint(w, " long name"))
 		s := strip([]string{footerOf(m.View())})[0]
-		// The hint stays where there is room for it beside a useful
-		// width of the line: at 100 columns, not at 72.
+		// The hint is whole where there is room for it beside a useful
+		// width of the line, at 100 columns; at 72 it is cut.
 		hint := w >= 100
-		if !strings.Contains(s, "END█") || strings.Contains(s, "Esc cancel") != hint {
+		if !strings.Contains(s, "END█") || strings.Contains(s, "Esc cancel") != hint || !strings.Contains(s, "Enter create") {
 			t.Errorf("%d: the end of a long line: %q", w, s)
 		}
 		press(m, term.KeyHome)
 		checkSize(t, m, fmt.Sprint(w, " long name, at its start"))
 		raw := footerOf(m.View())
-		if !strings.Contains(raw, "(a@example.com): \x1b[0m\x1b[7ma\x1b[0mbcdefghij") || strings.Contains(raw, "Esc cancel") != hint {
+		if !strings.Contains(raw, "(a@example.com): \x1b[0m\x1b[7ma\x1b[0mbcdefghij") || strings.Contains(raw, "Esc cancel") != hint || !strings.Contains(raw, "Enter create") {
 			t.Errorf("%d: the start of a long line: %q", w, raw)
 		}
 	}
@@ -195,5 +195,50 @@ func TestMigrateFilterIsEditedAtTheCursor(t *testing.T) {
 	pressM(m, term.KeyCtrlK, term.KeyEnter)
 	if m.typing || m.filter != "" {
 		t.Errorf("Ctrl-K from the start: typing %v filter %q", m.typing, m.filter)
+	}
+}
+
+// In a narrow terminal the hint is cut, not dropped: a refused name still
+// says so beside it, in red.
+func TestARefusedNameSaysSoAt72Columns(t *testing.T) {
+	m := testModel("")
+	m.Colour = true
+	m.Update(MsgResize{72, 14})
+	m.CheckName = func(string) string { return "invalid profile name" }
+	press(m, '+', "a b", term.KeyEnter)
+	checkSize(t, m, "refused at 72")
+	raw := footerOf(m.View())
+	if !strings.Contains(raw, "\x1b[31m not a name") {
+		t.Errorf("the refusal is not shown at 72 columns: %q", raw)
+	}
+}
+
+// Where the hint is cut, how much of it shows and where depends on the
+// width and the label only, never on what is typed; a long address in
+// the label leaves the line its columns and the hint what is left.
+func TestACutHintDoesNotMoveWithTheText(t *testing.T) {
+	label := " Name for the new profile (someone.long@example.org.uk): "
+	hint := "   not a name that can be used"
+	at := map[int]int{}
+	for _, text := range []string{"", "a", "abcdef", strings.Repeat("x", 40)} {
+		for _, w := range []int{72, 100} {
+			var e lineEditor
+			e.set(text)
+			got := strip([]string{typedLine(w, label, &e, hint, plain)})[0]
+			if term.Width(got) != w {
+				t.Errorf("%d columns, %q: %d wide: %q", w, text, term.Width(got), got)
+			}
+			// The hint is what follows the label and the line: " n…" at
+			// 72 columns, whole at 100.
+			i := len(label) + strings.Index(got[len(label):], " n")
+			if i < len(label) || !strings.HasPrefix(" not a name that can be used", strings.TrimSuffix(got[i:], "…")) {
+				t.Errorf("%d columns, %q: no hint: %q", w, text, got)
+				continue
+			}
+			if prev, ok := at[w]; ok && prev != term.Width(got[:i]) {
+				t.Errorf("%d columns, %q: the hint at column %d, not %d", w, text, term.Width(got[:i]), prev)
+			}
+			at[w] = term.Width(got[:i])
+		}
 	}
 }
