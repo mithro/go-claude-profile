@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"strings"
@@ -179,6 +180,19 @@ func monitorScreen(d Deps, w *world, read func(noTranscripts bool) monitor.Snaps
 			// leaving, not in the middle of the screen.
 			order, hidden := m.Columns()
 			saveErr = saveMonitorColumns(statePath, monitorColumns{Columns: order, Hidden: hidden})
+		}
+		if a.Kind == tui.ActGoto {
+			// The monitor goes on: tmux is told to show the session's
+			// window, and a failure is said on the monitor's footer. Not
+			// by stderr, which is the screen, and not by a send from
+			// here, which is the loop that reads msgs.
+			attach, _, err := gotoWindow(d, a.Session)
+			if err == nil && attach != nil {
+				err = errors.New("not inside tmux: the window is selected; attach to tmux to see it")
+			}
+			if err != nil {
+				go send(tui.MsgNote{Text: err.Error()})
+			}
 		}
 		if a.Kind == tui.ActRefresh {
 			select {
