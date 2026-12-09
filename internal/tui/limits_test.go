@@ -8,6 +8,7 @@ import (
 	"github.com/mithro/go-claude-profile/internal/monitor"
 	"github.com/mithro/go-claude-profile/internal/sessions"
 	"github.com/mithro/go-claude-profile/internal/term"
+	"github.com/mithro/go-claude-profile/internal/tmux"
 )
 
 func limitsMsg(s sessions.Session) MsgLimitsForm {
@@ -34,7 +35,7 @@ func formKeys(f *LimitsForm, keys ...any) (changed map[string]string, closed boo
 func TestLimitsFormWarnsAboveSlice(t *testing.T) {
 	f := NewLimitsForm(limitsMsg(sessions.Session{ID: "id-1", Label: "building", Profile: "work"}))
 	lines := strings.Join(f.Lines(120), "\n")
-	for _, want := range []string{"limits of building", "MemoryHigh    6G", "(slice infinity)", "MemoryMax     8G       (slice 16G)", "CPUQuota      infinity (slice 400%)"} {
+	for _, want := range []string{"limits of building", "MemoryHigh    6G_       (slice infinity)", "MemoryMax     8G        (slice 16G)", "CPUQuota      infinity  (slice 400%)"} {
 		if !strings.Contains(lines, want) {
 			t.Errorf("no %q in\n%s", want, lines)
 		}
@@ -45,7 +46,7 @@ func TestLimitsFormWarnsAboveSlice(t *testing.T) {
 	// MemoryMax, typed over: above the slice's, marked, and still set.
 	formKeys(f, term.KeyDown, term.KeyCtrlU, "20g")
 	line := f.Lines(120)[2]
-	if !strings.Contains(line, "MemoryMax     20g_     (slice 16G)      ! above the profile's limit") {
+	if !strings.Contains(line, "MemoryMax     20g_      (slice 16G)      ! above the profile's limit") {
 		t.Errorf("line %q", line)
 	}
 	if foot := f.Foot(120); !strings.Contains(foot, "above the profile's limit (16G)") {
@@ -184,5 +185,121 @@ func TestPickerLimitsFlow(t *testing.T) {
 	// Enter with nothing changed sets nothing and ends the action.
 	if act := press(m, term.KeyEnter); act.Kind != ActNone || m.limits != nil || m.running != "" || m.note != "limits of building: nothing changed" {
 		t.Errorf("Enter: %+v, note %q", act, m.note)
+	}
+}
+
+// The cursor's line shows infinity_ whole.
+func TestLimitsFormShowsInfinityWhole(t *testing.T) {
+	f := NewLimitsForm(limitsMsg(sessions.Session{ID: "id-1", Profile: "work"}))
+	formKeys(f, term.KeyUp, term.KeyUp)
+	if line := f.Lines(120)[4]; !strings.Contains(line, "CPUQuota      infinity_ (slice 400%)") {
+		t.Errorf("line %q", line)
+	}
+}
+
+// While the form's values are read, nothing that would hide it opens; and
+// when it opens it is drawn, so a key acts only on what is seen.
+func TestMonitorLimitsFormIsNeverHidden(t *testing.T) {
+	m := monitorWithSuspended()
+	m.rowOf(t, "session:id-00")
+	act := typeKeys(m, kRune('L'))
+	for _, r := range []rune{'?', 'o'} {
+		if typeKeys(m, kRune(r)); m.help || m.settings || !strings.Contains(m.note, "busy: limits on session-00") {
+			t.Errorf("%c while the values are read: help %v settings %v note %q", r, m.help, m.settings, m.note)
+		}
+	}
+	m.help = true // opened all the same (before this fix it could be)
+	m.Update(limitsMsg(act.Session))
+	s := stripSGR(strings.Join(m.View(), "\n"))
+	if m.help || m.limits == nil || !strings.Contains(s, "┌ limits of session-00") {
+		t.Fatalf("the form is not on screen:\n%s", s)
+	}
+	typeKeys(m, kEsc)
+	if m.limits != nil || m.running != "" || m.help {
+		t.Errorf("Esc: form %v running %q help %v", m.limits != nil, m.running, m.help)
+	}
+	// Once the form is gone, ? opens the help again.
+	if typeKeys(m, kRune('?')); !m.help {
+		t.Error("? after the form")
+	}
+}
+
+// The form closes, and its action ends, when its session ends or changes
+// state or pane, with the menu's notes.
+func TestMonitorLimitsFormClosesWhenItsSessionChanges(t *testing.T) {
+	for _, c := range []struct {
+		what, note string
+		change     func(snap *monitor.Snapshot)
+	}{
+		{"ended", "That session has ended.", func(snap *monitor.Snapshot) { snap.Sessions = snap.Sessions[1:] }},
+		{"suspended", "That session is now suspended", func(snap *monitor.Snapshot) { snap.Sessions[0].State = sessions.Suspended }},
+		{"another pane", "That session is now running", func(snap *monitor.Snapshot) {
+			snap.Sessions[0].Tmux = &tmux.Pane{Socket: "/elsewhere", PaneID: "%77"}
+		}},
+	} {
+		m := monitorWithSuspended()
+		m.rowOf(t, "session:id-00")
+		act := typeKeys(m, kRune('L'))
+		m.Update(limitsMsg(act.Session))
+		if m.limits == nil {
+			t.Fatalf("%s: no form", c.what)
+		}
+		snap := monitorSnap(3)
+		snap.Sessions[1].State = sessions.Suspended
+		c.change(&snap)
+		m.Update(MsgMonitor{Snap: snap, Full: true})
+		if m.limits != nil || m.running != "" || !strings.Contains(m.note, c.note) {
+			t.Errorf("%s: form %v running %q note %q", c.what, m.limits != nil, m.running, m.note)
+		}
+	}
+}
+
+func TestPickerLimitsFormClosesWhenItsSessionChanges(t *testing.T) {
+	m := testModel("")
+	load(m)
+	sessionCursor(t, m, 4)
+	act := press(m, 'L')
+	m.Update(limitsMsg(act.Session))
+	if m.limits == nil {
+		t.Fatal("no form")
+	}
+	// A reading with it suspended now.
+	list := defaultList()
+	list[0].State = sessions.Suspended
+	m.Update(MsgSessions{"default", list})
+	if m.limits != nil || m.running != "" || m.note != "That session is now suspended; open its menu again." {
+		t.Errorf("suspended: form %v running %q note %q", m.limits != nil, m.running, m.note)
+	}
+	// And one without it.
+	load(m)
+	act = press(m, 'L')
+	m.Update(limitsMsg(act.Session))
+	m.Update(MsgSessions{"default", defaultList()[1:]})
+	if m.limits != nil || m.running != "" || m.note != "That session has ended." {
+		t.Errorf("ended: form %v running %q note %q", m.limits != nil, m.running, m.note)
+	}
+}
+
+// Values that arrive after the person has gone on to something else open
+// no form: the flow ends with a note.
+func TestLimitsFormNotOpenedOnceMovedOn(t *testing.T) {
+	m := testModel("")
+	load(m)
+	sessionCursor(t, m, 4)
+	act := press(m, 'L')
+	press(m, '/') // typing a filter
+	m.Update(limitsMsg(act.Session))
+	if m.limits != nil || m.running != "" || m.note != "limits of building: not opened (you moved on)" {
+		t.Errorf("filter: form %v running %q note %q", m.limits != nil, m.running, m.note)
+	}
+	// The monitor, with a menu open on another session.
+	mo := monitorWithSuspended()
+	mo.rowOf(t, "session:id-00")
+	act = typeKeys(mo, kRune('L'))
+	mo.rowOf(t, "session:id-02")
+	typeKeys(mo, kEnter)
+	mo.Update(limitsMsg(act.Session))
+	if mo.limits != nil || mo.running != "" || mo.menu == nil || mo.note != "limits of session-00: not opened (you moved on)" {
+		t.Errorf("menu: form %v running %q note %q", mo.limits != nil, mo.running, mo.note)
 	}
 }

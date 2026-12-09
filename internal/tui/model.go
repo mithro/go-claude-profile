@@ -627,6 +627,27 @@ func (m *Model) closeStaleMenu() bool {
 	return true
 }
 
+// closeStaleLimits closes the limits form, as closeStaleMenu closes the
+// menu, when its session has left its profile's list or changed state or
+// pane; its action ends. It reports whether it closed.
+func (m *Model) closeStaleLimits() bool {
+	if m.limits == nil {
+		return false
+	}
+	var now *sessions.Session
+	for i, s := range m.lists[m.limits.Profile] {
+		if s.ID == m.limits.Session.ID {
+			now = &m.lists[m.limits.Profile][i]
+		}
+	}
+	note := staleNote(now, m.limits.Session)
+	if note == "" {
+		return false
+	}
+	m.limits, m.running, m.note = nil, "", note
+	return true
+}
+
 // menuSessionNow is the menu's session as the list has it now: what is
 // acted on is never the copy taken when the menu opened. Only called after
 // closeStaleMenu found it still there.
@@ -733,6 +754,7 @@ func (m *Model) Update(msg any) Action {
 			}
 		}
 		defer m.closeStaleMenu()
+		defer m.closeStaleLimits()
 		if t.Profile == m.Selected() && m.pendingResume && m.focus == focusRight {
 			m.pendingResume = false
 			if i := m.firstPast(); i >= 0 {
@@ -785,7 +807,13 @@ func (m *Model) Update(msg any) Action {
 		m.running, m.note = "", t.Note
 		return Action{Kind: ActRefresh, Quiet: true}
 	case MsgLimitsForm:
-		m.menu, m.limits, m.note = nil, NewLimitsForm(t), ""
+		switch {
+		case m.mode == modeName, m.mode == modeFilter, m.menu != nil && m.menuSession.ID != t.Session.ID:
+			m.running, m.note = "", movedOn(t)
+		default:
+			m.menu, m.limits, m.note = nil, NewLimitsForm(t), ""
+			m.closeStaleLimits()
+		}
 	}
 	return Action{}
 }
@@ -806,6 +834,9 @@ func (m *Model) key(k term.Key) Action {
 	}
 	m.note = ""
 	if m.limits != nil {
+		if m.closeStaleLimits() {
+			return Action{}
+		}
 		return limitsKey(&m.limits, &m.running, &m.note, k)
 	}
 	if m.menu != nil {

@@ -75,6 +75,10 @@ type Monitor struct {
 	// limits is the limits form, open from its MsgLimitsForm until it is
 	// left; running is its action all the while.
 	limits *LimitsForm
+	// limitsAsked: L was chosen and its form's values are being read.
+	// Nothing that would hide the form when it opens (the columns, the
+	// help) is opened meanwhile.
+	limitsAsked bool
 }
 
 func NewMonitor() *Monitor {
@@ -143,10 +147,24 @@ func (m *Monitor) Update(msg any) Action {
 	case MsgNote:
 		m.note = t.Text
 	case MsgDone:
-		m.running, m.note = "", t.Note
+		m.running, m.note, m.limitsAsked = "", t.Note, false
 		return Action{Kind: ActRefresh, Quiet: true}
 	case MsgLimitsForm:
-		m.menu, m.limits, m.note = nil, NewLimitsForm(t), ""
+		m.limitsAsked = false
+		var now *sessions.Session
+		if s := m.sessionByID(t.Session.ID); s != nil {
+			now = &s.Session
+		}
+		switch {
+		case m.menu != nil && m.menuID != t.Session.ID:
+			m.running, m.note = "", movedOn(t)
+		case staleNote(now, t.Session) != "":
+			m.running, m.note = "", staleNote(now, t.Session)
+		default:
+			// Nothing is left over it: keys go to the form, so it is drawn.
+			m.menu, m.settings, m.help = nil, false, false
+			m.limits, m.note = NewLimitsForm(t), ""
+		}
 	case MsgResize:
 		if t.W > 0 && t.H > 0 {
 			m.W, m.H = t.W, t.H
@@ -177,6 +195,16 @@ func (m *Monitor) Update(msg any) Action {
 					m.menu, m.note = nil, "That session is now "+s.State+"; open its menu again."
 				}
 			}
+			if m.limits != nil {
+				// The same for the form, which ends its action.
+				var now *sessions.Session
+				if s := m.sessionByID(m.limits.Session.ID); s != nil {
+					now = &s.Session
+				}
+				if note := staleNote(now, m.limits.Session); note != "" {
+					m.limits, m.running, m.note = nil, "", note
+				}
+			}
 		}
 	case term.Key:
 		if t.Type != term.KeyFocusIn && t.Type != term.KeyFocusOut {
@@ -204,6 +232,8 @@ func (m *Monitor) Update(msg any) Action {
 			}
 		case t.Type == term.KeyEsc, t.Type == term.KeyRune && t.Rune == 'q':
 			return Action{Kind: ActQuit}
+		case m.limitsAsked && t.Type == term.KeyRune && (t.Rune == 'o' || t.Rune == '?'):
+			m.note = "busy: " + string(m.running)
 		case t.Type == term.KeyRune && t.Rune == 'o':
 			m.settings, m.setCur = true, 0
 		case t.Type == term.KeyRune && t.Rune == '?':
@@ -340,6 +370,9 @@ func (m *Monitor) choose(it MenuItem, s monitor.Session) Action {
 	}
 	act, note := m.running.start(it.Kind, s.Profile, s.Session)
 	m.note = note
+	if act.Kind == ActLimits {
+		m.limitsAsked = true
+	}
 	return act
 }
 

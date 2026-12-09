@@ -25,7 +25,7 @@ type MsgLimitsForm struct {
 // typing moves nothing; a value longer than its cell shows its end.
 const (
 	limitNameW  = 13 // MemorySwapMax
-	limitValueW = 8  // infinity
+	limitValueW = 9  // infinity_ (the cursor's line)
 	limitSliceW = 16 // (slice infinity)
 	limitBase   = limitNameW + 1 + limitValueW + 1 + limitSliceW
 	warnAbove   = " ! above the profile's limit"
@@ -122,7 +122,9 @@ func (f *LimitsForm) rows(bw int) []boxRow {
 		}
 		head := term.Fit(p, limitNameW) + " " + term.FitLeft(shown, limitValueW) +
 			" " + term.Fit("(slice "+f.Slice[p]+")", limitSliceW)
-		head = term.Truncate(head, iw)
+		// One column is always left for a mark's sign: on the monitor's
+		// narrowest screen the slice's cell gives it up.
+		head = term.Truncate(head, min(max(iw-1, 0), limitBase))
 		rows[i] = boxRow{head: head}
 		mark := ""
 		if _, err := f.check(i); err != nil {
@@ -209,4 +211,24 @@ func limitsKey(form **LimitsForm, running *actionRunning, note *string, k term.K
 		return Action{}
 	}
 	return Action{Kind: ActLimits, Profile: f.Profile, Session: f.Session, Keeps: true, Limits: changed}
+}
+
+// staleNote is why a menu or form made for the session was, now that it is
+// now (nil: gone), must close: it has ended, or is in another state or
+// tmux pane, so what it would do would act on something else. "" when it
+// is as it was.
+func staleNote(now *sessions.Session, was sessions.Session) string {
+	switch {
+	case now == nil:
+		return "That session has ended."
+	case now.State != was.State || !samePane(*now, was):
+		return "That session is now " + now.State + "; open its menu again."
+	}
+	return ""
+}
+
+// movedOn is the note when a form's values arrive after the person has
+// gone on to something else: the form is not opened, and its action ends.
+func movedOn(t MsgLimitsForm) string {
+	return "limits of " + sessionTitle(t.Session) + ": not opened (you moved on)"
 }

@@ -59,7 +59,7 @@ func cmdLimits(args []string, d Deps) int {
 	}
 	ms, sl, err := limitsOf(d, w, s)
 	if err != nil {
-		return fail(d, errors.New(err.Error()))
+		return fail(d, err)
 	}
 	if len(values) == 0 {
 		in, of := ms.Limits.Props(), sl.Limits.Props()
@@ -71,7 +71,7 @@ func cmdLimits(args []string, d Deps) int {
 	}
 	note, err := setLimits(d, ms, values)
 	if err != nil {
-		return fail(d, errors.New(err.Error()))
+		return fail(d, err)
 	}
 	fmt.Fprintln(d.Stdout, note)
 	return exitOK

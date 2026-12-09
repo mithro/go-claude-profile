@@ -181,13 +181,19 @@ All of them go through `Deps.Run`, so the tests record the commands.
   (`limitsOf`, `setLimits`, the command `claude-profile limits SESSION
   [PROP=VALUE…]`), `internal/tui/limits.go` (`LimitsForm`).
   The form is a box drawn as the menu is (`drawBox`), one line a
-  property in fixed cells, `MemoryHigh    6G       (slice infinity)`,
+  property in fixed cells, `MemoryHigh    6G        (slice infinity)`,
   then a mark: `✗` for a value that does not parse (its reason on the
   footer; Enter waits), `! above the profile's limit` for one above the
   slice's (still set; `infinity` is never marked, the slice's then
   holds); on the monitor's narrowest screen the mark is its sign alone.
   ↑↓ (Tab) move, typing edits the cursor's line (Backspace, Ctrl-U),
   Enter sets, Esc leaves. `L` is on running sessions' menus only.
+  The form closes, ending its action, when its session ends or changes
+  state or pane (the menu's check and notes); values that arrive after
+  the person moved on (a menu on another session, a typing mode) open
+  no form (`not opened (you moved on)`); in the monitor `o` and `?` are
+  refused while the values are read, and close when they arrive, so the
+  form is never hidden while it takes the keys.
 - **Move**: choose the profile (the migrate picker's list), then: a
   running session is suspended (refused when suspend would be), moved with
   `internal/migrate` (`--move`), and resumed by Enter to its
