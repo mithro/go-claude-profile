@@ -717,8 +717,9 @@ Chrome), wherever that now is.
 
 **Settings** (`o`) list the columns: `↑` `↓` choose one, `-` and `+` (or
 `←` `→`) move it left and right, space shows or hides it, `0` puts the
-default back, and Esc, Enter, `o` or `q` close the list. `s` and `c`, the keys of earlier versions, say `Columns: o.` in the footer and do nothing else. The order and
-what is hidden are kept in `$XDG_STATE_HOME/claude-profile/monitor.json`
+default back, and Esc, Enter, `o` or `q` close the list. `s` and `c`, the
+keys of earlier versions, say `Columns: o.` in the footer and do nothing
+else. The order and what is hidden are kept in `$XDG_STATE_HOME/claude-profile/monitor.json`
 (`~/.local/state/…`) for the next time, and `--once` uses them too, with
 as many columns as fit the terminal's width, or every one when its
 output is not a terminal.
@@ -743,7 +744,14 @@ leaving, by terminals that keep one), and in tmux the window is named
 it again, when its `automatic-rename` is on), unless it has been named
 something else meanwhile.
 
-Keys, as in the picker: `?` opens the help (keys and symbols; Esc, `?` or `q` close it), `o` the columns, `Ctrl-R` reads again, `q` or Esc quits. `Enter` is listed and does nothing yet. `r` is resume, as in the picker: on a suspended session it says `Resume needs claude-suspend.`, on any other row `Read again: Ctrl-R.`; a note stays on the footer line until the next key.
+Keys, as in the picker: `?` opens the help (keys and symbols; Esc, `?` or
+`q` close it), `o` the columns, `Ctrl-R` reads again, `q` or Esc quits.
+`Enter` is listed and does nothing yet. `r` is resume, as in the picker:
+on a suspended session it says `Resume needs claude-suspend.`, on any
+other row `Read again: Ctrl-R.`; a note stays on the footer line until
+the next key.
+
+Where the screen cannot open (stdin
 is not a terminal), `monitor` is a usage error that names `--once` and
 `--json`. Besides its columns file and the tmux window's name, the monitor
 changes nothing: it starts and stops nothing.
