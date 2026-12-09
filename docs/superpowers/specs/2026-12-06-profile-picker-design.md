@@ -346,13 +346,12 @@ letters. ESC and a key in one read is Alt+key, which the picker ignores.
 Every key of a read is acted on, also those after one the picker stays
 open for.
 
-The decoder is shared with `migrate`'s picker, which asks the terminal
-for bracketed paste, so it knows the two marks of a paste (`ESC [ 200 ~`,
-`ESC [ 201 ~`). The profile picker, the monitor and the list of colours
-never ask for that mode, and on a terminal that is not in it nothing
-changes for them. On a
-terminal another program left in it, a paste arrives marked all the same,
-and what is between the marks is then no longer typing: its line ends,
+The decoder is shared with `migrate`'s picker. Every screen asks the
+terminal for bracketed paste (`RunMigrate`, and `RunScreen` for the
+profile picker, the monitor and the list of colours), so it knows the two
+marks of a paste (`ESC [ 200 ~`, `ESC [ 201 ~`). A terminal that does not
+know the mode delivers a paste as typing. Where it is marked, what is
+between the marks is no longer typing: its line ends,
 control characters and escape sequences are no keys (before, the marks
 were two ignored sequences and the rest was typed, so a pasted line end
 was Enter, which launches, or in the list of colours chooses one). Its
@@ -856,7 +855,9 @@ the picker:
   code, and so is leaving nothing reading the terminal. `RunMigrate`
   passes the bracketed-paste switches as the `enter` and `leave` strings
   the monitor passes its focus-report switches in, and one more argument,
-  `guarded`, which is all that differs below.
+  `guard`, which is all that differs below: `guardAll` for `RunMigrate`,
+  `guardAsk` for `RunScreen` (`guardNone`, no care at all, is no
+  screen's now).
 - **Not the same for keys that arrive together.** The profile picker
   applies every key of one read, and takes what was typed before it came
   up: Enter, Enter repeats the last choice, also typed ahead. Nothing it
@@ -865,19 +866,33 @@ the picker:
   profile), so it is left so. `migrate`'s picker ends in a move, and a
   question of it is answered only by keys typed after it was drawn:
   `Migrate.Update` returns `ActAsk` when the question changes, and
-  `runScreen`, when guarded, then takes no more of that read, draws, and
+  `runScreen`, guarded, then takes no more of that read, draws, and
   has the reading goroutine discard what it holds and what the terminal
   holds unread (`term.FlushInput`) before a key is read again. The
   request reaches the reader through a pipe it waits on beside the
-  terminal; only a guarded loop makes that pipe. A guarded loop also
-  discards the terminal's unread input once more as it leaves. Not
-  guarded (the profile picker, the monitor, the list of colours),
-  nothing typed is ever discarded, at the start, between screens or on leaving
-  (`TestRunLeavesTheProfilePickersInputAlone`,
-  `TestRunProfilePickerLeavesWhatItDidNotReadOnTheTerminal`).
-  `RunMigrate` also asks for bracketed paste, and `term.Decoder` gives
-  what is pasted as characters marked `Paste`, which `Migrate` takes for
-  no key. The rule and what it leaves open are in the migrate design,
+  terminal; only a guarded loop makes that pipe. `RunMigrate`'s
+  `guardAll` also treats its first question so (what was typed before
+  the picker came up is discarded) and discards the terminal's unread
+  input once more as it leaves. The profile picker and the monitor ask
+  questions too (a session action's, such as a move's), and `RunScreen`'s
+  `guardAsk` does the same at each of them, and only then: with no
+  question, nothing typed is ever discarded, at the start, between
+  screens or on leaving (`TestRunScreenDiscardsOnlyAtAQuestion`,
+  `TestRunLeavesTheProfilePickersInputAlone`,
+  `TestRunProfilePickerLeavesWhatItDidNotReadOnTheTerminal`). Both ask
+  for bracketed paste, and `term.Decoder` gives what is pasted as
+  characters marked `Paste`, which `Migrate` takes for no key.
+- **Actions in the background.** A session action chosen in the
+  profile picker or the monitor (suspend, resume of a suspended
+  session, restart, limits, move: `Action.Background`) keeps the screen
+  (`Keeps`); the `stay` function runs it in a goroutine
+  (`internal/cli/background.go`), which sends `MsgDone` with its one
+  line when it ends. The screen shows that line on its footer and
+  returns `ActRefresh` (`Quiet`: no "Reloaded." over it). Only one runs
+  at a time: a second chosen before the first's `MsgDone` is refused
+  with `busy: <action> on <session>`, not queued
+  (`TestOneActionAtATime`). A resume of a past session in the picker is
+  not one of them: it ends the picker and starts Claude, as before. The rule and what it leaves open are in the migrate design,
   "Picking".
 - **The same rule for the screen.** `View` is exactly H lines of exactly W
   columns; every cell has a fixed width; a value not yet known is a dim

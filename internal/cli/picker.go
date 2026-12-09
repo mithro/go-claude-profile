@@ -380,6 +380,10 @@ func pick(d Deps, w *world, o launchOpts, note string, tty *os.File) (selection,
 		}()
 	}
 	stay := func(a tui.Action) {
+		if a.Background() {
+			background(d, a, send)
+			return
+		}
 		switch a.Kind {
 		case tui.ActRefresh:
 			again := *w
@@ -392,7 +396,9 @@ func pick(d Deps, w *world, o launchOpts, note string, tty *os.File) (selection,
 			cancel = make(chan struct{})
 			m.Load++
 			loadPicker(d, &again, d.Env, m.Selected(), m.Load, msgs, done, cancel)
-			send(tui.MsgNote{Text: "Reloaded."})
+			if !a.Quiet {
+				send(tui.MsgNote{Text: "Reloaded."})
+			}
 		case tui.ActSetChrome:
 			if p, _ := profile.Find(w.profiles, a.Profile); p.Reserved() {
 				send(tui.MsgNote{Text: "Not changed: " + w.reserved(p, "sets no Chrome").Error()})

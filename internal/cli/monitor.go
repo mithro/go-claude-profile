@@ -196,6 +196,9 @@ func monitorScreen(d Deps, w *world, read func(noTranscripts bool) monitor.Snaps
 				go send(tui.MsgNote{Text: err.Error()})
 			}
 		}
+		if a.Background() {
+			background(d, a, func(msg any) { send(msg) })
+		}
 		if a.Kind == tui.ActRefresh {
 			select {
 			case wake <- struct{}{}:

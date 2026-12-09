@@ -124,15 +124,17 @@ const (
 	ActSetChrome  // make Chrome the default of Profile; the picker stays
 	ActRefresh    // load everything again; the picker stays
 	ActMigrate    // migrate's picker only: everything is chosen (Migrate.Chosen)
-	// ActAsk: migrate's picker only. Another question is now the one shown;
-	// the picker stays. Nothing typed before that question is drawn may
-	// answer it: the loop drops it (see run).
+	// ActAsk: another question is now the one shown; the screen stays.
+	// Nothing typed before that question is drawn may answer it: the loop
+	// drops it (see RunScreen and RunMigrate).
 	ActAsk
 	// ActColumns: the monitor only. Its columns were put in another order
 	// or shown or hidden (Monitor.Columns), to be kept; it stays.
 	ActColumns
-	// The session menu's actions that plan C makes real; no screen returns
-	// them yet, because the items that carry them have a Why.
+	// The session menu's actions on Session. Chosen from a screen they
+	// keep it (Keeps) and run in the background (Background), one at a
+	// time; MsgDone says when one has ended. ActResume is also the
+	// picker's resume of a past session, which ends it.
 	ActSuspend
 	ActRestart
 	ActLimits
@@ -158,9 +160,36 @@ type Action struct {
 	Remember string
 	Did      string
 	// Keeps: the screen goes on although Kind alone would end it (the
-	// monitor, going to a session's window).
+	// monitor, going to a session's window; an action in the background).
 	Keeps bool
+	// Limits are ActLimits' values, by property (MemoryHigh, CPUQuota…).
+	Limits map[string]string
+	// To is ActMove's profile.
+	To string
+	// Quiet: an ActRefresh that says nothing when it is done, because the
+	// footer has something to say already (an action's MsgDone).
+	Quiet bool
 }
+
+// Background reports whether the action is one a screen stays for while it
+// runs, which it shows the end of with MsgDone: only one such runs at a time.
+func (a Action) Background() bool {
+	return a.Keeps && actionNames[a.Kind] != ""
+}
+
+// actionNames are the session actions that run in the background, by the
+// name the screens give them.
+var actionNames = map[ActionKind]string{
+	ActSuspend: "suspend",
+	ActResume:  "resume",
+	ActRestart: "restart",
+	ActLimits:  "limits",
+	ActMove:    "move",
+}
+
+// ActionName is the name of a session action ("suspend"), "" for another
+// kind.
+func ActionName(k ActionKind) string { return actionNames[k] }
 
 // Stays reports whether the picker goes on after the action.
 func (a Action) Stays() bool {
@@ -202,6 +231,11 @@ type (
 	}
 	// MsgNote is a line for the bottom of the screen.
 	MsgNote struct{ Text string }
+	// MsgDone is sent when an action in the background has ended: Note is
+	// its one line, what was done or why not, for the footer. Session is
+	// the ID of the session it was on. The screen reads everything again
+	// (ActRefresh), and may start another action.
+	MsgDone struct{ Session, Note string }
 	// MsgTmux is the tmux session the picker itself runs in.
 	MsgTmux struct{ Session string }
 	// MsgResize is the terminal's new size.
@@ -305,6 +339,8 @@ type Model struct {
 	// Can is what the machine can do beyond claude-profile itself; the menus
 	// are made with it.
 	Can Abilities
+	// running is the action in the background, until its MsgDone.
+	running actionRunning
 }
 
 // New makes a model. last is the key of the row to start on.
@@ -627,12 +663,20 @@ func (m *Model) choose(it MenuItem, s sessions.Session) Action {
 	case ActGoto:
 		return Action{Kind: ActGoto, Profile: r.Profile, Session: s}
 	case ActResume:
+		if s.State != sessions.Past {
+			break // a suspended session, resumed where it is
+		}
 		if m.refuseReserved(r) {
 			return Action{}
 		}
 		return m.resumeAction(r, s)
 	}
-	return Action{}
+	if ActionName(it.Kind) == "" {
+		return Action{}
+	}
+	act, note := m.running.start(it.Kind, r.Profile, s)
+	m.note = note
+	return act
 }
 
 // refuseReserved says, on a reserved profile's row, that nothing is done
@@ -731,6 +775,9 @@ func (m *Model) Update(msg any) Action {
 		m.TmuxSession = t.Session
 	case MsgNote:
 		m.note = t.Text
+	case MsgDone:
+		m.running, m.note = "", t.Note
+		return Action{Kind: ActRefresh, Quiet: true}
 	}
 	return Action{}
 }

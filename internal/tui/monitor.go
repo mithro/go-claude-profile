@@ -70,6 +70,8 @@ type Monitor struct {
 	// Can is what the machine can do beyond claude-profile itself; the menus
 	// are made with it.
 	Can Abilities
+	// running is the action in the background, until its MsgDone.
+	running actionRunning
 }
 
 func NewMonitor() *Monitor {
@@ -137,6 +139,9 @@ func (m *Monitor) Update(msg any) Action {
 	switch t := msg.(type) {
 	case MsgNote:
 		m.note = t.Text
+	case MsgDone:
+		m.running, m.note = "", t.Note
+		return Action{Kind: ActRefresh, Quiet: true}
 	case MsgResize:
 		if t.W > 0 && t.H > 0 {
 			m.W, m.H = t.W, t.H
@@ -323,7 +328,12 @@ func (m *Monitor) choose(it MenuItem, s monitor.Session) Action {
 		// is still there to come back to.
 		return Action{Kind: ActGoto, Profile: s.Profile, Session: s.Session, Keeps: true}
 	}
-	return Action{}
+	if ActionName(it.Kind) == "" {
+		return Action{}
+	}
+	act, note := m.running.start(it.Kind, s.Profile, s.Session)
+	m.note = note
+	return act
 }
 
 // settingsKey is a key while the list of columns is open.

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -75,7 +76,7 @@ const reservedNoteText = "default is reserved for Claude Desktop: nothing is sta
 // wantRefused checks a key did nothing but say why.
 func wantRefused(t *testing.T, m *Model, what string, act Action) {
 	t.Helper()
-	if act.Kind != ActNone || act != (Action{}) {
+	if act.Kind != ActNone || !reflect.DeepEqual(act, Action{}) {
 		t.Errorf("%s: did %+v, want nothing", what, act)
 	}
 	if m.note != reservedNoteText {
@@ -186,7 +187,7 @@ func TestReservedProfileEnterDoesNothingButGoto(t *testing.T) {
 
 	// Enter Enter, which repeats the last use: a new session, or a resume.
 	m = onReserved(t)
-	if act := press(m, term.KeyEnter); act != (Action{}) {
+	if act := press(m, term.KeyEnter); !reflect.DeepEqual(act, Action{}) {
 		t.Fatalf("the first Enter did %+v", act)
 	}
 	wantRefused(t, m, "Enter Enter", press(m, term.KeyEnter))
@@ -204,7 +205,7 @@ func TestReservedProfileCanStillBeLookedAt(t *testing.T) {
 		"Enter on its row": {term.KeyEnter, term.KeyDown, term.KeyDown, term.KeyDown, term.KeyEnter},
 	} {
 		m := onReserved(t)
-		if act := press(m, keys...); act != (Action{}) {
+		if act := press(m, keys...); !reflect.DeepEqual(act, Action{}) {
 			t.Errorf("%s: %+v", name, act)
 		}
 		if s := screen(m); m.mode != modeInventory || !strings.Contains(s, "default: plugins, skills, MCP servers") || !strings.Contains(s, "a@m") {
@@ -212,7 +213,7 @@ func TestReservedProfileCanStillBeLookedAt(t *testing.T) {
 		}
 		checkSize(t, m, name)
 		// Its settings are not opened from there either.
-		if act := press(m, 's'); act != (Action{}) || m.note != reservedNoteText {
+		if act := press(m, 's'); !reflect.DeepEqual(act, Action{}) || m.note != reservedNoteText {
 			t.Errorf("%s, s in the inventory: %+v, note %q", name, act, m.note)
 		}
 		press(m, term.KeyEsc)
@@ -395,7 +396,7 @@ func TestNewDoesNotStartOnTheReservedProfile(t *testing.T) {
 			t.Errorf("a digit beside the reserved profile:\n%s", s)
 		}
 		for _, keys := range [][]any{{'n'}, {term.KeyEnter, term.KeyEnter}, {'1'}, {'1', 'n'}} {
-			if act := press(m, keys...); act != (Action{}) {
+			if act := press(m, keys...); !reflect.DeepEqual(act, Action{}) {
 				t.Errorf("last %q, %v: %+v", last, keys, act)
 			}
 			press(m, term.KeyEsc)

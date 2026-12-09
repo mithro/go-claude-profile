@@ -1078,3 +1078,82 @@ func TestPickerCanReachesTheMenu(t *testing.T) {
 		t.Errorf("z still needs claude-suspend")
 	}
 }
+
+// Review focus 5: a second action chosen while one is still running in the
+// background is refused, with what runs and on what, and not queued; once
+// the first has ended (MsgDone) another may start. In both screens.
+func TestOneActionAtATime(t *testing.T) {
+	suspend := MenuItem{Key: 'z', Label: "suspend", Kind: ActSuspend}
+	restart := MenuItem{Key: 'R', Label: "restart", Kind: ActRestart}
+	check := func(t *testing.T, choose func(MenuItem, string) Action, update func(any) Action, note func() string) {
+		t.Helper()
+		act := choose(suspend, "id-a")
+		if act.Kind != ActSuspend || act.Session.ID != "id-a" || !act.Stays() || !act.Background() {
+			t.Fatalf("the first action: %+v", act)
+		}
+		for _, id := range []string{"id-b", "id-a"} {
+			if act := choose(restart, id); act.Kind != ActNone || note() != "busy: suspend on first" {
+				t.Errorf("a second action on %s: %+v, note %q", id, act, note())
+			}
+		}
+		if act := update(MsgDone{Session: "id-a", Note: "suspended first"}); act.Kind != ActRefresh || !act.Quiet || note() != "suspended first" {
+			t.Errorf("MsgDone: %+v, note %q", act, note())
+		}
+		// Nothing was queued: the refused one is not started now.
+		if act := update(MsgNote{Text: "later"}); act.Kind != ActNone {
+			t.Errorf("after MsgDone: %+v", act)
+		}
+		if act := choose(restart, "id-b"); act.Kind != ActRestart || act.Session.ID != "id-b" || !act.Background() {
+			t.Errorf("an action after the first ended: %+v", act)
+		}
+	}
+	sessionsAB := []sessions.Session{
+		sess("default", "id-a", sessions.Running, "idle", "first", time.Minute),
+		sess("default", "id-b", sessions.Running, "idle", "", time.Minute),
+	}
+	t.Run("picker", func(t *testing.T) {
+		m := testModel("")
+		load(m)
+		m.Update(MsgSessions{"default", sessionsAB})
+		sessionCursor(t, m, 0)
+		byID := func(id string) sessions.Session {
+			for _, s := range sessionsAB {
+				if s.ID == id {
+					return s
+				}
+			}
+			t.Fatalf("no session %s", id)
+			return sessions.Session{}
+		}
+		check(t, func(it MenuItem, id string) Action { return m.choose(it, byID(id)) }, m.Update, func() string { return m.note })
+		// The refusal is drawn on the footer.
+		m.choose(restart, byID("id-a"))
+		if s := screen(m); !strings.Contains(s, "busy: restart on id-b") {
+			t.Errorf("the refusal is not shown:\n%s", s)
+		}
+	})
+	t.Run("monitor", func(t *testing.T) {
+		m := NewMonitor()
+		m.Update(MsgResize{120, 20})
+		snap := monitorSnap(2)
+		snap.Sessions[0].ID, snap.Sessions[0].Label = "id-a", "first"
+		snap.Sessions[1].ID, snap.Sessions[1].Label = "id-b", ""
+		m.Update(MsgMonitor{Snap: snap, Full: true})
+		check(t, func(it MenuItem, id string) Action { return m.choose(it, *m.sessionByID(id)) }, m.Update, func() string { return m.note })
+		m.choose(restart, *m.sessionByID("id-a"))
+		if got := stripSGR(m.View()[m.H-1]); !strings.Contains(got, "busy: restart on id-b") {
+			t.Errorf("the refusal is not shown: %q", got)
+		}
+	})
+}
+
+// A resume of a past session still ends the picker, as it did; it is not
+// an action in the background.
+func TestPickerResumeOfAPastSessionEndsIt(t *testing.T) {
+	m := testModel("")
+	load(m)
+	sessionCursor(t, m, 7)
+	if act := press(m, 'r'); act.Kind != ActResume || act.Stays() || act.Background() {
+		t.Errorf("r on a past session: %+v", act)
+	}
+}

@@ -898,6 +898,36 @@ func TestMonitorCanReachesTheMenu(t *testing.T) {
 	}
 }
 
+// The end of an action in the background is said on the footer, which
+// keeps it through the readings that follow until a key is pressed, and
+// everything is read again.
+func TestDoneShowsItsNote(t *testing.T) {
+	m := monitorWithSuspended()
+	foot := func() string { return stripSGR(m.View()[m.H-1]) }
+	if act := m.Update(MsgDone{Session: "id-00", Note: "suspended session-00"}); act.Kind != ActRefresh || !act.Stays() || !act.Quiet {
+		t.Errorf("MsgDone: %+v", act)
+	}
+	m.Update(MsgMonitor{Snap: monitorSnap(3), Full: true})
+	if !strings.Contains(foot(), "suspended session-00") {
+		t.Errorf("the footer: %q", foot())
+	}
+	typeKeys(m, kDown)
+	if strings.Contains(foot(), "suspended session-00") {
+		t.Errorf("a key left the note: %q", foot())
+	}
+
+	p := testModel("")
+	load(p)
+	if act := p.Update(MsgDone{Session: "id-busy", Note: "restart: input box not empty"}); act.Kind != ActRefresh || !act.Quiet {
+		t.Errorf("the picker's MsgDone: %+v", act)
+	}
+	load(p)
+	if s := screen(p); !strings.Contains(s, "restart: input box not empty") {
+		t.Errorf("the picker does not show the note:\n%s", s)
+	}
+	checkSize(t, p, "with the note")
+}
+
 // On the shortest screens the menu still shows both its borders and the
 // cursor's item, which it scrolls to; every line is the screen's width.
 func TestMenuFitsTheShortestScreens(t *testing.T) {

@@ -50,10 +50,7 @@ func SessionMenu(s sessions.Session, inPicker bool, can Abilities) Menu {
 	if can.Suspend {
 		suspendWhy = whyNotYet // plan C makes these real
 	}
-	title := s.Label
-	if title == "" {
-		title = s.ID
-	}
+	title := sessionTitle(s)
 	var items []MenuItem
 	add := func(key rune, label string, kind ActionKind, why string) {
 		items = append(items, MenuItem{Key: key, Label: label, Kind: kind, Why: why})
@@ -91,6 +88,30 @@ func SessionMenu(s sessions.Session, inPicker bool, can Abilities) Menu {
 		items = append([]MenuItem{it}, append(items[:first:first], items[first+1:]...)...)
 	}
 	return Menu{Title: title, Items: items}
+}
+
+// sessionTitle is what the screens call s in its menu and their notes: its
+// label, else its ID.
+func sessionTitle(s sessions.Session) string {
+	if s.Label != "" {
+		return s.Label
+	}
+	return s.ID
+}
+
+// actionRunning is the action a screen has running in the background:
+// "" for none, else "<action> on <session>".
+type actionRunning string
+
+// start is the action kind on s, in profile, to run in the background. With
+// one running already it is no action, and note says which: a second is
+// refused, not queued (it would act on what the first has changed).
+func (r *actionRunning) start(kind ActionKind, profile string, s sessions.Session) (act Action, note string) {
+	if *r != "" {
+		return Action{}, "busy: " + string(*r)
+	}
+	*r = actionRunning(ActionName(kind) + " on " + sessionTitle(s))
+	return Action{Kind: kind, Profile: profile, Session: s, Keeps: true}, ""
 }
 
 func slicesIndexKey(items []MenuItem, key rune) int {
