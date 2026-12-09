@@ -625,7 +625,22 @@ stands against the profile's config.
   each matched to its row (an `enabledPlugins` entry or an install to its
   plugin, an MCP server or connector by name, a link in `skills/` to the
   skills under it), never worked out again, so the two cannot drift. A
-  test runs both on the same profiles.
+  test runs both on the same profiles and compares, by name, the
+  differences behind each `✗` and the other differences with `doctor`'s
+  lines. The exception is connectors only Claude Code reports (`doctor`
+  asks `claude mcp list`). One difference can stand behind several `✗`
+  (a link over a group of skills), so the totals can be more than
+  `doctor`'s count.
+- **Connectors carry their own deny list.** A connector the profile's
+  `deniedMcpServers` and its config's (after `ForProfile`) deny
+  differently, compared without case, is `✗` `differs` on its own row
+  (one only the config denies is a row with state `absent`), and those
+  rows take `doctor`'s `settings.json deniedMcpServers` difference; it
+  stays under Settings and files only when entries that are no
+  connector's differ too. `disableClaudeAiConnectors` stays there.
+- **Empty rows are left out** of the table (a plugin off and not
+  installed in every column shown), and so is a heading left with none;
+  the JSON lists them.
 - **Settings and files.** Every difference `doctor` reports that no row
   takes (a `settings.json` key, `CLAUDE.md`, a link outside `skills/` or
   to a hidden entry of it, `settings.json` being a link) is a row of a

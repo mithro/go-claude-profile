@@ -1452,57 +1452,60 @@ claude.ai connector or skill, one column per profile.
 name that is no profile's is a usage error (exit 2).
 
 ```
-                                  work       personal
-                                  standard   —
+                           work       personal
+                           standard   —
 Plugins
   claude-plugins-official
-    clangd-lsp                    - 1.0.0    - 1.0.0
-    code-review                   ✓ 1.0.1    ✓ 1.0.1
-    playground                               ! not installed
-    superpowers                   ✗ 5.0.7    ✓ 5.0.7
+    clangd-lsp             - 1.0.0    - 1.0.0
+    code-review            ✓ 1.0.1    ✓ 1.0.1
+    playground                        ! not installed
+    superpowers            ✗ 5.0.7    ✓ 5.0.7
 MCP servers
   user scope
-    notes                         ✗
-    playwright                    ✓ http     ✓ http
-    scratch                       + stdio
+    notes                  ✗
+    playwright             ✓ http     ✓ http
+    scratch                + stdio
   claude.ai connectors
-    Gmail                         ✓          ✓
-    Google Drive                  - denied   - denied
-    Slack                         ✗
+    Gmail                  ✓          ✓
+    Google Drive           ✗ denied   - denied
+    Slack                  ✗
 Skills
   user scope
-    my-notes                      ✓ dir      ✓ dir
-    writing-plans                 ✓ link
+    my-notes               ✓ dir      ✓ dir
+    writing-plans          ✓ link
   claude.ai synced
-    brand-guidelines              ✓ dir      ✓ dir
+    brand-guidelines       ✓ dir      ✓ dir
 Settings and files
-  settings.json deniedMcpServers  ✗ differs
-  settings.json model             ✗ differs
+  settings.json model      ✗ differs
 
 Totals
-✓                                 6          6
-✗                                 5          0
-+                                 1          0
--                                 2          2
-!                                 0          1
+✓                          6          6
+✗                          5          0
++                          1          0
+-                          1          2
+!                          0          1
 
 Legend: ✓ as its config has it (or no config)  ✗ doctor reports a difference  + not in its config, doctor only notes it  - installed or known, and off  ! on, and not installed
 ```
 
 **A cell is `✗` exactly when `doctor` reports that thing as a
-difference, and `+` only for what `doctor` notes without failing.** The
-marks are taken from the same comparison `doctor` makes, so the two
-agree: a profile `doctor` fails has at least one `✗`, and one it passes
-has none.
+difference, and `+` only for what `doctor` notes without failing, apart
+from connectors that only Claude Code can report (`doctor` asks `claude
+mcp list`; see below).** The marks are taken from the same comparison
+`doctor` makes, so the two agree: a profile `doctor` fails has at least
+one `✗`, and one it passes has none. The `✗` total can be more than the
+number of differences `doctor` counts: one difference about a link
+(`skills/<group>`, or `skills` itself) marks every skill under it, and
+one about `deniedMcpServers` every connector it is about.
 
 | Cell | Means |
 |---|---|
 | `✓ 1.6.0` | It has it, and `doctor` finds nothing wrong with it: what its config gives, or something the config does not govern (a skill directory of the profile's own, a synced skill); or the profile has no config. |
-| `✗` | `doctor` reports a difference: the config gives it and the profile lacks it, has it set otherwise (a plugin switched off, or on where the config has it off or does not mention it), defines it otherwise, links it elsewhere, or has not installed it; a connector that is on and that the config does not allow; or, under an [exact config](#exact-configs), an extra plugin or MCP server. |
+| `✗` | `doctor` reports a difference: the config gives it and the profile lacks it, has it set otherwise (a plugin switched off, or on where the config has it off or does not mention it), defines it otherwise, links it elsewhere, or has not installed it; a connector that is on and that the config does not allow, or that the profile's `deniedMcpServers` denies and its config's does not (or the other way round); or, under an [exact config](#exact-configs), an extra plugin or MCP server. |
 | `+ stdio` | The config does not give it, and `doctor` only notes it: an MCP server under a config that is not exact, or a plugin from the plugin directory under an exact one. |
 | `- 1.0.0` | Installed (a plugin) or known (a connector, denied or off) and switched off, and `doctor` finds nothing wrong. |
 | `! not installed` | Switched on and not installed, where `doctor` does not count it: the profile has no config, or the plugin's marketplace has no source the config knows (a plugin synced from the account). |
-| empty | It neither has it nor is given it, or it is off and not installed. |
+| empty | It neither has it nor is given it, or it is off and not installed. A row with no mark in any column is left out (`--json` still lists the thing). |
 
 After the mark: a plugin's installed version (or `not installed`), an
 MCP server's transport (`stdio`, `http`, `sse`), a connector's state when
@@ -1516,7 +1519,8 @@ whatever the case of the name), then skills (the entries of the
 profile's own `skills` directory, then those Claude Code syncs from the
 account under `skills/synced`, by name), then **Settings and files**:
 every other difference `doctor` reports, by `doctor`'s name for it (a
-key of `settings.json`, `CLAUDE.md`, a link in `agents`, `commands`,
+key of `settings.json`, `deniedMcpServers` only when entries that are no
+connector's differ too, `CLAUDE.md`, a link in `agents`, `commands`,
 `output-styles` or elsewhere, a hidden entry of `skills` such as
 `.trash`, `settings.json` being a link), with what it is (`missing`,
 `differs`, `extra`). That group is there only when some profile shown
@@ -2331,8 +2335,10 @@ Edit the file by hand:
     `scope` is `user` (set for every project); `type` is `stdio`, `http`
     or `sse`, the config's for one that is `missing`.
   - Each of `connectors` is `{"name", "state", "config"}`, a claude.ai
-    connector Claude Code has recorded for the profile, by name without
-    `claude.ai `; `state` is `show --json`'s (`on`, `denied`, `off`).
+    connector Claude Code has recorded for the profile, or one its
+    config's settings deny that the profile neither has nor denies, by
+    name without `claude.ai `; `state` is `show --json`'s (`on`,
+    `denied`, `off`), or `absent` for the second kind.
   - Each of `skills` is `{"name", "kind", "target", "config"}`: `name`
     is the skill's path below the profile's `skills` directory (the
     synced ones' under `synced/`); `kind` is `link` or `dir`; `target`
