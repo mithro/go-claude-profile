@@ -1292,6 +1292,32 @@ synced from the account, or a marketplace pinned to a branch or a
 subdirectory) is left out, with a note. A step that fails is
 printed and the rest carry on; `new` then exits 1 and names the `apply`
 command that retries. The config is recorded as `profiles.<name>.config`.
+**The login.** Before it starts, `new` names the account to sign in
+with: `Logging in profile work (~/.claude-work) as work@example.com:
+sign in with that account.`, or, when it has none (no `--account`,
+nothing in `config.json` or the config), `…: no account is set for it;
+the one you sign in with becomes its account.` The login is Claude
+Code's own (`claude auth login --claudeai [--email ACCOUNT]`), with its
+output on the terminal. Where stdin is a terminal, the code it asks for
+(`Paste code here if prompted >`) is read by `claude-profile`, not by
+Claude Code: it is shown as `*` for every character but the last 5, after
+the prompt, with the keys of editing a line (as in the picker: arrows,
+Home, End, Backspace, Delete, Ctrl-A, Ctrl-E, Ctrl-U, Ctrl-K, Ctrl-W),
+and a paste is taken whole. Enter passes the line to Claude Code through
+a pipe; when it asks again (a code it does not take), the next line is
+read the same way. Nothing of the code but its last 5 characters is
+shown, and `claude-profile` writes it nowhere but to the pipe. Typing or
+deleting it a character at a time does pass each character through the
+5 that are shown (something that records the terminal would see them),
+and a code of 5 characters or fewer is shown whole. When the login ends
+(the browser may hand the sign-in back by itself), the reading stops at
+once and the terminal is as it was. Ctrl-C, or SIGTERM, SIGHUP, SIGINT
+or SIGQUIT, ends the login (SIGTERM to it and to whatever it started,
+SIGKILL 5 seconds later, or at once on a second signal), and `new`
+fails as for any failed login, with exit status 1: `login for profile
+NAME failed: it was stopped with Ctrl-C` (or `by SIGTERM`, …). Where
+stdin is not a terminal, Claude Code reads it itself, as before.
+
 If the login fails before Claude Code has written anything, the
 directory is removed again. If it ends with nobody logged in, or fails
 after Claude Code wrote its own files, the directory is left with the

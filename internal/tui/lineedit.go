@@ -22,6 +22,16 @@ const maxLine = 200
 type lineEditor struct {
 	text     []rune
 	cur, off int
+	// limit is how many characters it holds; 0 is maxLine.
+	limit int
+}
+
+// max is how many characters the line holds.
+func (e *lineEditor) max() int {
+	if e.limit > 0 {
+		return e.limit
+	}
+	return maxLine
 }
 
 func (e *lineEditor) String() string { return string(e.text) }
@@ -29,8 +39,8 @@ func (e *lineEditor) String() string { return string(e.text) }
 // set replaces the line, with the cursor at its end.
 func (e *lineEditor) set(s string) {
 	e.text = []rune(s)
-	if len(e.text) > maxLine {
-		e.text = e.text[:maxLine]
+	if len(e.text) > e.max() {
+		e.text = e.text[:e.max()]
 	}
 	e.cur, e.off = len(e.text), 0
 }
@@ -44,7 +54,7 @@ func (e *lineEditor) key(k term.Key) (done, cancelled bool) {
 	case term.KeyEsc:
 		return false, true
 	case term.KeyRune:
-		if unicode.IsPrint(k.Rune) && len(e.text) < maxLine {
+		if unicode.IsPrint(k.Rune) && len(e.text) < e.max() {
 			e.text = append(e.text[:e.cur], append([]rune{k.Rune}, e.text[e.cur:]...)...)
 			e.cur++
 		}
