@@ -205,7 +205,7 @@ func TestPickerDrawsProfileNamedAfterAccount(t *testing.T) {
 			t.Errorf("width %d: the remembered profile:%s selects %q", width, long, got)
 		}
 		lines := m.View()
-		if screen := sgr.ReplaceAllString(strings.Join(lines, "\n"), ""); !strings.Contains(screen, "2⌂first.last@") {
+		if screen := sgr.ReplaceAllString(strings.Join(lines, "\n"), ""); !strings.Contains(screen, "2⌂first.") {
 			t.Errorf("width %d: no row for %s:\n%s", width, long, screen)
 		}
 		for _, l := range lines {

@@ -334,7 +334,8 @@ a full-screen picker:
   accounts, each in its colour (the one the status line and the Chrome
   themes use), with their profiles and "+ new profile". Beside a
   profile: sessions running (a yellow `●` when one is busy, a green `◐`
-  when all are idle), `‖` suspended, `▲` running on another Claude Code
+  when all are idle), a bold red `◐` and a number for those waiting for an
+  answer or a permission, `‖` suspended, `▲` running on another Claude Code
   version than the installed one, or on one whose file has been deleted
   (see [Sessions on an old Claude Code](#sessions-on-an-old-claude-code)).
   A session's row has `▲` (yellow) after the version when it is not the

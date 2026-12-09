@@ -410,7 +410,7 @@ func TestSessionRows(t *testing.T) {
 		`session  \(5\)`,
 		symRemote + ` 1 of 2 running attached`,
 		`1 on · 1 off · 1 skills · 1 MCP`,
-		`chrome-a ` + symBusy + ` running  \(\+1 more it may use\)`,
+		`chrome-a ` + symRunning + ` running  \(\+1 more it may use\)`,
 	} {
 		if !regexp.MustCompile(want).MatchString(s) {
 			t.Errorf("missing %q in:\n%s", want, s)
@@ -491,8 +491,8 @@ func TestChromeChooser(t *testing.T) {
 	press(m, 'c')
 	s := screen(m)
 	if !strings.Contains(s, "default: default Chrome") || !regexp.MustCompile(`chrome\s+state\s+here\s+kind\s+logged in as`).MatchString(s) ||
-		!regexp.MustCompile(symCursor+` chrome-a\s+`+symBusy+` running default\s+account\s+a@example.com`).MatchString(s) ||
-		!regexp.MustCompile(`disc\s+`+symNone+` stopped may use\s+purpose\s+a@example.com`).MatchString(s) {
+		!regexp.MustCompile(symCursor+` chrome-a\s+`+symRunning+` running default\s+account\s+a@example.com`).MatchString(s) ||
+		!regexp.MustCompile(`disc\s+`+symStopped+` stopped may use\s+purpose\s+a@example.com`).MatchString(s) {
 		t.Errorf("chooser:\n%s", s)
 	}
 	act := press(m, term.KeyDown, term.KeyEnter)

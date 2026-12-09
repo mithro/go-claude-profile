@@ -206,7 +206,7 @@ claude-profile recognises the placeholder by its command line as now
 
 ### Where it is built
 
-- `internal/tui`: `marks.go` (the table); a menu mode shared by `Model`
+- `internal/marks`: the table (a package of its own, not a file of `internal/tui`, because `internal/monitor` draws from it too); `internal/tui`: a menu mode shared by `Model`
   and `Monitor`; new `ActionKind`s (`ActSuspend`, `ActResume`,
   `ActRestart`, `ActLimits`, `ActMove`, `ActGoto` reused) that stay
   (`Stays`), carrying the session; the questions use the guarded input

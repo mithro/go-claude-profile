@@ -354,7 +354,7 @@ func Scan(profiles []profile.Profile, procRoot string, panes []tmux.Pane) Snapsh
 
 // Counts is how many sessions of one profile are in each state.
 type Counts struct {
-	Running, Busy, Suspended, Remote int
+	Running, Busy, Waiting, Suspended, Remote int
 	// Outdated counts running sessions on another Claude Code than the
 	// installed one (Session.OnOldVersion), Deleted those of them whose
 	// file has been deleted.
@@ -372,6 +372,9 @@ func (snap Snapshot) Count(profileName, installed string) Counts {
 		c.Running++
 		if s.Status == "busy" {
 			c.Busy++
+		}
+		if s.Status == "waiting" {
+			c.Waiting++
 		}
 		if s.Remote != "" {
 			c.Remote++

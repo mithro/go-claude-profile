@@ -177,7 +177,8 @@ environment.
   profile". (Until launch presets were removed, which
   `2026-12-07-names-and-configs-design.md` decided, a profile's presets
   had rows of their own under it.) Per profile: running sessions (a yellow `●` when any is busy,
-  else a green `◐`; `○` for none), suspended (`‖`), running on another version
+  else a green `◐`; `○` for none), waiting (a bold red `◐` and the number
+  waiting for an answer or a permission; blank for none), suspended (`‖`), running on another version
   than the installed one or on a deleted file (`▲`). A session's row has
   `▲` (yellow) in its outdated cell, or `!` (red) when its file has been
   deleted, shown even before the installed version is known.
@@ -191,9 +192,11 @@ environment.
 - **Colours.** An account's is `38;5;<xterm>` with the index
   `list --json` reports (`config.ColourFor`), so the picker cannot
   disagree with the status line, which reads that output. An account
-  without a configured colour has the reserved grey, 243. State colours
-  are the basic ones: yellow busy and out of date, green recently active,
-  dim idle and past, cyan suspended, magenta remote control. `NO_COLOR`
+  without a configured colour has the reserved grey, 243. State marks and
+  colours are one table, `internal/marks`, which the monitor draws from
+  too: yellow `●` busy, green `◐` idle (faint after 15 minutes), bold red
+  `◐` waiting, cyan `‖` suspended, faint `○` past; yellow `▲` out of date,
+  magenta `⇄` remote control. `NO_COLOR`
   turns colours off; bold, dim and reverse stay.
 
 ### The reserved profile
@@ -250,8 +253,9 @@ or the monitor)* between its number and its name, so the name keeps its
 cell.
 
 An account with no such profile has the row all the same (`RowMake`):
-dim, the name after a dim `⌂`, and `+ create` in the twelve columns
-the counts take on a profile's row, so nothing moves when data arrives.
+dim, the name after a dim `⌂`, and `+ create` in the sixteen columns
+the counts take on a profile's row (four cells of four: running, waiting,
+suspended, outdated), so nothing moves when data arrives.
 Enter (or →) on it makes the profile and launches in it, as
 `claude-me@example.org` does at a terminal: no name and no config is
 asked; it is `ActNewProfile` for the name and the account, with the
