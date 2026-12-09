@@ -980,16 +980,23 @@ Limits:
   [below](#default-is-claude-desktops).
 - Every `~/.claude-<name>` holding `.claude.json` or `.credentials.json` is
   the profile `<name>`, launched with `CLAUDE_CONFIG_DIR=~/.claude-<name>`.
-- A profile's name is lower-case letters, digits and dashes, starting with
-  a letter or digit (`work`, `my-work`), or its account's address
+- A profile's name is lower-case letters, digits, dashes and dots,
+  starting with a letter or digit (`work`, `my-work`,
+  `platform.example.com`, `a.sb`), or its account's address
   (`me@example.com`, in `~/.claude-me@example.com`):
-  - one `@` at most, and a dot only in a name that has an `@`. So
-    `~/.claude-work.bak` and `~/.claude-old.2025`, copies of a profile's
-    directory, are not profiles. (`~/.claude-work-bak` and
-    `~/.claude-me@example.com.bak` are, like any directory whose name is a
-    profile's: move a copy elsewhere, or list it in `ignore_profiles`.)
-  - neither `@` nor `.` first, last or beside another; no capitals (write
-    `Me@Example.com` as `me@example.com`) and no `+` or `_`.
+  - one `@` at most; a dot may be anywhere but first or last, with or
+    without an `@` (`.asb` and `asb.` are not names).
+  - neither `@` nor `.` first, last or beside another (`a..b` and `a.@b`
+    are not names); no capitals (write `Me@Example.com` as
+    `me@example.com`) and no `+` or `_`.
+  - **A copy of a profile's folder is a profile.** `~/.claude-work.bak`
+    is found as the profile `work.bak`, as `~/.claude-work-bak` and
+    `~/.claude-me@example.com.bak` are: it is listed, offered in the
+    picker and gets a slice and a `claude-work.bak` link. Rename such a
+    copy out of the way (outside the home folder, or to a name that does
+    not start `.claude-`), or list it in `ignore_profiles`. (Earlier
+    versions allowed a dot only in a name with an `@`, and passed such
+    copies over: see "Upgrading: names with a dot and no `@`" under [Colours and Chromes](#colours-and-chromes).)
   - `default` and `tmp` are reserved, and so is every name that starts
     with `profile` (`profile`, `profile-x`, `profiles`,
     `profile@example.com`): `~/.claude-tmp` is the temp directory, and
@@ -1036,6 +1043,8 @@ config's `from`, and the config named after a profile or its account take
 either spelling, and what is recorded is the name `config.json` has.
 
 - Only the whole dashed form counts: `me-example.org` is neither.
+- A name with dots and no `@` (`platform.example.com`) is not an address:
+  it has one spelling, and `platform-example-com` is another name.
 - Two addresses whose dashed forms are the same (`a@b.c` and `a.b@c`) are
   two names; `a-b-c` then names neither, and saying so is an error that
   names both.
@@ -1145,7 +1154,8 @@ Others are written in `config.json`, each a base plus changes:
 | `exact` | `true`: the config is all its profiles have; `apply` removes MCP servers and user-scope plugins it does not give, and `doctor` fails on them. See [Exact configs](#exact-configs). Left out or `false`: they are left alone. |
 | `account` | The address `new` asks Claude's login for when `--account` is not given and `config.json` does not already give the new profile an account (`profiles.<name>.account`, which then is the one asked for); it is recorded as `profiles.<name>.account` for the new profile. It is not part of what a profile is compared with: `apply` and `doctor`'s config check ignore it. `doctor`'s account check compares the account a profile is logged in as with `profiles.<name>.account`, as for any profile. |
 
-A config's name is one a profile can have (`work`, `me@example.com`, and
+A config's name is one a profile can have (`work`, `platform.example.com`,
+`me@example.com`, and
 neither `tmp` nor a name that starts with `profile`, which are reserved: see
 [Profiles and accounts](#profiles-and-accounts)), and **the config named
 after a profile is that profile's config**: `new work` without `--config`
@@ -1887,6 +1897,14 @@ claude-profile does not read the variable.
   profile's name there
   (`profiles.<name>.config`), so a `config.json` shared between hosts needs
   the new package on all of them before the first such profile is made.
+- **Upgrading: names with a dot and no `@`.** A `claude-profile` from
+  before such names (issue #90) does not list
+  `~/.claude-platform.example.com`, and rejects a `config.json` that names
+  such a profile or config (`a dot is only allowed in an email address`),
+  so a `config.json` shared between hosts needs the new package on all of
+  them before the first such profile or config is made. The new one finds
+  a copy such as `~/.claude-work.bak` as a profile (see
+  [Profiles and accounts](#profiles-and-accounts)).
 - **Upgrading: `_comment`.** A `claude-profile` or `claude-chrome` older
   than the key rejects a file that has it (`unknown field "_comment"`),
   and every command that writes the file adds it. So a host must not go

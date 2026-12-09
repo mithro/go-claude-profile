@@ -93,7 +93,7 @@ Out of scope, each a later spec:
   real, "Whichever exists". The whole of it is in the
   names design, "Two spellings of an address".
 - Profile names match `^[a-z0-9][a-z0-9-]*([.@][a-z0-9-]+)*$`, with one
-  `@` at most and a dot only in a name that has an `@`. `default`, `tmp`
+  `@` at most; a dot needs no `@` (issue #90). `default`, `tmp`
   and every name that starts with `profile` are reserved
   (`config.reservedNames` holds the last two, an exact word and a prefix,
   each with its reason, and is where the next reserved word goes; a
@@ -106,10 +106,19 @@ Out of scope, each a later spec:
   - `@` and `.` are each between two other characters. No address has
     them first, last or doubled, and a trailing dot is lost where a name
     is read out of a sentence or copied to a filesystem that drops it.
-  - A dot needs an `@`. Without that, copies of a profile's directory
-    (`~/.claude-work.bak`, `~/.claude-old.2025`) would be discovered as
-    profiles. `~/.claude-me@example.com.bak` still is one, as
-    `~/.claude-work-bak` always was: `ignore_profiles` hides it.
+  - A dot needs no `@` (issue #90, 9 December 2026). The owner: "I
+    can't create a profile named platform.wafer.space -- `.` should be
+    allowed anywhere apart from the first or last character. `.asb` and
+    `asb.` are not allowed but `a.sb` should be." Until then a dot needed
+    an `@`, so that copies of a profile's directory (`~/.claude-work.bak`,
+    `~/.claude-old.2025`) were not discovered as profiles. The owner
+    accepts that they now are (`work.bak`, `old.2025`), as
+    `~/.claude-work-bak` and `~/.claude-me@example.com.bak` always were:
+    the README says to rename such a copy out of the way, and
+    `ignore_profiles` hides it. A dotted name without an `@` is not an
+    address, so it has one spelling (names design, "Two spellings of an
+    address"); a dot costs one byte in the slice's name, which keeps it
+    (`claude-platform.wafer.space.slice`).
   - Still no capitals, `+` or `_`: two names must not differ only in case,
     and nothing has asked for the others.
   - A name is refused when its slice's unit name (below) would pass
