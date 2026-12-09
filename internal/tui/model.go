@@ -674,6 +674,9 @@ func (m *Model) choose(it MenuItem, s sessions.Session) Action {
 	if ActionName(it.Kind) == "" {
 		return Action{}
 	}
+	if m.refuseReserved(r) {
+		return Action{}
+	}
 	act, note := m.running.start(it.Kind, r.Profile, s)
 	m.note = note
 	return act

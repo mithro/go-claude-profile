@@ -759,6 +759,9 @@ func startWindow(inTmux bool, remembered, asked string) string {
 }
 
 // abilities is what the screens' menus may offer beyond what claude-profile
-// does itself. Nothing yet: claude-suspend is not used until the next plan,
-// which fills Suspend from d.LookPath("claude-suspend").
-func abilities(d Deps) tui.Abilities { return tui.Abilities{} }
+// does itself: suspend and restart when claude-suspend (go-tmux-saver) is on
+// PATH.
+func abilities(d Deps) tui.Abilities {
+	_, err := d.LookPath("claude-suspend")
+	return tui.Abilities{Suspend: err == nil}
+}

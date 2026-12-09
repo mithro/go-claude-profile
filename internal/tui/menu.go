@@ -48,7 +48,10 @@ const menuKeys = "wzrRLm"
 func SessionMenu(s sessions.Session, inPicker bool, can Abilities) Menu {
 	suspendWhy := whyNeedsSuspend
 	if can.Suspend {
-		suspendWhy = whyNotYet // plan C makes these real
+		suspendWhy = ""
+		if s.Tmux == nil {
+			suspendWhy = whyNoPane // claude-suspend works on a pane
+		}
 	}
 	title := sessionTitle(s)
 	var items []MenuItem

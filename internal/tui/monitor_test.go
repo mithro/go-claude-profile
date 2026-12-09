@@ -980,3 +980,15 @@ func TestMenuFitsTheShortestScreens(t *testing.T) {
 	}
 	wantBox(t, plainBox(t, p.View(), minW), "m  move")
 }
+
+func TestMonitorZSuspends(t *testing.T) {
+	m := monitorWithSuspended()
+	m.Can = Abilities{Suspend: true}
+	snap := monitorSnap(3)
+	snap.Sessions[0].Tmux = &tmux.Pane{PaneID: "%4"}
+	m.Update(MsgMonitor{Snap: snap, Full: true})
+	m.rowOf(t, "session:id-00")
+	if act := typeKeys(m, kRune('z')); act.Kind != ActSuspend || !act.Background() || act.Session.ID != "id-00" {
+		t.Errorf("z: %+v", act)
+	}
+}

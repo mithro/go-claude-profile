@@ -146,6 +146,12 @@ All of them go through `Deps.Run`, so the tests record the commands.
   when the session is busy, waiting, has a draft in its input box or a
   dialog open: no question is asked, because nothing is ever interrupted.
   Without `claude-suspend` on `PATH`, suspend is refused with that reason.
+  Built: `suspendSession` (`internal/cli/actions.go`) runs `claude-suspend
+  --pane %N --json [--restart]` and takes any result but `suspended` as the
+  error, with its `reason`; a session of a reserved profile is refused
+  there, and in the picker's `choose`. The commands `claude-profile
+  suspend|restart SESSION` print the note (exit 0), or exit 1 with the
+  reason.
 - **Resume** (suspended): `tmux send-keys -t <pane> Enter` to the
   placeholder, after checking the pane still runs `claude-resume <id>`.
   (Past, picker only: as now.)

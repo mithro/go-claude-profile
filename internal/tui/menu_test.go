@@ -105,3 +105,24 @@ func TestMenuFitsMinWidth(t *testing.T) {
 		}
 	}
 }
+
+// With claude-suspend, z and R on a running session in a pane have no Why;
+// without a pane they say so.
+func TestSuspendItemsWhenAbleToSuspend(t *testing.T) {
+	list := defaultList()
+	can := Abilities{Suspend: true}
+	m := SessionMenu(list[0], true, can)
+	for _, k := range "zR" {
+		if it := m.Item(k); it == nil || it.Why != "" {
+			t.Errorf("%c in a pane: %+v", k, it)
+		}
+	}
+	s := list[0]
+	s.Tmux = nil
+	m = SessionMenu(s, true, can)
+	for _, k := range "zR" {
+		if it := m.Item(k); it == nil || it.Why != whyNoPane {
+			t.Errorf("%c without a pane: %+v", k, it)
+		}
+	}
+}

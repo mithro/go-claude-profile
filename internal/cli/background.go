@@ -15,7 +15,15 @@ func background(d Deps, a tui.Action, send func(any)) {
 
 // sessionAction does a and says what was done, or why not, in one line.
 func sessionAction(d Deps, a tui.Action) string {
-	// Each action is added here as it is made (suspend, resume, restart,
-	// limits, move); until then it does nothing and says so.
+	// Each action is added here as it is made (resume of a suspended
+	// session, limits, move); until then it does nothing and says so.
+	switch a.Kind {
+	case tui.ActSuspend, tui.ActRestart:
+		note, err := suspendSession(d, a.Session, a.Kind == tui.ActRestart)
+		if err != nil {
+			return err.Error()
+		}
+		return note
+	}
 	return tui.ActionName(a.Kind) + ": not yet"
 }

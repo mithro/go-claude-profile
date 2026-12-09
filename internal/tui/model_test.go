@@ -1157,3 +1157,28 @@ func TestPickerResumeOfAPastSessionEndsIt(t *testing.T) {
 		t.Errorf("r on a past session: %+v", act)
 	}
 }
+
+// z on a running session in the picker is the suspend action, in the
+// background, and not on a reserved profile's session.
+func TestPickerZSuspends(t *testing.T) {
+	m := testModel("")
+	m.Can = Abilities{Suspend: true}
+	load(m)
+	sessionCursor(t, m, 4)
+	act := press(m, 'z')
+	if act.Kind != ActSuspend || !act.Background() || act.Session.ID == "" {
+		t.Errorf("z: %+v", act)
+	}
+}
+
+func TestPickerReservedRefusesSessionActions(t *testing.T) {
+	m := onReserved(t)
+	m.Can = Abilities{Suspend: true}
+	sessionCursor(t, m, 4)
+	for _, k := range []rune{'z', 'R'} {
+		m.note = ""
+		if act := press(m, k); act.Kind != ActNone || !strings.Contains(m.note, ReservedNote) {
+			t.Errorf("%c on a reserved profile: %+v, note %q", k, act, m.note)
+		}
+	}
+}
