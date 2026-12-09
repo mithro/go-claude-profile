@@ -341,6 +341,9 @@ type Model struct {
 	Can Abilities
 	// running is the action in the background, until its MsgDone.
 	running actionRunning
+	// limits is the limits form, open from its MsgLimitsForm until it is
+	// left; running is its action all the while.
+	limits *LimitsForm
 }
 
 // New makes a model. last is the key of the row to start on.
@@ -781,6 +784,8 @@ func (m *Model) Update(msg any) Action {
 	case MsgDone:
 		m.running, m.note = "", t.Note
 		return Action{Kind: ActRefresh, Quiet: true}
+	case MsgLimitsForm:
+		m.menu, m.limits, m.note = nil, NewLimitsForm(t), ""
 	}
 	return Action{}
 }
@@ -800,6 +805,9 @@ func (m *Model) key(k term.Key) Action {
 		return Action{}
 	}
 	m.note = ""
+	if m.limits != nil {
+		return limitsKey(&m.limits, &m.running, &m.note, k)
+	}
 	if m.menu != nil {
 		return m.keyMenu(k)
 	}

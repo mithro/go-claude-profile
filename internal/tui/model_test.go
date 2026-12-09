@@ -946,8 +946,8 @@ func TestMenuWhyIsNotChosen(t *testing.T) {
 	if act := press(m, 'z'); act.Kind != ActNone || m.note != "needs claude-suspend" {
 		t.Errorf("z: %+v, note %q", act, m.note)
 	}
-	if act := press(m, term.KeyEnter, term.KeyDown, term.KeyDown, term.KeyDown, term.KeyEnter); act.Kind != ActNone || m.menu != nil || m.note != "not yet" {
-		t.Errorf("L from the menu: %+v, note %q (%+v)", act, m.note, m.menu)
+	if act := press(m, term.KeyEnter, term.KeyDown, term.KeyDown, term.KeyDown, term.KeyDown, term.KeyEnter); act.Kind != ActNone || m.menu != nil || m.note != "not yet" {
+		t.Errorf("m from the menu: %+v, note %q (%+v)", act, m.note, m.menu)
 	}
 	if !strings.Contains(screen(m), "not yet") {
 		t.Errorf("the note is not shown:\n%s", screen(m))

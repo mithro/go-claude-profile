@@ -26,11 +26,11 @@ func TestSessionMenuOrder(t *testing.T) {
 		keys     string
 		whys     map[rune]string
 	}{
-		{"running in tmux", list[0], true, "wzRLm", map[rune]string{'z': whyNeedsSuspend, 'R': whyNeedsSuspend, 'L': whyNotYet, 'm': whyNotYet}},
+		{"running in tmux", list[0], true, "wzRLm", map[rune]string{'z': whyNeedsSuspend, 'R': whyNeedsSuspend, 'L': "", 'm': whyNotYet}},
 		{"running in tmux, monitor", list[0], false, "wzRLm", nil},
-		{"suspended", list[2], false, "wrRLm", map[rune]string{'r': ""}},
-		{"past in the picker", list[3], true, "rwLm", map[rune]string{'w': whyNoPane, 'L': whyNotYet}},
-		{"past, not the picker", list[3], false, "wLm", nil},
+		{"suspended", list[2], false, "wrRm", map[rune]string{'r': ""}},
+		{"past in the picker", list[3], true, "rwm", map[rune]string{'w': whyNoPane}},
+		{"past, not the picker", list[3], false, "wm", nil},
 	}
 	for _, c := range cases {
 		m := SessionMenu(c.s, c.inPicker, Abilities{})

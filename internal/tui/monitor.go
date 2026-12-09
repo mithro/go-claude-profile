@@ -72,6 +72,9 @@ type Monitor struct {
 	Can Abilities
 	// running is the action in the background, until its MsgDone.
 	running actionRunning
+	// limits is the limits form, open from its MsgLimitsForm until it is
+	// left; running is its action all the while.
+	limits *LimitsForm
 }
 
 func NewMonitor() *Monitor {
@@ -142,6 +145,8 @@ func (m *Monitor) Update(msg any) Action {
 	case MsgDone:
 		m.running, m.note = "", t.Note
 		return Action{Kind: ActRefresh, Quiet: true}
+	case MsgLimitsForm:
+		m.menu, m.limits, m.note = nil, NewLimitsForm(t), ""
 	case MsgResize:
 		if t.W > 0 && t.H > 0 {
 			m.W, m.H = t.W, t.H
@@ -187,6 +192,8 @@ func (m *Monitor) Update(msg any) Action {
 			return Action{Kind: ActRefresh}
 		case t.Type == term.KeyFocusOut:
 			m.Viewed.Store(false)
+		case m.limits != nil:
+			return limitsKey(&m.limits, &m.running, &m.note, t)
 		case m.menu != nil:
 			return m.menuKey(t)
 		case m.settings:
@@ -535,6 +542,11 @@ func (m *Monitor) View() []string {
 		first := max(min(2, h-1-3), 0)
 		m.menu.over(lines, first, h-1, 2+m.cur-m.top, w, m.Colour)
 	}
+	if m.limits != nil {
+		// Over the table as the menu is, and as the menu made room.
+		first := max(min(2, h-1-3), 0)
+		m.limits.over(lines, first, h-1, 2+m.cur-m.top, w, m.Colour)
+	}
 	// The footer says what fits: what is past the edges before the keys,
 	// and how to leave before the rest of them.
 	more := ""
@@ -557,6 +569,9 @@ func (m *Monitor) View() []string {
 	}
 	if m.note != "" {
 		foot = " " + m.note
+	}
+	if m.limits != nil {
+		foot = m.limits.Foot(w)
 	}
 	lines = append(lines, m.style("2")(term.Fit(foot, w)))
 	return lines

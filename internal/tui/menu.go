@@ -76,7 +76,11 @@ func SessionMenu(s sessions.Session, inPicker bool, can Abilities) Menu {
 	if s.State != sessions.Past {
 		add('R', "restart", ActRestart, suspendWhy)
 	}
-	add('L', "limits", ActLimits, whyNotYet)
+	// Limits are a running session's own scope's: the screens' L asks for
+	// them, and is told why not when it has no scope of its own.
+	if s.State == sessions.Running {
+		add('L', "limits", ActLimits, "")
+	}
 	add('m', "move", ActMove, whyNotYet)
 	// The old Enter goes first.
 	first := -1

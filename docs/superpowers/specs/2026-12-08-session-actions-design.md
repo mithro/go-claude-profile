@@ -164,9 +164,30 @@ All of them go through `Deps.Run`, so the tests record the commands.
   current settings and the session's own flags.
 - **Limits** (running in a scope of its own: `limited`, shared with no
   other session): a small form with `MemoryHigh`, `MemoryMax`,
-  `CPUQuota` and `TasksMax`, filled with the values in force, applied
-  with `systemctl --user set-property --runtime <scope> K=V …`. Values
-  are checked first (sizes with K/M/G, a percentage, `max`).
+  `MemorySwapMax`, `CPUQuota` and `TasksMax`, filled with the values in
+  force, applied with `systemctl --user set-property --runtime <scope>
+  K=V …` (sorted; `CPUQuota=infinity` is sent as `CPUQuota=`, which
+  systemctl takes for none). Values are checked as typed
+  (`slice.ParseLimit`: a size with K/M/G/T, `2g` read as `2G`; a whole
+  percentage; a whole number of tasks; `infinity`, `max` read as it;
+  `2 G` and `150 %` refused with the forms expected named). Neither
+  screen holds the values in force (the picker has no scope data), so
+  `L` asks cli in the background (`ActLimits` with no `Limits`), which
+  finds the session's scope by its ID without reading transcripts
+  (`monitor.Input.NoTranscripts`) and answers `MsgLimitsForm` with the
+  values and the profile slice's, or `MsgDone` with why not; the form's
+  Enter is `ActLimits` with only the changed values. The form and what
+  it sets are one action (one at a time). Built: `internal/cli/limits.go`
+  (`limitsOf`, `setLimits`, the command `claude-profile limits SESSION
+  [PROP=VALUE…]`), `internal/tui/limits.go` (`LimitsForm`).
+  The form is a box drawn as the menu is (`drawBox`), one line a
+  property in fixed cells, `MemoryHigh    6G       (slice infinity)`,
+  then a mark: `✗` for a value that does not parse (its reason on the
+  footer; Enter waits), `! above the profile's limit` for one above the
+  slice's (still set; `infinity` is never marked, the slice's then
+  holds); on the monitor's narrowest screen the mark is its sign alone.
+  ↑↓ (Tab) move, typing edits the cursor's line (Backspace, Ctrl-U),
+  Enter sets, Esc leaves. `L` is on running sessions' menus only.
 - **Move**: choose the profile (the migrate picker's list), then: a
   running session is suspended (refused when suspend would be), moved with
   `internal/migrate` (`--move`), and resumed by Enter to its
@@ -243,7 +264,8 @@ claude-profile recognises the placeholder by its command line as now
 
 - The menu's look (a box over the table or a line at the foot), within
   the fixed-width rule.
-- The limits form's layout and how a value is typed.
+- The limits form's layout and how a value is typed (settled: see
+  Limits above).
 - How the footer's message is shown and for how long.
 
 ## Calls made in this design (for the owner to check)

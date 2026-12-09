@@ -234,6 +234,10 @@ func (m *Model) View() []string {
 		out = append(out, left[i]+dim("│")+right[i])
 	}
 	out = append(out, dim(border(leftW, m.leftDown, "↓")+"┴"+border(rw, m.rightDown, "↓")))
+	if m.limits != nil {
+		// Over both panes: the right one alone is narrower than the form.
+		m.limits.over(out, 2, 2+rows, 2+rightTop+m.rsel-numActions-m.roff, m.W, m.Colour)
+	}
 	out = append(out, m.footer())
 	return out
 }
@@ -321,6 +325,11 @@ func (m *Model) header() string {
 }
 
 func (m *Model) footer() string {
+	if m.limits != nil {
+		var l line
+		l.add(m.limits.Foot(m.W), bold)
+		return render(l, m.W, false)
+	}
 	switch m.mode {
 	case modeName:
 		who := m.row().Account

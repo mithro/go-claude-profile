@@ -107,3 +107,82 @@ func TestLimitsFormFitsMinWidth(t *testing.T) {
 		t.Errorf("at the narrowest: %q", line)
 	}
 }
+
+// L in the monitor: the action asks for the form, which the answer opens;
+// it is one action until the form is left or its Enter's MsgDone comes.
+func TestMonitorLimitsFlow(t *testing.T) {
+	m := monitorWithSuspended()
+	m.rowOf(t, "session:id-00")
+	act := typeKeys(m, kRune('L'))
+	if act.Kind != ActLimits || act.Limits != nil || !act.Background() || act.Session.ID != "id-00" {
+		t.Fatalf("L: %+v", act)
+	}
+	if act := typeKeys(m, kRune('L')); act.Kind != ActNone || !strings.Contains(m.note, "busy: limits on") {
+		t.Errorf("a second L: %+v %q", act, m.note)
+	}
+	m.Update(limitsMsg(act.Session))
+	m.Update(MsgResize{monitor.MinWidth, minMonitorRows + 3})
+	lines := m.View()
+	for i, l := range lines {
+		if term.Width(stripSGR(l)) != monitor.MinWidth {
+			t.Errorf("line %d is %d wide: %q", i, term.Width(stripSGR(l)), stripSGR(l))
+		}
+	}
+	if s := stripSGR(strings.Join(lines, "\n")); !strings.Contains(s, "┌ limits of session-00") || !strings.Contains(s, "MemoryHigh") {
+		t.Errorf("no form:\n%s", s)
+	}
+	// Keys go to the form: q is typed, not quit.
+	if act := typeKeys(m, kRune('q')); act.Kind != ActNone || m.limits == nil {
+		t.Errorf("q: %+v", act)
+	}
+	if foot := stripSGR(m.View()[len(lines)-1]); !strings.Contains(foot, "not a size") {
+		t.Errorf("foot %q", foot)
+	}
+	// Esc leaves: nothing is set, and another action may start.
+	typeKeys(m, kEsc)
+	if m.limits != nil || m.running != "" {
+		t.Errorf("Esc: form %v, running %q", m.limits != nil, m.running)
+	}
+	act = typeKeys(m, kEnter, kRune('L'))
+	m.Update(limitsMsg(act.Session))
+	act = typeKeys(m, kDown, kDown, kDown, kDown, term.Key{Type: term.KeyCtrlU}, kRune('2'), kRune('0'), kRune('0'), kEnter)
+	if act.Kind != ActLimits || !act.Background() || !maps.Equal(act.Limits, map[string]string{"TasksMax": "200"}) || m.limits != nil {
+		t.Errorf("Enter: %+v", act)
+	}
+	if m.running == "" {
+		t.Error("the action ended before its MsgDone")
+	}
+	m.Update(MsgDone{Session: "id-00", Note: "limits of session-00: TasksMax=200"})
+	if m.running != "" || !strings.Contains(stripSGR(m.View()[len(lines)-1]), "TasksMax=200") {
+		t.Errorf("done: running %q", m.running)
+	}
+}
+
+// The same in the picker, which has no scope data: the answer may be a
+// refusal, which ends the action with its reason.
+func TestPickerLimitsFlow(t *testing.T) {
+	m := testModel("")
+	load(m)
+	sessionCursor(t, m, 4)
+	act := press(m, 'L')
+	if act.Kind != ActLimits || act.Limits != nil || !act.Background() {
+		t.Fatalf("L: %+v", act)
+	}
+	m.Update(MsgDone{Session: act.Session.ID, Note: "limits: building has no scope of its own"})
+	if m.running != "" || m.limits != nil || !strings.Contains(screen(m), "has no scope of its own") {
+		t.Errorf("refused: running %q\n%s", m.running, screen(m))
+	}
+	act = press(m, 'L')
+	m.Update(limitsMsg(act.Session))
+	for _, size := range [][2]int{{minW, minH}, {120, 30}} {
+		m.Update(MsgResize{size[0], size[1]})
+		checkSize(t, m, "with the form")
+		if s := screen(m); !strings.Contains(s, "limits of building") || !strings.Contains(s, "MemorySwapMax") {
+			t.Errorf("%v: no form:\n%s", size, s)
+		}
+	}
+	// Enter with nothing changed sets nothing and ends the action.
+	if act := press(m, term.KeyEnter); act.Kind != ActNone || m.limits != nil || m.running != "" || m.note != "limits of building: nothing changed" {
+		t.Errorf("Enter: %+v, note %q", act, m.note)
+	}
+}
