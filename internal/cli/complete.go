@@ -154,7 +154,9 @@ func argsOf(kinds ...completion.Kind) []completion.Arg {
 func restOf(k completion.Kind) *completion.Arg { return &completion.Arg{Kind: k} }
 
 // profileTable is claude-profile's commands for completion: every command
-// help lists, with its flags and what its arguments name. color, the other
+// help lists, with its flags and what its arguments name. Those whose flags
+// are parsed by Go's flag package take them only before their first
+// argument (FlagsFirst); colour and new take them anywhere. color, the other
 // spelling of colour, is completed but not offered. A test holds it to the
 // registered commands and their flags.
 func profileTable() completion.Cmd {
@@ -179,34 +181,34 @@ func profileTable() completion.Cmd {
 		limits[i] = p + "="
 	}
 	return completion.Cmd{Name: toolName, Subs: []completion.Cmd{
-		{Name: "apply", Flags: []completion.Flag{valueFlag(C, "--config"), boolFlag("--dry-run")}, Args: argsOf(P)},
+		{Name: "apply", FlagsFirst: true, Flags: []completion.Flag{valueFlag(C, "--config"), boolFlag("--dry-run")}, Args: argsOf(P)},
 		{Name: "chrome", Args: argsOf(P, H)},
 		colour, color,
 		{Name: "completion", Hidden: true, Subs: []completion.Cmd{{Name: "bash"}}},
-		{Name: "doctor", Flags: []completion.Flag{wordsFlag([]string{"fail", "warn", "skip"}, "--configs")}},
+		{Name: "doctor", FlagsFirst: true, Flags: []completion.Flag{wordsFlag([]string{"fail", "warn", "skip"}, "--configs")}},
 		{Name: "goto", Args: argsOf(S)},
 		{Name: "help"},
-		{Name: "inventory", Flags: []completion.Flag{boolFlag("--json")}, Rest: restOf(P)},
+		{Name: "inventory", FlagsFirst: true, Flags: []completion.Flag{boolFlag("--json")}, Rest: restOf(P)},
 		{Name: "limits", Args: argsOf(S), Rest: &completion.Arg{Kind: completion.Words, Words: limits}},
-		{Name: "list", Flags: []completion.Flag{boolFlag("--json")}},
-		{Name: "migrate", Flags: []completion.Flag{boolFlag("--move"), boolFlag("--copy"), valueFlag(P, "--to"),
+		{Name: "list", FlagsFirst: true, Flags: []completion.Flag{boolFlag("--json")}},
+		{Name: "migrate", FlagsFirst: true, Flags: []completion.Flag{boolFlag("--move"), boolFlag("--copy"), valueFlag(P, "--to"),
 			valueFlag(P, "--from"), boolFlag("--dry-run"), boolFlag("--json")}, Args: argsOf(S)},
-		{Name: "monitor", Flags: []completion.Flag{boolFlag("--once"), boolFlag("--json"), valueFlag(N, "--sample")}},
+		{Name: "monitor", FlagsFirst: true, Flags: []completion.Flag{boolFlag("--once"), boolFlag("--json"), valueFlag(N, "--sample")}},
 		{Name: "new", Flags: []completion.Flag{valueFlag(A, "--account"), valueFlag(C, "--config")}, Args: argsOf(N)},
 		{Name: "plugins", Subs: []completion.Cmd{
-			{Name: "update", Flags: []completion.Flag{boolFlag("--dry-run"), boolFlag("-v")}, Rest: restOf(P)}}},
+			{Name: "update", FlagsFirst: true, Flags: []completion.Flag{boolFlag("--dry-run"), boolFlag("-v")}, Rest: restOf(P)}}},
 		{Name: "restart", Args: argsOf(S)},
-		{Name: "resume", Flags: []completion.Flag{window}, Args: argsOf(S)},
-		{Name: "run", Flags: []completion.Flag{valueFlag(P, "--profile"), window}, Pass: &claude},
-		{Name: "sessions", Flags: []completion.Flag{valueFlag(P, "--profile"),
+		{Name: "resume", FlagsFirst: true, Flags: []completion.Flag{window}, Args: argsOf(S)},
+		{Name: "run", FlagsFirst: true, Flags: []completion.Flag{valueFlag(P, "--profile"), window}, Pass: &claude},
+		{Name: "sessions", FlagsFirst: true, Flags: []completion.Flag{valueFlag(P, "--profile"),
 			wordsFlag([]string{"active", "running", "suspended", "past", "all"}, "--state"),
 			valueFlag(N, "--limit"), boolFlag("--json")}},
-		{Name: "settings", Flags: []completion.Flag{boolFlag("--path")}, Args: argsOf(P)},
+		{Name: "settings", FlagsFirst: true, Flags: []completion.Flag{boolFlag("--path")}, Args: argsOf(P)},
 		{Name: "setup", Subs: []completion.Cmd{{Name: "install"}, {Name: "status"}, {Name: "uninstall"}}},
-		{Name: "show", Flags: []completion.Flag{boolFlag("--json")}, Args: argsOf(P)},
+		{Name: "show", FlagsFirst: true, Flags: []completion.Flag{boolFlag("--json")}, Args: argsOf(P)},
 		{Name: "suspend", Args: argsOf(S)},
 		{Name: "version"},
-		{Name: "which", Flags: []completion.Flag{boolFlag("--json")}, Args: argsOf(S)},
+		{Name: "which", FlagsFirst: true, Flags: []completion.Flag{boolFlag("--json")}, Args: argsOf(S)},
 	}}
 }
 

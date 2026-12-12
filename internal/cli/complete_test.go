@@ -125,3 +125,44 @@ func TestCompleteBrokenConfig(t *testing.T) {
 		t.Errorf("no words: exit %d, %q %q", code, f.out, f.errb)
 	}
 }
+
+// FlagsFirst is what each command's parsing does: a flag after an
+// argument is taken as a flag (an unknown one is refused as one) only by a
+// command whose flags come anywhere.
+func TestProfileTableFlagsFirst(t *testing.T) {
+	for _, entry := range profileTable().Subs {
+		if entry.Hidden {
+			continue
+		}
+		cmds := map[string]completion.Cmd{entry.Name: entry}
+		for _, s := range entry.Subs {
+			cmds[entry.Name+" "+s.Name] = s
+		}
+		for path, c := range cmds {
+			if len(c.Flags) == 0 || (len(c.Args) == 0 && c.Rest == nil && c.Pass == nil) {
+				continue
+			}
+			f := newFixture(t)
+			f.config(`{}`)
+			f.run("claude-profile", append(strings.Fields(path), "nosuchprofile", "--no-such-flag-xyz")...)
+			parsed := strings.Contains(f.errb.String(), "not defined: -no-such-flag-xyz")
+			if parsed == c.FlagsFirst {
+				t.Errorf("%s: FlagsFirst is %v, but a flag after an argument is parsed: %v (stderr %q)", path, c.FlagsFirst, parsed, f.errb)
+			}
+		}
+	}
+}
+
+func TestCompleteNoFlagsAfterArgument(t *testing.T) {
+	f := newFixture(t)
+	f.profile("work", "work@example.org")
+	if got := f.complete("__complete", "--", "claude-profile", "show", "work", "--j"); got != nil {
+		t.Errorf("show work --j: %q", got)
+	}
+	if got := f.complete("__complete", "--", "claude-profile", "run", "--resume", ""); got != nil {
+		t.Errorf("run --resume: %q", got)
+	}
+	if got := f.complete("__complete", "--", "claude-profile", "show", "--j"); !slices.Equal(got, []string{"--json"}) {
+		t.Errorf("show --j: %q", got)
+	}
+}

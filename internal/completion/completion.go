@@ -56,16 +56,20 @@ type Flag struct {
 // not offered but is completed once typed (color, the other spelling of
 // colour). Aliases are offered as well as Name. With Pass, the words after
 // -- or after the first positional argument are a command line of Pass
-// (run's Claude arguments).
+// (run's Claude arguments). With FlagsFirst, flags come only before the
+// first positional argument, as Go's flag package parses them: every word
+// after it is an argument. A flag the command does not take ends
+// completion, as it ends the command with an error.
 type Cmd struct {
-	Name    string
-	Aliases []string
-	Hidden  bool
-	Flags   []Flag
-	Args    []Arg
-	Rest    *Arg
-	Subs    []Cmd
-	Pass    *Cmd
+	Name       string
+	Aliases    []string
+	Hidden     bool
+	FlagsFirst bool
+	Flags      []Flag
+	Args       []Arg
+	Rest       *Arg
+	Subs       []Cmd
+	Pass       *Cmd
 }
 
 // Source gives the names of a kind that change: profiles, configs,
@@ -139,7 +143,11 @@ func Complete(root Cmd, words []string, cword int, src Source) []string {
 		if isFlag(w) {
 			many = nil
 			name, _, hasValue := strings.Cut(w, "=")
-			if f := cmd.flag(name); f != nil && f.Value != nil && !hasValue {
+			f := cmd.flag(name)
+			if f == nil {
+				return nil
+			}
+			if f.Value != nil && !hasValue {
 				pending = f
 			}
 			continue
@@ -157,6 +165,9 @@ func Complete(root Cmd, words []string, cword int, src Source) []string {
 			}
 		}
 		pos++
+		if cmd.FlagsFirst {
+			afterDD = true // what follows is arguments only
+		}
 	}
 
 	if pending != nil && !(pending.Optional && strings.HasPrefix(cur, "-")) {

@@ -872,9 +872,14 @@ out of `COMP_WORDBREAKS`).
   stderr.
 - The engine is `internal/completion` (`Complete`): a table of commands
   (flags, positional arguments, subcommands, `Pass` for a command line of
-  another table) and a source of names. Tests hold `profileTable()` and
-  `chromeTable()` to the registered commands, the flags their summaries
-  name and the flags their flag sets take.
+  another table) and a source of names. A command whose flags Go's flag
+  package parses takes them only before its first argument (`FlagsFirst`:
+  after it every word is an argument, and no flag is offered); `colour`,
+  `new`, claude-chrome's commands and Claude's take them anywhere. A flag
+  the command does not take ends completion: nothing is offered. Tests
+  hold `profileTable()` and `chromeTable()` to the registered commands,
+  the flags their summaries name, the flags their flag sets take, and
+  `FlagsFirst` to where each command takes a flag.
 
 ## Doctor
 

@@ -105,3 +105,34 @@ func TestCompleteOptionalAndMany(t *testing.T) {
 	check(t, []string{"claude-profile", "run", "--", "--add-dir", "a", "b"}, DirMarker)
 	check(t, []string{"claude-profile", "run", "--", "--add-dir", "a", "-p", "m"}, "mcp")
 }
+
+// A command whose flags are parsed with Go's flag package takes them only
+// before its first positional argument: after it, a word is an argument.
+func TestCompleteFlagsFirst(t *testing.T) {
+	first := Cmd{Name: "p", Subs: []Cmd{
+		{Name: "show", FlagsFirst: true, Flags: []Flag{{Names: []string{"--json"}}}, Rest: &Arg{Kind: Profile}},
+		{Name: "colour", Flags: []Flag{{Names: []string{"--json"}}}, Args: []Arg{{Kind: Profile}}},
+	}}
+	cases := []struct {
+		words []string
+		want  []string
+	}{
+		{[]string{"p", "show", "--j"}, []string{"--json"}},
+		{[]string{"p", "show", "work", "--j"}, nil},
+		{[]string{"p", "show", "work", "--json", "w"}, []string{"work", "work2"}},
+		{[]string{"p", "colour", "work", "--j"}, []string{"--json"}},
+	}
+	for _, c := range cases {
+		if got := Complete(first, c.words, len(c.words)-1, src); !slices.Equal(got, c.want) {
+			t.Errorf("Complete(%q) = %q, want %q", c.words, got, c.want)
+		}
+	}
+}
+
+// A flag the command does not take ends completion: the line is an error.
+func TestCompleteUnknownFlag(t *testing.T) {
+	check(t, []string{"claude-profile", "run", "--resume", ""})
+	check(t, []string{"claude-profile", "run", "--nosuch", "--", "--mo"})
+	check(t, []string{"claude-profile", "show", "--nosuch", "w"})
+	check(t, []string{"claude-profile", "run", "--", "--resume", "m"}, "my session")
+}
