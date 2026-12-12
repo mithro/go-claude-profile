@@ -159,7 +159,7 @@ type applied struct {
 }
 
 // applyConfig makes the profile in dir what e expects: the files and links
-// first, then the MCP servers, marketplaces and plugins through Claude
+// first, then the first run and the trusted folders in its .claude.json, then the MCP servers, marketplaces and plugins through Claude
 // Code's own commands, removing the servers and plugins an exact config
 // does not give. Each change is a line on d.Stderr. With dryRun nothing is
 // changed, and each file's diff is printed whole.
@@ -190,6 +190,21 @@ func applyConfig(d Deps, w *world, dir configs.Dir, e *configs.Expected, dryRun 
 	case errors.Is(err, configs.ErrInTheWay):
 		res.failures = append(res.failures, err.Error()+" (nothing is made or replaced there: move it away, or make the directory the profile's own)")
 	case err != nil:
+		return res, err
+	}
+
+	// The two things Claude Code has no command for. The commands below
+	// rewrite .claude.json too, and keep what they find in it.
+	marks, err := configs.ApplyGlobal(e, dir, dryRun)
+	for _, c := range marks {
+		res.changes++
+		if err == nil {
+			say("%s: %s", c.Path, c.What)
+			continue
+		}
+		res.failures = append(res.failures, fmt.Sprintf("%s: %s: not done: %v", c.Path, c.What, err))
+	}
+	if err != nil && len(marks) == 0 {
 		return res, err
 	}
 
@@ -826,6 +841,9 @@ func pickerConfigs(w *world) []tui.Config {
 		}
 		if c := s.ClaudeAI; c != nil && c.SyncedPlugins != nil && !*c.SyncedPlugins {
 			with = append(with, "no synced plugins")
+		}
+		if n := len(s.TrustedFolders); n > 0 {
+			with = append(with, countOf(n, "trusted folder"))
 		}
 		if len(with) > 0 {
 			about += ", with " + strings.Join(with, ", ")

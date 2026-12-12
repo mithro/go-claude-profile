@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -498,14 +499,16 @@ func TestInventoryAgreesWithDoctor(t *testing.T) {
 	f.write(filepath.Join(base, "agents", "helper.md"), "x", 0o644)
 	f.write(filepath.Join(base, "skills", "plan", "SKILL.md"), "x", 0o644)
 	f.write(filepath.Join(f.home, "elsewhere", "plan", "SKILL.md"), "x", 0o644)
-	f.config(`{"configs": {"c": {"from": "~/base"}, "lim": {"from": "~/base", "claude_ai": {"connectors": ["Gmail", "Google Drive"]}}},
+	f.config(`{"configs": {"c": {"from": "~/base"}, "tr": {"from": "~/base", "trusted_folders": ["~/elsewhere", "~/gone"]}, "lim": {"from": "~/base", "claude_ai": {"connectors": ["Gmail", "Google Drive"]}}},
 		"profiles": {"good": {"config": "c"}, "model": {"config": "c"}, "claudemd": {"config": "c"}, "agent": {"config": "c"},
-		"plugin": {"config": "c"}, "skill": {"config": "c"}, "conn": {"config": "lim"}, "connok": {"config": "lim"}}}`)
+		"plugin": {"config": "c"}, "skill": {"config": "c"}, "conn": {"config": "lim"}, "connok": {"config": "lim"},
+		"unmarked": {"config": "c"}, "untrusted": {"config": "tr"}}}`)
+	f.write(filepath.Join(f.home, ".claude.json"), `{"hasCompletedOnboarding": true}`, 0o600)
 	// The connectors the fake claude mcp list reports, for every profile:
 	// those connected to and not denied.
 	f.runOut = map[string]string{filepath.Join(f.bin, "claude") + " mcp list": "claude.ai Gmail: https://mcp.example.com/1 - ✔ Connected\n" +
 		"claude.ai Slack: https://mcp.example.com/2 - ✔ Connected\nlocal: srv - ✔ Connected\n"}
-	names := []string{"good", "model", "claudemd", "agent", "plugin", "skill", "conn", "connok"}
+	names := []string{"good", "model", "claudemd", "agent", "plugin", "skill", "conn", "connok", "unmarked", "untrusted"}
 	// good and connok match; each other profile differs in one way.
 	for _, name := range names {
 		dir := f.profile(name, name+"@example.com")
@@ -523,6 +526,7 @@ func TestInventoryAgreesWithDoctor(t *testing.T) {
 		}
 		f.write(filepath.Join(dir, ".claude.json"), `{"oauthAccount": {"emailAddress": "`+name+`@example.com"},
 			"mcpServers": {"srv": {"command": "srv"}, "own": {"command": "own"}},
+			"hasCompletedOnboarding": `+strconv.FormatBool(name != "unmarked")+`,
 			"claudeAiMcpEverConnected": ["claude.ai Gmail", "claude.ai Slack"]}`, 0o644)
 		link := func(target, at string) {
 			if err := os.MkdirAll(filepath.Dir(at), 0o755); err != nil {
@@ -613,7 +617,7 @@ func TestInventoryAgreesWithDoctor(t *testing.T) {
 			t.Errorf("the fixture's %s fails doctor:\n%s", name, doctor)
 		}
 	}
-	for _, name := range names[1:6] {
+	for _, name := range append(slices.Clone(names[1:6]), names[8:]...) {
 		if len(reported[name]) != 1 {
 			t.Errorf("the fixture's %s does not differ in one way: %q", name, reported[name])
 		}
