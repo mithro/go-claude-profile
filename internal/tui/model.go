@@ -880,7 +880,11 @@ func (m *Model) key(k term.Key) Action {
 		}
 		return Action{}
 	}
+	closes := m.told != nil && !m.footInUse() && closesRefusal(k)
 	m.note, m.told = "", nil
+	if closes {
+		return Action{}
+	}
 	if m.limits != nil {
 		if m.closeStaleLimits() {
 			return Action{}

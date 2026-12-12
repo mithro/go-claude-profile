@@ -189,3 +189,75 @@ func TestTheTerminalHasTheCommandAsOneLine(t *testing.T) {
 		}
 	}
 }
+
+// Esc, q and Enter close a refusal and do nothing else; pressed again they
+// do what they always do. Ctrl-C quits with one up, and another key acts.
+func TestClosingARefusal(t *testing.T) {
+	done := MsgDone{Session: "id", Note: toldReason, Command: toldCommand}
+	for _, k := range []term.Key{kEsc, kRune('q'), {Type: term.KeyEnter}} {
+		for name := range toldScreens(80, 24) {
+			s, plain := toldScreens(80, 24)[name], toldScreens(80, 24)[name]
+			before := strip(s.View())
+			s.Update(done)
+			if act := s.Update(k); act.Kind != ActNone {
+				t.Errorf("%s: %+v did %+v", name, k, act)
+			}
+			if now := strip(s.View()); !slices.Equal(now, before) {
+				t.Errorf("%s: after %+v:\n%s", name, k, strings.Join(now, "\n"))
+			}
+			if got, want := s.Update(k), plain.Update(k); got.Kind != want.Kind {
+				t.Errorf("%s: a second %+v did %+v, want %+v", name, k, got, want)
+			}
+			if got, want := strip(s.View()), strip(plain.View()); !slices.Equal(got, want) {
+				t.Errorf("%s: after a second %+v:\n%s\nwant\n%s", name, k, strings.Join(got, "\n"), strings.Join(want, "\n"))
+			}
+		}
+	}
+	for name, s := range toldScreens(80, 24) {
+		s.Update(done)
+		if act := s.Update(term.Key{Type: term.KeyCtrlC}); act.Kind != ActQuit {
+			t.Errorf("%s: Ctrl-C did %+v", name, act)
+		}
+	}
+	for name, s := range toldScreens(80, 24) {
+		plain := toldScreens(80, 24)[name]
+		s.Update(done)
+		s.Update(kRune('?'))
+		plain.Update(kRune('?'))
+		if !slices.Equal(strip(s.View()), strip(plain.View())) {
+			t.Errorf("%s: ? did not act", name)
+		}
+	}
+	// In a window too small to show it, there is nothing to close.
+	for name, s := range toldScreens(80, 24) {
+		s.Update(done)
+		s.Update(MsgResize{20, 3})
+		if act := s.Update(kRune('q')); act.Kind != ActQuit {
+			t.Errorf("%s, too small: q did %+v", name, act)
+		}
+	}
+	// A short note goes with a key that acts, as ever.
+	for name, s := range toldScreens(80, 24) {
+		s.Update(MsgDone{Session: "id", Note: "moved one to home"})
+		if act := s.Update(kRune('q')); act.Kind != ActQuit {
+			t.Errorf("%s, a short note: q did %+v", name, act)
+		}
+	}
+}
+
+// While a line is typed the keys are the line's: q is a letter of it, Enter
+// takes it and Esc leaves it. The refusal goes with them.
+func TestARefusalWhileALineIsTyped(t *testing.T) {
+	for _, open := range []rune{'/', '+'} {
+		for _, k := range []term.Key{kEsc, kRune('q'), {Type: term.KeyEnter}} {
+			s, plain := toldScreens(80, 24)["picker"].(*Model), toldScreens(80, 24)["picker"].(*Model)
+			press(s, open, 'a')
+			press(plain, open, 'a')
+			s.Update(MsgDone{Session: "id", Note: toldReason, Command: toldCommand})
+			got, want := s.Update(k), plain.Update(k)
+			if got.Kind != want.Kind || s.mode != plain.mode || !slices.Equal(strip(s.View()), strip(plain.View())) {
+				t.Errorf("%q, %+v: %+v, want %+v\n%s", open, k, got, want, screen(s))
+			}
+		}
+	}
+}

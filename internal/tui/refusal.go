@@ -11,8 +11,19 @@ import (
 // line would cut it off, so it takes as many of the screen's last lines as
 // it needs, over what is drawn there, until the next key. Only the end of an
 // action the person started brings one up.
+//
+// It looks like a box, so the keys that close one (closesRefusal) close it
+// and do nothing else: one that left the screen as well would take the
+// command with it. Any other key acts, and it goes.
 type refusal struct {
 	reason, command string
+}
+
+// closesRefusal reports whether k only closes a refusal that shows. Where
+// keys go to something else that is open (a line being typed, a form), they
+// are that thing's, and this is not asked.
+func closesRefusal(k term.Key) bool {
+	return k.Type == term.KeyEsc || k.Type == term.KeyEnter || k.Type == term.KeyRune && k.Rune == 'q'
 }
 
 // over draws it on the last of a screen's lines, each w columns wide: the

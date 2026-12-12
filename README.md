@@ -1182,7 +1182,10 @@ the session already, the session open in another Claude too, or a running
 Claude whose registry entry cannot be read) is checked before anything is
 suspended. A refusal that gives a command takes as many of the screen's last
 lines as it needs, until the next key: the reason, and under it the whole
-command. A command longer than the screen is wide goes on in the next row,
+command. Esc, `q` and Enter only close it, and the screen stays; any other
+key does what it always does, and Ctrl-C quits. While a filter or a name is
+being typed, those three keys are the line's as usual. A command longer
+than the screen is wide goes on in the next row,
 and is copied as one line where the terminal joins the rows it wraps, as
 tmux does. When the move fails after the suspend, the session is looked
 for again and the footer says what is true: `moved nothing: <why>; left

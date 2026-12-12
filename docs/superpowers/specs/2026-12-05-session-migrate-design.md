@@ -330,7 +330,11 @@ of 2.1.346 have the same names):
   what marks it: a warning afterwards would be too late.
 - The footer's one line would cut the command off, so a refusal with a
   command (`MsgDone.Command`) is drawn over the screen's last lines, whole,
-  until the next key (`internal/tui/refusal.go`). The command is cut only at
+  until the next key (`internal/tui/refusal.go`). It looks like a box, so
+  Esc, `q` and Enter only close it: `q` would otherwise leave the screen and
+  take the command with it. Every other key acts. While a line is typed the
+  three are the line's (a `q` in a filter is a letter, and neither Esc nor
+  Enter leaves the screen there). The command is cut only at
   the screen's edge, with nothing put in it, and its rows are written so that
   the terminal wraps them itself (`frame`): copied, it is one line. With a
   line end in it, a shell would run `migrate` without the session. Where

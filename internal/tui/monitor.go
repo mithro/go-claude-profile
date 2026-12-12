@@ -240,7 +240,11 @@ func (m *Monitor) update(msg any) Action {
 			return Action{}
 		}
 		if t.Type != term.KeyFocusIn && t.Type != term.KeyFocusOut {
+			closes := m.told != nil && !m.footInUse() && !m.tooSmall() && closesRefusal(t)
 			m.note, m.told = "", nil
+			if closes {
+				return Action{}
+			}
 		}
 		switch {
 		case t.Type == term.KeyCtrlC:
@@ -576,6 +580,13 @@ func cursorCode(code string) string {
 	return strings.Join(append(out, "7"), ";")
 }
 
+// footInUse reports whether the footer is what keys go to, as the picker's.
+func (m *Monitor) footInUse() bool { return m.limits != nil || m.move != nil }
+
+// tooSmall reports whether the terminal has no room for the table, nor for
+// anything over it.
+func (m *Monitor) tooSmall() bool { return m.W < monitor.MinWidth || m.H < minMonitorRows }
+
 // Joined is the rows of the last View that the terminal is to take for the
 // end of the row before (see frame).
 func (m *Monitor) Joined() []int { return m.joined }
@@ -592,7 +603,7 @@ func (m *Monitor) View() []string {
 			lines = append(lines, strings.Repeat(" ", w))
 		}
 	}
-	if w < monitor.MinWidth || h < minMonitorRows {
+	if m.tooSmall() {
 		lines = append(lines, term.Fit(fmt.Sprintf("Too small: %dx%d, needs %dx%d. q quits.", w, h, monitor.MinWidth, minMonitorRows), w))
 		for len(lines) < h {
 			lines = append(lines, strings.Repeat(" ", w))
@@ -660,7 +671,7 @@ func (m *Monitor) View() []string {
 	}
 	lines = append(lines, m.style("2")(term.Fit(foot, w)))
 	if m.told != nil {
-		m.joined = m.told.over(lines, m.limits != nil || m.move != nil, w, m.style("1"))
+		m.joined = m.told.over(lines, m.footInUse(), w, m.style("1"))
 	}
 	return lines
 }

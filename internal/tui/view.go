@@ -293,8 +293,7 @@ func (m *Model) View() []string {
 	}
 	out = append(out, m.footer())
 	if m.told != nil {
-		foot := m.move != nil || m.limits != nil || m.mode == modeName || m.mode == modeFilter
-		m.joined = m.told.over(out, foot, m.W, bold)
+		m.joined = m.told.over(out, m.footInUse(), m.W, bold)
 	}
 	return out
 }
@@ -379,6 +378,12 @@ func (m *Model) header() string {
 		}
 	}
 	return render(l, m.W, false)
+}
+
+// footInUse reports whether the footer is what keys go to: a line being
+// typed, or a box's or form's question.
+func (m *Model) footInUse() bool {
+	return m.move != nil || m.limits != nil || m.mode == modeName || m.mode == modeFilter
 }
 
 func (m *Model) footer() string {
