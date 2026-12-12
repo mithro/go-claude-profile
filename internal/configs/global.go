@@ -1,0 +1,340 @@
+package configs
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/mithro/go-claude-profile/internal/config"
+)
+
+// The keys of .claude.json a config sets. Claude Code (2.1.346) shows the
+// theme choice and the security note when the first is not true, and asks
+// before it uses a folder that has no projects.PATH entry, of its own or
+// for a folder above it, with the last true. There is no command of its
+// own for either.
+const (
+	keyOnboarded = "hasCompletedOnboarding"
+	keyProjects  = "projects"
+	keyTrusted   = "hasTrustDialogAccepted"
+)
+
+// onboarded reports whether a .claude.json object says its user has been
+// through the first-run screens.
+func onboarded(global map[string]any) bool {
+	done, _ := global[keyOnboarded].(bool)
+	return done
+}
+
+// trusts reports whether a .claude.json object has an entry of its own that
+// says folder is trusted.
+func trusts(global map[string]any, folder string) bool {
+	projects, _ := global[keyProjects].(map[string]any)
+	entry, _ := projects[folder].(map[string]any)
+	yes, _ := entry[keyTrusted].(bool)
+	return yes
+}
+
+// firstRun takes from the default profile's .claude.json whether the person
+// has been through Claude Code's first-run screens. Nobody else can say it
+// for them, so it is that file whatever the config is made from.
+func (e *Expected) firstRun(globalJSON string) {
+	global, err := readObject(globalJSON)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		e.Notes = append(e.Notes, fmt.Sprintf("%s cannot be read, so the first run is not marked as done", globalJSON))
+		return
+	}
+	e.FirstRunDone = onboarded(global)
+}
+
+// trusted works out the folders the config has its profiles trust, each
+// under the path Claude Code looks it up by: with every link followed (an
+// entry under a link's own path is never matched). What is not a folder
+// here has no such path, and is left out. A link that leads to the home
+// folder, or to one that holds it, is refused as naming it is.
+func (e *Expected) trusted(folders []string, home string) error {
+	homes := []string{home}
+	if real, err := filepath.EvalSymlinks(home); err == nil {
+		homes = append(homes, real)
+	}
+	for _, folder := range folders {
+		real, err := filepath.EvalSymlinks(folder)
+		if err == nil {
+			var fi fs.FileInfo
+			if fi, err = os.Stat(real); err == nil && !fi.IsDir() {
+				err = fs.ErrNotExist
+			}
+		}
+		if err != nil {
+			e.NoFolder = append(e.NoFolder, folder)
+			e.Notes = append(e.Notes, fmt.Sprintf("trusted_folders: %s is %s", folder, notAFolder))
+			continue
+		}
+		if slices.ContainsFunc(homes, func(h string) bool { return config.Holds(real, h) }) {
+			return fmt.Errorf("config %s: trusted_folders: %s leads to %s, which is or holds the home folder", e.Config, folder, real)
+		}
+		if !utf8.ValidString(real) || strings.ContainsFunc(real, unicode.IsControl) {
+			return fmt.Errorf("config %s: trusted_folders: %s leads to %q, which is not a plain path", e.Config, folder, real)
+		}
+		e.Trusted = append(e.Trusted, real)
+	}
+	slices.Sort(e.Trusted)
+	e.Trusted = slices.Compact(e.Trusted)
+	return nil
+}
+
+const notAFolder = "not a folder here, so it is not recorded as trusted"
+
+// globalDiffs is what a .claude.json object lacks of what the config has
+// in it. Trust the profile has for any other folder is its own, and is not
+// mentioned.
+func globalDiffs(e *Expected, global map[string]any) []Difference {
+	var out []Difference
+	if e.FirstRunDone && !onboarded(global) {
+		out = append(out, Difference{Kind: KindFirstRun, Key: keyOnboarded, What: "missing (the first launch asks for the theme and shows the security note)"})
+	}
+	for _, folder := range e.Trusted {
+		if !trusts(global, folder) {
+			out = append(out, Difference{Kind: KindTrust, Key: folder, What: "missing (Claude Code asks there before it uses the folder)"})
+		}
+	}
+	return out
+}
+
+// ErrSharedFile is ApplyGlobal's for a .claude.json that is a link: it is
+// another profile's file too, and is not changed.
+var ErrSharedFile = errors.New("a link to a file other profiles use")
+
+// ApplyGlobal marks the first run as done in the profile's .claude.json,
+// and the config's folders as trusted there, as far as they are not yet,
+// and returns what it changed. With dryRun it changes nothing and returns
+// what it would change. The file is Claude Code's and holds the account:
+// nothing but those values changes in it, down to the byte, and no text of
+// it is in what is returned. It is written as Claude Code writes it: under
+// its lock, beside the file and renamed over it. One that is not there is
+// not made.
+func ApplyGlobal(e *Expected, dir Dir, dryRun bool) ([]Change, error) {
+	global, err := readObject(dir.GlobalJSON)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	var out []Change
+	for _, d := range globalDiffs(e, global) {
+		what := "the first run marked as done (" + keyOnboarded + ")"
+		if d.Kind == KindTrust {
+			what = "the folder " + d.Key + " recorded as trusted"
+		}
+		out = append(out, Change{Path: ".claude.json", What: what})
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	fi, lerr := os.Lstat(dir.GlobalJSON)
+	switch {
+	case lerr != nil:
+		return out, lerr
+	case fi.Mode()&fs.ModeSymlink != 0:
+		return out, fmt.Errorf("%s is %w", dir.GlobalJSON, ErrSharedFile)
+	case !fi.Mode().IsRegular():
+		return out, fmt.Errorf("%s is not a file", dir.GlobalJSON)
+	}
+	if dryRun {
+		return out, nil
+	}
+	release, held, err := lockGlobal(dir.GlobalJSON)
+	if err != nil {
+		return out, err
+	}
+	defer release()
+	for range 5 {
+		if err = writeGlobal(e, dir.GlobalJSON, held); !errors.Is(err, errChanged) {
+			return out, err
+		}
+	}
+	return out, fmt.Errorf("%s keeps changing: %w", dir.GlobalJSON, err)
+}
+
+// errChanged is writeGlobal's when the file was written while it worked.
+var errChanged = errors.New("something else wrote to it at the same time")
+
+// beforeGlobalRename is for the tests.
+var beforeGlobalRename = func() {}
+
+// writeGlobal reads the .claude.json at path, sets what e has in it that is
+// missing, and replaces it, if it is still the file that was read and held
+// says the lock is still this program's.
+func writeGlobal(e *Expected, path string, held func() bool) error {
+	was, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	// Read again: Claude Code may have changed it before the lock was had.
+	global, err := wholeObject(data)
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	for _, d := range globalDiffs(e, global) {
+		keys := []string{keyOnboarded}
+		if d.Kind == KindTrust {
+			keys = []string{keyProjects, d.Key, keyTrusted}
+		}
+		if data, err = setTrue(data, keys); err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	if global, err = wholeObject(data); err != nil || len(globalDiffs(e, global)) > 0 {
+		return fmt.Errorf("%s could not be changed as meant, so nothing was written", path)
+	}
+	return replaceIf(path, data, false, func() error {
+		beforeGlobalRename()
+		now, err := os.Lstat(path)
+		switch {
+		case err != nil:
+			return err
+		case !os.SameFile(was, now) || !now.ModTime().Equal(was.ModTime()) || now.Size() != was.Size():
+			return errChanged
+		case !held():
+			return fmt.Errorf("%s was taken over by another program, so nothing was written", path+".lock")
+		}
+		return nil
+	})
+}
+
+// wholeObject decodes data, which must be one JSON object and nothing more.
+func wholeObject(data []byte) (map[string]any, error) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	var v map[string]any
+	if err := dec.Decode(&v); err != nil || v == nil {
+		return nil, errNotObject
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, errNotObject
+	}
+	return v, nil
+}
+
+// setTrue gives the JSON object obj with the value at keys, one inside the
+// other, true: every other byte stays as it is. What is not there is added
+// after the object's last key. A value on the way that is null counts as
+// not there; one that is anything else but an object is an error.
+func setTrue(obj []byte, keys []string) ([]byte, error) {
+	dec := json.NewDecoder(bytes.NewReader(obj))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return nil, errNotObject
+	}
+	open := int(dec.InputOffset())
+	end, n := open, 0     // after the last value, or the brace
+	start, stop := -1, -1 // the value of keys[0]: the last, if there are two
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			return nil, err
+		}
+		end, n = int(dec.InputOffset()), n+1
+		if key == keys[0] {
+			start, stop = end-len(raw), end
+		}
+	}
+	splice := func(from, to int, text []byte) []byte {
+		return slices.Concat(obj[:from], text, obj[to:])
+	}
+	if start >= 0 && string(obj[start:stop]) != "null" {
+		if len(keys) == 1 {
+			return splice(start, stop, []byte("true")), nil
+		}
+		inner, err := setTrue(obj[start:stop], keys[1:])
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", keys[0], err)
+		}
+		return splice(start, stop, inner), nil
+	}
+	val := []byte("true")
+	for _, key := range slices.Backward(keys[1:]) {
+		val = slices.Concat([]byte("{"), quoted(key), []byte(": "), val, []byte("}"))
+	}
+	if start >= 0 {
+		return splice(start, stop, val), nil
+	}
+	// Laid out as the first key is.
+	space := obj[open : open+len(obj[open:])-len(bytes.TrimLeft(obj[open:], " \t\r\n"))]
+	text := slices.Concat(quoted(keys[0]), []byte(": "), val)
+	if n > 0 {
+		text = slices.Concat([]byte(","), space, text)
+	}
+	return splice(end, end, text), nil
+}
+
+// quoted is s as a JSON string, as Claude Code writes one: < > and & as
+// they are.
+func quoted(s string) []byte {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(s)
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n"))
+}
+
+// Claude Code (2.1.346) makes the directory .claude.json.lock while it
+// rewrites .claude.json, and takes over one that was last touched more than
+// 10 seconds ago (it touches its own more often than that): a crash left
+// it.
+const globalLockStale = 10 * time.Second
+
+// globalLockWait is how long another's lock is waited for: past the time it
+// takes one that a crash left to be old enough.
+var globalLockWait = 15 * time.Second
+
+// lockGlobal takes Claude Code's lock on the .claude.json at path. held
+// reports whether it is still this program's, and release gives it back.
+func lockGlobal(path string) (release func(), held func() bool, err error) {
+	lock := path + ".lock"
+	for deadline := time.Now().Add(globalLockWait); ; time.Sleep(50 * time.Millisecond) {
+		if err := os.Mkdir(lock, 0o755); err == nil {
+			break
+		} else if !errors.Is(err, fs.ErrExist) {
+			return nil, nil, err
+		}
+		if fi, err := os.Lstat(lock); err == nil && time.Since(fi.ModTime()) > globalLockStale {
+			// Only an empty directory goes: that is all the lock is.
+			if err := os.Remove(lock); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return nil, nil, fmt.Errorf("%s is a lock a crash left, and cannot be removed: %w", lock, err)
+			}
+			continue
+		}
+		if time.Now().After(deadline) {
+			return nil, nil, fmt.Errorf("Claude Code is writing %s (it holds %s); try again", path, lock)
+		}
+	}
+	mine, err := os.Lstat(lock)
+	if err != nil {
+		return nil, nil, err
+	}
+	held = func() bool {
+		now, err := os.Lstat(lock)
+		return err == nil && os.SameFile(mine, now) && now.ModTime().Equal(mine.ModTime())
+	}
+	return func() {
+		if held() {
+			os.Remove(lock)
+		}
+	}, held, nil
+}
