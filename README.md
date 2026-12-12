@@ -57,7 +57,9 @@ claude-profile doctor
 timer and service that update plugins (see [Updating
 plugins](#updating-plugins)) and the `tmpfiles.d` rule that cleans the
 temp directory, enables `systemd-tmpfiles-clean.timer` and
-`claude-profile-plugins-update.timer`, and makes the launcher symlinks.
+`claude-profile-plugins-update.timer`, makes the launcher symlinks, and
+writes a bash completion file for each of them (see [Tab
+completion](#tab-completion)).
 Until it has run, `slice_limits` do nothing, the temp directory is never
 cleaned and no plugin is updated. Run it again after adding a profile or a config, or changing
 `slice_limits`, `tmp_dir` or `link_dir`; `doctor` says which unit files
@@ -108,6 +110,10 @@ while the profile or config is there.
   nothing, and exits 1 when a link is missing or would be removed. `setup
   uninstall` removes the links `install` makes and the ones it would
   remove, and leaves the `kept` ones.
+- Each link `install` makes gets a completion file of the same name (see
+  [Tab completion](#tab-completion)); `status` lists them as the links,
+  and exits 1 when one is missing, out of date or would be removed;
+  `uninstall` removes them.
 
 `link_dir` is looked at before anything is written. If it cannot be read
 (it is a file, or a directory you may not read), `install`, `status` and
@@ -151,6 +157,53 @@ Appending, as above, does that, unless such a line is added later.
 claude-profile that is a warning, and a failure if `config.json` sets
 `session_limits` or `slice_limits`, which then do not take effect.
 
+### Tab completion
+
+bash completes the commands, their flags and the names they take:
+
+- `claude-profile`: its commands and their flags, and the profiles,
+  configs, accounts, sessions (IDs and names) and Chromes the arguments
+  name, read when Tab is pressed.
+- `claude-chrome`: its commands and flags, and the Chromes `config.json`
+  names.
+- The launchers `claude`, `cc` and `claude-XXX`: Claude Code's own
+  commands, flags and the values some of them take (`--model`,
+  `--permission-mode`, `--effort`, …), and after `--resume` or `-r` the
+  sessions of the profile the launcher is for: XXX's for `claude-XXX`,
+  every profile's for any other name. The list of Claude Code's commands
+  is kept by hand, for Claude Code 2.1.346: nothing runs `claude --help`.
+
+A Tab never runs a launcher: the script asks `claude-profile` itself, by
+that name (the one on `PATH`, else `/usr/bin/claude-profile`), and that
+reads files only. A Tab that fails offers nothing and prints nothing.
+
+The package installs the script for bash-completion as
+`/usr/share/bash-completion/completions/claude-profile`, `claude-chrome`
+and `claude`: bash-completion loads it on the first Tab after one of those
+names. `setup install` writes one file per `claude-XXX` link it makes in
+`$XDG_DATA_HOME/bash-completion/completions/` (by default
+`~/.local/share/bash-completion/completions/`; `$BASH_COMPLETION_USER_DIR/completions`
+when that is set), named like the link. Its first line is the "Managed by
+claude-profile" marker: only a file with it is rewritten or removed, and
+another file of that name is listed as `not managed`.
+
+`cc` and other launcher names you link by hand get nothing: add the line
+
+```
+complete -F _claude_launcher_complete cc
+```
+
+to `~/.bashrc`, after bash-completion is loaded. Without the package (a
+release's binary, or a build from source), load the script in
+`~/.bashrc` instead:
+
+```
+eval "$(claude-profile completion bash)"
+```
+
+`claude-profile completion bash` prints the script; bash is the only
+shell (any other name is a usage error, exit 2).
+
 ### Build from source
 
 ```
@@ -181,7 +234,8 @@ make build      # ./claude-profile and ./claude-chrome
 | `claude-profile new [--account EMAIL] [--config NAME] NAME` | Create `~/.claude-NAME`, give it a config (the one named NAME when there is one, in `config.json` or the built-in `clean`, else the one named after its account, `--account` or `profiles.NAME.account`, else `default`, unless `--config` names another: see [Configs](#configs)) and run Claude's own login in it, for `--account`, else for the account `config.json` already gives the profile (`profiles.NAME.account`), else for the config's `account`. If the login ends in another account than that one (compared without case), `new` logs it out again (`claude auth logout`), records nothing, adds no MCP server or plugin and exits 1, naming both accounts and how to finish the profile: see [Configs](#configs). An `--account` that is not an email address, or a config that does not exist, is a usage error. |
 | `claude-profile apply [--config NAME] [--dry-run] PROFILE` | Bring a profile to its config, or to `--config NAME`, which is then recorded for it. `--dry-run` prints what would change, with the diffs, and changes nothing (exit 1 when there is something to do). A profile with no config recorded is given one only when it is logged in to the account it is for (exit 1 otherwise). See [Configs](#configs). |
 | `claude-profile plugins update [--dry-run] [-v] [PROFILE...]` | Update the plugins of the profiles named, or of every profile but `default`: refresh the marketplaces, compare each plugin's copy with the marketplace's, update one with a new version, and reinstall one whose files changed without a new version. One line per plugin changed; `-v` also lists the ones left as they are, and why. `--dry-run` compares with the marketplaces as last fetched, and fetches and changes nothing. Exit 1 when anything failed. See [Updating plugins](#updating-plugins). |
-| `claude-profile setup install \| status \| uninstall` | Per-user files: slice units, the plugins update timer, the temp-dir cleanup rule, and one `claude-XXX` launcher symlink per profile and per config in `link_dir` (see [Once per user on each host](#once-per-user-on-each-host)). |
+| `claude-profile setup install \| status \| uninstall` | Per-user files: slice units, the plugins update timer, the temp-dir cleanup rule, one `claude-XXX` launcher symlink per profile and per config in `link_dir`, and a bash completion file for each link (see [Once per user on each host](#once-per-user-on-each-host)). |
+| `claude-profile completion bash` | Print the bash completion script (see [Tab completion](#tab-completion)). Not listed by `help`. |
 | `claude-profile doctor [--configs=fail\|warn\|skip]` | Check that launching will work, that each profile matches its config (see [Configs](#configs); `--configs=warn` reports a difference without failing, `skip` leaves the check out), that `config.json` loads, that `setup install`'s files are there and current ("not set up" or "out of date"), that the plugins update timer runs (a note, only when a profile has plugins), the plugins whose reinstall failed (a note), that `claude` runs claude-profile (see [above](#make-claude-run-claude-profile)), and that each Chrome matches its profiles' accounts (with a warning for a Chrome whose account is neither in `accounts` nor logged in to any profile); it notes each running session on an old or deleted Claude Code (see [Sessions on an old Claude Code](#sessions-on-an-old-claude-code)). |
 
 **The name the program is run as says what it is.** The package installs

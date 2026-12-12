@@ -437,6 +437,10 @@ or `claude-profile run` launches Claude.
 - `setup install | status | uninstall`: per-user files, see "Setup".
 - `doctor`: checks listed under "Doctor".
 - `version`, `--version`, `help`.
+- Not listed by `help`: `color` (the other spelling of `colour`);
+  `completion bash`, which prints the bash completion script (any other
+  shell is a usage error); and the two it calls, `__complete -- WORDS…`
+  and `__complete-launcher NAME -- WORDS…`. See "Tab completion".
 
 Exit codes follow `go-tmux-saver`: 2 for usage or configuration errors, 1 for
 failures, otherwise Claude's own exit status (the process is replaced by
@@ -809,6 +813,60 @@ cannot be read (a file, no permission) is a warning on stderr for all
 three, which then leave the links out and do the rest; a link that
 cannot be made or removed is an error reported after the rest is done.
 
+Beside each link it makes, `install` writes a bash completion file of
+the same name in `setup.CompletionDir` (`$BASH_COMPLETION_USER_DIR/completions`,
+the first directory when it lists several, else
+`$XDG_DATA_HOME/bash-completion/completions`, else
+`~/.local/share/bash-completion/completions`), under the marker rule
+(`setup.SyncCompletions`): it sets `_claude_profile_bin` to the program's
+path, evals `completion bash` run by that path, and registers the link's
+name. The path is the one the plugins update service runs
+(`toolProgram`); without one no file is written, and the line `not
+written` says why (exit 1). Its own files named `claude-*` whose link it
+no longer makes are removed. `status` reports them with the links;
+`uninstall` removes its own `claude-*` files there.
+
+## Tab completion
+
+`claude-profile completion bash` prints one script (embedded,
+`internal/cli/completion.bash`) for `claude-profile`, `claude-chrome`
+and the launchers. The package ships it as
+`/usr/share/bash-completion/completions/{claude-profile,claude-chrome,claude}`;
+setup writes the per-link files above. Each completion function joins the
+words bash split at `=`, `:` and `@` again (from `COMP_LINE`: a profile
+may be `me@example.com`), passes the words up to the cursor's to a hidden
+command and turns its answer, one candidate per line, into `COMPREPLY`,
+with the part bash did not split off taken off each candidate and each
+quoted for the shell. `__file__` and `__dir__` ask for file and directory
+names (`compgen`).
+
+- `claude-profile __complete -- WORDS…` completes against `profileTable()`;
+  `claude-chrome __complete -- WORDS…` against `chromeTable()`;
+  `claude-profile __complete-launcher NAME -- WORDS…` against
+  `claudeTable()`, Claude Code 2.1.346's commands and flags kept by hand
+  (also in mithro/rcfiles `bash/include/claude-completion`; nothing reads
+  `claude --help`). `run`'s words after `--` or its first positional are
+  Claude's too.
+- A launcher is never run for a Tab: the script calls `claude-profile`
+  (`_claude_profile_bin`, else the one on `PATH`, else
+  `/usr/bin/claude-profile`) with the launcher's name as NAME. NAME
+  `claude-XXX` completes the sessions of the profile XXX after
+  `--resume`/`-r` (none when XXX names no profile); any other name every
+  profile's.
+- The names are read when Tab is pressed (`liveSource`): profiles,
+  configs and accounts from `load`, Chromes from `config.json`, sessions
+  from `resume.Refs` (the registries' IDs and names, each transcript's ID
+  and the name and agent name in its last 256 KiB, found without
+  splitting it into lines). It writes nothing and starts no Claude. A
+  failure (no `HOME`, a `config.json` that does not load) gives no names
+  and no error: commands and flags still complete, exit 0, nothing on
+  stderr.
+- The engine is `internal/completion` (`Complete`): a table of commands
+  (flags, positional arguments, subcommands, `Pass` for a command line of
+  another table) and a source of names. Tests hold `profileTable()` and
+  `chromeTable()` to the registered commands, the flags their summaries
+  name and the flags their flag sets take.
+
 ## Doctor
 
 Reports pass or fail for: the real Claude binary is found; `systemd-run
@@ -1002,6 +1060,7 @@ covered by tests, since later work in other repositories depends on it.
   `known_marketplaces.json` and a marketplace's `marketplace.json`, and
   compares an installed copy with the marketplace's; runs nothing.
 - `internal/setup`: install, status, uninstall, doctor checks.
+- `internal/completion`: tab completion's engine (see "Tab completion").
 
 Each package takes its inputs (home directory, environment, readers,
 writers, an exec function) as parameters so it can be tested without

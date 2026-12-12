@@ -303,6 +303,7 @@ Adds checks:
 | `guard` | Hook entry point: reads the PreToolUse JSON on stdin, writes the decision |
 | `cdp NAME tabs` / `cdp NAME eval` | A CDP Chrome's tabs, or JavaScript evaluated in one of them (Runtime.evaluate, returnByValue, awaitPromise with `--await`), through its broker; needs the session's grant |
 | `doctor` | Per-host checklist of what each display mode needs, with the install line |
+| `__complete -- WORDS…` | Hidden: tab completion's answer for the last word, one candidate per line, from `chromeTable()` and the Chromes `config.json` names (the only names the commands take). Reads config.json only; a failure prints nothing and exits 0. See the claude-profile design's "Tab completion" |
 
 ### `start`
 

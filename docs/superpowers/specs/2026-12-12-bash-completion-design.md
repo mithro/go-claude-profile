@@ -87,3 +87,11 @@ sessions, Chromes) complete as they do for other tools.
   script sourced, where bash is available.
 - README: a "Tab completion" section; the spec for claude-profile names
   the hidden command.
+- The words bash split at `=`, `:` and `@` are joined again by the script
+  itself, from `COMP_LINE`, with or without bash-completion:
+  bash-completion 2.16's `_get_comp_words_by_ref -n =:@` does not join at
+  `@`.
+- claude-chrome's NAME completes from `config.json`'s Chromes only, not
+  from the state directory's records: the commands take no other name.
+- `limits SESSION` completes the properties as `PROPERTY=`, with no space
+  after.

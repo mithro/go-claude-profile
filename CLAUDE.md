@@ -158,8 +158,14 @@ claude-profile's are each in the file that implements them
 flags and calls a method of `internal/chrome/launcher`, where the work is. A
 command with an empty `summary` is hidden from help. claude-chrome's are
 internal (`scope-exec`, `clipbridge`, `cdp-broker`: run by claude-chrome
-itself). claude-profile's one, `color`, is not: it is the other spelling of
-`colour`, for users, and help lists only the one.
+itself), and so is `__complete` (tab completion). claude-profile's are
+`color`, the other spelling of `colour`, for users (help lists only the
+one), `completion` (`completion bash` prints the bash completion script,
+`internal/cli/completion.bash`), and the two that script calls,
+`__complete` and `__complete-launcher`. A new command or flag goes into
+tab completion's table too, `profileTable()` (`internal/cli/complete.go`)
+or `chromeTable()` (`internal/chromecli/complete.go`): their tests fail
+otherwise. Claude Code's own (`claudeTable()`) is kept by hand.
 
 ### claude-profile's pipeline
 
