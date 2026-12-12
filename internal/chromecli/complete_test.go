@@ -40,6 +40,14 @@ func TestChromeComplete(t *testing.T) {
 	if got := f.complete("start", "--fresh", "w"); !slices.Equal(got, []string{"work"}) {
 		t.Errorf("start --fresh w: %q", got)
 	}
+	// Flags come anywhere (interspersed); one the command does not take
+	// ends completion.
+	if got := f.complete("start", "work", "--fr"); !slices.Equal(got, []string{"--fresh"}) {
+		t.Errorf("start work --fr: %q", got)
+	}
+	if got := f.complete("start", "--no-such-flag", "w"); got != nil {
+		t.Errorf("start --no-such-flag w: %q", got)
+	}
 	got := f.complete("")
 	for _, internal := range []string{"clipbridge", "scope-exec", "cdp-broker", "__complete"} {
 		if slices.Contains(got, internal) {

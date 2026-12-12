@@ -395,3 +395,4 @@ New in Go: the Python had none. `cli` is `internal/chromecli`.
 |---|---|
 | `__complete` offers every command help lists and their flags, and no internal one (`clipbridge`, `scope-exec`, `cdp-broker`) | cli `TestChromeTableCoversHelp`, `TestChromeComplete` |
 | A NAME completes from config.json's Chromes; a config.json that does not load gives no names, no error, and commands still complete | cli `TestChromeComplete` |
+| Flags are offered after a NAME too (the commands take them anywhere); a flag the command does not take ends completion (review of PR #100) | cli `TestChromeComplete` |
