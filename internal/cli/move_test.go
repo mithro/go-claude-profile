@@ -297,8 +297,8 @@ func TestMoveResumeFails(t *testing.T) {
 func TestMoveFromTheScreen(t *testing.T) {
 	w := newMoveWorld(t)
 	s := sessions.Session{Profile: "work", ID: sidPast, State: sessions.Past, Label: "past-one"}
-	if got := sessionAction(w.d, tui.Action{Kind: tui.ActMove, Session: s, To: "home"}); got != "moved past-one to home" {
-		t.Errorf("note %q", got)
+	if got := runAction(w.d, tui.Action{Kind: tui.ActMove, Session: s, To: "home"}); got != (tui.MsgDone{Session: sidPast, Note: "moved past-one to home"}) {
+		t.Errorf("%+v", got)
 	}
 }
 

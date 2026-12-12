@@ -3,6 +3,7 @@ package tui
 import (
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -234,7 +235,7 @@ func runScreen(tty *os.File, m Screen, msgs <-chan any, stay func(Action), enter
 				_, _ = tty.WriteString("\x1b]2;" + term.Printable(now) + "\x07")
 			}
 		}
-		_, _ = tty.WriteString(frame(m.View()))
+		_, _ = tty.WriteString(frameOf(m))
 	}
 	draw()
 	if g == guardAll {
@@ -331,6 +332,15 @@ func runScreen(tty *os.File, m Screen, msgs <-chan any, stay func(Action), enter
 	}
 }
 
+// frameOf is the frame that draws m as it is now.
+func frameOf(m Screen) string {
+	lines := m.View()
+	if j, ok := m.(interface{ Joined() []int }); ok {
+		return frame(lines, j.Joined()...)
+	}
+	return frame(lines)
+}
+
 // frame is what is written to the terminal to draw View's lines over the
 // frame before. There are as many lines as rows, and each is the
 // terminal's width by this program's measure (term.Width). The terminal's
@@ -341,10 +351,20 @@ func runScreen(tty *os.File, m Screen, msgs <-chan any, stay func(Action), enter
 // after a line that fills its row it is on the last one with the wrap
 // pending, where an erase may take that column's character. Nothing is
 // erased below the last line: there is no row there.
-func frame(lines []string) string {
+//
+// The rows joined go on from the row before: they are written straight
+// after it, which fills its row, so that the terminal wraps it itself and
+// knows the two for one line when they are copied. Such a row is not erased
+// first, since the wrap is pending until its first character is written: its
+// own text fills it.
+func frame(lines []string, joined ...int) string {
 	var b strings.Builder
 	b.WriteString("\x1b[H")
 	for i, l := range lines {
+		if slices.Contains(joined, i) {
+			b.WriteString(l)
+			continue
+		}
 		if i > 0 {
 			b.WriteString("\r\n")
 		}

@@ -22,6 +22,18 @@ import (
 // seconds, and the rows as last read are returned.
 func tmuxScreen(t *testing.T, w, h int, written string, done func(rows []string) bool) []string {
 	t.Helper()
+	return tmuxCapture(t, w, h, written, done)
+}
+
+// tmuxJoined is tmuxScreen with the rows that the terminal wrapped itself
+// joined, as a copy of them is.
+func tmuxJoined(t *testing.T, w, h int, written string, done func(rows []string) bool) []string {
+	t.Helper()
+	return tmuxCapture(t, w, h, written, done, "-J")
+}
+
+func tmuxCapture(t *testing.T, w, h int, written string, done func(rows []string) bool, flags ...string) []string {
+	t.Helper()
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skipf("no tmux here: %v", err)
 	}
@@ -59,7 +71,7 @@ func tmuxScreen(t *testing.T, w, h int, written string, done func(rows []string)
 	}
 	var rows []string
 	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		out, err := tmux("capture-pane", "-p")
+		out, err := tmux(append([]string{"capture-pane", "-p"}, flags...)...)
 		if err != nil {
 			t.Fatalf("tmux capture-pane: %v: %s", err, out)
 		}

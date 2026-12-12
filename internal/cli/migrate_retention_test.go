@@ -10,6 +10,7 @@ import (
 
 	"github.com/mithro/go-claude-profile/internal/migrate"
 	"github.com/mithro/go-claude-profile/internal/sessions"
+	"github.com/mithro/go-claude-profile/internal/tui"
 )
 
 // limit gives the profile at dir the policy of an organisation with limited
@@ -195,6 +196,31 @@ func TestMoveWhereTheRetentionIsNotKnown(t *testing.T) {
 			if after := w.tree(w.work, w.home); !maps.Equal(before, after) {
 				t.Errorf("%q, %s, %s: something changed on disk", tc.kind, tc.policy, s.Label)
 			}
+		}
+	}
+}
+
+// The screens get a refusal's command apart from its reason, to show it
+// whole (tui.MsgDone); in an error, and on stderr, the two are one line.
+func TestMoveRefusalGivesTheScreenItsCommand(t *testing.T) {
+	for _, limited := range []bool{true, false} {
+		w := newMoveWorld(t)
+		w.write(filepath.Join(w.home, ".claude.json"), `{"oauthAccount": {"emailAddress": "c@example.com", "accountUuid": "acct-home", "organizationUuid": "org-home", "organizationType": "claude_team"}}`, 0o644)
+		flag, why := "", "cannot tell whether profile home's organisation has limited retention"
+		if limited {
+			w.limit(w.home)
+			flag, why = " --allow-limited-retention", "profile home is used with an organisation that has limited retention"
+		}
+		s := w.running()
+		msg, ok := runAction(w.d, tui.Action{Kind: tui.ActMove, Session: s, To: "home"}).(tui.MsgDone)
+		if want := "claude-profile migrate --move" + flag + " --to home " + s.ID; !ok || msg.Command != want {
+			t.Errorf("command %q, want %q", msg.Command, want)
+		}
+		if !strings.HasPrefix(msg.Note, "moved nothing: "+why) || strings.Contains(msg.Note, w.home) || len(msg.Note) > 240 || !strings.HasSuffix(msg.Note, "once it is suspended or has exited:") {
+			t.Errorf("reason %q", msg.Note)
+		}
+		if _, err := moveSession(w.d, s, "home"); err == nil || err.Error() != msg.Note+" "+msg.Command {
+			t.Errorf("%v", err)
 		}
 	}
 }

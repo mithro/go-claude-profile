@@ -252,6 +252,13 @@ var (
 	movePoll = 250 * time.Millisecond
 )
 
+// moveRefusal is moveSession's refusal of what the command would do when
+// told to. The screens show the command whole, under the reason, which is
+// short for that: what it rests on is the command's to say.
+type moveRefusal struct{ reason, command string }
+
+func (e *moveRefusal) Error() string { return e.reason + " " + e.command }
+
 // moveSession moves the session s to the profile to, as migrate --move
 // does, and says what was done in one line, the session's new owner
 // included (ownerLine). A running session is suspended
@@ -324,16 +331,19 @@ func moveSession(d Deps, s sessions.Session, to string) (string, error) {
 	// Nor is a session put where that may be what keeps it, which the
 	// command only warns of: here it is resumed at once, before anyone has
 	// read a warning.
-	why, flag := limitedRetention(dst, err), " --allow-limited-retention"
+	why, _ := limitedRetention(dst, err)
+	flag := " --allow-limited-retention"
 	if err == nil {
-		why, flag = unknownRetention(dst, plan), ""
+		why, _ = unknownRetention(dst, plan)
+		flag = ""
 	}
 	if why != "" {
 		first := ""
 		if s.State == sessions.Running {
 			first = ", once it is suspended or has exited"
 		}
-		return "", fmt.Errorf("moved nothing: %s. To move it all the same%s: %s migrate --move%s --to %s %s", why, first, toolName, flag, dst.Name, s.ID)
+		return "", &moveRefusal{"moved nothing: " + why + ". To move it all the same" + first + ":",
+			fmt.Sprintf("%s migrate --move%s --to %s %s", toolName, flag, dst.Name, s.ID)}
 	}
 	if err != nil {
 		return "", err

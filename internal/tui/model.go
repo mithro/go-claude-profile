@@ -242,8 +242,10 @@ type (
 	// MsgDone is sent when an action in the background has ended: Note is
 	// its one line, what was done or why not, for the footer. Session is
 	// the ID of the session it was on. The screen reads everything again
-	// (ActRefresh), and may start another action.
-	MsgDone struct{ Session, Note string }
+	// (ActRefresh), and may start another action. Command, when there is
+	// one, is a command line that goes with the note, to be run elsewhere:
+	// the two are then shown whole, over as many lines as they take.
+	MsgDone struct{ Session, Note, Command string }
 	// MsgTmux is the tmux session the picker itself runs in.
 	MsgTmux struct{ Session string }
 	// MsgResize is the terminal's new size.
@@ -330,6 +332,10 @@ type Model struct {
 	ssel                                 int // of the config chooser
 	newName                              string
 	note                                 string
+	// told is shown in the note's place, over the last lines (View).
+	told *refusal
+	// joined is the rows of the last View that go on from the one before.
+	joined []int
 
 	// pendingResume: the cursor waits for the profile's sessions to load,
 	// to land on the first one that can be resumed. queuedEnter: Enter was
@@ -836,7 +842,11 @@ func (m *Model) update(msg any) Action {
 	case MsgNote:
 		m.note = t.Text
 	case MsgDone:
-		m.running, m.note = "", t.Note
+		m.running, m.note, m.told = "", t.Note, nil
+		if t.Command != "" {
+			// As for the form: nothing is left over it, or under it.
+			m.menu, m.note, m.told = nil, "", &refusal{t.Note, t.Command}
+		}
 		return Action{Kind: ActRefresh, Quiet: true}
 	case MsgLimitsForm:
 		switch {
@@ -870,7 +880,7 @@ func (m *Model) key(k term.Key) Action {
 		}
 		return Action{}
 	}
-	m.note = ""
+	m.note, m.told = "", nil
 	if m.limits != nil {
 		if m.closeStaleLimits() {
 			return Action{}

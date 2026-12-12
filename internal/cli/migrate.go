@@ -136,8 +136,8 @@ func cmdMigrate(args []string, d Deps) int {
 		}
 	}
 	plan, err := migrate.New(req)
-	if why := limitedRetention(dst, err); why != "" {
-		return fail(d, fmt.Errorf("%s; nothing was migrated. Give --allow-limited-retention to do it all the same", why))
+	if why, sign := limitedRetention(dst, err); why != "" {
+		return fail(d, fmt.Errorf("%s (%s says so); nothing was migrated. Give --allow-limited-retention to do it all the same", why, sign))
 	} else if err != nil {
 		return fail(d, err)
 	}
@@ -151,8 +151,8 @@ func cmdMigrate(args []string, d Deps) int {
 	if plan.Owner == migrate.OwnerRestricted {
 		warn(d, "session %s started in an organisation with limited retention; Claude Code may refuse to resume it on %s's sign-in", hit.SessionID, dst.Name)
 	}
-	if why := unknownRetention(dst, plan); why != "" {
-		warn(d, "%s", why)
+	if what, why := unknownRetention(dst, plan); what != "" {
+		warn(d, "%s: %s", what, why)
 	}
 	if !*dryRun {
 		v, err := applyMigration(d, w, plan, src, dst, *move)
@@ -213,28 +213,29 @@ func ownerLine(state migrate.OwnerState, to string, would bool) string {
 }
 
 // limitedRetention says why err, migrate.New's, is its refusal of profile
-// dst for its organisation's limited retention; "" for any other error.
-func limitedRetention(dst profile.Profile, err error) string {
+// dst for its organisation's limited retention, and the file that says it
+// is limited; "" for any other error.
+func limitedRetention(dst profile.Profile, err error) (why, sign string) {
 	var refused *migrate.LimitedRetentionError
 	if !errors.As(err, &refused) {
-		return ""
+		return "", ""
 	}
-	return fmt.Sprintf("profile %s is used with an organisation that has limited retention (%s says so): a session resumed there may not be able to come back, for Claude Code then keeps it to that organisation", dst.Name, refused.Sign)
+	return fmt.Sprintf("profile %s is used with an organisation that has limited retention: a session resumed there may not be able to come back", dst.Name), refused.Sign
 }
 
-// unknownRetention says why plan cannot tell whether profile dst's
-// organisation has limited retention: the command's warning, and the
+// unknownRetention says that plan cannot tell whether profile dst's
+// organisation has limited retention, and why: the command's warning, and the
 // screens' reason to refuse. "" when it can, and when there is nothing to
 // go by at all, neither a policy nor the kind of login: the README says so.
-func unknownRetention(dst profile.Profile, plan *migrate.Plan) string {
+func unknownRetention(dst profile.Profile, plan *migrate.Plan) (what, why string) {
 	if plan.Retention != migrate.RetentionUnknown || !plan.PolicyUnused && plan.LoginType == "" {
-		return ""
+		return "", ""
 	}
-	why := "Claude Code has not saved the organisation's policy in the profile"
+	why = "Claude Code has not saved the organisation's policy in the profile"
 	if plan.PolicyUnused {
 		why = "the policy that Claude Code saved there (" + filepath.Join(dst.Dir, "policy-limits.json") + ") cannot be read, or is not known to be that organisation's"
 	}
-	return fmt.Sprintf("cannot tell whether profile %s's organisation has limited retention, from which a session may not be able to come back: %s", dst.Name, why)
+	return fmt.Sprintf("cannot tell whether profile %s's organisation has limited retention, from which a session may not be able to come back", dst.Name), why
 }
 
 // migrateRequest is the request to migrate the session hit from profile src
