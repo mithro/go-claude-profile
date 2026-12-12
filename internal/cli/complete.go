@@ -1,12 +1,14 @@
 package cli
 
 import (
+	_ "embed"
 	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/mithro/go-claude-profile/internal/completion"
 	"github.com/mithro/go-claude-profile/internal/slice"
+	"github.com/mithro/go-claude-profile/internal/usage"
 )
 
 // The hidden commands behind tab completion. __complete is what the bash
@@ -135,6 +137,7 @@ func profileTable() completion.Cmd {
 		{Name: "apply", Flags: []completion.Flag{valueFlag(C, "--config"), boolFlag("--dry-run")}, Args: argsOf(P)},
 		{Name: "chrome", Args: argsOf(P, H)},
 		colour, color,
+		{Name: "completion", Hidden: true, Subs: []completion.Cmd{{Name: "bash"}}},
 		{Name: "doctor", Flags: []completion.Flag{wordsFlag([]string{"fail", "warn", "skip"}, "--configs")}},
 		{Name: "goto", Args: argsOf(S)},
 		{Name: "help"},
@@ -165,4 +168,29 @@ func profileTable() completion.Cmd {
 // limitProps are the properties limits takes, sorted.
 func limitProps() []string {
 	return slices.Sorted(slices.Values(slice.Props))
+}
+
+// completionScript is what completion bash prints.
+//
+//go:embed completion.bash
+var completionScript string
+
+func init() {
+	register(command{"completion", "", cmdCompletion})
+}
+
+const completionUsage = "usage: %s completion bash"
+
+// cmdCompletion prints the bash script, for a shell without the package's
+// copy: eval "$(claude-profile completion bash)". bash is the only shell.
+func cmdCompletion(args []string, d Deps) int {
+	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
+		fmt.Fprintf(d.Stdout, completionUsage+"\n", toolName)
+		return exitOK
+	}
+	if len(args) != 1 || args[0] != "bash" {
+		return fail(d, usage.Errorf(completionUsage, toolName))
+	}
+	fmt.Fprint(d.Stdout, completionScript)
+	return exitOK
 }
