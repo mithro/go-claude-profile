@@ -92,29 +92,29 @@ func TestApplyMendsTheFirstRunAndTrust(t *testing.T) {
 	}
 	f.config(`{"configs": {"work": {"from": "clean", "exact": true, "trusted_folders": ["~/local", "~/gone"]}}, "profiles": {"work": {"config": "work"}}}`)
 
+	// ~/gone is not there, and is looked up and recorded like the other.
+	gone := filepath.Join(filepath.Dir(local), "gone")
+
 	doctor := f.doctorLines()
-	for _, want := range []string{"2 differences", ".claude.json hasCompletedOnboarding: missing", "trusted folder " + local + ": missing"} {
+	for _, want := range []string{"3 differences", ".claude.json hasCompletedOnboarding: missing", "trusted folder " + local + ": missing", "trusted folder " + gone + ": missing"} {
 		if !strings.Contains(doctor, want) {
 			t.Errorf("doctor does not say %q:\n%s", want, doctor)
 		}
-	}
-	if !strings.Contains(f.out.String(), "note  profile work: trusted folder "+filepath.Join(f.home, "gone")+" is not a folder here") {
-		t.Errorf("doctor does not note the folder that is not there:\n%s", f.out)
 	}
 	if strings.Contains(doctor, "/own") {
 		t.Errorf("doctor reports trust of the profile's own:\n%s", doctor)
 	}
 	f.run("claude-profile", "inventory", "work")
-	for _, want := range []string{".claude.json hasCompletedOnboarding", "trusted folder " + local} {
+	for _, want := range []string{".claude.json hasCompletedOnboarding", "trusted folder " + local, "trusted folder " + gone} {
 		if !strings.Contains(f.out.String(), want) {
 			t.Errorf("inventory has no row %q:\n%s", want, f.out)
 		}
 	}
-	if strings.Count(f.out.String(), "✗ missing") != 2 {
+	if strings.Count(f.out.String(), "✗ missing") != 3 {
 		t.Errorf("inventory:\n%s", f.out)
 	}
 
-	if code := f.run("claude-profile", "apply", "--dry-run", "work"); code != exitFail || !strings.Contains(f.out.String(), "2 changes") {
+	if code := f.run("claude-profile", "apply", "--dry-run", "work"); code != exitFail || !strings.Contains(f.out.String(), "3 changes") {
 		t.Errorf("dry run: exit %d: %s%s", code, f.out, f.errb)
 	}
 	if data, _ := os.ReadFile(global); string(data) != before {
@@ -130,7 +130,7 @@ func TestApplyMendsTheFirstRunAndTrust(t *testing.T) {
 	if err != nil || !strings.HasPrefix(string(data), before[:strings.Index(before, `}}}`)]) || !strings.Contains(string(data), "12345678901234567890123") {
 		t.Errorf("%v %s", err, data)
 	}
-	if got := trustedIn(t, global); !slices.Equal(got, slices.Sorted(slices.Values([]string{local, "/own"}))) {
+	if got := trustedIn(t, global); !slices.Equal(got, slices.Sorted(slices.Values([]string{local, gone, "/own"}))) {
 		t.Errorf("trusted: %q", got)
 	}
 	if fi, err := os.Stat(global); err != nil || fi.Mode().Perm() != 0o600 {

@@ -499,7 +499,7 @@ func TestInventoryAgreesWithDoctor(t *testing.T) {
 	f.write(filepath.Join(base, "agents", "helper.md"), "x", 0o644)
 	f.write(filepath.Join(base, "skills", "plan", "SKILL.md"), "x", 0o644)
 	f.write(filepath.Join(f.home, "elsewhere", "plan", "SKILL.md"), "x", 0o644)
-	f.config(`{"configs": {"c": {"from": "~/base"}, "tr": {"from": "~/base", "trusted_folders": ["~/elsewhere", "~/gone"]}, "lim": {"from": "~/base", "claude_ai": {"connectors": ["Gmail", "Google Drive"]}}},
+	f.config(`{"configs": {"c": {"from": "~/base"}, "tr": {"from": "~/base", "trusted_folders": ["~/elsewhere"]}, "lim": {"from": "~/base", "claude_ai": {"connectors": ["Gmail", "Google Drive"]}}},
 		"profiles": {"good": {"config": "c"}, "model": {"config": "c"}, "claudemd": {"config": "c"}, "agent": {"config": "c"},
 		"plugin": {"config": "c"}, "skill": {"config": "c"}, "conn": {"config": "lim"}, "connok": {"config": "lim"},
 		"unmarked": {"config": "c"}, "untrusted": {"config": "tr"}}}`)

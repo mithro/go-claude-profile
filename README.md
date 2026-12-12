@@ -1535,22 +1535,27 @@ itself never records trust of the home folder, but would go by such an
 entry for nearly everything in it.) A link is otherwise followed, and
 the folder it leads to now is the one recorded, because that is the path
 Claude Code looks up; if the link is changed later, `doctor` reports the
-new folder as missing, and the old one stays trusted. A path that is no
-folder on this machine is not recorded: `apply` and `doctor` say so in a
-`note`, and the rest of the config is used.
+new folder as missing, and the old one stays trusted. A path that is
+not there is looked up and recorded like any other, so the folder is
+trusted from the moment somebody makes it. A path whose links cannot be
+followed (a loop, say) is refused.
 
 Trust the profile has for other folders, from your own answers or from a
 list that was longer, is never removed and never reported, by an
-[exact](#exact-configs) config either. To take trust away, set
+[exact](#exact-configs) config either. To take trust away, first remove
+the folder from `trusted_folders` in every config that lists it (the
+next `apply` would otherwise put the trust back), then set
 `hasTrustDialogAccepted` to `false` under that folder in `projects` in
-the profile's `.claude.json`, with no session of the profile running.
+the `.claude.json` of each profile, with no session of it running.
 
 **How `.claude.json` is changed.** It is Claude Code's file and holds
 your account, so only those values are set, and every other byte stays
 as it is. It is written as Claude Code writes it, so sessions of the
 profile may be running: under Claude Code's own lock
-(`.claude.json.lock`, waited for up to 15 seconds), to a file beside it
-that is renamed over it, with its mode kept. Where it is a link,
+(the directory `.claude.json.lock`), to a file beside it that is renamed
+over it, with its mode kept. When the lock is held, or something else
+writes the file at the same moment, it is tried again for up to 15
+seconds; then the step fails, and `apply` retries it. Where it is a link,
 nothing is written and each change is a failure. Its contents are never
 printed.
 

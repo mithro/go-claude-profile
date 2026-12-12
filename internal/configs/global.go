@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -61,26 +62,19 @@ func (e *Expected) firstRun(globalJSON string) {
 
 // trusted works out the folders the config has its profiles trust, each
 // under the path Claude Code looks it up by: with every link followed (an
-// entry under a link's own path is never matched). What is not a folder
-// here has no such path, and is left out. A link that leads to the home
-// folder, or to one that holds it, is refused as naming it is.
+// entry under a link's own path is never matched), as far as the path is
+// there. A path that leads to the home folder, or to one that holds it, is
+// refused as naming it is, and so is one that cannot be followed: there is
+// no telling where it leads.
 func (e *Expected) trusted(folders []string, home string) error {
 	homes := []string{home}
-	if real, err := filepath.EvalSymlinks(home); err == nil {
+	if real, err := realPath(home); err == nil {
 		homes = append(homes, real)
 	}
 	for _, folder := range folders {
-		real, err := filepath.EvalSymlinks(folder)
-		if err == nil {
-			var fi fs.FileInfo
-			if fi, err = os.Stat(real); err == nil && !fi.IsDir() {
-				err = fs.ErrNotExist
-			}
-		}
+		real, err := realPath(folder)
 		if err != nil {
-			e.NoFolder = append(e.NoFolder, folder)
-			e.Notes = append(e.Notes, fmt.Sprintf("trusted_folders: %s is %s", folder, notAFolder))
-			continue
+			return fmt.Errorf("config %s: trusted_folders: %s cannot be followed: %w", e.Config, folder, err)
 		}
 		if slices.ContainsFunc(homes, func(h string) bool { return config.Holds(real, h) }) {
 			return fmt.Errorf("config %s: trusted_folders: %s leads to %s, which is or holds the home folder", e.Config, folder, real)
@@ -95,7 +89,73 @@ func (e *Expected) trusted(folders []string, home string) error {
 	return nil
 }
 
-const notAFolder = "not a folder here, so it is not recorded as trusted"
+// maxLinks is how many links realPath follows, as many as the C library's
+// realpath allows: more are taken for a loop.
+const maxLinks = 40
+
+// realPath is the absolute path with every link in it followed, those that
+// lead to something that is not there included. What is not there is kept
+// as it is written: it is what the path will be once it is made.
+func realPath(path string) (string, error) {
+	at, links := "/", 0
+	for rest := strings.Split(path, "/"); len(rest) > 0; {
+		part := rest[0]
+		rest = rest[1:]
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			at = filepath.Dir(at)
+			continue
+		}
+		next := filepath.Join(at, part)
+		fi, err := os.Lstat(next)
+		switch {
+		case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
+			at = next
+		case err != nil:
+			return "", err
+		case fi.Mode()&fs.ModeSymlink == 0:
+			at = next
+		default:
+			if links++; links > maxLinks {
+				return "", fmt.Errorf("%s: %w", next, syscall.ELOOP)
+			}
+			target, err := os.Readlink(next)
+			if err != nil {
+				return "", err
+			}
+			if filepath.IsAbs(target) {
+				at = "/"
+			}
+			rest = append(strings.Split(target, "/"), rest...)
+		}
+	}
+	return at, nil
+}
+
+// TrustedAbove is the folder the profile in dir trusts that is path or
+// holds it, "" for none: one its .claude.json has, whoever put it there,
+// or one e's config has put there by the next apply. Claude Code may stop
+// looking sooner (at the top of a git repository); this does not.
+func TrustedAbove(e *Expected, dir Dir, path string) (string, error) {
+	global, err := readObject(dir.GlobalJSON)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	at, err := realPath(path)
+	if err != nil {
+		return "", err
+	}
+	for ; ; at = filepath.Dir(at) {
+		if trusts(global, at) || slices.Contains(e.Trusted, at) {
+			return at, nil
+		}
+		if at == "/" {
+			return "", nil
+		}
+	}
+}
 
 // globalDiffs is what a .claude.json object lacks of what the config has
 // in it. Trust the profile has for any other folder is its own, and is not

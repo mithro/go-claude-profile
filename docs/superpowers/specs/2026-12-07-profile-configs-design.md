@@ -284,17 +284,18 @@ throwaway homes and config directories, with no login:
   clean one too: it says what the person has seen, not what the base
   holds. A file that cannot be read counts as not having it, with a
   note.
-- `Expected.Trusted` is `trusted_folders` with links followed. The load
+- `Expected.Trusted` is `trusted_folders` with links followed
+  (`realPath`: what of the path is not there is kept as it is written). The load
   refuses what is not absolute or from `~/`, has a `..` or a control
   character, or is or holds the home folder (`/` included); `Resolve`
   refuses it again after following links, the home folder's own
-  included. What is no folder here cannot be resolved, and an entry
-  under its name would trust whatever comes to be there: it is not
-  recorded (`Expected.NoFolder`, a note from `apply` and `doctor`),
-  which keeps one `config.json` usable on machines with different
-  folders.
-- `Diff`: `KindFirstRun` and `KindTrust` are mismatches; `KindNoFolder`
-  is a note. A listed folder needs an entry of its own, whatever is
+  included, and refuses a path whose links cannot be followed. Whether
+  the folder is there makes no difference (the owner, 13 December 2026:
+  "The sync/check for things like the trusted paths config into live
+  profile config should be just looking if the trust path is in the
+  list."). Nor is a listed folder expanded to the repositories in it (the
+  owner: "Only what is listed").
+- `Diff`: `KindFirstRun` and `KindTrust` are mismatches. A listed folder needs an entry of its own, whatever is
   trusted above it. Trust for a folder that is not listed is never
   mentioned, `exact` included: the list says what is trusted at least.
   `inventory` has both mismatches under Settings and files, as
@@ -659,8 +660,8 @@ For each profile with a recorded config, one check `profile NAME config
   exact config they fail, and so does a plugin installed at user scope
   that the config does not switch on (see [Exact configs](#exact-configs)).
 - the first run not marked as done, where the default profile's is, and a
-  trusted folder not recorded; a listed path that is no folder is a
-  `note` (see [First run and folder trust](#first-run-and-folder-trust)).
+  trusted folder not recorded (see [First run and folder
+  trust](#first-run-and-folder-trust)).
 - claude.ai connectors, for a config that names them: one the account
   has that the config does not allow and the profile does not deny; one
   the config allows that the account lacks is a `note` (see [claude.ai

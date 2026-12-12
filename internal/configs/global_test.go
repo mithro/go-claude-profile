@@ -33,7 +33,7 @@ func aboutGlobal(t *testing.T, e *Expected, dir Dir) []string {
 	}
 	var out []string
 	for _, d := range diffs {
-		if d.Kind == KindFirstRun || d.Kind == KindTrust || d.Kind == KindNoFolder {
+		if d.Kind == KindFirstRun || d.Kind == KindTrust {
 			mark := ""
 			if d.Mismatch() {
 				mark = "✗ "
@@ -93,31 +93,91 @@ func TestFirstRunWithABrokenBaseFile(t *testing.T) {
 	}
 }
 
-// Each folder is expected under the path Claude Code looks it up by: the
-// one with its links followed. One that is not a folder here is left out.
+// Each folder is looked up under the path Claude Code looks it up by: the
+// one with its links followed. Whether it is there makes no difference:
+// what is there of the path is followed, and the rest is kept.
 func TestTrustedFoldersAreResolved(t *testing.T) {
 	home := newHome(t)
 	mkdir(t, filepath.Join(home, "real", "code"))
 	symlink(t, "real", filepath.Join(home, "link"))
+	symlink(t, filepath.Join(home, "link", "later"), filepath.Join(home, "dangling"))
+	symlink(t, "../link/code", filepath.Join(home, "real", "up"))
 	write(t, filepath.Join(home, "file"), "x")
-	e := resolveIn(t, home, `{"configs": {"w": {"from": "clean", "trusted_folders": ["~/link/code", "~/real/code", "~/gone", "~/file", "~/real"]}}}`, "w")
-	if want := []string{filepath.Join(home, "real"), filepath.Join(home, "real", "code")}; !slices.Equal(e.Trusted, want) {
-		t.Errorf("got %q, want %q", e.Trusted, want)
+	for folder, want := range map[string]string{
+		"~/real/code":       "real/code",
+		"~/link/code":       "real/code",
+		"~/real/up":         "real/code",
+		"~/link/gone/deep":  "real/gone/deep",
+		"~/gone/deep":       "gone/deep",
+		"~/dangling":        "real/later",
+		"~/dangling/deeper": "real/later/deeper",
+		"~/file":            "file",
+		"~/file/in":         "file/in",
+	} {
+		want = filepath.Join(home, want)
+		e := resolveIn(t, home, `{"configs": {"w": {"from": "clean", "trusted_folders": ["`+folder+`", "`+want+`"]}}}`, "w")
+		if !slices.Equal(e.Trusted, []string{want}) || len(e.Notes) > 0 {
+			t.Errorf("%s: %q %q, want %s", folder, e.Trusted, e.Notes, want)
+		}
+		dir := profileWith(t, home, `{"projects": {"`+want+`": {"hasTrustDialogAccepted": false}}}`)
+		if got := aboutGlobal(t, e, dir); !slices.Equal(got, []string{"✗ trusted folder " + want + ": missing (Claude Code asks there before it uses the folder)"}) {
+			t.Errorf("%s: %q", folder, got)
+		}
+		if _, err := ApplyGlobal(e, dir, false); err != nil {
+			t.Errorf("%s: %v", folder, err)
+		}
+		if got := aboutGlobal(t, e, dir); len(got) > 0 {
+			t.Errorf("%s after apply: %q", folder, got)
+		}
 	}
-	dir := profileWith(t, home, `{"projects": {"`+home+`/real": {"hasTrustDialogAccepted": true}, "`+home+`/real/code": {"hasTrustDialogAccepted": false}, "/other": {"hasTrustDialogAccepted": true}}}`)
-	got := aboutGlobal(t, e, dir)
-	want := []string{
-		"✗ trusted folder " + home + "/real/code: missing (Claude Code asks there before it uses the folder)",
-		"trusted folder " + home + "/file: not a folder here, so it is not recorded as trusted",
-		"trusted folder " + home + "/gone: not a folder here, so it is not recorded as trusted",
+}
+
+// A path that cannot be followed may lead anywhere: it is refused.
+func TestTrustedFolderThatCannotBeFollowed(t *testing.T) {
+	home := newHome(t)
+	symlink(t, "b", filepath.Join(home, "a"))
+	symlink(t, "a", filepath.Join(home, "b"))
+	cfg := loadConfig(t, home, `{"configs": {"w": {"from": "clean", "trusted_folders": ["~/a/x"]}}}`)
+	if _, err := Resolve(cfg, home, noProfiles, "w"); err == nil || !strings.Contains(err.Error(), "trusted_folders: "+home+"/a/x") {
+		t.Errorf("%v", err)
 	}
-	slices.Sort(got)
-	slices.Sort(want)
-	if !slices.Equal(got, want) {
-		t.Errorf("got  %q\nwant %q", got, want)
+}
+
+// The folder a program is run in is trusted by an entry for it or for any
+// above it, in the profile's file or still to be put there by the config.
+func TestTrustedAbove(t *testing.T) {
+	home := newHome(t)
+	mkdir(t, filepath.Join(home, "big", "tmp"))
+	symlink(t, "big/tmp", filepath.Join(home, "tmp"))
+	big, tmp := filepath.Join(home, "big"), filepath.Join(home, "big", "tmp")
+	entry := func(folder, value string) string {
+		return `{"projects": {"` + folder + `": {"hasTrustDialogAccepted": ` + value + `}}}`
 	}
-	if !hasNote(e, home+"/gone") {
-		t.Errorf("apply is told nothing: %q", e.Notes)
+	for _, tc := range []struct {
+		file   string
+		config []string
+		want   string
+	}{
+		{`{}`, nil, ""}, {"", nil, ""},
+		{entry(tmp, "true"), nil, tmp},
+		{entry(big, "true"), nil, big},
+		{entry("/", "true"), nil, "/"},
+		{entry(big, "false"), nil, ""},
+		{entry(home+"/bi", "true"), nil, ""},
+		{entry(tmp+"/below", "true"), nil, ""},
+		{`{}`, []string{big}, big},
+	} {
+		dir := profileWith(t, home, tc.file)
+		if tc.file == "" {
+			remove(t, dir.GlobalJSON)
+		}
+		got, err := TrustedAbove(&Expected{Trusted: tc.config}, dir, filepath.Join(home, "tmp"))
+		if err != nil || got != tc.want {
+			t.Errorf("%s %q: %q %v, want %q", tc.file, tc.config, got, err, tc.want)
+		}
+	}
+	if _, err := TrustedAbove(&Expected{}, profileWith(t, home, `[`), tmp); err == nil {
+		t.Error("a file that cannot be read is taken for one with no trust")
 	}
 }
 
@@ -132,8 +192,9 @@ func TestTrustedFolderThatLeadsToTheHomeFolder(t *testing.T) {
 	symlink(t, home, filepath.Join(home, "self"))
 	symlink(t, "/", filepath.Join(home, "top"))
 	symlink(t, filepath.Dir(home), filepath.Join(home, "up"))
+	symlink(t, "gone/../..", filepath.Join(home, "roundabout"))
 	for _, tc := range []struct{ home, folder string }{
-		{home, "~/self"}, {home, "~/top"}, {home, "~/up"}, {home, alias}, {alias, home}, {alias, filepath.Dir(home)},
+		{home, "~/self"}, {home, "~/top"}, {home, "~/up"}, {home, "~/roundabout"}, {home, alias}, {alias, home}, {alias, filepath.Dir(home)},
 	} {
 		cfg := loadConfig(t, tc.home, `{"configs": {"w": {"from": "clean", "trusted_folders": ["`+tc.folder+`"]}}}`)
 		if _, err := Resolve(cfg, tc.home, noProfiles, "w"); err == nil || !strings.Contains(err.Error(), "home folder") {

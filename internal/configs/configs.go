@@ -98,9 +98,9 @@ type Expected struct {
 	// is then marked as having been too, and does not show them again.
 	FirstRunDone bool
 	// Trusted are the folders the profile trusts without Claude Code
-	// asking, as Claude Code records them (links followed), sorted.
-	// NoFolder are those the config lists that are no folder here.
-	Trusted, NoFolder []string
+	// asking, as Claude Code records them (links followed), sorted, there
+	// or not.
+	Trusted []string
 }
 
 // Resolve works out what the config named name gives a profile now: bases
@@ -539,10 +539,8 @@ const (
 	// screens have been seen, where the default profile's does.
 	KindFirstRun = "first-run"
 	// KindTrust is a folder the config has trusted and .claude.json does
-	// not. KindNoFolder is one the config lists that is no folder here:
-	// reported, and not a mismatch (there is nothing to record).
-	KindTrust    = "trust"
-	KindNoFolder = "no-folder"
+	// not.
+	KindTrust = "trust"
 )
 
 // Difference is one way a profile differs from its config.
@@ -568,7 +566,7 @@ func (d Difference) Mismatch() bool {
 	switch d.Kind {
 	case KindExtraMCP, KindExtraPlugin:
 		return d.Exact
-	case KindUnknownConnector, KindNoFolder:
+	case KindUnknownConnector:
 		return false
 	}
 	return true
@@ -592,7 +590,7 @@ func (d Difference) Name() string {
 		return "claude.ai connector " + d.Key
 	case KindFirstRun:
 		return ".claude.json " + d.Key
-	case KindTrust, KindNoFolder:
+	case KindTrust:
 		return "trusted folder " + d.Key
 	}
 	return "MCP server " + d.Key
@@ -738,9 +736,6 @@ func Diff(e *Expected, dir Dir) ([]Difference, error) {
 		return nil, err
 	}
 	out = append(out, globalDiffs(e, global)...)
-	for _, folder := range e.NoFolder {
-		out = append(out, Difference{Kind: KindNoFolder, Key: folder, What: notAFolder})
-	}
 	servers, _ := global["mcpServers"].(map[string]any)
 	names := map[string]bool{}
 	for k := range servers {
