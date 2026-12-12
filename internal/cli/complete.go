@@ -17,6 +17,7 @@ import (
 // and a failure prints nothing and exits 0: a Tab shows no error.
 func init() {
 	register(command{"__complete", "", cmdComplete})
+	register(command{"__complete-launcher", "", cmdCompleteLauncher})
 }
 
 func cmdComplete(args []string, d Deps) int {
@@ -25,6 +26,27 @@ func cmdComplete(args []string, d Deps) int {
 		return exitOK
 	}
 	printCandidates(d, completion.Complete(profileTable(), words, len(words)-1, newLiveSource(d, "")))
+	return exitOK
+}
+
+// cmdCompleteLauncher is __complete-launcher NAME -- WORDS…: the
+// completion of a launcher's line (claude, cc, claude-XXX), which is
+// Claude's own. It is asked by claude-profile's name, never the
+// launcher's, which would start Claude. NAME says whose sessions --resume
+// offers: XXX's for claude-XXX, every profile's for any other name.
+func cmdCompleteLauncher(args []string, d Deps) int {
+	if len(args) < 1 {
+		return exitOK
+	}
+	words, ok := completeWords(args[1:])
+	if !ok {
+		return exitOK
+	}
+	src := newLiveSource(d, "")
+	if xxx, named := strings.CutPrefix(args[0], launcherPrefix); named {
+		src.only, src.named = xxx, true
+	}
+	printCandidates(d, completion.Complete(claudeTable(), words, len(words)-1, src))
 	return exitOK
 }
 
@@ -52,6 +74,7 @@ func printCandidates(d Deps, cands []string) {
 type liveSource struct {
 	d      Deps
 	only   string
+	named  bool // only is set (claude-XXX)
 	loaded bool
 	w      *world
 }
@@ -122,6 +145,7 @@ func profileTable() completion.Cmd {
 		H = completion.Chrome
 		N = completion.None
 	)
+	claude := claudeTable()
 	window := wordsFlag([]string{"here", "new"}, "--window")
 	colour := completion.Cmd{Name: "colour",
 		Flags: []completion.Flag{boolFlag("--show"), boolFlag("--clear"), boolFlag("--json"),
@@ -152,7 +176,7 @@ func profileTable() completion.Cmd {
 			{Name: "update", Flags: []completion.Flag{boolFlag("--dry-run"), boolFlag("-v")}, Rest: restOf(P)}}},
 		{Name: "restart", Args: argsOf(S)},
 		{Name: "resume", Flags: []completion.Flag{window}, Args: argsOf(S)},
-		{Name: "run", Flags: []completion.Flag{valueFlag(P, "--profile"), window}},
+		{Name: "run", Flags: []completion.Flag{valueFlag(P, "--profile"), window}, Pass: &claude},
 		{Name: "sessions", Flags: []completion.Flag{valueFlag(P, "--profile"),
 			wordsFlag([]string{"active", "running", "suspended", "past", "all"}, "--state"),
 			valueFlag(N, "--limit"), boolFlag("--json")}},
