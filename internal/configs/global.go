@@ -238,8 +238,11 @@ var (
 	errLostLock = errors.New("another program keeps taking over its lock")
 )
 
-// beforeGlobalRename is for the tests.
-var beforeGlobalRename = func() {}
+// beforeGlobalRename and afterGlobalLock are for the tests.
+var (
+	beforeGlobalRename = func() {}
+	afterGlobalLock    = func() {}
+)
 
 // writeGlobal reads the .claude.json at path, sets what e has in it that is
 // missing, and replaces it, if it is still the file that was read and held
@@ -383,9 +386,17 @@ const globalLockPoll = 50 * time.Millisecond
 // reports whether it is still this program's, and release gives it back.
 func lockGlobal(path string, deadline time.Time) (release func(), held func() bool, err error) {
 	lock := path + ".lock"
+	var mine fs.FileInfo
 	for ; ; time.Sleep(globalLockPoll) {
 		if err := os.Mkdir(lock, 0o755); err == nil {
-			break
+			afterGlobalLock()
+			// One that is gone already was taken over by a program that
+			// saw the crash's lock in its place: it is tried for again.
+			if mine, err = os.Lstat(lock); err == nil {
+				break
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return nil, nil, err
+			}
 		} else if !errors.Is(err, fs.ErrExist) {
 			return nil, nil, err
 		}
@@ -402,10 +413,6 @@ func lockGlobal(path string, deadline time.Time) (release func(), held func() bo
 		if time.Now().After(deadline) {
 			return nil, nil, fmt.Errorf("Claude Code is writing %s (it holds %s); try again", path, lock)
 		}
-	}
-	mine, err := os.Lstat(lock)
-	if err != nil {
-		return nil, nil, err
 	}
 	held = func() bool {
 		now, err := os.Lstat(lock)

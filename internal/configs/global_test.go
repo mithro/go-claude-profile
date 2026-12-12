@@ -384,9 +384,33 @@ func TestApplyGlobalStaleAndHeldLocks(t *testing.T) {
 	}
 }
 
+// A lock that another program removes as soon as it is made (it took it for
+// the one a crash left) is tried for again.
+func TestApplyGlobalTriesAgainForALockGoneAtOnce(t *testing.T) {
+	dir := profileWith(t, newHome(t), `{}`)
+	n := 0
+	afterGlobalLock = func() {
+		if n++; n == 1 {
+			if err := os.Remove(dir.GlobalJSON + ".lock"); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	defer func() { afterGlobalLock = func() {} }()
+	if _, err := ApplyGlobal(&Expected{FirstRunDone: true}, dir, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, dir.GlobalJSON); n != 2 || got != `{"hasCompletedOnboarding": true}` {
+		t.Errorf("after %d locks: %s", n, got)
+	}
+	if _, err := os.Lstat(dir.GlobalJSON + ".lock"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the lock is left: %v", err)
+	}
+}
+
 // A write that does not take the lock (Claude Code does that when it
-// cannot get it) between the reading and the rename is not lost: the
-// change is made again on what is there then.
+// cannot get it) between the reading and the last look before the rename is
+// not lost: the change is made again on what is there then.
 func TestApplyGlobalSeesAWriteWithoutTheLock(t *testing.T) {
 	dir := profileWith(t, newHome(t), `{}`)
 	n := 0
