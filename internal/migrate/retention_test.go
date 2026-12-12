@@ -42,7 +42,7 @@ func TestRetention(t *testing.T) {
 		{"the policy outweighs an old session", none, policyStamp(orgB, none), ownerLine(acctB, orgB, restricted, idB), "claude_enterprise", b, RetentionOrdinary, ""},
 		{"another organisation's policy", ldr, policyStamp(orgA, ldr), "", "claude_enterprise", b, RetentionUnknown, ""},
 		{"another organisation's policy, at a personal login", ldr, policyStamp(orgA, ldr), "", "claude_max", b, RetentionOrdinary, ""},
-		{"a stamp that cannot be read", ldr, "{", "", "claude_enterprise", b, RetentionUnknown, ""},
+		{"a stamp that cannot be read", ldr, "{", "", "claude_enterprise", b, RetentionLimited, "policy-limits.json"},
 		{"a policy null", `null`, policyStamp(orgB, `null`), "", "claude_enterprise", b, RetentionUnknown, ""},
 		{"a policy null, at a personal login", `null`, policyStamp(orgB, `null`), "", "claude_max", b, RetentionUnknown, ""},
 		{"a policy an empty object", `{}`, policyStamp(orgB, `{}`), "", "claude_enterprise", b, RetentionUnknown, ""},
@@ -58,10 +58,19 @@ func TestRetention(t *testing.T) {
 		{"a policy whose reason is a number, at a personal login", `{"restrictions":{},"compliance_taints":[7]}`, policyStamp(orgB, `{"restrictions":{},"compliance_taints":[7]}`), "", "claude_max", b, RetentionUnknown, ""},
 		{"a policy whose reason is an object", `{"restrictions":{},"compliance_taints":[{"name":"ldr"}]}`, policyStamp(orgB, `{"restrictions":{},"compliance_taints":[{"name":"ldr"}]}`), "", "claude_enterprise", b, RetentionUnknown, ""},
 		{"a policy with a reason among others that is no name", `{"restrictions":{},"compliance_taints":["hipaa",{"name":"ldr"}]}`, policyStamp(orgB, `{"restrictions":{},"compliance_taints":["hipaa",{"name":"ldr"}]}`), "", "claude_enterprise", b, RetentionUnknown, ""},
-		{"limited under a broken stamp, at a personal login", ldr, "{", "", "claude_max", b, RetentionUnknown, ""},
+		{"limited under a broken stamp, at a personal login", ldr, "{", "", "claude_max", b, RetentionLimited, "policy-limits.json"},
 		{"ordinary under a broken stamp, at a personal login", none, "{", "", "claude_pro", b, RetentionUnknown, ""},
 		{"under a stamp of a later kind", none, strings.Replace(policyStamp(orgB, none), `"v":1`, `"v":2`, 1), "", "claude_enterprise", b, RetentionUnknown, ""},
-		{"an API key's policy, at a personal login", ldr, strings.Replace(policyStamp(orgA, ldr), `"kind":"org"`, `"kind":"key"`, 1), "", "claude_max", b, RetentionUnknown, ""},
+		{"an API key's policy, at a personal login", ldr, strings.Replace(policyStamp(orgA, ldr), `"kind":"org"`, `"kind":"key"`, 1), "", "claude_max", b, RetentionLimited, "policy-limits.json"},
+		{"an API key's policy, limited", ldr, strings.Replace(policyStamp(orgA, ldr), `"kind":"org"`, `"kind":"key"`, 1), "", "claude_enterprise", b, RetentionLimited, "policy-limits.json"},
+		{"an API key's policy, not limited", none, strings.Replace(policyStamp(orgA, none), `"kind":"org"`, `"kind":"key"`, 1), "", "claude_enterprise", b, RetentionUnknown, ""},
+		{"a token's policy, limited", ldr, strings.Replace(policyStamp(orgA, ldr), `"kind":"org"`, `"kind":"token"`, 1), "", "claude_enterprise", b, RetentionLimited, "policy-limits.json"},
+		{"a token's policy, not limited", none, strings.Replace(policyStamp(orgA, none), `"kind":"org"`, `"kind":"token"`, 1), "", "claude_enterprise", b, RetentionUnknown, ""},
+		{"a workload's policy, limited", ldr, strings.Replace(policyStamp(orgA, ldr), `"kind":"org"`, `"kind":"wif"`, 1), "", "claude_enterprise", b, RetentionLimited, "policy-limits.json"},
+		{"a workload's policy, not limited", none, strings.Replace(policyStamp(orgA, none), `"kind":"org"`, `"kind":"wif"`, 1), "", "claude_enterprise", b, RetentionUnknown, ""},
+		{"limited, under another's stamp that it does not fit", ldr, policyStamp(orgA, none), "", "claude_enterprise", b, RetentionLimited, "policy-limits.json"},
+		{"not limited, at a login that names no organisation", none, policyStamp(orgB, none), "", "", Owner{acctB, ""}, RetentionUnknown, ""},
+		{"not limited, at no login", none, "", "", "", Owner{}, RetentionUnknown, ""},
 		// The stamp is written first: a policy it does not fit is the one
 		// from before.
 		{"limited under a stamp it does not fit", ldr, policyStamp(orgB, none), "", "claude_enterprise", b, RetentionLimited, "policy-limits.json"},
@@ -77,8 +86,8 @@ func TestRetention(t *testing.T) {
 		{"a login of no known type", "", "", "", "", b, RetentionUnknown, ""},
 		{"a Pro login", "", "", "", "claude_pro", b, RetentionOrdinary, ""},
 		{"a Max login", "", "", "", "claude_max", b, RetentionOrdinary, ""},
-		{"a login that names no organisation", ldr, policyStamp(orgB, ldr), "", "", Owner{acctB, ""}, RetentionUnknown, ""},
-		{"no login", ldr, "", "", "", Owner{}, RetentionUnknown, ""},
+		{"a login that names no organisation", ldr, policyStamp(orgB, ldr), "", "", Owner{acctB, ""}, RetentionLimited, "policy-limits.json"},
+		{"no login", ldr, "", "", "", Owner{}, RetentionLimited, "policy-limits.json"},
 	} {
 		for _, newID := range []string{"", "cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee"} {
 			t.Run(tc.name+" "+newID, func(t *testing.T) {

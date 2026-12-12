@@ -133,8 +133,10 @@ var reasonName = regexp.MustCompile(`^[a-z0-9_-]+$`)
 // readPolicy reads the organisation policy that Claude Code keeps at path,
 // for the account login. Only a policy that Claude Code would accept, and
 // that the stamp beside it fits, is one without limited retention. One that
-// is this organisation's and names it is limited even where it would not:
-// the sign is worth a question, and the caller can allow it.
+// names it is limited even where Claude Code would not use it, or it is an
+// API key's or a token's, whose organisation the stamp does not say: it is
+// a policy of something this profile was used with, and the caller can allow
+// it. Only one that is certainly another organisation's is not.
 //
 // Whose it is stands in the stamp, as a hash. A policy with no stamp (an
 // older Claude Code's) is taken for the login's, as Claude Code takes it.
@@ -146,30 +148,26 @@ func readPolicy(path string, login Owner) savedPolicy {
 	if errors.Is(err, fs.ErrNotExist) {
 		return policyNone
 	}
-	if err != nil || login.Account == "" {
+	if err != nil {
 		return policyUnusable
 	}
 	limited, whole := readReasons(data)
 	stamp, stamped, err := readStamp(path + ".stamp.json")
-	if err != nil {
-		return policyUnusable
-	}
-	fits := true
-	if stamped {
+	known := err == nil && login.Account != ""
+	ours, fits := known, true
+	if known && stamped {
 		hash, ok := policyHash(data)
 		fits = ok && hash == stamp.Hash
 		whose := sha256.Sum256([]byte("org:" + strings.ToLower(login.Organization)))
-		if login.Organization == "" || stamp.Identity != hex.EncodeToString(whose[:]) {
-			if login.Organization != "" && stamp.Kind == "org" && fits {
-				return policyOther
-			}
-			return policyUnusable
+		ours = login.Organization != "" && stamp.Identity == hex.EncodeToString(whose[:])
+		if login.Organization != "" && !ours && stamp.Kind == "org" && fits {
+			return policyOther
 		}
 	}
 	switch {
 	case limited:
 		return policyLimited
-	case whole && fits:
+	case ours && whole && fits:
 		return policyOrdinary
 	}
 	return policyUnusable
