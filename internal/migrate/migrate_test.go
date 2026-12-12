@@ -440,24 +440,6 @@ func TestRunning(t *testing.T) {
 	}
 }
 
-func TestRestricted(t *testing.T) {
-	dir := t.TempDir()
-	plain := filepath.Join(dir, "plain.jsonl")
-	mkfile(t, plain, line("session-owner", idA, `,"accountUuid":"a","organizationUuid":"o"`)+
-		line("user", idA, `,"message":"\"type\":\"session-owner\" \"restricted\""`))
-	if Restricted(plain) {
-		t.Error("an unrestricted session is restricted")
-	}
-	held := filepath.Join(dir, "held.jsonl")
-	mkfile(t, held, line("user", idA, "")+line("session-owner", idA, `,"accountUuid":"a","restricted":["ldr"]`))
-	if !Restricted(held) {
-		t.Error("a restricted session is not")
-	}
-	if Restricted(filepath.Join(dir, "missing.jsonl")) {
-		t.Error("a missing transcript is restricted")
-	}
-}
-
 func TestNewID(t *testing.T) {
 	a, err := NewID()
 	if err != nil {

@@ -4,7 +4,8 @@
 //
 // A session is its transcript and the files Claude Code keeps beside it,
 // named after the session ID. Everything is copied before anything is
-// removed, and nothing at the destination is overwritten.
+// removed, and nothing at the destination is overwritten. The copy is the
+// source's to the byte, but for a fork's ID and the record of a new owner.
 package migrate
 
 import (
@@ -33,6 +34,9 @@ type Request struct {
 	SessionID      string
 	Transcript     string // the session's transcript, <project dir>/<SessionID>.jsonl
 	NewID          string // the fork's session ID; "" keeps SessionID
+	// Login is the account the destination profile is logged in as: the
+	// session's owner there. Zero when it names none.
+	Login Owner
 	// KeepOut, if set, reports whether a path is somewhere nothing may be
 	// written (the profile reserved for Claude Desktop). A destination
 	// that leads there through a link is refused.
@@ -50,8 +54,15 @@ type Item struct {
 // Plan is what a migration transfers.
 type Plan struct {
 	Request
-	Items   []Item // the transcript first
-	history []byte // prompt-history lines for the destination's history.jsonl
+	Items []Item // the transcript first
+	// Owner is what is done about the account the session belongs to.
+	Owner OwnerState
+	// Restricted: the transcript names an owner that Claude Code keeps to
+	// its organisation (one with limited retention), refusing to resume the
+	// session on another organisation's sign-in.
+	Restricted bool
+	owner      []byte // the record added to the destination's transcript, if any
+	history    []byte // prompt-history lines for the destination's history.jsonl
 	// created is every path Apply made at the destination, in the order made;
 	// made is each as Apply left it.
 	created []string
@@ -189,6 +200,9 @@ func New(r Request) (*Plan, error) {
 		}
 		p.history = keep
 	}
+	if err := p.planOwner(); err != nil {
+		return nil, err
+	}
 	return p, nil
 }
 
@@ -277,7 +291,7 @@ func (p *Plan) staysOut(dir string) error {
 // Apply copies the session to the destination. If a copy fails it removes
 // what it created, and only that; the source is never changed.
 func (p *Plan) Apply() (err error) {
-	c := copier{old: p.SessionID, new: p.TargetID()}
+	c := p.copier()
 	defer func() {
 		p.created, p.made = c.created, map[string]stamp{}
 		for _, path := range c.created {
@@ -402,9 +416,17 @@ func (p *Plan) RemoveSource() error {
 
 type copier struct {
 	old, new string // session IDs; equal for a move
+	// transcript is the session's in the source, and owner what its copy
+	// has at its end besides: the new owner's record, or nothing.
+	transcript string
+	owner      []byte
 	// created is each path this copier made, in the order made: only those
 	// are its to remove.
 	created []string
+}
+
+func (p *Plan) copier() copier {
+	return copier{old: p.SessionID, new: p.TargetID(), transcript: p.Items[0].Src, owner: p.owner}
 }
 
 // mkParents creates dir and its missing parents, private like Claude Code's
@@ -494,6 +516,11 @@ func (c *copier) copyFile(src, dst string, perm fs.FileMode, rewrite bool) (err 
 	}()
 	if err := c.transfer(out, in, rewrite); err != nil {
 		return err
+	}
+	if src == c.transcript {
+		if _, err := out.Write(c.owner); err != nil {
+			return err
+		}
 	}
 	// Not through OpenFile, whose mode the umask cuts down.
 	return out.Chmod(perm)
@@ -746,33 +773,6 @@ func startTime(procRoot string, pid int) (start string, alive bool) {
 		return "", true
 	}
 	return string(fields[19]), true
-}
-
-// Restricted reports whether the transcript records an owner that Claude
-// Code keeps to its organisation (one with limited retention): it refuses to
-// resume such a session on another organisation's sign-in.
-func Restricted(transcript string) bool {
-	f, err := os.Open(transcript)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	br := bufio.NewReaderSize(f, 1<<20)
-	for {
-		line, err := br.ReadBytes('\n')
-		if bytes.Contains(line, []byte(`"type":"session-owner"`)) && bytes.Contains(line, []byte(`"restricted"`)) {
-			var r struct {
-				Type       string   `json:"type"`
-				Restricted []string `json:"restricted"`
-			}
-			if json.Unmarshal(line, &r) == nil && r.Type == "session-owner" && len(r.Restricted) > 0 {
-				return true
-			}
-		}
-		if err != nil {
-			return false
-		}
-	}
 }
 
 // NewID returns a random (version 4) UUID, the form of a session ID.

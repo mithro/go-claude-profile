@@ -253,7 +253,8 @@ var (
 )
 
 // moveSession moves the session s to the profile to, as migrate --move
-// does, and says what was done in one line. A running session is suspended
+// does, and says what was done in one line, the session's new owner
+// included (ownerLine). A running session is suspended
 // first (claude-suspend) and, as a suspended one is, resumed afterwards in
 // its pane: its placeholder runs claude-profile run -- --resume, which finds
 // it in its new profile. A past one is only moved. Everything that would
@@ -375,6 +376,9 @@ func moveSession(d Deps, s sessions.Session, to string) (string, error) {
 		return "", fmt.Errorf("moved nothing: %w%s", err, now())
 	}
 	done := "moved " + title + " to " + dst.Name
+	if line := ownerLine(plan.Owner, dst.Name, false); line != "" {
+		done += " (owner " + line + ")"
+	}
 	if parked.State != sessions.Suspended {
 		return done, nil
 	}
