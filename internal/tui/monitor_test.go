@@ -444,6 +444,13 @@ func TestMonitorTitle(t *testing.T) {
 	if got, want := m.Title(), "claude monitor: 3 running, 1 busy, 1 waiting, 12% CPU, 3.0G"; got != want {
 		t.Errorf("title %q, want %q", got, want)
 	}
+	// A helper in another session's scope runs, but what it uses is in that
+	// session's numbers already.
+	snap.Sessions[1].CPUPercent, snap.Sessions[1].MemoryBytes, snap.Sessions[1].Counted = &pct, 1<<30, true
+	m.Update(MsgMonitor{Snap: snap, Full: true})
+	if got, want := m.Title(), "claude monitor: 3 running, 1 busy, 1 waiting, 12% CPU, 3.0G"; got != want {
+		t.Errorf("title with a helper %q, want %q", got, want)
+	}
 	// A suspended session is counted apart, and is not running.
 	snap.Sessions[2].State = sessions.Suspended
 	m.Update(MsgMonitor{Snap: snap, Full: true})

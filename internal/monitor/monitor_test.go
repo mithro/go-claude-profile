@@ -212,10 +212,10 @@ func TestScopeOwnWithAHelperClaudeInIt(t *testing.T) {
 		a.Entrypoint, b.Entrypoint = "cli", "sdk-cli"
 		got := w.take(New(), t0, a, b).Sessions
 		by := map[string]Session{got[0].ID: got[0], got[1].ID: got[1]}
-		if s := by[sidA]; !s.OwnScope || s.SharedWith != 1 || s.Sharers != 0 || s.UsageFrom != FromScope || s.CPUUsec != 99000000 {
+		if s := by[sidA]; !s.OwnScope || s.Counted || s.SharedWith != 1 || s.Sharers != 0 || s.UsageFrom != FromScope || s.CPUUsec != 99000000 {
 			t.Errorf("helper's parent %d, the session: %+v", parent, s)
 		}
-		if s := by[sidB]; s.OwnScope || s.SharedWith != 1 || s.Sharers != 1 || s.UsageFrom != FromProcesses {
+		if s := by[sidB]; s.OwnScope || !s.Counted || s.SharedWith != 1 || s.Sharers != 1 || s.UsageFrom != FromProcesses {
 			t.Errorf("helper's parent %d, the helper: %+v", parent, s)
 		}
 		// Two sessions a person drives, or two helpers with no such session,
@@ -223,7 +223,7 @@ func TestScopeOwnWithAHelperClaudeInIt(t *testing.T) {
 		for _, e := range []string{"cli", "sdk-cli", ""} {
 			a.Entrypoint, b.Entrypoint = e, e
 			for _, s := range w.take(New(), t0, a, b).Sessions {
-				if s.OwnScope || s.Sharers != 1 {
+				if s.OwnScope || s.Counted || s.Sharers != 1 {
 					t.Errorf("both %q: %+v", e, s)
 				}
 			}

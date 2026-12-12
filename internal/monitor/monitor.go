@@ -51,7 +51,8 @@ type Session struct {
 	Limited bool   `json:"limited"`
 	// SharedWith is how many other sessions run in the same scope (a
 	// session started from inside another): the limits are then on them
-	// all together, and each one's numbers are its processes'.
+	// all together, and each one's numbers are its processes', except
+	// where the others are only its helpers (Sharers).
 	SharedWith int `json:"scope_shared_with"`
 	// Sharers is SharedWith without the session's own helpers: a Claude
 	// run for it by a hook, a plugin or a tool (helper) is one of its
@@ -63,7 +64,10 @@ type Session struct {
 	// limits and numbers are this session's alone. Inside is that process,
 	// by PID and command name, when there is one. None of them is in the
 	// JSON.
-	OwnScope   bool   `json:"-"`
+	OwnScope bool `json:"-"`
+	// Counted: it is a helper in the scope of a session whose numbers are
+	// that scope's, so its own are in them already.
+	Counted    bool   `json:"-"`
 	Inside     int    `json:"-"`
 	InsideComm string `json:"-"`
 	UsageFrom  string `json:"usage_from"`
@@ -251,9 +255,9 @@ func (m *Monitor) transcript(dir, id string) string {
 // relabelAfter is how long a label read from a transcript is kept.
 const relabelAfter = time.Minute
 
-// helper reports whether s is a Claude that a program runs (claude -p, the
-// Agent SDK) and not one a person drives: Claude Code registers those with
-// an entrypoint of sdk-…. Its parent is no guide: a hook that runs one in
+// helper reports whether s is a Claude run through claude -p or the Agent
+// SDK, so by a program: Claude Code registers those with an entrypoint of
+// sdk-…. Its parent is no guide: a hook that runs one in
 // the background has often ended by the time it is seen.
 func helper(s sessions.Session) bool { return strings.HasPrefix(s.Entrypoint, "sdk-") }
 
@@ -331,6 +335,16 @@ func (m *Monitor) Take(in Input) Snapshot {
 			paths = append(append(paths, s.Transcript), agents[live.ID]...)
 		}
 		snap.Sessions = append(snap.Sessions, s)
+	}
+	owned := map[string]bool{}
+	for _, s := range snap.Sessions {
+		if s.OwnScope {
+			owned[cgroups[s.PID]] = true
+		}
+	}
+	for i := range snap.Sessions {
+		s := &snap.Sessions[i]
+		s.Counted = !s.OwnScope && owned[cgroups[s.PID]]
 	}
 	suspended := map[string]int{}
 	for _, held := range in.Suspended {

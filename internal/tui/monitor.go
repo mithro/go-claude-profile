@@ -470,6 +470,9 @@ func (m *Monitor) totals() (running, busy, waiting, suspended int, cpu float64, 
 		case "waiting":
 			waiting++
 		}
+		if s.Counted {
+			continue // in the numbers of the session it runs for
+		}
 		if s.CPUPercent != nil {
 			cpu += *s.CPUPercent
 		}

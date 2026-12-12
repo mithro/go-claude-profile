@@ -1105,7 +1105,11 @@ its own columns file and, in tmux, its window's name.
   when that is a `.scope` under `claude.slice`. Two sessions in one scope
   (one started inside the other, which `launch.WantScope` does not give a
   new scope) are each their own process tree, the other's left out, under
-  the scope's limits, with `scope_shared_with` saying so.
+  the scope's limits, with `scope_shared_with` saying so. A Claude run
+  through `claude -p` or the Agent SDK (entrypoint `sdk-…`) in a session's
+  scope is the session's helper: the scope stays the session's own and its
+  numbers the scope's (`usage_from` `scope`, with `scope_shared_with` 1),
+  and the title's figures leave the helper's row out.
 - **Slice.** `user.slice/user-<uid>.slice/user@<uid>.service/claude.slice/
   claude-<profile>.slice`, the same path `doctor` reads under.
 - **Transcripts.** Tokens are `message.usage` of `assistant` records,
