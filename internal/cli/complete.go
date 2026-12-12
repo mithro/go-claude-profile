@@ -197,6 +197,11 @@ func profileTable() completion.Cmd {
 		{Name: "new", Flags: []completion.Flag{valueFlag(A, "--account"), valueFlag(C, "--config")}, Args: argsOf(N)},
 		{Name: "plugins", Subs: []completion.Cmd{
 			{Name: "update", FlagsFirst: true, Flags: []completion.Flag{boolFlag("--dry-run"), boolFlag("-v")}, Rest: restOf(P)}}},
+		{Name: "remote", Subs: []completion.Cmd{
+			{Name: "status", FlagsFirst: true, Flags: []completion.Flag{boolFlag("--json"), valueFlag(N, "--unit")}, Args: argsOf(P)},
+			{Name: "watchdog", FlagsFirst: true, Flags: []completion.Flag{valueFlag(N, "--unit"), valueFlag(N, "--strikes"),
+				valueFlag(N, "--probe")}, Args: argsOf(P)},
+			{Name: "refresh", FlagsFirst: true, Flags: []completion.Flag{valueFlag(N, "--unit"), valueFlag(N, "--force-after")}, Args: argsOf(P)}}},
 		{Name: "restart", Args: argsOf(S)},
 		{Name: "resume", FlagsFirst: true, Flags: []completion.Flag{window}, Args: argsOf(S)},
 		{Name: "run", FlagsFirst: true, Flags: []completion.Flag{valueFlag(P, "--profile"), window}, Pass: &claude},
