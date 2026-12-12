@@ -109,6 +109,11 @@ func cmdDoctor(args []string, d Deps) int {
 			check("profile "+p.Name, fmt.Errorf("logged in as %s, expected %s", p.Account, p.Expected))
 		case p.Account == "":
 			fmt.Fprintf(d.Stdout, "note  profile %s is not logged in %s\n", p.Name, p.Note)
+		case profile.LoginLapsed(p.Dir):
+			// The account outlives the login: .claude.json still names it
+			// while .credentials.json holds empty tokens, and Claude Code
+			// then starts with "Not logged in · run /login".
+			check("profile "+p.Name+" ("+p.Account+")", fmt.Errorf("login expired: log in again with CLAUDE_CONFIG_DIR=%s claude auth login", w.tilde(p.Dir)))
 		default:
 			check("profile "+p.Name+" ("+p.Account+")", nil)
 		}
