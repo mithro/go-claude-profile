@@ -109,7 +109,7 @@ func readlineHome(t *testing.T) string {
 	}
 	write(filepath.Join(home, ".claude-work", ".claude.json"), `{"oauthAccount": {"emailAddress": "work@example.org"}}`)
 	write(filepath.Join(home, ".claude-me@example.com", ".claude.json"), `{"oauthAccount": {"emailAddress": "me@example.com"}}`)
-	for i, name := range []string{"fix the build", "fix the tests", "release:v2"} {
+	for i, name := range []string{"fix the build", "fix the tests", "release:v2", "it's $(touch PWNED)"} {
 		id := fmt.Sprintf("%08d-0000-4000-8000-000000000000", i)
 		write(filepath.Join(home, ".claude-work", "projects", "-src", id+".jsonl"),
 			`{"type":"custom-title","customTitle":"`+name+`","sessionId":"`+id+`"}`+"\n")
@@ -137,6 +137,11 @@ func TestReadlineCompletion(t *testing.T) {
 		{"claude-work --resume \"fix the b", "claude-work --resume \"fix the build\" "},
 		{"claude-work --resume fi", "claude-work --resume fix\\ the\\ "},
 		{"claude-work --resume fix\\ the\\ t", "claude-work --resume fix\\ the\\ tests "},
+		// A name with ' and $( ): quoted, never run.
+		{"claude-work --resume it", "claude-work --resume it\\'s\\ \\$\\(touch\\ PWNED\\) "},
+		{"claude-work --resume 'it", "claude-work --resume 'it'\\''s $(touch PWNED)' "},
+		{"claude-work --resume \"it", "claude-work --resume \"it's \\$(touch PWNED)\" "},
+		{"claude-work --resume 'it'\\''s $(t", "claude-work --resume 'it'\\''s $(touch PWNED)' "},
 		{"claude-profile li", "claude-profile li"},
 		{"claude-profile lis", "claude-profile list "},
 	}
@@ -150,11 +155,15 @@ func TestReadlineCompletion(t *testing.T) {
 			rc = "source " + bashCompletionFile + "\n"
 		}
 		rc += "source " + script + "\ncomplete -F _claude_launcher_complete claude-work\n"
-		sh := startReadlineShell(t, readlineHome(t), rc)
+		home := readlineHome(t)
+		sh := startReadlineShell(t, home, rc)
 		for _, c := range cases {
 			if got := sh.complete(c.typed, 1); got != c.want {
 				t.Errorf("bash-completion %v: %q then Tab: %q, want %q", bc, c.typed, got, c.want)
 			}
+		}
+		if _, err := os.Stat(filepath.Join(home, "PWNED")); err == nil {
+			t.Errorf("bash-completion %v: a Tab ran the $( ) of a session's name", bc)
 		}
 	}
 }

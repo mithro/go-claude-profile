@@ -108,8 +108,8 @@ _claude_profile_reply() {
             r=${c#"$prefix"}
             case $quote in
             "'")
-                # A ' cannot be put inside '…'.
-                [[ $r == *"'"* ]] && continue
+                # A ' ends the quote, is quoted, and opens it again.
+                r=${r//\'/\'\\\'\'}
                 ;;
             '"')
                 r=${r//\\/\\\\}
