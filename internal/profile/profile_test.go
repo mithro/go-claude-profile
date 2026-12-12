@@ -428,3 +428,31 @@ func TestIsOwn(t *testing.T) {
 		}
 	}
 }
+
+func TestLoginLapsed(t *testing.T) {
+	empty := `{"claudeAiOauth": {"accessToken": "", "refreshToken": "", "expiresAt": 0}}`
+	good := `{"claudeAiOauth": {"accessToken": "sk-ant-oat01-abc", "refreshToken": "sk-ant-ort01-def", "expiresAt": 1900000000000}}`
+	noOauth := `{"someOtherKey": true}`
+	cases := []struct {
+		name string
+		file string // "" means no .credentials.json at all
+		want bool
+	}{
+		{"no file", "", false},
+		{"empty tokens", empty, true},
+		{"a working login", good, false},
+		{"no claudeAiOauth entry", noOauth, false},
+		{"not JSON", "not json", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if c.file != "" {
+				mkfile(t, filepath.Join(dir, ".credentials.json"), c.file)
+			}
+			if got := LoginLapsed(dir); got != c.want {
+				t.Fatalf("LoginLapsed() = %v, want %v", got, c.want)
+			}
+		})
+	}
+}

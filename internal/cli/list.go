@@ -10,6 +10,7 @@ import (
 	"github.com/mithro/go-claude-profile/internal/chromeproc"
 	"github.com/mithro/go-claude-profile/internal/colour"
 	"github.com/mithro/go-claude-profile/internal/menu"
+	"github.com/mithro/go-claude-profile/internal/profile"
 	"github.com/mithro/go-claude-profile/internal/usage"
 )
 
@@ -139,7 +140,7 @@ func buildList(w *world, procs []chromeproc.Process) listOutput {
 	}
 	for _, p := range w.profiles {
 		out.Profiles = append(out.Profiles, profileOut{Name: p.Name, Dir: p.Dir, Default: p.Default, Reserved: p.Reserved(), Account: p.Account,
-			ExpectedAccount: p.Expected, LoggedIn: p.Account != "", Note: p.Note, Chromes: w.cfg.ProfileChromes(p.Name)})
+			ExpectedAccount: p.Expected, LoggedIn: p.Account != "" && !profile.LoginLapsed(p.Dir), Note: p.Note, Chromes: w.cfg.ProfileChromes(p.Name)})
 	}
 	for _, n := range w.cfg.ConfigNames() {
 		t, _ := w.cfg.ConfigNamed(n)
