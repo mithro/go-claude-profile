@@ -144,14 +144,14 @@ type remoteReading struct {
 	// holds (remote.Connections); Connected is that there is one.
 	Connections int  `json:"connections"`
 	Connected   bool `json:"connected"`
+	// ConnectionsError is why the connections could not be read ("" when
+	// they were): Connections is then 0 and Connected false, and neither
+	// says anything.
+	ConnectionsError string `json:"connections_error"`
 	// Sessions is how many sessions the server started are running, and
 	// Active how many of them are not idle.
 	Sessions int `json:"sessions"`
 	Active   int `json:"active_sessions"`
-
-	// connectionsErr is why the server's connections could not be read
-	// (Connections is then 0, and says nothing).
-	connectionsErr error
 }
 
 // idle reports whether a restart would interrupt nothing: every session
@@ -183,7 +183,11 @@ func (r *remoteServer) read() remoteReading {
 		out.BinaryDeleted = out.Version != "" && strings.HasSuffix(target, " (deleted)")
 	}
 	out.Outdated = out.BinaryDeleted || (out.Installed != "" && out.Version != "" && out.Version != out.Installed)
-	out.Connections, out.connectionsErr = remote.Connections(r.d.ProcRoot, out.PID)
+	if n, err := remote.Connections(r.d.ProcRoot, out.PID); err != nil {
+		out.ConnectionsError = err.Error()
+	} else {
+		out.Connections = n
+	}
 	out.Connected = out.Connections > 0
 	registered := map[int]bool{}
 	for _, s := range sessions.Live([]profile.Profile{r.p}, r.d.ProcRoot, nil) {
@@ -247,7 +251,9 @@ func (r *remoteServer) status(asJSON bool) int {
 		version += " (installed: " + st.Installed + ")"
 	}
 	say("server       PID %d, Claude Code %s", st.PID, version)
-	if st.Connected {
+	if st.ConnectionsError != "" {
+		say("connection   unknown (cannot be read: %s)", st.ConnectionsError)
+	} else if st.Connected {
 		say("connection   connected (%s)", countOf(st.Connections, "connection"))
 	} else {
 		say("connection   not connected")
@@ -461,9 +467,9 @@ func (r *remoteServer) watchdog(strikes int, probe string) int {
 		r.note("%s is connected (%s)", r.unit, countOf(st.Connections, "connection"))
 		return exitOK
 	}
-	if st.connectionsErr != nil {
+	if st.ConnectionsError != "" {
 		// Not known is not "none": no strike, and a failure to be seen.
-		return fail(r.d, fmt.Errorf("the connections of %s (PID %d) cannot be read: %w", r.unit, st.PID, st.connectionsErr))
+		return fail(r.d, fmt.Errorf("the connections of %s (PID %d) cannot be read: %s", r.unit, st.PID, st.ConnectionsError))
 	}
 	if !r.online(probe) {
 		r.note("%s is not connected and %s cannot be reached: the network is down, nothing is restarted", r.unit, probe)
@@ -490,9 +496,12 @@ func (r *remoteServer) watchdog(strikes int, probe string) int {
 	// connections do not count), is not put right by another one, and
 	// each one ends the sessions. It is a failure, so that it is seen.
 	now := r.d.now()
-	// A last restart in the future (the clock was set back) was just now.
-	since := max(now.Sub(rec.LastRestart), 0)
-	if wait := remoteBackoff(rec.Restarts) - since; rec.Restarts > 0 && wait > 0 {
+	// A last restart in the future (the clock was set back) was just now,
+	// and is kept as that: the wait is then no longer than it should be.
+	if rec.LastRestart.After(now) {
+		rec.LastRestart = now.UTC().Truncate(time.Second)
+	}
+	if wait := remoteBackoff(rec.Restarts) - now.Sub(rec.LastRestart); rec.Restarts > 0 && wait > 0 {
 		if err := r.save(rec); err != nil {
 			return fail(r.d, err)
 		}

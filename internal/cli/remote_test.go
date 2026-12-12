@@ -125,7 +125,7 @@ func TestRemoteStatus(t *testing.T) {
 	var keys map[string]any
 	json.Unmarshal(w.out.Bytes(), &keys)
 	for _, k := range []string{"profile", "unit", "logged_in", "active_state", "enabled", "pid", "version", "installed_version",
-		"outdated", "binary_deleted", "connections", "connected", "sessions", "active_sessions"} {
+		"outdated", "binary_deleted", "connections", "connected", "connections_error", "sessions", "active_sessions"} {
 		if _, ok := keys[k]; !ok {
 			t.Errorf("no key %q in %s", k, w.out)
 		}
@@ -486,9 +486,9 @@ func TestRemoteWatchdogBacksOff(t *testing.T) {
 	restarted()
 	// The third is 40 minutes after the second: the new server's first
 	// strike is no failure, the runs held back after it are.
-	for m, want := range map[int]int{30: exitOK, 35: exitFail, 45: exitFail, 60: exitFail} {
-		if code, ran := at(m); ran != nil || code != want {
-			t.Fatalf("minute %d: exit %d, ran %q", m, code, ran)
+	for _, c := range []struct{ minute, want int }{{30, exitOK}, {35, exitFail}, {45, exitFail}, {60, exitFail}} {
+		if code, ran := at(c.minute); ran != nil || code != c.want {
+			t.Fatalf("minute %d: exit %d, ran %q", c.minute, code, ran)
 		}
 	}
 	if code, ran := at(65); code != exitOK || !slices.Equal(ran, restart) {
@@ -725,6 +725,13 @@ func TestRemoteWatchdogCannotReadConnections(t *testing.T) {
 	if !strings.Contains(w.errb.String(), "cannot be read") {
 		t.Errorf("stderr: %s", w.errb)
 	}
+	// status says it does not know, and does not say "not connected".
+	if code := w.remote("status", "--unit", remoteUnit, "rc"); code != exitOK {
+		t.Fatalf("status: exit %d: %s", code, w.errb)
+	}
+	if out := w.out.String(); !strings.Contains(out, "connection   unknown (cannot be read: ") || strings.Contains(out, "not connected") {
+		t.Errorf("status:\n%s", out)
+	}
 }
 
 // An offline run during a back-off does not end it.
@@ -760,6 +767,14 @@ func TestRemoteWatchdogClockSetBack(t *testing.T) {
 	w.remote("watchdog", "--unit", remoteUnit, "rc")
 	if !strings.Contains(w.errb.String(), "not restarted again for 20m0s") {
 		t.Errorf("stderr: %s", w.errb)
+	}
+	// And it is restarted 20 minutes on, not 30 days and 20 minutes on.
+	w.now = w.now.Add(20 * time.Minute)
+	if code := w.remote("watchdog", "--unit", remoteUnit, "rc"); code != exitOK {
+		t.Fatalf("20 minutes after the clock was set back: exit %d: %s", code, w.errb)
+	}
+	if got := w.systemctls(); !slices.Equal(got, []string{"restart " + remoteUnit}) {
+		t.Errorf("20 minutes after the clock was set back: ran %q", got)
 	}
 }
 

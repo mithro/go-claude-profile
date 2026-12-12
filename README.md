@@ -2719,8 +2719,9 @@ Edit the file by hand:
   `active_state` (systemd's word; `""` when it could not be asked),
   `enabled`, `pid` (the server; 0 for none), `version` and
   `installed_version` (`""` when unknown), `outdated`, `binary_deleted`,
-  `connections` and `connected`, `sessions` and `active_sessions` (those
-  not idle). See [A Remote Control server](#a-remote-control-server).
+  `connections` and `connected`, `connections_error` (`""`, or why the
+  connections could not be read: the two before it then say nothing),
+  `sessions` and `active_sessions` (those not idle). See [A Remote Control server](#a-remote-control-server).
 - `claude-profile migrate --json …` prints one object: `action` (`move` or
   `copy`), `dry_run`, `from` and `to` (profile names), `source_session_id`,
   `session_id` and `transcript` (both at the destination; `session_id`
