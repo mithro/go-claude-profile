@@ -83,8 +83,23 @@ commands for a profile.
 a session left running. The line printed for a restart says how many
 sessions were not idle.
 
+## Restarts that do not help
+
+Two loops are possible and both are closed in the record's part that is
+kept across server processes:
+
+- **A server that never connects** (a lapsed login, a proxy on loopback).
+  The watchdog counts its own restarts in a row (`watchdog_restarts`,
+  cleared by a run that finds the server connected) and leaves at least
+  20 minutes, then 40, doubling to 6 hours, between them. The runs it
+  holds back exit 1.
+- **A unit that does not start the installed Claude Code.** refresh
+  records the installed version it restarted for (`refreshed_for`) and
+  does not restart for that version again; it exits 1 instead.
+
 ## Left open
 
-- Whether a lapsed login can be told from "not connected". Today both end
-  in a restart every `--strikes` runs while the network is up, which does
-  no harm and does not fix a lapsed login.
+- Whether a lapsed login can be told from "not connected" without reading
+  the login. Today it shows as the watchdog's held-back restarts.
+- A unit whose main process is not the server (a wrapper), and a server
+  behind a local proxy: neither is supported.
