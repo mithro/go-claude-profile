@@ -151,14 +151,8 @@ func cmdMigrate(args []string, d Deps) int {
 	if plan.Owner == migrate.OwnerRestricted {
 		warn(d, "session %s started in an organisation with limited retention; Claude Code may refuse to resume it on %s's sign-in", hit.SessionID, dst.Name)
 	}
-	// With no policy and the kind of login not known either, the README
-	// says so.
-	if plan.Retention == migrate.RetentionUnknown && (plan.PolicyUnused || req.LoginType != "") {
-		why := "Claude Code has not saved the organisation's policy in the profile"
-		if plan.PolicyUnused {
-			why = "the policy that Claude Code saved there (" + filepath.Join(dst.Dir, "policy-limits.json") + ") cannot be read, or is not known to be that organisation's"
-		}
-		warn(d, "cannot tell whether profile %s's organisation has limited retention, from which a session may not be able to come back: %s", dst.Name, why)
+	if why := unknownRetention(dst, plan); why != "" {
+		warn(d, "%s", why)
 	}
 	if !*dryRun {
 		v, err := applyMigration(d, w, plan, src, dst, *move)
@@ -225,7 +219,22 @@ func limitedRetention(dst profile.Profile, err error) string {
 	if !errors.As(err, &refused) {
 		return ""
 	}
-	return fmt.Sprintf("profile %s's account is in an organisation with limited retention (%s says so): a session resumed there may not be able to come back, for Claude Code then keeps it to that organisation", dst.Name, refused.Sign)
+	return fmt.Sprintf("profile %s is used with an organisation that has limited retention (%s says so): a session resumed there may not be able to come back, for Claude Code then keeps it to that organisation", dst.Name, refused.Sign)
+}
+
+// unknownRetention says why plan cannot tell whether profile dst's
+// organisation has limited retention: the command's warning, and the
+// screens' reason to refuse. "" when it can, and when there is nothing to
+// go by at all, neither a policy nor the kind of login: the README says so.
+func unknownRetention(dst profile.Profile, plan *migrate.Plan) string {
+	if plan.Retention != migrate.RetentionUnknown || !plan.PolicyUnused && plan.LoginType == "" {
+		return ""
+	}
+	why := "Claude Code has not saved the organisation's policy in the profile"
+	if plan.PolicyUnused {
+		why = "the policy that Claude Code saved there (" + filepath.Join(dst.Dir, "policy-limits.json") + ") cannot be read, or is not known to be that organisation's"
+	}
+	return fmt.Sprintf("cannot tell whether profile %s's organisation has limited retention, from which a session may not be able to come back: %s", dst.Name, why)
 }
 
 // migrateRequest is the request to migrate the session hit from profile src

@@ -320,14 +320,22 @@ func moveSession(d Deps, s sessions.Session, to string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := migrate.New(migrateRequest(w, src, dst, hit)); err != nil {
-		if why := limitedRetention(dst, err); why != "" {
-			first := ""
-			if s.State == sessions.Running {
-				first = ", once it is suspended or has exited"
-			}
-			return "", fmt.Errorf("moved nothing: %s. To move it all the same%s: %s migrate --move --allow-limited-retention --to %s %s", why, first, toolName, dst.Name, s.ID)
+	plan, err := migrate.New(migrateRequest(w, src, dst, hit))
+	// Nor is a session put where that may be what keeps it, which the
+	// command only warns of: here it is resumed at once, before anyone has
+	// read a warning.
+	why, flag := limitedRetention(dst, err), " --allow-limited-retention"
+	if err == nil {
+		why, flag = unknownRetention(dst, plan), ""
+	}
+	if why != "" {
+		first := ""
+		if s.State == sessions.Running {
+			first = ", once it is suspended or has exited"
 		}
+		return "", fmt.Errorf("moved nothing: %s. To move it all the same%s: %s migrate --move%s --to %s %s", why, first, toolName, flag, dst.Name, s.ID)
+	}
+	if err != nil {
 		return "", err
 	}
 	if !loggedIn(d, w, dst) {
@@ -361,7 +369,7 @@ func moveSession(d Deps, s sessions.Session, to string) (string, error) {
 		return nowNote(d, w, s.ID, src.Name, 0)
 	}
 	// Planned again: Claude may have written more as it exited.
-	plan, err := migrate.New(migrateRequest(w, src, dst, hit))
+	plan, err = migrate.New(migrateRequest(w, src, dst, hit))
 	if err != nil {
 		return "", fmt.Errorf("moved nothing: %w%s", err, now())
 	}

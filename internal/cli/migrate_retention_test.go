@@ -144,3 +144,57 @@ func TestMoveRefusesALimitedRetentionAccount(t *testing.T) {
 		t.Errorf("something changed on disk:\nbefore %q\n after %q", before, after)
 	}
 }
+
+// The move resumes the session at once, and that is what can restrict it:
+// where the command would warn that it cannot tell, the screens refuse, and
+// give the command. Where it would not warn, they move.
+func TestMoveWhereTheRetentionIsNotKnown(t *testing.T) {
+	login := func(kind string) string {
+		return `{"oauthAccount": {"emailAddress": "c@example.com", "accountUuid": "acct-home", "organizationUuid": "org-home", "organizationType": "` + kind + `"}}`
+	}
+	for _, tc := range []struct {
+		kind, policy string
+		moves        bool
+	}{
+		{"claude_enterprise", "", false},
+		{"claude_team", "", false},
+		{"claude_max", "null", false},
+		{"", "null", false},
+		{"claude_max", "", true},
+		{"claude_pro", "", true},
+		{"", "", true},
+		{"claude_enterprise", `{"restrictions":{},"compliance_taints":[]}`, true},
+	} {
+		for _, state := range []string{sessions.Running, sessions.Past} {
+			w := newMoveWorld(t)
+			shortMoveWait(t, 5*time.Second)
+			w.write(filepath.Join(w.home, ".claude.json"), login(tc.kind), 0o644)
+			if tc.policy != "" {
+				w.write(filepath.Join(w.home, "policy-limits.json"), tc.policy, 0o600)
+			}
+			s := w.running()
+			if state == sessions.Past {
+				s = sessions.Session{Profile: "work", ID: sidPast, State: sessions.Past, Label: "past-one"}
+			}
+			before := w.tree(w.work, w.home)
+			note, err := moveSession(w.d, s, "home")
+			if tc.moves {
+				if err != nil || note != "moved "+s.Label+" to home" || w.where(s.ID) != "home" {
+					t.Errorf("%q, %s, %s: note %q err %v", tc.kind, tc.policy, s.Label, note, err)
+				}
+				continue
+			}
+			if err == nil || !strings.Contains(err.Error(), "moved nothing: cannot tell whether profile home's organisation has limited retention") ||
+				!strings.HasSuffix(err.Error(), ": claude-profile migrate --move --to home "+s.ID) ||
+				strings.Contains(err.Error(), "once it is suspended") != (state == sessions.Running) {
+				t.Errorf("%q, %s, %s: note %q err %v", tc.kind, tc.policy, s.Label, note, err)
+			}
+			if len(w.events) != 0 || len(suspendRuns(w.fixture)) != 0 {
+				t.Errorf("%q, %s, %s: ran %q", tc.kind, tc.policy, s.Label, w.events)
+			}
+			if after := w.tree(w.work, w.home); !maps.Equal(before, after) {
+				t.Errorf("%q, %s, %s: something changed on disk", tc.kind, tc.policy, s.Label)
+			}
+		}
+	}
+}
