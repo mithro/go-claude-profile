@@ -42,12 +42,15 @@ type Arg struct {
 // Flag is one flag under all its names. A nil Value is a flag that takes
 // no value. With Optional, the value may be left out: a word that starts
 // with - after it is the next flag. With Many, every word after the value
-// up to the next flag is another value (Claude Code's <dirs...>).
+// up to the next flag is another value (Claude Code's <dirs...>). With
+// EqOnly, the value is given only after = (--tmux=classic): the flag alone
+// takes no value, and the word after it is not one.
 type Flag struct {
 	Names    []string
 	Value    *Arg
 	Optional bool
 	Many     bool
+	EqOnly   bool
 }
 
 // Cmd is a command: its flags, its positional arguments (Args in order,
@@ -154,7 +157,7 @@ func Complete(root Cmd, words []string, cword int, src Source) []string {
 				}
 				return nil
 			}
-			if f.Value != nil && !hasValue {
+			if f.Value != nil && !hasValue && !f.EqOnly {
 				pending = f
 			}
 			continue

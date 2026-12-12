@@ -29,10 +29,11 @@ type cflag struct {
 	kind      completion.Kind
 	words     []string
 	opt, many bool
+	eq        bool
 }
 
 func (f cflag) flag() completion.Flag {
-	fl := completion.Flag{Names: f.names, Optional: f.opt, Many: f.many}
+	fl := completion.Flag{Names: f.names, Optional: f.opt, Many: f.many, EqOnly: f.eq}
 	if f.takes {
 		fl.Value = &completion.Arg{Kind: f.kind, Words: f.words}
 	}
@@ -50,6 +51,7 @@ func cw(words []string, names ...string) cflag {
 }
 func copt(f cflag) cflag  { f.opt = true; return f }
 func cmany(f cflag) cflag { f.many = true; return f }
+func ceq(f cflag) cflag   { f.eq = true; return f }
 
 // ccmd is one of Claude's commands; every one takes -h and --help. It is
 // Lenient: this table is kept by hand, so a flag it lacks is passed over.
@@ -136,7 +138,7 @@ func claudeTable() completion.Cmd {
 		cv(F, "--plugin-dir"),
 		cv(N, "--plugin-url"),
 		cb("-p", "--print"),
-		copt(cw([]string{"true", "false"}, "--prompt-suggestions")),
+		copt(cw([]string{"true", "false", "1", "0", "yes", "no", "on", "off"}, "--prompt-suggestions")),
 		copt(cv(N, "--remote-control")),
 		cv(N, "--remote-control-session-name-prefix"),
 		cb("--replay-user-messages"),
@@ -150,7 +152,7 @@ func claudeTable() completion.Cmd {
 		cv(N, "--system-prompt"),
 		cw([]string{"on", "off"}, "--system-prompt-snapshot"),
 		copt(cv(N, "--teleport")),
-		cb("--tmux"),
+		ceq(cw([]string{"classic"}, "--tmux")),
 		cmany(cv(N, "--tools")),
 		cb("--verbose"),
 		cb("-v", "--version"),
