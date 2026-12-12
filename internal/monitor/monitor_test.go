@@ -201,22 +201,25 @@ func TestScopeOwnUnlessStartedInsideIt(t *testing.T) {
 // another session that shares it, also once its parent has gone. The helper
 // does not own the scope, and scope_shared_with counts it as before.
 func TestScopeOwnWithAHelperClaudeInIt(t *testing.T) {
-	for _, parent := range []int{500, 1} {
+	for _, c := range []struct {
+		parent     int
+		entrypoint string
+	}{{500, "sdk-cli"}, {1, "sdk-cli"}, {1, "sdk-ts"}, {1, "sdk-py"}} {
 		w := newWorld(t)
 		scope := w.scope("run-p500-i1.scope")
 		w.process(500, 1, 100, 2, 0, scope)
-		w.process(510, parent, 0, 1, 0, scope)
+		w.process(510, c.parent, 0, 1, 0, scope)
 		w.cg(scope, map[string]string{"cgroup.procs": "500\n510", "cpu.stat": "usage_usec 99000000",
 			"memory.current": "999999", "memory.max": "8589934592"})
 		a, b := live(sidA, 500), live(sidB, 510)
-		a.Entrypoint, b.Entrypoint = "cli", "sdk-cli"
+		a.Entrypoint, b.Entrypoint = "cli", c.entrypoint
 		got := w.take(New(), t0, a, b).Sessions
 		by := map[string]Session{got[0].ID: got[0], got[1].ID: got[1]}
 		if s := by[sidA]; !s.OwnScope || s.Counted || s.SharedWith != 1 || s.Sharers != 0 || s.UsageFrom != FromScope || s.CPUUsec != 99000000 {
-			t.Errorf("helper's parent %d, the session: %+v", parent, s)
+			t.Errorf("helper %+v, the session: %+v", c, s)
 		}
 		if s := by[sidB]; s.OwnScope || !s.Counted || s.SharedWith != 1 || s.Sharers != 1 || s.UsageFrom != FromProcesses {
-			t.Errorf("helper's parent %d, the helper: %+v", parent, s)
+			t.Errorf("helper %+v, the helper: %+v", c, s)
 		}
 		// Two sessions a person drives, or two helpers with no such session,
 		// do share it.
