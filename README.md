@@ -187,9 +187,9 @@ a quote you opened (`'fix the b` gives `'fix the build'`).
 After a redirection, Tab completes file names, on any of these lines:
 `claude -p "…" > out<Tab>`, `< pro<Tab>`, `2>er<Tab>`, `>> lo<Tab>`.
 The redirection is not an argument, so `claude -p x > out.md --eff<Tab>`
-still gives `--effort`. Bash itself completes after `&>`, `>|` and
-`>&` (it reads `&` and `|` as the start of another command), so there
-it offers commands, not files.
+still gives `--effort`. After `&>`, `>|` and `>&` bash does not ask
+this completion at all: it reads `&` and `|` as the start of another
+command.
 
 The package installs the script for bash-completion as
 `/usr/share/bash-completion/completions/claude-profile`, `claude-chrome`
