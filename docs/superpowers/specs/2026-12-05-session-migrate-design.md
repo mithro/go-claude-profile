@@ -277,21 +277,30 @@ of 2.1.346 have the same names):
   organisation's policy, for the entry `ldr`. `T4a` also wants the policy to
   have been fetched by that process, so a saved one marks nothing by itself.
 - The policy comes from the server, at each start and then from time to time,
-  for a Team, Enterprise or API key login. A Pro or Max one is not asked about
-  (`prosumer_oauth`). `.claude.json` has nothing of it.
+  for a Team, Enterprise or API key login. For a Pro or Max one it is asked
+  for only where the machine's managed settings may pin the sign-in (`zv`,
+  `Ae`), and not otherwise (`prosumer_oauth`). `.claude.json` has nothing of
+  it.
 - It is saved as `policy-limits.json` in the config directory, mode 0600.
   `policy-limits.json.stamp.json` beside it says whose it is: `identity` is
   the SHA-256 of `org:` and the organisation's UUID in lower case (of other
   text for an API key, or a token whose organisation is not known). With no
   stamp Claude Code takes the policy for the login's; with another's, it does
   not use it. Logging out removes the policy.
+- The stamp's `sha` is the policy's: `sha256:` and the SHA-256 of its JSON
+  with no spaces and sorted keys (`q2`). The stamp is written first, so a
+  write that fails leaves the policy from before under the new stamp; Claude
+  Code does not use such a pair.
+- Its schema wants `restrictions`, each with a true or false `allowed`, and
+  refuses a `compliance_taints` that is no list, or that has entries and no
+  well-formed name.
 
 **So** the destination is, in this order (`retention.go`):
 
 | State (`retention` in the JSON) | When |
 |---|---|
-| `limited` | the saved policy is the login's organisation's, or has no stamp, and has `ldr` |
-| `ordinary` | it is, and has not; or the login is a Pro or Max one |
+| `limited` | the saved policy is the login's organisation's, or has no stamp, and has `ldr`, whether or not it is whole and its hash fits |
+| `ordinary` | it is, has not, is whole, and its hash fits; or the login is a Pro or Max one, and no policy is saved, or one that is certainly another organisation's |
 | `limited` | a transcript there, or the session's own, has a `restricted` owner record of this organisation |
 | `unknown` | anything else, a login that names no account or organisation included |
 
@@ -300,14 +309,20 @@ of 2.1.346 have the same names):
   command only: a key in the screens would be too easy to press.
 - It is refused for a session of that same organisation as well: the rule is
   about where a session goes.
-- `unknown` goes on. The command warns when the login's type is known, as it
-  then is Team or Enterprise; where it is not known the README says so.
+- A policy that cannot be used is `unknown` whatever the login is, never
+  `ordinary`: unreadable, not what the schema wants, with any reason that is
+  no name, under a stamp that is broken or is not an organisation's, or with
+  a hash that does not fit.
+- The hash is compared only where Go and JavaScript certainly write the same:
+  a number other than a whole one below 2^53, half a surrogate pair, or a key
+  that is a number, `__proto__` or not ASCII counts as a hash that does not
+  fit. The test's hashes were made with Claude Code's own functions in node.
+- `unknown` goes on. The command warns when a policy is saved that could not
+  be used, and when the login's type is known, as it then is Team or
+  Enterprise; with neither, the README says so.
 - A `restricted` record shows that the organisation had limited retention
   when it was written. That there is none shows nothing. The transcripts are
-  read only when there is no policy to go by and the login is not Pro or Max,
-  as there can be many.
-- The policy's own hash in the stamp is not compared: that guards against a
-  write cut short.
+  read only when the policy leaves it unknown, as there can be many.
 - Not seen on a real limited-retention account: there was none to look at.
 
 ## Picking

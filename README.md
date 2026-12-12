@@ -1034,21 +1034,27 @@ claude-profile: a session must be named: the session picker cannot open (stdin i
   - **What is caught.** A destination where Claude Code has saved its
     organisation's policy (`policy-limits.json` in the profile) and the
     policy names limited retention. Claude Code saves it when it starts on a
-    Team, Enterprise or API key login. Where there is no such file for the
-    login's organisation, a transcript that this organisation has
+    Team, Enterprise or API key login. Where there is no such file that can
+    be used for the login's organisation, a transcript that this organisation has
     restricted, in the destination or the session's own, counts too.
   - **What is not.** A Team or Enterprise login whose policy is not saved and
     that has restricted no session there: one that Claude Code has not been
     started with yet, or could not fetch the policy for. The migration goes
     on, with the warning `cannot tell whether profile work's organisation has
     limited retention`; start Claude Code once in the profile to settle it.
-    The same without the warning when `.claude.json` does not say what kind
-    of organisation it is, or names no account. The saved policy can also be
+    The same warning, with the file's path, is given for any login when a
+    policy is saved but cannot be used: it is damaged, is not of a form known
+    here, or is not known to be that organisation's. Without a saved policy
+    there is no warning when `.claude.json` does not say what kind of
+    organisation it is, or names no account. The saved policy can also be
     out of date: an organisation that has changed its retention since Claude
     Code last ran in the profile is judged by the old one. And `migrate` goes
     by the account in `.claude.json`: it does not see a login or an API key
     that only the environment gives.
-  - A Pro or Max login has no such policy: nothing is asked or said.
+  - A Pro or Max login normally has no such policy, so with none saved
+    nothing is said, and `retention` is `ordinary`. Claude Code does fetch
+    one for it on a machine whose administrator decides which login is used;
+    until it has been saved there, limited retention is not caught.
   - `--json` has it as `retention`, always there: `limited`, `ordinary` or
     `unknown`.
 - **A transcript that is itself a symlink** is copied as the link it is, so
