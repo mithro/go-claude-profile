@@ -114,6 +114,9 @@ func readlineHome(t *testing.T) string {
 		write(filepath.Join(home, ".claude-work", "projects", "-src", id+".jsonl"),
 			`{"type":"custom-title","customTitle":"`+name+`","sessionId":"`+id+`"}`+"\n")
 	}
+	// A file for the redirections to complete (the shell runs in home).
+	write(filepath.Join(home, "afile.txt"), "")
+	write(filepath.Join(home, "my notes.md"), "")
 	return home
 }
 
@@ -142,6 +145,26 @@ func TestReadlineCompletion(t *testing.T) {
 		{"claude-work --resume 'it", "claude-work --resume 'it'\\''s $(touch PWNED)' "},
 		{"claude-work --resume \"it", "claude-work --resume \"it's \\$(touch PWNED)\" "},
 		{"claude-work --resume 'it'\\''s $(t", "claude-work --resume 'it'\\''s $(touch PWNED)' "},
+		// After a redirection: file names, whatever the command takes
+		// there, and the redirection is no argument of the command.
+		{"claude -p x > af", "claude -p x > afile.txt "},
+		{"claude -p x < af", "claude -p x < afile.txt "},
+		{"claude -p x >> af", "claude -p x >> afile.txt "},
+		{"claude -p x >af", "claude -p x >afile.txt "},
+		{"claude -p x 2>af", "claude -p x 2>afile.txt "},
+		{"claude -p x 2> af", "claude -p x 2> afile.txt "},
+		{"claude -p x <af", "claude -p x <afile.txt "},
+		{"claude-profile list --json > af", "claude-profile list --json > afile.txt "},
+		{"claude-work -p x > out.md --eff", "claude-work -p x > out.md --effort "},
+		{"claude-work -p x 2>err.txt --eff", "claude-work -p x 2>err.txt --effort "},
+		{"claude-profile show < in.txt --j", "claude-profile show < in.txt --json "},
+		{"claude -p x > my\\ n", "claude -p x > my\\ notes.md "},
+		{"claude -p x > 'my n", "claude -p x > 'my notes.md' "},
+		// > inside quotes or after \\ is no redirection.
+		{"claude-profile show 'a > b' --j", "claude-profile show 'a > b' --j"},
+		{"claude-profile show a\\>b --j", "claude-profile show a\\>b --j"},
+		// A free-text value gets no file names.
+		{"claude -p af", "claude -p af"},
 		{"claude-profile li", "claude-profile li"},
 		{"claude-profile lis", "claude-profile list "},
 	}
