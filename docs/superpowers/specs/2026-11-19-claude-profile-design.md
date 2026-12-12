@@ -813,7 +813,9 @@ cannot be read (a file, no permission) is a warning on stderr for all
 three, which then leave the links out and do the rest; a link that
 cannot be made or removed is an error reported after the rest is done.
 
-Beside each link it makes, `install` writes a bash completion file of
+Beside each launcher link of its own (`completionLinks`: one `SyncLinks`
+made, found already there, or kept; not one reported `not managed`),
+`install` writes a bash completion file of
 the same name in `setup.CompletionDir` (`$BASH_COMPLETION_USER_DIR/completions`,
 the first directory when it lists several, else
 `$XDG_DATA_HOME/bash-completion/completions`, else
@@ -822,8 +824,9 @@ the first directory when it lists several, else
 path, evals `completion bash` run by that path, and registers the link's
 name. The path is the one the plugins update service runs
 (`toolProgram`); without one no file is written, and the line `not
-written` says why (exit 1). Its own files named `claude-*` whose link it
-no longer makes are removed. `status` reports them with the links;
+written` says why (exit 1). Its own files named `claude-*` for any other
+name are removed. When `link_dir` cannot be read no completion file is
+written or removed. `status` reports them with the links;
 `uninstall` removes its own `claude-*` files there.
 
 ## Tab completion

@@ -762,3 +762,41 @@ func TestSetupCompletionNeedsTheToolsName(t *testing.T) {
 		t.Errorf("%s made: %v", dir, err)
 	}
 }
+
+// Only a link setup makes, or that is its own already, gets a completion
+// file: not a user's own file under a link's name, and none at all when
+// link_dir cannot be read. A file of its own for a link that is not its
+// own (any more) goes.
+func TestSetupCompletionOnlyForItsLinks(t *testing.T) {
+	f := newFixture(t)
+	f.profile("work", "w@example.com")
+	f.profile("me@example.com", "me@example.com")
+	f.config(`{"link_dir": "~/bin"}`)
+	bin := filepath.Join(f.home, "bin")
+	dir := filepath.Join(f.home, ".local", "share", "bash-completion", "completions")
+	// The user's own script under the dashed spelling's link name, and a
+	// completion file setup wrote for it earlier.
+	f.write(filepath.Join(bin, "claude-me-example-com"), "#!/bin/sh\n", 0o755)
+	f.write(filepath.Join(dir, "claude-me-example-com"), managed.Marker+"\n", 0o644)
+	if code := f.run("claude-profile", "setup", "install"); code != exitFail {
+		t.Errorf("install: exit %d:\n%s", code, f.out)
+	}
+	if got := dirNames(t, dir); !slices.Equal(got, []string{"claude-me@example.com", "claude-work"}) {
+		t.Errorf("%s holds %q", dir, got)
+	}
+	if !strings.Contains(f.out.String(), fmt.Sprintf("%-12s %s\n", "removed", filepath.Join(dir, "claude-me-example-com"))) {
+		t.Errorf("install does not report the file it removed:\n%s", f.out)
+	}
+
+	// link_dir cannot be read: no completion file is written or removed.
+	g := newFixture(t)
+	g.profile("work", "w@example.com")
+	g.config(`{"link_dir": "~/bin"}`)
+	g.write(filepath.Join(g.home, "bin"), "a file", 0o644)
+	gdir := filepath.Join(g.home, ".local", "share", "bash-completion", "completions")
+	g.write(filepath.Join(gdir, "claude-old"), managed.Marker+"\n", 0o644)
+	g.run("claude-profile", "setup", "install")
+	if got := dirNames(t, gdir); !slices.Equal(got, []string{"claude-old"}) {
+		t.Errorf("with link_dir unread, %s holds %q:\n%s", gdir, got, g.out)
+	}
+}

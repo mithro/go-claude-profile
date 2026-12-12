@@ -77,7 +77,7 @@ func toolProgram(d Deps, what string) (program, refused string) {
 }
 
 // completionFiles are the bash completion files setup install writes, by
-// file name: one per launcher link it makes (names), which loads the
+// file name: one per launcher link of its own (names), which loads the
 // script by the path toolProgram gives. None, and why, when there is no
 // such path: a launcher name would start Claude at every Tab.
 func completionFiles(d Deps, names []string) (map[string]string, string) {
@@ -86,6 +86,19 @@ func completionFiles(d Deps, names []string) (map[string]string, string) {
 		return nil, refused
 	}
 	return setup.CompletionFiles(program, names), ""
+}
+
+// completionLinks are the names of the launcher links that are setup's
+// own after SyncLinks: made (or, with dryRun, to be made), already there,
+// or kept. Not one reported not managed: that name is someone else's.
+func completionLinks(r setup.LinkResult) []string {
+	var out []string
+	for _, group := range [][]string{r.Created, r.Unchanged, r.Kept} {
+		for _, p := range group {
+			out = append(out, filepath.Base(p))
+		}
+	}
+	return out
 }
 
 // invokedPath is the absolute path the program was run by (argv[0], found
@@ -174,23 +187,24 @@ func setupApply(d Deps, w *world, dryRun bool) int {
 	if err != nil {
 		return fail(d, err)
 	}
-	// One bash completion file per launcher link it makes; the files of
-	// links that are gone go.
-	compDir := setup.CompletionDir(d.Env, w.home)
-	var comps managed.Result
-	var compsRemoved []string
-	compFiles, compRefused := completionFiles(d, names)
-	if compRefused == "" {
-		if comps, compsRemoved, err = setup.SyncCompletions(compDir, compFiles, dryRun); err != nil {
-			return fail(d, err)
-		}
-	}
 	// A link that cannot be made or removed is reported last: it stops
 	// nothing either.
 	var links setup.LinkResult
 	var linkErr error
 	if linksRead {
 		links, linkErr = setup.SyncLinks(w.cfg.LinkDir, d.Self, names, keep, dryRun)
+	}
+	// One bash completion file per launcher link of its own, made now or
+	// before (completionLinks); its files of other names go. None when
+	// link_dir was not read: which links are its own is not known.
+	compDir := setup.CompletionDir(d.Env, w.home)
+	var comps managed.Result
+	var compsRemoved []string
+	compFiles, compRefused := completionFiles(d, completionLinks(links))
+	if compRefused == "" && linksRead {
+		if comps, compsRemoved, err = setup.SyncCompletions(compDir, compFiles, dryRun); err != nil {
+			return fail(d, err)
+		}
 	}
 	written, linked, removed := "wrote", "linked", "removed"
 	if dryRun {

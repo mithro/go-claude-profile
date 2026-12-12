@@ -110,10 +110,12 @@ while the profile or config is there.
   nothing, and exits 1 when a link is missing or would be removed. `setup
   uninstall` removes the links `install` makes and the ones it would
   remove, and leaves the `kept` ones.
-- Each link `install` makes gets a completion file of the same name (see
-  [Tab completion](#tab-completion)); `status` lists them as the links,
-  and exits 1 when one is missing, out of date or would be removed;
-  `uninstall` removes them.
+- Each launcher link of its own (made, already there, or `kept`; not one
+  listed as `not managed`) gets a completion file of the same name (see
+  [Tab completion](#tab-completion)), and its file for any other name is
+  removed; when `link_dir` cannot be read, none is written or removed.
+  `status` lists them as the links, and exits 1 when one is missing, out
+  of date or would be removed; `uninstall` removes them.
 
 `link_dir` is looked at before anything is written. If it cannot be read
 (it is a file, or a directory you may not read), `install`, `status` and
@@ -185,7 +187,7 @@ a quote you opened (`'fix the b` gives `'fix the build'`).
 The package installs the script for bash-completion as
 `/usr/share/bash-completion/completions/claude-profile`, `claude-chrome`
 and `claude`: bash-completion loads it on the first Tab after one of those
-names. `setup install` writes one file per `claude-XXX` link it makes in
+names. `setup install` writes one file per `claude-XXX` link of its own in
 `$XDG_DATA_HOME/bash-completion/completions/` (by default
 `~/.local/share/bash-completion/completions/`; `$BASH_COMPLETION_USER_DIR/completions`
 when that is set), named like the link. Its first line is the "Managed by
