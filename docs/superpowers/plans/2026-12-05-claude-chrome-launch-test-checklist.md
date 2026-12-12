@@ -386,3 +386,12 @@ No Python counterpart: the Python refused to copy while Chrome ran.
 | A database that never held still fails its check even when quick_check passes: essential an error, others dropped, one that settles on a later copy kept; an essential one without a header fails | prep `TestHotCopyUnsettledDatabases` (real sqlite3) |
 | Guard for a state SQLite never leaves but a live write may show (an empty main file beside a non-empty sidecar): an essential one whose `-wal` or `-journal` keeps changing is an error; another that is only a `-wal` and never settles is left out | prep `TestEmptyMainWithSidecar` (the `-journal` case fails without the any-file check, the non-essential `-wal` case without the empty-main-with-`-wal` case) |
 | A scrub failure after a copy that checks out still leaves no copy | launcher `TestStartChecklist/a scrub failure leaves no copy and launches nothing` |
+
+## Tab completion (issue #99)
+
+New in Go: the Python had none. `cli` is `internal/chromecli`.
+
+| Check | Go |
+|---|---|
+| `__complete` offers every command help lists and their flags, and no internal one (`clipbridge`, `scope-exec`, `cdp-broker`) | cli `TestChromeTableCoversHelp`, `TestChromeComplete` |
+| A NAME completes from config.json's Chromes; a config.json that does not load gives no names, no error, and commands still complete | cli `TestChromeComplete` |
