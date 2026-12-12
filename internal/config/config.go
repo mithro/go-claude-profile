@@ -83,6 +83,11 @@ type Template struct {
 	// removes the MCP servers and plugins it does not give, and doctor
 	// fails on them. False: they are left alone, as before.
 	Exact bool `json:"exact"`
+	// TrustedFolders are the folders the profiles trust without being
+	// asked: Claude Code uses the hooks, settings and MCP servers of one,
+	// and of the folders below it. Absolute, or starting with ~/; never a
+	// folder that is or holds the home folder (validateTrusted).
+	TrustedFolders []string `json:"trusted_folders"`
 }
 
 // ClaudeAI is what of a claude.ai account a config's profiles get. Each key
@@ -276,7 +281,7 @@ func Load(path, home string) (*File, error) {
 		if err := dec.Decode(&f); err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
-		if err := f.validate(); err != nil {
+		if err := f.validate(home); err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
 	}
@@ -284,7 +289,7 @@ func Load(path, home string) (*File, error) {
 	return &f, nil
 }
 
-func (f *File) validate() error {
+func (f *File) validate(home string) error {
 	if err := f.validateAccounts(); err != nil {
 		return err
 	}
@@ -320,7 +325,7 @@ func (f *File) validate() error {
 		}
 	}
 	for name, s := range f.Configs {
-		if err := validateTemplate(name, s); err != nil {
+		if err := validateTemplate(name, home, s); err != nil {
 			return err
 		}
 	}
@@ -354,7 +359,7 @@ func ValidAddress(account string) bool {
 	return local != "" && domain != "" && !strings.Contains(domain, "@") && !blank && !strings.HasPrefix(account, "-")
 }
 
-func validateTemplate(name string, s Template) error {
+func validateTemplate(name, home string, s Template) error {
 	where := "configs." + name
 	if name == ConfigDefault || name == ConfigClean {
 		return fmt.Errorf("configs: %q is built in and cannot be redefined", name)
@@ -396,6 +401,9 @@ func validateTemplate(name string, s Template) error {
 		}
 	}
 	if err := validateClaudeAI(where, s); err != nil {
+		return err
+	}
+	if err := validateTrusted(where, home, s.TrustedFolders); err != nil {
 		return err
 	}
 	if s.ClaudeMD != "" && !filepath.IsAbs(s.ClaudeMD) && !strings.HasPrefix(s.ClaudeMD, "~/") {
@@ -451,6 +459,34 @@ func validateClaudeAI(where string, s Template) error {
 		}
 	}
 	return nil
+}
+
+// validateTrusted checks a config's trusted_folders. Trust is what stands
+// between a folder's own hooks, settings and MCP servers and this account,
+// and it covers the folders below, so the list takes only paths that say
+// plainly what they are, and none that holds the whole home folder.
+func validateTrusted(where, home string, folders []string) error {
+	where += ".trusted_folders"
+	for _, folder := range folders {
+		switch {
+		case folder != "~" && !strings.HasPrefix(folder, "~/") && !filepath.IsAbs(folder):
+			return fmt.Errorf("%s: %q must be absolute, or start with ~/", where, folder)
+		case strings.ContainsFunc(folder, unicode.IsControl):
+			return fmt.Errorf("%s: %q has a control character", where, folder)
+		case slices.Contains(strings.Split(folder, "/"), ".."):
+			return fmt.Errorf("%s: %q must not have .. in it", where, folder)
+		case Holds(filepath.Clean(Expand(home, folder)), home):
+			return fmt.Errorf("%s: %q is or holds the home folder: trusting it would trust nearly everything in it", where, folder)
+		}
+	}
+	return nil
+}
+
+// Holds reports whether path is the folder dir or one dir is in, going by
+// the two clean absolute paths alone.
+func Holds(dir, path string) bool {
+	path = filepath.Clean(path)
+	return dir == path || dir == "/" || strings.HasPrefix(path, dir+"/")
 }
 
 // ConfigNamed is the config with that name: one of the two built in, or one
@@ -532,6 +568,10 @@ func (f *File) finish(home string) {
 		s.Links = maps.Clone(s.Links)
 		for k, v := range s.Links {
 			s.Links[k] = Expand(home, v)
+		}
+		s.TrustedFolders = slices.Clone(s.TrustedFolders)
+		for i, folder := range s.TrustedFolders {
+			s.TrustedFolders[i] = filepath.Clean(Expand(home, folder))
 		}
 		if s.ClaudeAI != nil && s.ClaudeAI.Connectors != nil {
 			bare := make([]string, 0, len(*s.ClaudeAI.Connectors))
