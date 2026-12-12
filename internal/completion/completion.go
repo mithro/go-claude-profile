@@ -59,12 +59,16 @@ type Flag struct {
 // (run's Claude arguments). With FlagsFirst, flags come only before the
 // first positional argument, as Go's flag package parses them: every word
 // after it is an argument. A flag the command does not take ends
-// completion, as it ends the command with an error.
+// completion, as it ends the command with an error, unless the command is
+// Lenient: then it is passed over as a flag without a value (a table kept
+// by hand, Claude Code's, may lack a newer flag, and short flags may be run
+// together).
 type Cmd struct {
 	Name       string
 	Aliases    []string
 	Hidden     bool
 	FlagsFirst bool
+	Lenient    bool
 	Flags      []Flag
 	Args       []Arg
 	Rest       *Arg
@@ -145,6 +149,9 @@ func Complete(root Cmd, words []string, cword int, src Source) []string {
 			name, _, hasValue := strings.Cut(w, "=")
 			f := cmd.flag(name)
 			if f == nil {
+				if cmd.Lenient {
+					continue
+				}
 				return nil
 			}
 			if f.Value != nil && !hasValue {

@@ -879,7 +879,10 @@ out of `COMP_WORDBREAKS`).
   package parses takes them only before its first argument (`FlagsFirst`:
   after it every word is an argument, and no flag is offered); `colour`,
   `new`, claude-chrome's commands and Claude's take them anywhere. A flag
-  the command does not take ends completion: nothing is offered. Tests
+  the command does not take ends completion: nothing is offered. Claude's
+  table (`claudeTable()`) is the exception: it is kept by hand, so its
+  commands are `Lenient` and a flag they do not list (a newer Claude's,
+  or short flags run together, `-pc`) is passed over. Tests
   hold `profileTable()` and `chromeTable()` to the registered commands,
   the flags their summaries name, the flags their flag sets take, and
   `FlagsFirst` to where each command takes a flag.

@@ -51,9 +51,10 @@ func cw(words []string, names ...string) cflag {
 func copt(f cflag) cflag  { f.opt = true; return f }
 func cmany(f cflag) cflag { f.many = true; return f }
 
-// ccmd is one of Claude's commands; every one takes -h and --help.
+// ccmd is one of Claude's commands; every one takes -h and --help. It is
+// Lenient: this table is kept by hand, so a flag it lacks is passed over.
 func ccmd(name string, flags ...cflag) completion.Cmd {
-	c := completion.Cmd{Name: name, Flags: []completion.Flag{cb("-h", "--help").flag()}}
+	c := completion.Cmd{Name: name, Lenient: true, Flags: []completion.Flag{cb("-h", "--help").flag()}}
 	for _, f := range flags {
 		c.Flags = append(c.Flags, f.flag())
 	}

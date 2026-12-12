@@ -44,6 +44,12 @@ func TestLauncherComplete(t *testing.T) {
 		{[]string{"claude", "--", "claude", "plugin", "marketplace", "r"}, []string{"remove", "rm"}},
 		{[]string{"claude", "--", "claude", "mcp", "add", "--scope", ""}, []string{"local", "project", "user"}},
 		{[]string{"claude", "--", "claude", "pl"}, []string{"plugin", "plugins"}},
+		// Claude's table is kept by hand: a flag it does not know (a
+		// newer one, or short flags run together) is skipped, not the
+		// end of completion (review of PR #100).
+		{[]string{"cc", "--", "cc", "-pc", "--mo"}, []string{"--model"}},
+		{[]string{"claude", "--", "claude", "--flag-from-a-newer-claude", "--effort", "x"}, []string{"xhigh"}},
+		{[]string{"claude", "--", "claude", "mcp", "add", "--newer", "--scope", "u"}, []string{"user"}},
 	}
 	for _, c := range cases {
 		got := f.complete(append([]string{"__complete-launcher"}, c.args...)...)
