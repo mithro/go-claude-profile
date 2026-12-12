@@ -1034,9 +1034,11 @@ claude-profile: a session must be named: the session picker cannot open (stdin i
   - **What is caught.** A destination where Claude Code has saved its
     organisation's policy (`policy-limits.json` in the profile) and the
     policy names limited retention. Claude Code saves it when it starts on a
-    Team, Enterprise or API key login. Where there is no such file that can
-    be used for the login's organisation, a transcript that this organisation has
-    restricted, in the destination or the session's own, counts too.
+    Team, Enterprise or API key login. A policy that names it counts even
+    when it is damaged or it is not known whose it is, as an API key's is
+    not; only one that is certainly another organisation's does not. Where
+    the policy settles nothing, a transcript that the login's organisation
+    has restricted, in the destination or the session's own, counts too.
   - **What is not.** A Team or Enterprise login whose policy is not saved and
     that has restricted no session there: one that Claude Code has not been
     started with yet, or could not fetch the policy for. The migration goes
@@ -1044,13 +1046,17 @@ claude-profile: a session must be named: the session picker cannot open (stdin i
     limited retention`; start Claude Code once in the profile to settle it.
     The same warning, with the file's path, is given for any login when a
     policy is saved but cannot be used: it is damaged, is not of a form known
-    here, or is not known to be that organisation's. Without a saved policy
+    here, or is not known to be that organisation's. An API key login whose
+    policy does not name limited retention therefore always gets it. The
+    screens' move does not go on there: see [Moving a session from the
+    screens](#moving-a-session-from-the-screens). Without a saved policy
     there is no warning when `.claude.json` does not say what kind of
     organisation it is, or names no account. The saved policy can also be
     out of date: an organisation that has changed its retention since Claude
     Code last ran in the profile is judged by the old one. And `migrate` goes
-    by the account in `.claude.json`: it does not see a login or an API key
-    that only the environment gives.
+    by the account in `.claude.json` and the policy saved in the profile: it
+    does not see a login or an API key that only the environment gives, until
+    Claude Code has saved its policy there.
   - A Pro or Max login normally has no such policy, so with none saved
     nothing is said, and `retention` is `ordinary`. Claude Code does fetch
     one for it on a machine whose administrator decides which login is used;
@@ -1170,7 +1176,8 @@ that would refuse the move (a reserved, unknown, logged-out or own
 destination, a running session in no tmux pane or on a tmux server
 claude-suspend cannot reach, no claude-suspend, an account with limited
 retention, for which the footer gives the `migrate` command with
-`--allow-limited-retention`, a destination that has
+`--allow-limited-retention`, one where `migrate` would warn that it cannot
+tell, for which it gives the plain command, a destination that has
 the session already, the session open in another Claude too, or a running
 Claude whose registry entry cannot be read) is checked before anything is
 suspended. When the move fails after the suspend, the session is looked

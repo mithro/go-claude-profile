@@ -299,8 +299,8 @@ of 2.1.346 have the same names):
 
 | State (`retention` in the JSON) | When |
 |---|---|
-| `limited` | the saved policy is the login's organisation's, or has no stamp, and has `ldr`, whether or not it is whole and its hash fits |
-| `ordinary` | it is, has not, is whole, and its hash fits; or the login is a Pro or Max one, and no policy is saved, or one that is certainly another organisation's |
+| `limited` | the saved policy has `ldr`, unless a valid stamp whose hash fits it names another organisation |
+| `ordinary` | it has not, is the login's organisation's or has no stamp, is whole, and its hash fits; or the login is a Pro or Max one, and no policy is saved, or one that is certainly another organisation's |
 | `limited` | a transcript there, or the session's own, has a `restricted` owner record of this organisation |
 | `unknown` | anything else, a login that names no account or organisation included |
 
@@ -309,7 +309,11 @@ of 2.1.346 have the same names):
   command only: a key in the screens would be too easy to press.
 - It is refused for a session of that same organisation as well: the rule is
   about where a session goes.
-- A policy that cannot be used is `unknown` whatever the login is, never
+- A policy with `ldr` is enough under an API key's or a token's stamp too,
+  which does not say the organisation, and under a broken one: the profile
+  was used with something that has limited retention, and the flag is there
+  for when it no longer is.
+- Any other policy that cannot be used is `unknown` whatever the login is, never
   `ordinary`: unreadable, not what the schema wants, with any reason that is
   no name, under a stamp that is broken or is not an organisation's, or with
   a hash that does not fit.
@@ -320,6 +324,10 @@ of 2.1.346 have the same names):
 - `unknown` goes on. The command warns when a policy is saved that could not
   be used, and when the login's type is known, as it then is Team or
   Enterprise; with neither, the README says so.
+- The screens' move refuses wherever the command would warn (one condition
+  and text, `unknownRetention`), before it suspends, and gives the command,
+  which needs no flag. It resumes the session at once, and the resume is
+  what marks it: a warning afterwards would be too late.
 - A `restricted` record shows that the organisation had limited retention
   when it was written. That there is none shows nothing. The transcripts are
   read only when the policy leaves it unknown, as there can be many.
