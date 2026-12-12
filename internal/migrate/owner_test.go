@@ -215,6 +215,46 @@ func TestVerifyReadsTheOwnerRecordBack(t *testing.T) {
 	}
 }
 
+// A transcript that is a symlink is copied as the link it is, and so cannot
+// be given to another account: that is refused before anything is copied.
+// With no owner to change it goes as any other file does.
+func TestOwnerOfALinkedTranscript(t *testing.T) {
+	for _, tc := range []struct {
+		login   Owner
+		refused bool
+	}{{Owner{acctB, orgB}, true}, {Owner{acctA, orgA}, false}, {Owner{}, false}} {
+		src, dst := filepath.Join(t.TempDir(), "src"), filepath.Join(t.TempDir(), "dst")
+		tr := session(t, src)
+		real := filepath.Join(t.TempDir(), "real.jsonl")
+		mkfile(t, real, transcript+ownerLine(acctA, orgA, "", idA))
+		if err := os.Remove(tr); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(real, tr); err != nil {
+			t.Fatal(err)
+		}
+		p, err := New(Request{SrcDir: src, DstDir: dst, SessionID: idA, Transcript: tr, Login: tc.login})
+		if tc.refused {
+			if err == nil || !strings.Contains(err.Error(), "symlink") || !strings.Contains(err.Error(), "account") {
+				t.Errorf("not refused with the reason: %v", err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := p.Apply(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.Verify(); err != nil {
+			t.Error(err)
+		}
+		if got, _ := os.Readlink(p.Transcript()); got != real {
+			t.Errorf("links to %q, want %q", got, real)
+		}
+	}
+}
+
 func TestUndoTakesTheOwnedCopyAway(t *testing.T) {
 	p := owned(t, transcript+ownerLine(acctA, orgA, "", idA), "", Owner{acctB, orgB})
 	before := read(t, p.Request.Transcript)

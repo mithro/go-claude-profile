@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"strings"
@@ -161,6 +162,12 @@ func (p *Plan) planOwner() error {
 	case has.owner == p.Login:
 		p.Owner = OwnerSame
 	default:
+		// A link is recreated as a link: there is no copy to add a record to.
+		if fi, err := os.Lstat(p.Request.Transcript); err != nil {
+			return err
+		} else if fi.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("%s is a symlink, and is copied as one: the session cannot be given to the destination's account; put the file it points to in its place first", p.Request.Transcript)
+		}
 		p.Owner = OwnerChanged
 		// Without "via", which says how the account was signed in to and
 		// is not known here: Claude Code fills it in itself.
