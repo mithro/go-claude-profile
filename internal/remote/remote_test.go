@@ -135,3 +135,21 @@ func TestBelow(t *testing.T) {
 		}
 	}
 }
+
+func TestChildren(t *testing.T) {
+	p := proc{t, t.TempDir()}
+	stat := func(pid, ppid int) { p.write(pid, "stat", fmt.Sprintf("%d (x) S %d 0 0\n", pid, ppid)) }
+	stat(100, 1)
+	stat(101, 100)
+	stat(102, 100)
+	stat(103, 101) // a grandchild is not a child
+	stat(200, 1)
+	p.write(0, "self", "") // not a process
+	got := Children(p.root, 100)
+	if len(got) != 2 || got[0]+got[1] != 203 {
+		t.Errorf("Children(100) = %v", got)
+	}
+	if got := Children(p.root, 103); got != nil {
+		t.Errorf("Children(103) = %v", got)
+	}
+}

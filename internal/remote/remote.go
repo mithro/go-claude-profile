@@ -121,3 +121,20 @@ func parent(procRoot string, pid int) int {
 	ppid, _ := strconv.Atoi(string(fields[1]))
 	return ppid
 }
+
+// Children are the processes that pid started itself and that are still
+// its own: those whose parent it is.
+func Children(procRoot string, pid int) []int {
+	entries, _ := os.ReadDir(procRoot)
+	var out []int
+	for _, e := range entries {
+		child, err := strconv.Atoi(e.Name())
+		if err != nil || child <= 0 {
+			continue
+		}
+		if parent(procRoot, child) == pid {
+			out = append(out, child)
+		}
+	}
+	return out
+}
