@@ -102,6 +102,25 @@ func TestMigrateRetentionUnlimitedOrUnknown(t *testing.T) {
 	}
 }
 
+// A saved policy that cannot be used is told of whatever the login is: it
+// may say what is not known.
+func TestMigrateWarnsOfAPolicyItCannotUse(t *testing.T) {
+	for _, kind := range []string{"claude_max", "claude_enterprise", ""} {
+		for _, policy := range []string{"not JSON", "null", `{"restrictions":{},"compliance_taints":[{"name":"ldr"}]}`} {
+			f, dst, _ := migrateFixture(t)
+			f.write(filepath.Join(dst, ".claude.json"), `{"oauthAccount": {"emailAddress": "me@example.com", "accountUuid": "acct-home", "organizationUuid": "org-home", "organizationType": "`+kind+`"}}`, 0o644)
+			path := filepath.Join(dst, "policy-limits.json")
+			f.write(path, policy, 0o600)
+			if got := f.run("claude-profile", "migrate", "--copy", "--json", "--to", "home", sid); got != exitOK {
+				t.Fatalf("%s, %s: exit %d: %s", kind, policy, got, f.errb)
+			}
+			if !strings.Contains(f.out.String(), `"retention": "unknown"`) || !strings.Contains(f.errb.String(), "cannot tell whether profile home's organisation has limited retention") || !strings.Contains(f.errb.String(), path) {
+				t.Errorf("%s, %s: stdout %s\nstderr %s", kind, policy, f.out, f.errb)
+			}
+		}
+	}
+}
+
 func TestMoveRefusesALimitedRetentionAccount(t *testing.T) {
 	w := newMoveWorld(t)
 	shortMoveWait(t, 5*time.Second)

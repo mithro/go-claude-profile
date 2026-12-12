@@ -65,8 +65,11 @@ type Plan struct {
 	Owner OwnerState
 	// Retention is what is known of the destination's organisation.
 	Retention Retention
-	owner     []byte // the record added to the destination's transcript, if any
-	history   []byte // prompt-history lines for the destination's history.jsonl
+	// PolicyUnused: the destination has an organisation policy saved that
+	// could not be used to tell.
+	PolicyUnused bool
+	owner        []byte // the record added to the destination's transcript, if any
+	history      []byte // prompt-history lines for the destination's history.jsonl
 	// created is every path Apply made at the destination, in the order made;
 	// made is each as Apply left it.
 	created []string

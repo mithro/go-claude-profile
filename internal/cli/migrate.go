@@ -151,9 +151,14 @@ func cmdMigrate(args []string, d Deps) int {
 	if plan.Owner == migrate.OwnerRestricted {
 		warn(d, "session %s started in an organisation with limited retention; Claude Code may refuse to resume it on %s's sign-in", hit.SessionID, dst.Name)
 	}
-	// Where the kind of login is not known either, the README says so.
-	if plan.Retention == migrate.RetentionUnknown && req.LoginType != "" {
-		warn(d, "cannot tell whether profile %s's organisation has limited retention, from which a session may not be able to come back: Claude Code has not saved the organisation's policy in the profile", dst.Name)
+	// With no policy and the kind of login not known either, the README
+	// says so.
+	if plan.Retention == migrate.RetentionUnknown && (plan.PolicyUnused || req.LoginType != "") {
+		why := "Claude Code has not saved the organisation's policy in the profile"
+		if plan.PolicyUnused {
+			why = "the policy that Claude Code saved there (" + filepath.Join(dst.Dir, "policy-limits.json") + ") cannot be read, or is not known to be that organisation's"
+		}
+		warn(d, "cannot tell whether profile %s's organisation has limited retention, from which a session may not be able to come back: %s", dst.Name, why)
 	}
 	if !*dryRun {
 		v, err := applyMigration(d, w, plan, src, dst, *move)
