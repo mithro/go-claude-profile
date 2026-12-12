@@ -28,6 +28,11 @@ import (
 // it, for the word; then forks it back and asks the fork. Each answer can
 // only come from the migrated history.
 //
+// With profiles on two accounts it also shows that the moved session is the
+// destination's account's: Claude Code 2.1.341 and later can refuse to go
+// on with another account's session under -p. The dialog of the same name
+// is shown only at a terminal, and this does not look for it.
+//
 // It needs two logged-in profiles, named by MIGRATE_LIVE_FROM and
 // MIGRATE_LIVE_TO, and makes four small requests on their accounts (the
 // model is MIGRATE_LIVE_MODEL, default haiku). It removes the sessions it
@@ -163,6 +168,20 @@ func TestLiveMigrateResume(t *testing.T) {
 	if res.SessionID != id {
 		t.Errorf("a move changed the session ID to %s", res.SessionID)
 	}
+	checkOwner := func(p profile.Profile) {
+		t.Helper()
+		account, organization, _ := profile.ReadAccountIDs(p.GlobalJSON(w.home))
+		plan, err := migrate.New(migrate.Request{SrcDir: p.Dir, DstDir: t.TempDir(), SessionID: res.SessionID, Transcript: res.Transcript,
+			Login: migrate.Owner{Account: account, Organization: organization}, AllowLimitedRetention: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("migrate says the owner is %s; in %s it is now %s", res.Owner, p.Name, plan.Owner)
+		if plan.Owner != migrate.OwnerSame && plan.Owner != migrate.OwnerNone && plan.Owner != migrate.OwnerRestricted {
+			t.Errorf("the session in %s does not belong to its account: %s", p.Name, plan.Owner)
+		}
+	}
+	checkOwner(to)
 	if got := owners(id); len(got) != 1 || got[0] != to.Name {
 		t.Fatalf("after the move the session is in %v, want only %s", got, to.Name)
 	}
@@ -178,6 +197,7 @@ func TestLiveMigrateResume(t *testing.T) {
 	if fork == id {
 		t.Fatal("the fork kept the session ID")
 	}
+	checkOwner(from)
 	if got := owners(fork); len(got) != 1 || got[0] != from.Name {
 		t.Fatalf("the fork is in %v, want only %s", got, from.Name)
 	}

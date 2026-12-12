@@ -263,7 +263,13 @@ and the clock (`Deps.Now`) are seams; nil is the real one.
 `migrate` is beside the pipeline, not in it: it starts no Claude. It moves or
 forks one session's files between two profiles (`internal/migrate`: plan,
 apply with rollback, verify against the source, and only then remove the
-source of a move), and refuses a session that is running; the screens'
+source of a move), gives the destination's copy to the destination's
+account when that is another one (`owner.go`: one `session-owner` record
+appended, the only difference `Verify` allows; never for a `restricted`
+session), and refuses a session that is running and, without
+`--allow-limited-retention`, a destination whose organisation has limited
+retention (`retention.go`: the policy Claude Code saves in the profile;
+where nothing says, it goes on and says so); the screens'
 move (`m`, `moveSession`) suspends a running one first and resumes it in
 its new profile, through the same core (`applyMigration`). Named no
 session, it asks in its picker, and only where `pickerTerminal` gives a

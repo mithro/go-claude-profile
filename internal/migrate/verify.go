@@ -27,12 +27,18 @@ const maxDiffs = 10
 // Verify reads the source and the destination again, after Apply, and
 // compares them: the same files and directories, each file's content (for a
 // fork, the source's with the new session ID), mode and modification time,
-// each symlink's target, and the prompt-history lines. A move must not
-// remove the source unless it returns no error.
+// each symlink's target, and the prompt-history lines. The transcript alone
+// may differ, by exactly the new owner's record at its end when the plan adds
+// one. A move must not remove the source unless it returns no error.
 func (p *Plan) Verify() (Verified, error) {
-	v := verifier{copier: copier{old: p.SessionID, new: p.TargetID()}, seen: map[string]stamp{}}
+	v := verifier{copier: p.copier(), seen: map[string]stamp{}}
 	for _, it := range p.Items {
 		v.compare(it.Src, it.Dst, !it.raw)
+	}
+	if p.Owner == OwnerChanged {
+		if err := p.checkOwner(); err != nil {
+			v.diff("%s: %v", p.Transcript(), err)
+		}
 	}
 	if len(p.history) > 0 {
 		path := filepath.Join(p.DstDir, "history.jsonl")
@@ -243,6 +249,9 @@ func (v *verifier) digest(path string, rewrite bool) (sum [sha256.Size]byte, n i
 	cw := &countWriter{w: h}
 	if err := v.transfer(cw, f, rewrite); err != nil {
 		return sum, 0, err
+	}
+	if path == v.transcript {
+		cw.Write(v.owner)
 	}
 	return [sha256.Size]byte(h.Sum(nil)), cw.n, nil
 }

@@ -241,8 +241,13 @@ func age(now, t time.Time) string {
 	return t.Format("2006")
 }
 
+// Joined is the rows of the last View that the terminal is to take for the
+// end of the row before (see frame).
+func (m *Model) Joined() []int { return m.joined }
+
 // View is the screen: exactly H lines of exactly W columns each.
 func (m *Model) View() []string {
+	m.joined = nil
 	if m.W < minW || m.H < minH {
 		out := make([]string, 0, m.H)
 		out = append(out, term.Fit(fmt.Sprintf("The profile picker needs %d×%d; this terminal is %d×%d.", minW, minH, m.W, m.H), m.W))
@@ -287,6 +292,9 @@ func (m *Model) View() []string {
 		m.move.over(out, 2, 2+rows, 2+rightTop+m.rsel-numActions-m.roff, m.W, m.Colour)
 	}
 	out = append(out, m.footer())
+	if m.told != nil {
+		m.joined = m.told.over(out, m.footInUse(), m.W, bold)
+	}
 	return out
 }
 
@@ -370,6 +378,12 @@ func (m *Model) header() string {
 		}
 	}
 	return render(l, m.W, false)
+}
+
+// footInUse reports whether the footer is what keys go to: a line being
+// typed, or a box's or form's question.
+func (m *Model) footInUse() bool {
+	return m.move != nil || m.limits != nil || m.mode == modeName || m.mode == modeFilter
 }
 
 func (m *Model) footer() string {

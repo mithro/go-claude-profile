@@ -252,8 +252,16 @@ var (
 	movePoll = 250 * time.Millisecond
 )
 
+// moveRefusal is moveSession's refusal of what the command would do when
+// told to. The screens show the command whole, under the reason, which is
+// short for that: what it rests on is the command's to say.
+type moveRefusal struct{ reason, command string }
+
+func (e *moveRefusal) Error() string { return e.reason + " " + e.command }
+
 // moveSession moves the session s to the profile to, as migrate --move
-// does, and says what was done in one line. A running session is suspended
+// does, and says what was done in one line, the session's new owner
+// included (ownerLine). A running session is suspended
 // first (claude-suspend) and, as a suspended one is, resumed afterwards in
 // its pane: its placeholder runs claude-profile run -- --resume, which finds
 // it in its new profile. A past one is only moved. Everything that would
@@ -319,7 +327,25 @@ func moveSession(d Deps, s sessions.Session, to string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := migrate.New(migrateRequest(w, src, dst, hit)); err != nil {
+	plan, err := migrate.New(migrateRequest(w, src, dst, hit))
+	// Nor is a session put where that may be what keeps it, which the
+	// command only warns of: here it is resumed at once, before anyone has
+	// read a warning.
+	why, _ := limitedRetention(dst, err)
+	flag := " --allow-limited-retention"
+	if err == nil {
+		why, _ = unknownRetention(dst, plan)
+		flag = ""
+	}
+	if why != "" {
+		first := ""
+		if s.State == sessions.Running {
+			first = ", once it is suspended or has exited"
+		}
+		return "", &moveRefusal{"moved nothing: " + why + ". To move it all the same" + first + ":",
+			fmt.Sprintf("%s migrate --move%s --to %s %s", toolName, flag, dst.Name, s.ID)}
+	}
+	if err != nil {
 		return "", err
 	}
 	if !loggedIn(d, w, dst) {
@@ -353,7 +379,7 @@ func moveSession(d Deps, s sessions.Session, to string) (string, error) {
 		return nowNote(d, w, s.ID, src.Name, 0)
 	}
 	// Planned again: Claude may have written more as it exited.
-	plan, err := migrate.New(migrateRequest(w, src, dst, hit))
+	plan, err = migrate.New(migrateRequest(w, src, dst, hit))
 	if err != nil {
 		return "", fmt.Errorf("moved nothing: %w%s", err, now())
 	}
@@ -375,6 +401,9 @@ func moveSession(d Deps, s sessions.Session, to string) (string, error) {
 		return "", fmt.Errorf("moved nothing: %w%s", err, now())
 	}
 	done := "moved " + title + " to " + dst.Name
+	if line := ownerLine(plan.Owner, dst.Name, false); line != "" {
+		done += " (owner " + line + ")"
+	}
 	if parked.State != sessions.Suspended {
 		return done, nil
 	}

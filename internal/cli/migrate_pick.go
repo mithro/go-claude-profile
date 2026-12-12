@@ -19,8 +19,11 @@ type migrateChoice struct {
 	from, to   string
 	move, copy bool
 	dryRun     bool
-	asJSON     bool // not a choice: kept for the command line an error suggests
-	hit        resume.Hit
+	// allowLimited, like asJSON, is kept for the command line an error
+	// suggests.
+	allowLimited bool
+	asJSON       bool // not a choice: kept for the command line an error suggests
+	hit          resume.Hit
 }
 
 // pickMigration shows migrate's full-screen picker for whatever c leaves
@@ -162,6 +165,9 @@ func migrateMustName(w *world, c migrateChoice, why string) error {
 	}
 	if c.from != "" {
 		use += " --from " + c.from
+	}
+	if c.allowLimited {
+		use += " --allow-limited-retention"
 	}
 	if c.dryRun {
 		use += " --dry-run"

@@ -192,7 +192,7 @@ func profileTable() completion.Cmd {
 		{Name: "limits", Args: argsOf(S), Rest: &completion.Arg{Kind: completion.Words, Words: limits}},
 		{Name: "list", FlagsFirst: true, Flags: []completion.Flag{boolFlag("--json")}},
 		{Name: "migrate", FlagsFirst: true, Flags: []completion.Flag{boolFlag("--move"), boolFlag("--copy"), valueFlag(P, "--to"),
-			valueFlag(P, "--from"), boolFlag("--dry-run"), boolFlag("--json")}, Args: argsOf(S)},
+			valueFlag(P, "--from"), boolFlag("--allow-limited-retention"), boolFlag("--dry-run"), boolFlag("--json")}, Args: argsOf(S)},
 		{Name: "monitor", FlagsFirst: true, Flags: []completion.Flag{boolFlag("--once"), boolFlag("--json"), valueFlag(N, "--sample")}},
 		{Name: "new", Flags: []completion.Flag{valueFlag(A, "--account"), valueFlag(C, "--config")}, Args: argsOf(N)},
 		{Name: "plugins", Subs: []completion.Cmd{

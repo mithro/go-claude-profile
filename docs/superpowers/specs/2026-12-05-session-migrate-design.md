@@ -1,6 +1,7 @@
 # claude-profile migrate: move or fork a session between profiles
 
-Date: 5 December 2026. Checked against Claude Code 2.1.337.
+Date: 5 December 2026. Checked against Claude Code 2.1.337 (the owner also
+against 2.1.346: see The owner).
 
 ## Intent
 
@@ -13,7 +14,7 @@ moved outright, or forked so both profiles have their own copy.
 
 ```
 claude-profile migrate [--move | --copy] [--to PROFILE] [--from PROFILE]
-                       [--dry-run] [--json] [SESSION-UUID|SESSION-NAME]
+                       [--allow-limited-retention] [--dry-run] [--json] [SESSION-UUID|SESSION-NAME]
 ```
 
 - With a session named, exactly one of `--move` and `--copy` and `--to` are
@@ -41,6 +42,9 @@ claude-profile migrate [--move | --copy] [--to PROFILE] [--from PROFILE]
 - History and state travel: the transcript, subagent transcripts, persisted
   tool results, session memory, rewind checkpoints, todos, uploads, the
   session's name, mode and permission mode, and its prompt history.
+- In a profile on another account the session resumes without Claude Code's
+  "This session belongs to another account" (the owner, 13 December 2026,
+  issue #104).
 - File modes and modification times are kept, so `claude --resume` lists the
   session where it was in the order.
 
@@ -65,7 +69,8 @@ claude-profile migrate [--move | --copy] [--to PROFILE] [--from PROFILE]
 - Losing a session. Nothing is deleted until everything has been copied, and
   nothing at the destination is ever overwritten.
 - Altering what Claude Code signed or wrote beyond the session ID fields a
-  fork needs.
+  fork needs. (The new owner is a record added, not one altered.)
+- Lifting an organisation's rule on its conversations.
 
 ## What a session is on disk
 
@@ -174,7 +179,171 @@ For the fork's identity:
   transcript's
   `session-owner` record is `restricted` (an organisation with limited
   retention), which Claude Code refuses to resume on another organisation's
-  sign-in.
+  sign-in; its owner is then not changed.
+
+## The owner
+
+Asked for on 13 December 2026 (issue #104): "migrate should either (a) fix
+the session account information or (b) set what ever is needed so claude
+fixes the session account automatically itself."
+
+**How Claude Code decides**, read from the JavaScript in the 2.1.337
+release, the last one found to carry it as text. 2.1.346 is compiled: what
+is said of it below rests on its strings, and on the 0.3.346 Agent SDK,
+whose source reads the same records the same way.
+
+- A transcript holds `session-owner` records: `accountUuid`,
+  `organizationUuid`, sometimes `via` (`login` or `console`) and
+  `restricted` (a list; `ldr` is the one reason known). Claude Code writes
+  the current one again each time it repeats the session's metadata. Nothing
+  in it is signed, and none is checked with the server.
+- On resume the last record for the session's ID counts, and it is compared
+  with the login: the account and the organisation both have to be the
+  same, to the letter. The login is the account of the stored token when
+  that names its organisation, else `oauthAccount` in `.claude.json`, which
+  Claude Code makes agree with the token.
+- A transcript with no owner is not asked about: it gets the login as its
+  owner.
+- The first `restricted` record, whatever ID it names, outweighs a later
+  one for another organisation.
+- On a login whose organisation has limited retention, Claude Code adds
+  `restricted` to the owner of a session that login owns, as it goes on with
+  it (`T4a`, `A4a`): see Limited retention.
+- The dialog's copy makes a fork that starts with a `session-owner` record
+  of the login, without the old ones, and where there is nothing yet to fork
+  it appends that record to the transcript there is. Then it sets the
+  session's owner, which appends it again.
+- `bridge-session` (Remote Control) records have an owner of their own,
+  compared only when the link is taken up again. Another account's is
+  dropped there (`restored_owner_mismatch`): Claude Code makes a new link
+  and records that the earlier history is not to be sent.
+
+**What Claude Code offers to make it do this itself**, and why none is
+used:
+
+- `--allow-account-switch` is for `--print` only.
+- `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` turns the question off for every
+  session started with it, those no one migrated included, and leaves the
+  session with its old owner.
+- The dialog's "don't ask again" is `approvedAccountMoves` in `.claude.json`:
+  it is for every session between the two accounts, leaves the owner too, and
+  that file is written by every running Claude.
+
+**So** the destination's copy gets one `session-owner` record more, at its
+end: the destination's `oauthAccount` UUIDs and the session's ID there. The
+records before it stay. They are the session's history, and Claude Code
+reads them when it decides what Remote Control may upload. The record has
+no `via`: how the account signed in is not in `.claude.json`, a wrong one
+would bring the question back, and Claude Code adds it when it finds the
+owner without.
+
+| State (`owner` in the JSON) | When | What is done |
+|---|---|---|
+| `changed` | the owner is another account or organisation than the destination's | the record is added |
+| `same` | it is the destination's | nothing |
+| `none` | the transcript names no owner | nothing: Claude Code asks nothing |
+| `unknown` | the destination's `.claude.json` names no `accountUuid` | nothing, and it is said |
+| `restricted` | some record is restricted, and the owner is not the destination's | nothing, the warning, and it is said |
+
+- `restricted` is read more widely than Claude Code reads it: a reason it
+  does not know, or a value of another type, counts.
+- A record that cannot be read whole counts when it is restricted: one with
+  no account, with its type written with an escape, after NULs or a byte
+  order mark, or not whole JSON. Each leaves the owner alone.
+- A transcript that is a symlink is copied as one, so no record can be added:
+  a change of owner is refused, before anything is copied.
+- What else Claude Code keeps about the organisation is in records of other
+  types: `credential_org` (its policy that its conversations are used only
+  there, compared apart from the owner), `hybrid-organization` and
+  `history-suppression`. They travel as they are, so they hold at the
+  destination.
+- The command and the screens' move say it in one line from the same place
+  (`ownerLine`).
+- Not shown by any test here: that the dialog stays away in a real Claude
+  Code. `make test-migrate-live` resumes with `-p`, which shows no dialog;
+  between two accounts it does show that 2.1.341 and later, where `-p` can
+  refuse another account's session, do not.
+
+## Limited retention
+
+Asked for on 13 December 2026: "Make migrate refuse migration into a limited
+retention account without an extra override flag." A session put there and
+resumed is marked `restricted`, and can then be resumed nowhere else.
+
+**Where it is written down**, from the same JavaScript (2.1.337; the strings
+of 2.1.346 have the same names):
+
+- What `T4a` and `A4a` ask (`Y6`) is the list `compliance_taints` in the
+  organisation's policy, for the entry `ldr`. `T4a` also wants the policy to
+  have been fetched by that process, so a saved one marks nothing by itself.
+- The policy comes from the server, at each start and then from time to time,
+  for a Team, Enterprise or API key login. For a Pro or Max one it is asked
+  for only where the machine's managed settings may pin the sign-in (`zv`,
+  `Ae`), and not otherwise (`prosumer_oauth`). `.claude.json` has nothing of
+  it.
+- It is saved as `policy-limits.json` in the config directory, mode 0600.
+  `policy-limits.json.stamp.json` beside it says whose it is: `identity` is
+  the SHA-256 of `org:` and the organisation's UUID in lower case (of other
+  text for an API key, or a token whose organisation is not known). With no
+  stamp Claude Code takes the policy for the login's; with another's, it does
+  not use it. Logging out removes the policy.
+- The stamp's `sha` is the policy's: `sha256:` and the SHA-256 of its JSON
+  with no spaces and sorted keys (`q2`). The stamp is written first, so a
+  write that fails leaves the policy from before under the new stamp; Claude
+  Code does not use such a pair.
+- Its schema wants `restrictions`, each with a true or false `allowed`, and
+  refuses a `compliance_taints` that is no list, or that has entries and no
+  well-formed name.
+
+**So** the destination is, in this order (`retention.go`):
+
+| State (`retention` in the JSON) | When |
+|---|---|
+| `limited` | the saved policy has `ldr`, unless a valid stamp whose hash fits it names another organisation |
+| `ordinary` | it has not, is the login's organisation's or has no stamp, is whole, and its hash fits; or the login is a Pro or Max one, and no policy is saved, or one that is certainly another organisation's |
+| `limited` | a transcript there, or the session's own, has a `restricted` owner record of this organisation |
+| `unknown` | anything else, a login that names no account or organisation included |
+
+- `limited` is refused by `migrate.New`, so in a dry run too, and by the
+  screens' move before it suspends. `--allow-limited-retention` is for the
+  command only: a key in the screens would be too easy to press.
+- It is refused for a session of that same organisation as well: the rule is
+  about where a session goes.
+- A policy with `ldr` is enough under an API key's or a token's stamp too,
+  which does not say the organisation, and under a broken one: the profile
+  was used with something that has limited retention, and the flag is there
+  for when it no longer is.
+- Any other policy that cannot be used is `unknown` whatever the login is, never
+  `ordinary`: unreadable, not what the schema wants, with any reason that is
+  no name, under a stamp that is broken or is not an organisation's, or with
+  a hash that does not fit.
+- The hash is compared only where Go and JavaScript certainly write the same:
+  a number other than a whole one below 2^53, half a surrogate pair, or a key
+  that is a number, `__proto__` or not ASCII counts as a hash that does not
+  fit. The test's hashes were made with Claude Code's own functions in node.
+- `unknown` goes on. The command warns when a policy is saved that could not
+  be used, and when the login's type is known, as it then is Team or
+  Enterprise; with neither, the README says so.
+- The screens' move refuses wherever the command would warn (one condition
+  and text, `unknownRetention`), before it suspends, and gives the command,
+  which needs no flag. It resumes the session at once, and the resume is
+  what marks it: a warning afterwards would be too late.
+- The footer's one line would cut the command off, so a refusal with a
+  command (`MsgDone.Command`) is drawn over the screen's last lines, whole,
+  until the next key (`internal/tui/refusal.go`). It looks like a box, so
+  Esc, `q` and Enter only close it: `q` would otherwise leave the screen and
+  take the command with it. Every other key acts. While a line is typed the
+  three are the line's (a `q` in a filter is a letter, and neither Esc nor
+  Enter leaves the screen there). The command is cut only at
+  the screen's edge, with nothing put in it, and its rows are written so that
+  the terminal wraps them itself (`frame`): copied, it is one line. With a
+  line end in it, a shell would run `migrate` without the session. Where
+  there is no room for both, the command comes before the reason. The reason
+  leaves out the policy's path, which the command gives.
+- A `restricted` record shows that the organisation had limited retention
+  when it was written. That there is none shows nothing. The transcripts are
+  read only when the policy leaves it unknown, as there can be many.
+- Not seen on a real limited-retention account: there was none to look at.
 
 ## Picking
 
@@ -341,14 +510,19 @@ Asked for on 5 December 2026: show that a migration is complete.
   used), mode and mtime, every symlink's target, and that the destination's
   `history.jsonl` holds the session's lines. Any difference fails the
   command with the first ten listed, the source is left alone and the copy
-  is removed. An mtime may differ by what a coarser filesystem drops (down
+  is removed. The one difference allowed is the new owner's record: the
+  destination's transcript must be the source's (through the ID rewrite for
+  a fork) and then those bytes, and nothing after them. The record is also
+  read back from the end of the file as JSON, and must name the
+  destination's account, its organisation and the session, and hold nothing
+  else. An mtime may differ by what a coarser filesystem drops (down
   to 2 s).
 - The digest shares the rewriting code with the copy, so it cannot catch a
   mistake in it. For a fork, each rewritten file is therefore also parsed as
   JSON, and a `sessionId` or `session_id` field at any depth that still
   holds the old ID is a difference.
 - Success prints the count: `verified: N files, SIZE, identical to the
-  source`; `--json` has `verified: {files, bytes}`.
+  source`, with `but for the owner record` when one was added; `--json` has `verified: {files, bytes}`.
 - Whether the real Claude Code resumes a migrated session cannot be shown by
   comparing files. `make test-migrate-live` shows it, between two logged-in
   profiles named in the environment: Claude is told a random word in a new
@@ -363,4 +537,5 @@ Asked for on 5 December 2026: show that a migration is complete.
   say) still name the source profile's directory and, for a fork, the old
   session ID.
 - A Remote Control link recorded in the transcript belongs to the source
-  account.
+  account, and is left so: the destination must not claim another account's
+  remote session. Claude Code makes its own there (see The owner).

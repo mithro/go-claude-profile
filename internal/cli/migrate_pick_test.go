@@ -71,6 +71,7 @@ func TestMigrateThatWouldAskWithoutThePickerIsAUsageError(t *testing.T) {
 		"a dry run":             {[]string{"--move", "--dry-run", "--to", "home"}, "", "--move --to home --dry-run"},
 		"a dry run of anything": {[]string{"--dry-run", "--json"}, "--move or --copy and --to PROFILE", "--move|--copy --to PROFILE --dry-run --json"},
 		"json":                  {[]string{"--json", "--copy", "--to", "home"}, "", "--copy --to home --json"},
+		"limited retention":     {[]string{"--allow-limited-retention", "--copy", "--to", "home"}, "", "--copy --to home --allow-limited-retention"},
 	}
 	// Each reason is the only thing in the way, as in
 	// TestAProfileThatMustBeChosenWithoutThePickerIsAUsageError; where the

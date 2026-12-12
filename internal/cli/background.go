@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -22,6 +23,17 @@ var runAction = func(d Deps, a tui.Action) any {
 		// there is no form (MsgDone). Its Enter comes back here
 		// with the values to set.
 		return limitsForm(d, a)
+	}
+	if a.Kind == tui.ActMove {
+		note, err := moveSession(d, a.Session, a.To)
+		var no *moveRefusal
+		if errors.As(err, &no) {
+			return tui.MsgDone{Session: a.Session.ID, Note: no.reason, Command: no.command}
+		}
+		if err != nil {
+			note = err.Error()
+		}
+		return tui.MsgDone{Session: a.Session.ID, Note: note}
 	}
 	return tui.MsgDone{Session: a.Session.ID, Note: sessionAction(d, a)}
 }
@@ -95,7 +107,7 @@ func (b *backgroundActions) start(d Deps, a tui.Action, send func(any) bool) {
 			return
 		}
 		if done, ok := msg.(tui.MsgDone); ok {
-			b.addLate(done.Note)
+			b.addLate(strings.TrimSpace(done.Note + " " + done.Command))
 		}
 	}()
 }
@@ -169,7 +181,7 @@ func (b *backgroundActions) end(d Deps, drain func(), endedBy os.Signal) os.Sign
 	return nil
 }
 
-// sessionAction does a and says what was done, or why not, in one line.
+// sessionAction does a, any but a move, and says what was done, or why not, in one line.
 func sessionAction(d Deps, a tui.Action) string {
 	switch a.Kind {
 	case tui.ActResume:
@@ -182,12 +194,6 @@ func sessionAction(d Deps, a tui.Action) string {
 		}
 	case tui.ActLimits:
 		note, err := applyLimits(d, a)
-		if err != nil {
-			return err.Error()
-		}
-		return note
-	case tui.ActMove:
-		note, err := moveSession(d, a.Session, a.To)
 		if err != nil {
 			return err.Error()
 		}

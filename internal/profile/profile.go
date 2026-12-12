@@ -196,6 +196,28 @@ func ReadAccount(path string) (account, note string) {
 	return g.OauthAccount.EmailAddress, ""
 }
 
+// ReadAccountIDs returns oauthAccount's accountUuid, organizationUuid and
+// organizationType (claude_pro, claude_max, claude_team, claude_enterprise)
+// from a .claude.json; "" for what it does not name, or when it cannot be read
+// (ReadAccount says why).
+func ReadAccountIDs(path string) (account, organization, kind string) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", "", ""
+	}
+	var g struct {
+		OauthAccount struct {
+			AccountUUID      string `json:"accountUuid"`
+			OrganizationUUID string `json:"organizationUuid"`
+			OrganizationType string `json:"organizationType"`
+		} `json:"oauthAccount"`
+	}
+	if json.Unmarshal(data, &g) != nil {
+		return "", "", ""
+	}
+	return g.OauthAccount.AccountUUID, g.OauthAccount.OrganizationUUID, g.OauthAccount.OrganizationType
+}
+
 // Find returns the profile with the given name, in either spelling of an
 // address (config.SameName): the one with that name, else the one whose
 // name is its other spelling. A dashed name that is the other spelling of

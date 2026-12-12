@@ -57,8 +57,10 @@ type Monitor struct {
 
 	settings bool // the list of columns is open
 	setCur   int
-	help     bool   // the help is open
-	note     string // shown on the footer line until the next key
+	help     bool     // the help is open
+	note     string   // shown on the footer line until the next key
+	told     *refusal // in its place, over the last lines
+	joined   []int    // the rows of View that go on from the one before
 	// menu is open over the cursor's session, the one with menuID: it is
 	// looked up again when an item is chosen, since a reading may have
 	// come between.
@@ -158,7 +160,12 @@ func (m *Monitor) update(msg any) Action {
 	case MsgNote:
 		m.note = t.Text
 	case MsgDone:
-		m.running, m.note, m.limitsAsked = "", t.Note, false
+		m.running, m.note, m.told, m.limitsAsked = "", t.Note, nil, false
+		if t.Command != "" {
+			// As for the form: nothing is left over it, or under it.
+			m.menu, m.settings, m.help = nil, false, false
+			m.note, m.told = "", &refusal{t.Note, t.Command}
+		}
 		return Action{Kind: ActRefresh, Quiet: true}
 	case MsgLimitsForm:
 		m.limitsAsked = false
@@ -233,7 +240,11 @@ func (m *Monitor) update(msg any) Action {
 			return Action{}
 		}
 		if t.Type != term.KeyFocusIn && t.Type != term.KeyFocusOut {
-			m.note = ""
+			closes := m.told != nil && !m.footInUse() && !m.tooSmall() && closesRefusal(t)
+			m.note, m.told = "", nil
+			if closes {
+				return Action{}
+			}
 		}
 		switch {
 		case t.Type == term.KeyCtrlC:
@@ -572,8 +583,20 @@ func cursorCode(code string) string {
 	return strings.Join(append(out, "7"), ";")
 }
 
+// footInUse reports whether the footer is what keys go to, as the picker's.
+func (m *Monitor) footInUse() bool { return m.limits != nil || m.move != nil }
+
+// tooSmall reports whether the terminal has no room for the table, nor for
+// anything over it.
+func (m *Monitor) tooSmall() bool { return m.W < monitor.MinWidth || m.H < minMonitorRows }
+
+// Joined is the rows of the last View that the terminal is to take for the
+// end of the row before (see frame).
+func (m *Monitor) Joined() []int { return m.joined }
+
 func (m *Monitor) View() []string {
 	w, h := m.W, m.H
+	m.joined = nil
 	if w <= 0 || h <= 0 {
 		return nil
 	}
@@ -583,7 +606,7 @@ func (m *Monitor) View() []string {
 			lines = append(lines, strings.Repeat(" ", w))
 		}
 	}
-	if w < monitor.MinWidth || h < minMonitorRows {
+	if m.tooSmall() {
 		lines = append(lines, term.Fit(fmt.Sprintf("Too small: %dx%d, needs %dx%d. q quits.", w, h, monitor.MinWidth, minMonitorRows), w))
 		for len(lines) < h {
 			lines = append(lines, strings.Repeat(" ", w))
@@ -650,6 +673,9 @@ func (m *Monitor) View() []string {
 		foot = m.move.Foot(w)
 	}
 	lines = append(lines, m.style("2")(term.Fit(foot, w)))
+	if m.told != nil {
+		m.joined = m.told.over(lines, m.footInUse(), w, m.style("1"))
+	}
 	return lines
 }
 

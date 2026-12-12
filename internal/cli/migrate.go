@@ -22,10 +22,10 @@ import (
 	"github.com/mithro/go-claude-profile/internal/usage"
 )
 
-const migrateUsage = "migrate [--move | --copy] [--to PROFILE] [--from PROFILE] [--dry-run] [--json] [SESSION-UUID|SESSION-NAME]"
+const migrateUsage = "migrate [--move | --copy] [--to PROFILE] [--from PROFILE] [--allow-limited-retention] [--dry-run] [--json] [SESSION-UUID|SESSION-NAME]"
 
 func init() {
-	register(command{"migrate", "move or fork a session to another profile: migrate [--move | --copy] [--to P] [--from P] [UUID|NAME]", cmdMigrate})
+	register(command{"migrate", "move or fork a session to another profile: migrate [--move | --copy] [--to P] [--from P] [--allow-limited-retention] [UUID|NAME]", cmdMigrate})
 }
 
 // verifyPlan is where a migration's copy is checked; tests put what can
@@ -50,6 +50,10 @@ type migrateResult struct {
 	SessionID       string        `json:"session_id"` // at the destination
 	Transcript      string        `json:"transcript"` // at the destination
 	Paths           []migratePath `json:"paths"`
+	// Owner is what is done about the account the session belongs to.
+	Owner migrate.OwnerState `json:"owner"`
+	// Retention is what is known of the destination's organisation.
+	Retention migrate.Retention `json:"retention"`
 	// Verified counts what was read back and found equal to the source,
 	// before a move removed it. Absent from a dry run.
 	Verified *migrate.Verified `json:"verified,omitempty"`
@@ -62,6 +66,7 @@ func cmdMigrate(args []string, d Deps) int {
 	cp := fs.Bool("copy", false, "fork the session: the destination gets a copy with a new ID")
 	to := fs.String("to", "", "the profile to migrate to")
 	from := fs.String("from", "", "the profile to migrate from, when several have the session")
+	allowLimited := fs.Bool("allow-limited-retention", false, "migrate to an organisation with limited retention, from which the session may not be able to come back")
 	dryRun := fs.Bool("dry-run", false, "print what would be transferred and change nothing")
 	asJSON := fs.Bool("json", false, "print JSON")
 	if code, ok := parseFlags(fs, args); !ok {
@@ -102,7 +107,7 @@ func cmdMigrate(args []string, d Deps) int {
 	}
 	var hit resume.Hit
 	if pick {
-		choice, err := pickMigration(d, w, migrateChoice{from: *from, to: *to, move: *move, copy: *cp, dryRun: *dryRun, asJSON: *asJSON})
+		choice, err := pickMigration(d, w, migrateChoice{from: *from, to: *to, move: *move, copy: *cp, dryRun: *dryRun, asJSON: *asJSON, allowLimited: *allowLimited})
 		if errors.Is(err, errPickerQuit) {
 			return exitFail // said by the status alone, as leaving the profile picker is
 		}
@@ -122,6 +127,7 @@ func cmdMigrate(args []string, d Deps) int {
 		return fail(d, fmt.Errorf("session %s is running (PID %d) in profile %s; exit it first", hit.SessionID, pid, in))
 	}
 	req := migrateRequest(w, src, dst, hit)
+	req.AllowLimitedRetention = *allowLimited
 	res := migrateResult{Action: "move", DryRun: *dryRun, From: src.Name, To: dst.Name, SourceSessionID: hit.SessionID}
 	if *cp {
 		res.Action = "copy"
@@ -130,18 +136,23 @@ func cmdMigrate(args []string, d Deps) int {
 		}
 	}
 	plan, err := migrate.New(req)
-	if err != nil {
+	if why, sign := limitedRetention(dst, err); why != "" {
+		return fail(d, fmt.Errorf("%s (%s says so); nothing was migrated. Give --allow-limited-retention to do it all the same", why, sign))
+	} else if err != nil {
 		return fail(d, err)
 	}
-	res.SessionID, res.Transcript = plan.TargetID(), plan.Transcript()
+	res.SessionID, res.Transcript, res.Owner, res.Retention = plan.TargetID(), plan.Transcript(), plan.Owner, plan.Retention
 	for _, it := range plan.Items {
 		res.Paths = append(res.Paths, migratePath{it.Src, it.Dst})
 	}
 	if !loggedIn(d, w, dst) {
 		warn(d, "profile %s is not logged in, so Claude Code cannot resume the session there yet (log it in with: CLAUDE_CONFIG_DIR=%s claude auth login)", dst.Name, dst.Dir)
 	}
-	if !strings.EqualFold(src.Account, dst.Account) && migrate.Restricted(hit.Transcript) {
+	if plan.Owner == migrate.OwnerRestricted {
 		warn(d, "session %s started in an organisation with limited retention; Claude Code may refuse to resume it on %s's sign-in", hit.SessionID, dst.Name)
+	}
+	if what, why := unknownRetention(dst, plan); what != "" {
+		warn(d, "%s: %s", what, why)
 	}
 	if !*dryRun {
 		v, err := applyMigration(d, w, plan, src, dst, *move)
@@ -165,15 +176,66 @@ func cmdMigrate(args []string, d Deps) int {
 		}
 	}
 	fmt.Fprintf(d.Stdout, "%s session %s from %s to %s%s\n", verb, res.SourceSessionID, res.From, res.To, as)
+	if line := ownerLine(plan.Owner, dst.Name, *dryRun); line != "" {
+		fmt.Fprintln(d.Stdout, "owner: "+line)
+	}
 	if *dryRun {
 		for _, p := range res.Paths {
 			fmt.Fprintf(d.Stdout, "  %s -> %s\n", p.From, p.To)
 		}
 		return exitOK
 	}
-	fmt.Fprintf(d.Stdout, "verified: %d files, %s, identical to the source\n", res.Verified.Files, humanBytes(res.Verified.Bytes))
+	but := ""
+	if plan.Owner == migrate.OwnerChanged {
+		but = " but for the owner record"
+	}
+	fmt.Fprintf(d.Stdout, "verified: %d files, %s, identical to the source%s\n", res.Verified.Files, humanBytes(res.Verified.Bytes), but)
 	fmt.Fprintf(d.Stdout, "resume it with: %s run -- --resume %s\n", toolName, res.SessionID)
 	return exitOK
+}
+
+// ownerLine says what a migration into profile to does, or with would set
+// would do, about the account the session belongs to; "" when there is
+// nothing to say: it is that profile's account's already, or no one's.
+func ownerLine(state migrate.OwnerState, to string, would bool) string {
+	switch state {
+	case migrate.OwnerChanged:
+		if would {
+			return "would become profile " + to + "'s account"
+		}
+		return "now profile " + to + "'s account"
+	case migrate.OwnerUnknown:
+		return "left as it is: profile " + to + " names no account to give the session to"
+	case migrate.OwnerRestricted:
+		return "left as it is: the session is restricted to its organisation"
+	}
+	return ""
+}
+
+// limitedRetention says why err, migrate.New's, is its refusal of profile
+// dst for its organisation's limited retention, and the file that says it
+// is limited; "" for any other error.
+func limitedRetention(dst profile.Profile, err error) (why, sign string) {
+	var refused *migrate.LimitedRetentionError
+	if !errors.As(err, &refused) {
+		return "", ""
+	}
+	return fmt.Sprintf("profile %s is used with an organisation that has limited retention: a session resumed there may not be able to come back", dst.Name), refused.Sign
+}
+
+// unknownRetention says that plan cannot tell whether profile dst's
+// organisation has limited retention, and why: the command's warning, and the
+// screens' reason to refuse. "" when it can, and when there is nothing to
+// go by at all, neither a policy nor the kind of login: the README says so.
+func unknownRetention(dst profile.Profile, plan *migrate.Plan) (what, why string) {
+	if plan.Retention != migrate.RetentionUnknown || !plan.PolicyUnused && plan.LoginType == "" {
+		return "", ""
+	}
+	why = "Claude Code has not saved the organisation's policy in the profile"
+	if plan.PolicyUnused {
+		why = "the policy that Claude Code saved there (" + filepath.Join(dst.Dir, "policy-limits.json") + ") cannot be read, or is not known to be that organisation's"
+	}
+	return fmt.Sprintf("cannot tell whether profile %s's organisation has limited retention, from which a session may not be able to come back", dst.Name), why
 }
 
 // migrateRequest is the request to migrate the session hit from profile src
@@ -185,7 +247,9 @@ func migrateRequest(w *world, src, dst profile.Profile, hit resume.Hit) migrate.
 	if r, err := filepath.EvalSymlinks(srcDir); err == nil {
 		srcDir = r
 	}
+	account, organization, kind := profile.ReadAccountIDs(dst.GlobalJSON(w.home))
 	return migrate.Request{SrcDir: srcDir, DstDir: dst.Dir, SessionID: hit.SessionID, Transcript: hit.Transcript,
+		Login: migrate.Owner{Account: account, Organization: organization}, LoginType: kind,
 		// A destination profile may hold links into Claude Desktop's.
 		KeepOut: func(path string) bool { return profile.InsideDesktop(w.home, path) }}
 }
