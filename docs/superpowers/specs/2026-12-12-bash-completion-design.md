@@ -63,7 +63,7 @@ sessions, Chromes) complete as they do for other tools.
 - Installed two ways: the .deb ships
   `/usr/share/bash-completion/completions/{claude-profile,claude-chrome,claude}`
   (bash-completion loads a file by the command's name on first Tab), and
-  `setup install` writes one file per `claude-XXX` link it makes in
+  `setup install` writes one file per `claude-XXX` link of its own in
   `$XDG_DATA_HOME/bash-completion/completions/` (default
   `~/.local/share/…`); `setup status` reports them and `setup uninstall`
   removes them. `claude-profile completion bash` also prints the script
