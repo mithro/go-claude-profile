@@ -1109,7 +1109,10 @@ its own columns file and, in tmux, its window's name.
   through `claude -p` or the Agent SDK (entrypoint `sdk-…`) in a session's
   scope is the session's helper: the scope stays the session's own and its
   numbers the scope's (`usage_from` `scope`, with `scope_shared_with` 1),
-  and the title's figures leave the helper's row out.
+  and the title's figures leave the helper's row out. Where the session is
+  itself `sdk-…`, nothing tells the two apart, and they share the scope. The
+  entrypoint can be inherited: an interactive Claude started with
+  `CLAUDE_CODE_ENTRYPOINT=sdk-…` in its environment is taken for a helper.
 - **Slice.** `user.slice/user-<uid>.slice/user@<uid>.service/claude.slice/
   claude-<profile>.slice`, the same path `doctor` reads under.
 - **Transcripts.** Tokens are `message.usage` of `assistant` records,

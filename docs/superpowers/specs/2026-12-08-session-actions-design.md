@@ -64,7 +64,8 @@ colours, one set of keys.
 - **Limits are the running session's own scope, live**
   (`systemctl --user set-property --runtime`), gone when it ends. A Claude
   the session runs for itself in that scope (a hook's or a plugin's
-  `claude -p`, entrypoint `sdk-…`) does not make the scope shared.
+  `claude -p`, entrypoint `sdk-…`) does not make the scope shared, unless
+  the session is an `sdk-…` one itself.
 - **Enter on a row opens a menu** of what can be done to it, each with its
   letter; the same letters work without the menu, in both screens.
 

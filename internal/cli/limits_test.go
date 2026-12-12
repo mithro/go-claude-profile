@@ -248,6 +248,15 @@ func TestLimitsWhileAHelperClaudeRuns(t *testing.T) {
 	if code := f.run("claude-profile", "limits", "510", "MemoryMax=4G"); code != exitFail || !strings.Contains(f.errb.String(), "shares its scope with 1 other") || len(systemctlRuns(f)) != 0 {
 		t.Errorf("the helper: exit %d: %s", code, f.errb)
 	}
+	// With another session in the scope too it is refused, and the helper is
+	// not one of those it is shared with.
+	f.process(520, 1, "5252", "claude")
+	f.write(filepath.Join(f.d.ProcRoot, "520", "cgroup"), "0::"+limitsScope+"\n", 0o644)
+	f.write(filepath.Join(f.d.CgroupRoot, limitsScope, "cgroup.procs"), "500\n510\n520\n", 0o644)
+	f.write(filepath.Join(work, "sessions", "520.json"), `{"pid":520,"sessionId":"520aaaaa-0000-4000-8000-000000000520","procStart":"5252","status":"idle","entrypoint":"cli"}`, 0o644)
+	if code := f.run("claude-profile", "limits", "500", "MemoryMax=4G"); code != exitFail || !strings.Contains(f.errb.String(), "shares its scope with 1 other") || len(systemctlRuns(f)) != 0 {
+		t.Errorf("beside another session: exit %d: %s", code, f.errb)
+	}
 }
 
 // One session open in two terminals: each Claude is in its own scope, and

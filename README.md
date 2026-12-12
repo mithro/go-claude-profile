@@ -769,7 +769,11 @@ and marked `⌂`), each account's Chromes after its profiles:
   tool (`claude -p` or the Agent SDK), does not make that scope shared:
   what it uses is in the session's row as well as its own, and is counted
   once in the title's figures. Where the session has no scope of its own,
-  it is in its own row only.
+  it is in its own row only. This goes by how each of them registers
+  itself (`entrypoint` in the JSON, `sdk-…` for these). So a session that
+  is itself a `claude -p` or Agent SDK run does share its scope with one it
+  runs, and a Claude you start by hand where `CLAUDE_CODE_ENTRYPOINT` is
+  already `sdk-…` is taken for a program's.
 - **`MODEL`, `OUT`, `CTX`** come from the transcript: the model of the
   last request, the output tokens of the whole session, and the size of
   the conversation as the last request sent it (input and cached input).
@@ -2660,7 +2664,10 @@ Edit the file by hand:
   claude-profile made, inside `claude.slice`); `scope_shared_with` (how
   many other sessions run in that scope, with those run through `claude -p`
   or the Agent SDK, whose numbers are also in those of the session they run
-  for when its `usage_from` is `scope`); `usage_from` (`scope` when the
+  for when its `usage_from` is `scope`: to add sessions up, leave out a row
+  whose `entrypoint` starts with `sdk-` and whose `usage_from` is
+  `processes` when another row of the same `scope` has `usage_from`
+  `scope`); `usage_from` (`scope` when the
   numbers are the scope's cgroup's, `processes` when they are the
   session's processes added up, `""` for a suspended session, whose
   usage keys are all 0 or `null`); `cpu_usec` (CPU time so far),
