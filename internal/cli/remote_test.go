@@ -56,7 +56,7 @@ func newRemoteWorld(t *testing.T, installed, running, status string) *remoteWorl
 
 // unit sets what systemd says of the unit.
 func (w *remoteWorld) unit(state string, pid int, fileState string) {
-	w.runOut = map[string]string{"systemctl --user show": "ActiveState=" + state + "\nMainPID=" +
+	w.runOut = map[string]string{"systemctl --user show": "LoadState=loaded\nActiveState=" + state + "\nMainPID=" +
 		itoa(pid) + "\nUnitFileState=" + fileState + "\n"}
 }
 
@@ -818,5 +818,40 @@ func TestRemoteRefreshGoesOnAfterAFailedStep(t *testing.T) {
 	}
 	if got := w.systemctls(); !slices.Equal(got, []string{"restart " + remoteUnit}) {
 		t.Errorf("after a failed apply: ran %q", got)
+	}
+}
+
+// A unit systemd does not have is not a unit that is stopped: a mistyped
+// --unit fails, and starts nothing.
+func TestRemoteNoSuchUnit(t *testing.T) {
+	for _, cmd := range []string{"watchdog", "refresh"} {
+		w := newRemoteWorld(t, "2.1.346", "2.1.339", "idle")
+		w.runOut = map[string]string{"systemctl --user show": "LoadState=not-found\nActiveState=inactive\nMainPID=0\nUnitFileState=\n"}
+		if code := w.remote(cmd, "--unit", "nosuch.service", "rc"); code != exitFail {
+			t.Errorf("%s: exit %d: %s", cmd, code, w.errb)
+		}
+		if got := w.systemctls(); got != nil {
+			t.Errorf("%s: ran %q", cmd, got)
+		}
+	}
+}
+
+// A session the server started whose record is in another profile's
+// directory is the server's all the same, with the status its record says.
+func TestRemoteSessionRecordedInAnotherProfile(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.339", "idle")
+	other := w.profile("work", "me@example.org")
+	versions := filepath.Join(w.home, ".local", "share", "claude", "versions")
+	w.process(902, 900, "9020", "2.1.339 --print --sdk-url https://example.org/other")
+	if err := os.Symlink(filepath.Join(versions, "2.1.339"), filepath.Join(w.d.ProcRoot, "902", "exe")); err != nil {
+		t.Fatal(err)
+	}
+	w.write(filepath.Join(other, "sessions", "902.json"),
+		`{"pid":902,"sessionId":"22222222-d08c-51f0-bfe3-047380097b14","procStart":"9020","status":"idle"}`, 0o644)
+	w.remote("status", "--json", "--unit", remoteUnit, "rc")
+	var got remoteReading
+	json.Unmarshal(w.out.Bytes(), &got)
+	if got.Sessions != 2 || got.Active != 0 {
+		t.Errorf("status: %d sessions, %d not idle; want 2 and 0", got.Sessions, got.Active)
 	}
 }

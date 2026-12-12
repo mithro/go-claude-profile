@@ -126,7 +126,9 @@ type remoteReading struct {
 	// without one, and watchdog and refresh leave such a profile alone.
 	LoggedIn bool `json:"logged_in"`
 	// ActiveState is systemd's word for the unit: active, activating,
-	// inactive, failed, …; "" when systemd could not be asked.
+	// inactive, failed, …; "" when systemd could not be asked, or has no
+	// such unit (it then says inactive of it, which would read as a unit
+	// that is merely stopped).
 	ActiveState string `json:"active_state"`
 	// Enabled: the unit is started with the user manager.
 	Enabled bool `json:"enabled"`
@@ -163,7 +165,8 @@ func (r *remoteServer) env() []string { return launch.EnvList(r.d.Env) }
 // read asks systemd for the unit and /proc for its server.
 func (r *remoteServer) read() remoteReading {
 	out := remoteReading{Profile: r.p.Name, Unit: r.unit, LoggedIn: r.p.Account != ""}
-	shown, _ := r.d.output(r.d.Env, "systemctl", "--user", "show", "--property=ActiveState,MainPID,UnitFileState", r.unit)
+	missing := false
+	shown, _ := r.d.output(r.d.Env, "systemctl", "--user", "show", "--property=LoadState,ActiveState,MainPID,UnitFileState", r.unit)
 	for _, line := range strings.Split(string(shown), "\n") {
 		switch k, v, _ := strings.Cut(strings.TrimSpace(line), "="); k {
 		case "ActiveState":
@@ -172,7 +175,12 @@ func (r *remoteServer) read() remoteReading {
 			out.PID, _ = strconv.Atoi(v)
 		case "UnitFileState":
 			out.Enabled = v == "enabled" || v == "enabled-runtime"
+		case "LoadState":
+			missing = v == "not-found"
 		}
+	}
+	if missing {
+		out.ActiveState, out.PID, out.Enabled = "", 0, false
 	}
 	out.Installed = installedVersion(r.d, r.w, r.d.Env)
 	if out.PID <= 0 {
@@ -190,7 +198,9 @@ func (r *remoteServer) read() remoteReading {
 	}
 	out.Connected = out.Connections > 0
 	registered := map[int]bool{}
-	for _, s := range sessions.Live([]profile.Profile{r.p}, r.d.ProcRoot, nil) {
+	// Every profile's records: a session the server starts for a project
+	// can keep its record in another profile's directory than the server's.
+	for _, s := range sessions.Live(r.w.profiles, r.d.ProcRoot, nil) {
 		// A session started by hand in the same profile is not the
 		// server's: a restart of the unit does not end it.
 		if !remote.Below(r.d.ProcRoot, s.PID, out.PID) {
@@ -245,6 +255,8 @@ func (r *remoteServer) status(asJSON bool) int {
 		version = "unknown version"
 	}
 	switch {
+	case st.BinaryDeleted && st.Installed == "":
+		version += " (deleted)"
 	case st.BinaryDeleted:
 		version += " (deleted; installed: " + st.Installed + ")"
 	case st.Outdated:
@@ -588,7 +600,8 @@ func (r *remoteServer) restartIfOutdated(forceAfter time.Duration) error {
 			r.unit, st.Installed, st.Version)
 	}
 	now := r.d.now()
-	if rec.OutdatedSince.IsZero() {
+	// Since a time in the future (the clock was set back) is since now.
+	if rec.OutdatedSince.IsZero() || rec.OutdatedSince.After(now) {
 		rec.OutdatedSince = now.UTC().Truncate(time.Second)
 		if err := r.save(rec); err != nil {
 			return err

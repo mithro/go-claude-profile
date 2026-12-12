@@ -18,8 +18,9 @@ config, because nothing applies the config after the day it was made.
 - A timer can bring the profile to its config, update its plugins, and
   move the server to the installed Claude Code: when nothing is using it,
   and after a day whatever is.
-- Both are safe to run on a machine that is not set up yet (no login) or
-  that is offline: they do nothing and exit 0.
+- Both are safe to run on a machine that is not set up yet (no login):
+  they do nothing and exit 0. Offline the watchdog does the same; the
+  refresh's plugins update fails, and nothing is restarted for it.
 
 ## Not goals
 
@@ -55,7 +56,8 @@ file descriptors (`/proc/PID/fd`), matched by inode with
 peer that is not a loopback address. A connected server was seen to hold
 two such connections to the API at all times; the sessions it starts hold
 their own and are not counted. The port is not looked at, so a server
-behind a proxy counts too. This is the kernel's view: a dead peer is
+behind a proxy on another machine counts too (one on this machine does
+not: see Left open). This is the kernel's view: a dead peer is
 noticed only when the kernel notices.
 
 **Its sessions** are the profile's registry entries
@@ -75,8 +77,9 @@ note decides it): restart when idle, or when it has been out of date for
 `--force-after` (24h) since the first refresh that found this process so.
 
 **State**: `~/.local/state/claude-profile/remote-PROFILE.json` holds the
-PID and start time it is about, the strikes and `outdated_since`; a record
-for another process is ignored. A lock file beside it serialises the two
+PID and start time it is about, the strikes and `outdated_since`; that
+part of a record for another process is ignored (the unit's part, below,
+is kept). A lock file beside it serialises the two
 commands for a profile.
 
 **A restart ends the unit's whole control group**: sessions, and anything

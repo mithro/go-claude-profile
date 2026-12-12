@@ -1937,8 +1937,9 @@ the account's name, and the profile's login is never read.
   server that reaches the internet only through a proxy on this machine
   holds none that counts, and is never seen as connected: the watchdog
   is not for such a machine.
-- **Its sessions** are the running sessions of the profile that the
-  server started (`claude` processes below it). One started by hand in
+- **Its sessions** are the running sessions that the server started
+  (`claude` processes below it), whichever profile's directory holds
+  their records. One started by hand in
   the same profile is not counted: a restart of the unit does not end it.
   A session is **idle** when Claude Code's own record says `idle`; busy,
   waiting for an answer, and just started all count as not idle, and so
@@ -1984,14 +1985,16 @@ network is up. Run it every few minutes.
   and say so (`still not connected after 2 restarts by the watchdog …`):
   a login that has lapsed looks like this, and no restart puts it right.
 - **The network is up** when a TCP connection to `--probe`
-  (`api.anthropic.com:443`) is made within 10 seconds. While it is not,
+  (`api.anthropic.com:443`) is made within 10 seconds, directly: a
+  machine that reaches the internet only through a proxy is always
+  "down" to it, and its server is never restarted. While it is not,
   nothing is started, restarted or counted: the server reconnects by
   itself when the network is back.
 - Left alone, with a line that says so and exit 0: a profile that is not
   logged in, a unit that is not enabled (`systemctl --user disable` it to
   keep it down), and a unit in between states (`activating`, …).
-- Exit 1 when systemd cannot be asked, a start or restart fails, or a
-  restart is being held back as above.
+- Exit 1 when systemd cannot be asked or has no unit of that name, a
+  start or restart fails, or a restart is being held back as above.
 - A run that finds another `watchdog` of the same profile, or a
   `refresh` at its restart step, checks nothing and exits 0.
 - Exit 1, with no strike, when the server's connections cannot be read
@@ -2015,7 +2018,10 @@ hourly, after whatever installs a new Claude Code.
 
 A unit that is not running is not started (that is the watchdog's), and a
 profile that is not logged in is left alone (exit 0). Exit 1 when a step
-failed; the later steps are still done.
+failed (while the network is down the plugins update is one that does),
+or systemd has no unit of that name; the later steps are still done.
+Unlike the watchdog it does not ask whether the unit is enabled: a server
+that is running is brought up to date.
 
 Both keep one small record per profile,
 `~/.local/state/claude-profile/remote-PROFILE.json` (the server process
@@ -2716,7 +2722,8 @@ Edit the file by hand:
     `doctor`'s words for it.
 - `claude-profile remote status --json --unit UNIT PROFILE` prints one
   object, every key always present: `profile`, `unit`, `logged_in`,
-  `active_state` (systemd's word; `""` when it could not be asked),
+  `active_state` (systemd's word; `""` when it could not be asked or
+  has no such unit),
   `enabled`, `pid` (the server; 0 for none), `version` and
   `installed_version` (`""` when unknown), `outdated`, `binary_deleted`,
   `connections` and `connected`, `connections_error` (`""`, or why the
