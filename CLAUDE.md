@@ -249,7 +249,10 @@ a scratch directory: its settings write the real columns file otherwise.
 `migrate` is beside the pipeline, not in it: it starts no Claude. It moves or
 forks one session's files between two profiles (`internal/migrate`: plan,
 apply with rollback, verify against the source, and only then remove the
-source of a move), and refuses a session that is running; the screens'
+source of a move), gives the destination's copy to the destination's
+account when that is another one (`owner.go`: one `session-owner` record
+appended, the only difference `Verify` allows; never for a `restricted`
+session), and refuses a session that is running; the screens'
 move (`m`, `moveSession`) suspends a running one first and resumes it in
 its new profile, through the same core (`applyMigration`). Named no
 session, it asks in its picker, and only where `pickerTerminal` gives a

@@ -1,6 +1,7 @@
 # claude-profile migrate: move or fork a session between profiles
 
-Date: 5 December 2026. Checked against Claude Code 2.1.337.
+Date: 5 December 2026. Checked against Claude Code 2.1.337 (the owner also
+against 2.1.346: see The owner).
 
 ## Intent
 
@@ -41,6 +42,9 @@ claude-profile migrate [--move | --copy] [--to PROFILE] [--from PROFILE]
 - History and state travel: the transcript, subagent transcripts, persisted
   tool results, session memory, rewind checkpoints, todos, uploads, the
   session's name, mode and permission mode, and its prompt history.
+- In a profile on another account the session resumes without Claude Code's
+  "This session belongs to another account" (the owner, 13 December 2026,
+  issue #104).
 - File modes and modification times are kept, so `claude --resume` lists the
   session where it was in the order.
 
@@ -65,7 +69,8 @@ claude-profile migrate [--move | --copy] [--to PROFILE] [--from PROFILE]
 - Losing a session. Nothing is deleted until everything has been copied, and
   nothing at the destination is ever overwritten.
 - Altering what Claude Code signed or wrote beyond the session ID fields a
-  fork needs.
+  fork needs. (The new owner is a record added, not one altered.)
+- Lifting an organisation's rule on its conversations.
 
 ## What a session is on disk
 
@@ -174,7 +179,80 @@ For the fork's identity:
   transcript's
   `session-owner` record is `restricted` (an organisation with limited
   retention), which Claude Code refuses to resume on another organisation's
-  sign-in.
+  sign-in; its owner is then not changed.
+
+## The owner
+
+Asked for on 13 December 2026 (issue #104): "migrate should either (a) fix
+the session account information or (b) set what ever is needed so claude
+fixes the session account automatically itself."
+
+**How Claude Code decides**, read from the JavaScript in the 2.1.337
+release, the last one found to carry it as text. 2.1.346 is compiled: what
+is said of it below rests on its strings, and on the 0.3.346 Agent SDK,
+whose source reads the same records the same way.
+
+- A transcript holds `session-owner` records: `accountUuid`,
+  `organizationUuid`, sometimes `via` (`login` or `console`) and
+  `restricted` (a list; `ldr` is the one reason known). Claude Code writes
+  the current one again each time it repeats the session's metadata. Nothing
+  in it is signed, and none is checked with the server.
+- On resume the last record for the session's ID counts, and it is compared
+  with the login: the account and the organisation both have to be the
+  same, to the letter. The login is the account of the stored token when
+  that names its organisation, else `oauthAccount` in `.claude.json`, which
+  Claude Code makes agree with the token.
+- A transcript with no owner is not asked about: it gets the login as its
+  owner.
+- The first `restricted` record, whatever ID it names, outweighs a later
+  one for another organisation.
+- The dialog's copy makes a fork that starts with a `session-owner` record
+  of the login, without the old ones, and where there is nothing yet to fork
+  it appends that record to the transcript there is. Then it sets the
+  session's owner, which appends it again.
+- `bridge-session` (Remote Control) records have an owner of their own,
+  compared only when the link is taken up again. Another account's is
+  dropped there (`restored_owner_mismatch`): Claude Code makes a new link
+  and records that the earlier history is not to be sent.
+
+**What Claude Code offers to make it do this itself**, and why none is
+used:
+
+- `--allow-account-switch` is for `--print` only.
+- `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` turns the question off for every
+  session started with it, those no one migrated included, and leaves the
+  session with its old owner.
+- The dialog's "don't ask again" is `approvedAccountMoves` in `.claude.json`:
+  it is for every session between the two accounts, leaves the owner too, and
+  that file is written by every running Claude.
+
+**So** the destination's copy gets one `session-owner` record more, at its
+end: the destination's `oauthAccount` UUIDs and the session's ID there. The
+records before it stay. They are the session's history, and Claude Code
+reads them when it decides what Remote Control may upload. The record has
+no `via`: how the account signed in is not in `.claude.json`, a wrong one
+would bring the question back, and Claude Code adds it when it finds the
+owner without.
+
+| State (`owner` in the JSON) | When | What is done |
+|---|---|---|
+| `changed` | the owner is another account or organisation than the destination's | the record is added |
+| `same` | it is the destination's | nothing |
+| `none` | the transcript names no owner | nothing: Claude Code asks nothing |
+| `unknown` | the destination's `.claude.json` names no `accountUuid` | nothing, and it is said |
+| `restricted` | some record is restricted, and the owner is not the destination's | nothing, the warning, and it is said |
+
+- `restricted` is read more widely than Claude Code reads it: a reason it
+  does not know, or a value of another type, counts.
+- An organisation's policy that its conversations are used only there is
+  kept in other records (`credential_org`), compared apart from the owner.
+  They travel as they are, so it holds at the destination.
+- The command and the screens' move say it in one line from the same place
+  (`ownerLine`).
+- Not shown by any test here: that the dialog stays away in a real Claude
+  Code. `make test-migrate-live` resumes with `-p`, which shows no dialog;
+  between two accounts it does show that 2.1.341 and later, where `-p` can
+  refuse another account's session, do not.
 
 ## Picking
 
@@ -341,14 +419,19 @@ Asked for on 5 December 2026: show that a migration is complete.
   used), mode and mtime, every symlink's target, and that the destination's
   `history.jsonl` holds the session's lines. Any difference fails the
   command with the first ten listed, the source is left alone and the copy
-  is removed. An mtime may differ by what a coarser filesystem drops (down
+  is removed. The one difference allowed is the new owner's record: the
+  destination's transcript must be the source's (through the ID rewrite for
+  a fork) and then those bytes, and nothing after them. The record is also
+  read back from the end of the file as JSON, and must name the
+  destination's account, its organisation and the session, and hold nothing
+  else. An mtime may differ by what a coarser filesystem drops (down
   to 2 s).
 - The digest shares the rewriting code with the copy, so it cannot catch a
   mistake in it. For a fork, each rewritten file is therefore also parsed as
   JSON, and a `sessionId` or `session_id` field at any depth that still
   holds the old ID is a difference.
 - Success prints the count: `verified: N files, SIZE, identical to the
-  source`; `--json` has `verified: {files, bytes}`.
+  source`, with `but for the owner record` when one was added; `--json` has `verified: {files, bytes}`.
 - Whether the real Claude Code resumes a migrated session cannot be shown by
   comparing files. `make test-migrate-live` shows it, between two logged-in
   profiles named in the environment: Claude is told a random word in a new
@@ -363,4 +446,5 @@ Asked for on 5 December 2026: show that a migration is complete.
   say) still name the source profile's directory and, for a fork, the old
   session ID.
 - A Remote Control link recorded in the transcript belongs to the source
-  account.
+  account, and is left so: the destination must not claim another account's
+  remote session. Claude Code makes its own there (see The owner).

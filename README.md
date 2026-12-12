@@ -1003,12 +1003,34 @@ claude-profile: a session must be named: the session picker cannot open (stdin i
 - `--from` is needed only when the session is found in more than one
   profile. `--dry-run` lists every path that would be transferred (for a
   copy, with an example of the new ID: the real one is picked when it runs).
+- **The session becomes the destination's account's.** Claude Code records
+  in the transcript which account and organisation a session belongs to, and
+  before it goes on with another account's it asks: "This session belongs to
+  another account", with the choice to exit, to change login or to continue
+  in a copy. When the destination is logged in to another account, or to
+  another organisation, than the session's, `migrate` adds one record at the
+  end of the destination's transcript that gives the session to that account
+  (the one in the destination's `.claude.json`), as Claude Code's own copy
+  does. The result says `owner: now profile work's account`, and a dry run
+  `owner: would become profile work's account`. A fork's original keeps its
+  owner. As with Claude Code's copy, the conversation's history, the files
+  Claude read included, is then used under the new account.
+  - Nothing is added, and `migrate` says why, when the destination names no
+    account (`owner: left as it is: …`), or when the session is restricted
+    to its organisation (one with limited retention): see Limits. Nothing is
+    said when the session is the destination's account's already, or when
+    its transcript names no owner, since Claude Code then asks nothing.
+  - `--json` has it as `owner`, always there: `changed`, `same`, `none` (the
+    transcript names no owner), `unknown` (the destination names no account)
+    or `restricted`.
 - **Verified before it is reported.** After copying, both sides are read
   again and compared: the same files, each one's content (for a fork, the
   source's with the new session ID in its `sessionId` fields), mode and
   time, each symlink's target, and the prompt-history lines. Only then is a
   move's source removed, and the result says what was checked:
-  `verified: 128 files, 96.3 MiB, identical to the source`. If anything
+  `verified: 128 files, 96.3 MiB, identical to the source` (with `but for
+  the owner record` when one was added: that one record, at the end of the
+  transcript, is the only difference allowed). If anything else
   differs the command fails, lists the differences, removes nothing from
   the source and removes the copy it made. A fork's records are also read
   as JSON, to see that none still carries the old ID.
@@ -1057,9 +1079,15 @@ Limits:
   settings, plugins, MCP servers, credentials.
 - Claude Code decides whether the destination's account may resume the
   session. It refuses one that started in an organisation with limited
-  retention on another organisation's sign-in; `migrate` warns about those.
+  retention on another organisation's sign-in; `migrate` warns about those,
+  and leaves their owner as it is. An organisation's policy on where its
+  conversations may be used is checked apart from the owner, and holds
+  after a migration too.
   It also warns when the destination is not logged in, including a login
   that has expired (it asks `claude auth status`), and says how to log it in.
+- A Remote Control link recorded in the transcript still names the account
+  it was made with. `migrate` does not claim it for the new one: Claude Code
+  makes a new link there, without the history from before.
 - A fork's records carry the new ID in their `sessionId` fields; message
   text is copied byte for byte, and so are the user's own files (uploads
   and rewind checkpoints) and persisted tool results.
@@ -1096,7 +1124,9 @@ suspend:
    files no longer are. Resume it with `claude-profile resume <id>`
    instead: claude-profile cannot tell such a placeholder from another.
 
-The footer says `moved <session> to <profile>`, or why not. Everything
+The footer says `moved <session> to <profile>`, or why not, and after it
+what was done about the session's owner when there is something to say:
+`(owner now profile <profile>'s account)`, as `migrate` says it. Everything
 that would refuse the move (a reserved, unknown, logged-out or own
 destination, a running session in no tmux pane or on a tmux server
 claude-suspend cannot reach, no claude-suspend, a destination that has
@@ -2569,9 +2599,11 @@ Edit the file by hand:
   `copy`), `dry_run`, `from` and `to` (profile names), `source_session_id`,
   `session_id` and `transcript` (both at the destination; `session_id`
   differs from the source's only for a copy), `paths`, a list of
-  `{"from", "to"}` for each file or directory transferred, and, unless it
-  was a dry run, `verified`: `{"files", "bytes"}` read back and found
-  identical.
+  `{"from", "to"}` for each file or directory transferred, `owner`, what is
+  done about the account the session belongs to (`changed`, `same`, `none`,
+  `unknown` or `restricted`: see [Migrating a session](#migrating-a-session)),
+  and, unless it was a dry run, `verified`: `{"files", "bytes"}` read back
+  and found identical, but for the owner record when `owner` is `changed`.
 
 ## claude-chrome
 
