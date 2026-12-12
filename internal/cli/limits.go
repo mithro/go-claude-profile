@@ -117,8 +117,8 @@ func limitsOf(d Deps, w *world, s sessions.Session) (monitor.Session, monitor.Sl
 	switch {
 	case ms.Scope == "" || !ms.Limited:
 		return monitor.Session{}, monitor.Slice{}, fmt.Errorf("limits: %s has no scope of its own in its profile's slice (started outside claude-profile)", title)
-	case ms.SharedWith > 0:
-		return monitor.Session{}, monitor.Slice{}, fmt.Errorf("limits: %s shares its scope with %d other session(s), whose limits these are too", title, ms.SharedWith)
+	case ms.Sharers > 0:
+		return monitor.Session{}, monitor.Slice{}, fmt.Errorf("limits: %s shares its scope with %d other session(s), whose limits these are too", title, ms.Sharers)
 	case ms.Inside > 0:
 		return monitor.Session{}, monitor.Slice{}, fmt.Errorf("limits: %s: its scope is %s, which it was started inside (by PID %d %s); limits there would apply to that too",
 			title, ms.Scope, ms.Inside, ms.InsideComm)

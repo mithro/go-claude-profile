@@ -470,6 +470,9 @@ func (m *Monitor) totals() (running, busy, waiting, suspended int, cpu float64, 
 		case "waiting":
 			waiting++
 		}
+		if s.Counted {
+			continue // in the numbers of the session it runs for
+		}
 		if s.CPUPercent != nil {
 			cpu += *s.CPUPercent
 		}
@@ -777,6 +780,8 @@ var monitorKeys = []helpKey{
 	{"Enter", "the menu of what can be done to the row", nil},
 	{"w", "go to the session's window", nil},
 	{"r", "resume a suspended session (the menu says why not)", nil},
+	{"z  R", "suspend the session; restart it", nil},
+	{"L", "change the session's limits, until it ends", nil},
 	{"m", "move the session to another profile (asks first)", nil},
 	{"Ctrl-R", "read again", nil},
 	{"o", "the columns: order, show, hide", nil},

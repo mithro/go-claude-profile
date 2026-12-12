@@ -763,7 +763,12 @@ and marked `⌂`), each account's Chromes after its profiles:
   started from inside another one, which shares that one's scope, and for
   one started inside a scope by a process still in it (a tmux server
   started from another Claude puts its panes' sessions in that Claude's
-  scope): the limit shown is then on them all together.
+  scope): the limit shown is then on them all together. A Claude that a
+  session in a scope of its own runs for itself, by a hook, a plugin or a
+  tool (`claude -p` or the Agent SDK), does not make that scope shared:
+  what it uses is in the session's row as well as its own, and is counted
+  once in the title's figures. Where the session has no scope of its own,
+  it is in its own row only.
 - **`MODEL`, `OUT`, `CTX`** come from the transcript: the model of the
   last request, the output tokens of the whole session, and the size of
   the conversation as the last request sent it (input and cached input).
@@ -2452,7 +2457,9 @@ Edit the file by hand:
   no `fresh` or `last_active`. And always: `account`;
   `scope` (its systemd scope, `""` for none); `limited` (the scope is one
   claude-profile made, inside `claude.slice`); `scope_shared_with` (how
-  many other sessions run in that scope); `usage_from` (`scope` when the
+  many other sessions run in that scope, with those run through `claude -p`
+  or the Agent SDK, whose numbers are also in those of the session they run
+  for when its `usage_from` is `scope`); `usage_from` (`scope` when the
   numbers are the scope's cgroup's, `processes` when they are the
   session's processes added up, `""` for a suspended session, whose
   usage keys are all 0 or `null`); `cpu_usec` (CPU time so far),

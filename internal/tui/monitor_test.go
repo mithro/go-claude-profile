@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -444,6 +445,13 @@ func TestMonitorTitle(t *testing.T) {
 	if got, want := m.Title(), "claude monitor: 3 running, 1 busy, 1 waiting, 12% CPU, 3.0G"; got != want {
 		t.Errorf("title %q, want %q", got, want)
 	}
+	// A helper in another session's scope runs, but what it uses is in that
+	// session's numbers already.
+	snap.Sessions[1].CPUPercent, snap.Sessions[1].MemoryBytes, snap.Sessions[1].Counted = &pct, 1<<30, true
+	m.Update(MsgMonitor{Snap: snap, Full: true})
+	if got, want := m.Title(), "claude monitor: 3 running, 1 busy, 1 waiting, 12% CPU, 3.0G"; got != want {
+		t.Errorf("title with a helper %q, want %q", got, want)
+	}
 	// A suspended session is counted apart, and is not running.
 	snap.Sessions[2].State = sessions.Suspended
 	m.Update(MsgMonitor{Snap: snap, Full: true})
@@ -641,6 +649,12 @@ func TestMonitorHelp(t *testing.T) {
 	s := stripSGR(strings.Join(m.View(), "\n"))
 	if !strings.Contains(s, "Keys") || !strings.Contains(s, "Symbols") {
 		t.Errorf("the help:\n%s", s)
+	}
+	// Every letter of the session's menu is in the help.
+	for _, r := range menuKeys {
+		if !slices.ContainsFunc(monitorKeys, func(k helpKey) bool { return slices.Contains(strings.Fields(k.Key), string(r)) }) {
+			t.Errorf("the help lacks the menu's %q", r)
+		}
 	}
 	for _, l := range marks.Legend() {
 		if !strings.Contains(s, l.Word) || !strings.Contains(s, l.Meaning) {

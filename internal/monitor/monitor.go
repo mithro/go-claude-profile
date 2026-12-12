@@ -51,14 +51,23 @@ type Session struct {
 	Limited bool   `json:"limited"`
 	// SharedWith is how many other sessions run in the same scope (a
 	// session started from inside another): the limits are then on them
-	// all together, and each one's numbers are its processes'.
+	// all together, and each one's numbers are its processes', except
+	// where the others are only its helpers (Sharers).
 	SharedWith int `json:"scope_shared_with"`
+	// Sharers is SharedWith without the session's own helpers: a Claude
+	// run for it by a hook, a plugin or a tool (helper) is one of its
+	// processes. For a helper it is every other session.
+	Sharers int `json:"-"`
 	// OwnScope: the scope is claude-profile's (Limited), no other session
-	// runs in it, and the session was not started inside it by a process
-	// there (a tmux server started from another Claude), so its limits and
-	// numbers are this session's alone. Inside is that process, by PID and
-	// command name, when there is one. None of them is in the JSON.
-	OwnScope   bool   `json:"-"`
+	// shares it (Sharers), and the session was not started inside it by a
+	// process there (a tmux server started from another Claude), so its
+	// limits and numbers are this session's alone. Inside is that process,
+	// by PID and command name, when there is one. None of them is in the
+	// JSON.
+	OwnScope bool `json:"-"`
+	// Counted: it is a helper in the scope of a session whose numbers are
+	// that scope's, so its own are in them already.
+	Counted    bool   `json:"-"`
 	Inside     int    `json:"-"`
 	InsideComm string `json:"-"`
 	UsageFrom  string `json:"usage_from"`
@@ -246,6 +255,12 @@ func (m *Monitor) transcript(dir, id string) string {
 // relabelAfter is how long a label read from a transcript is kept.
 const relabelAfter = time.Minute
 
+// helper reports whether s is a Claude run through claude -p or the Agent
+// SDK, so by a program: Claude Code registers those with an entrypoint of
+// sdk-…. Its parent is no guide: a hook that runs one in
+// the background has often ended by the time it is seen.
+func helper(s sessions.Session) bool { return strings.HasPrefix(s.Entrypoint, "sdk-") }
+
 // Take makes one reading.
 func (m *Monitor) Take(in Input) Snapshot {
 	snap := Snapshot{TakenAt: in.Now, Installed: in.Installed, Profiles: []Slice{}, Sessions: []Session{}}
@@ -259,7 +274,7 @@ func (m *Monitor) Take(in Input) Snapshot {
 		children[p.ppid] = append(children[p.ppid], p.pid)
 	}
 	mains := map[int]bool{}
-	inScope := map[string]int{}
+	inScope, helpers := map[string]int{}, map[string]int{}
 	cgroups := map[int]string{}
 	for _, s := range in.Live {
 		mains[s.PID] = true
@@ -267,6 +282,9 @@ func (m *Monitor) Take(in Input) Snapshot {
 		cgroups[s.PID] = cg
 		if strings.HasSuffix(cg, ".scope") {
 			inScope[cg]++
+			if helper(s) {
+				helpers[cg]++
+			}
 		}
 	}
 	seen := map[string]bool{}
@@ -285,7 +303,11 @@ func (m *Monitor) Take(in Input) Snapshot {
 			s.Scope = filepath.Base(cg)
 			s.Limited = strings.Contains(cg, "/claude.slice/")
 			s.SharedWith = inScope[cg] - 1
-			if s.Limited && s.SharedWith == 0 {
+			s.Sharers = s.SharedWith
+			if !helper(live) {
+				s.Sharers -= helpers[cg]
+			}
+			if s.Limited && s.Sharers == 0 {
 				anc, comm, ok := ancestorIn(filepath.Join(in.CgroupRoot, cg), in.ProcRoot, live.PID)
 				s.OwnScope, s.Inside, s.InsideComm = ok && anc == 0, anc, comm
 			}
@@ -313,6 +335,16 @@ func (m *Monitor) Take(in Input) Snapshot {
 			paths = append(append(paths, s.Transcript), agents[live.ID]...)
 		}
 		snap.Sessions = append(snap.Sessions, s)
+	}
+	owned := map[string]bool{}
+	for _, s := range snap.Sessions {
+		if s.OwnScope {
+			owned[cgroups[s.PID]] = true
+		}
+	}
+	for i := range snap.Sessions {
+		s := &snap.Sessions[i]
+		s.Counted = !s.OwnScope && owned[cgroups[s.PID]]
 	}
 	suspended := map[string]int{}
 	for _, held := range in.Suspended {
