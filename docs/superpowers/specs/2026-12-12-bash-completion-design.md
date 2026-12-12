@@ -63,8 +63,7 @@ sessions, Chromes) complete as they do for other tools.
 - Installed two ways: the .deb ships
   `/usr/share/bash-completion/completions/{claude-profile,claude-chrome,claude}`
   (bash-completion loads a file by the command's name on first Tab), and
-  `setup install` writes one file per `claude-XXX` link it makes (and for
-  `cc` where it has one) in
+  `setup install` writes one file per `claude-XXX` link it makes in
   `$XDG_DATA_HOME/bash-completion/completions/` (default
   `~/.local/share/…`); `setup status` reports them and `setup uninstall`
   removes them. `claude-profile completion bash` also prints the script
@@ -80,6 +79,8 @@ sessions, Chromes) complete as they do for other tools.
   the link's name; files it writes carry the "Managed by claude-profile"
   marker, and only marked files are rewritten or removed, as the slice
   units are.
+- `cc` is the user's own link (setup makes none), so setup writes no
+  file for it; the README gives the one line that adds it.
 - Errors in the callback print nothing and exit 0: a Tab shows no error.
 - Tests: the callback's answers for each position (Go unit tests), and the
   script itself in a real bash with `COMP_WORDS`/`COMP_CWORD` set and the
