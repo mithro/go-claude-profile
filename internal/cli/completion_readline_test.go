@@ -1,0 +1,172 @@
+package cli
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// readlineShell is an interactive bash on a pseudo-terminal, completing
+// through readline as a person's Tab does. claude-profile in it is this
+// test binary (TestMain), over a fake home.
+type readlineShell struct {
+	t    *testing.T
+	term *terminal
+	read int // how much of the terminal's output has been looked at
+}
+
+// lineMark is what Ctrl-X p makes the shell print: readline's line.
+var lineMark = regexp.MustCompile(`<<line:(.*?)>>\r?\n`)
+
+func startReadlineShell(t *testing.T, home, rc string) *readlineShell {
+	t.Helper()
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("no bash")
+	}
+	term := openTerminal(t)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(home, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(self, filepath.Join(bin, "claude-profile")); err != nil {
+		t.Fatal(err)
+	}
+	rcFile := filepath.Join(home, "rc.bash")
+	head := "PS1='$ '\nbind 'set bell-style none'\nbind -x '\"\\C-xp\": printf \"<<line:%s>>\\n\" \"$READLINE_LINE\"'\n"
+	if err := os.WriteFile(rcFile, []byte(head+rc+"\nprintf '<<ready>>\\n'\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(bash, "--noprofile", "--rcfile", rcFile, "-i")
+	cmd.Dir = home
+	cmd.Env = []string{"HOME=" + home, "PATH=" + bin + ":/usr/bin:/bin", "TERM=xterm", "INPUTRC=/dev/null",
+		"XDG_CONFIG_HOME=" + filepath.Join(home, ".config"), "XDG_STATE_HOME=" + filepath.Join(home, ".local", "state"),
+		runAsToolEnv + "=1"}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = term.tty, term.tty, term.tty
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cmd.Process.Kill()
+		cmd.Wait()
+	})
+	s := &readlineShell{t: t, term: term}
+	if !term.shown("<<ready>>", nil) {
+		t.Fatalf("the shell did not start:\n%s", lastFrame(term.screen()))
+	}
+	s.read = len(term.screen())
+	return s
+}
+
+// complete types text, then tabs Tabs, and returns readline's line; the
+// line is cleared after.
+func (s *readlineShell) complete(text string, tabs int) string {
+	s.t.Helper()
+	keys := text + strings.Repeat("\t", tabs) + "\x18p"
+	if _, err := s.term.master.Write([]byte(keys)); err != nil {
+		s.t.Fatal(err)
+	}
+	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		out := s.term.screen()
+		if m := lineMark.FindStringSubmatchIndex(out[s.read:]); m != nil {
+			line := out[s.read+m[2] : s.read+m[3]]
+			s.read += m[1]
+			// Ctrl-A Ctrl-K: an empty line for the next case.
+			s.term.master.Write([]byte("\x01\x0b"))
+			return line
+		}
+	}
+	s.t.Fatalf("%q: readline's line was never printed:\n%s", text, lastFrame(s.term.screen()[s.read:]))
+	return ""
+}
+
+// readlineHome is a fake home with the profiles work and me@example.com,
+// and three sessions in work, one named with a colon.
+func readlineHome(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	write := func(path, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(home, ".claude-work", ".claude.json"), `{"oauthAccount": {"emailAddress": "work@example.org"}}`)
+	write(filepath.Join(home, ".claude-me@example.com", ".claude.json"), `{"oauthAccount": {"emailAddress": "me@example.com"}}`)
+	for i, name := range []string{"fix the build", "fix the tests", "release:v2"} {
+		id := fmt.Sprintf("%08d-0000-4000-8000-000000000000", i)
+		write(filepath.Join(home, ".claude-work", "projects", "-src", id+".jsonl"),
+			`{"type":"custom-title","customTitle":"`+name+`","sessionId":"`+id+`"}`+"\n")
+	}
+	return home
+}
+
+// What a Tab leaves on readline's line, in a real interactive bash, with
+// and without bash-completion loaded.
+func TestReadlineCompletion(t *testing.T) {
+	script := completionScriptFile(t)
+	cases := []struct{ typed, want string }{
+		// What readline replaces after = and : is empty: nothing doubles.
+		{"claude-profile sessions --state=", "claude-profile sessions --state="},
+		{"claude-profile sessions --state=r", "claude-profile sessions --state=running "},
+		{"claude-profile doctor --configs=s", "claude-profile doctor --configs=skip "},
+		{"claude-work --resume release:", "claude-work --resume release:v2 "},
+		// readline replaces @ex, not ex (bash's special prefix).
+		{"claude-profile show me@ex", "claude-profile show me@example.com "},
+		{"claude-profile show me@", "claude-profile show me@example.com "},
+		{"claude-profile run --profile=me@", "claude-profile run --profile=me@example.com "},
+		// Names with spaces: escaped, quoted, and step by step.
+		{"claude-work --resume fix\\ the\\ b", "claude-work --resume fix\\ the\\ build "},
+		{"claude-work --resume 'fix the b", "claude-work --resume 'fix the build' "},
+		{"claude-work --resume \"fix the b", "claude-work --resume \"fix the build\" "},
+		{"claude-work --resume fi", "claude-work --resume fix\\ the\\ "},
+		{"claude-work --resume fix\\ the\\ t", "claude-work --resume fix\\ the\\ tests "},
+		{"claude-profile li", "claude-profile li"},
+		{"claude-profile lis", "claude-profile list "},
+	}
+	for _, bc := range []bool{false, true} {
+		rc := ""
+		if bc {
+			if _, err := os.Stat(bashCompletionFile); err != nil {
+				t.Logf("no %s: the cases with it are skipped", bashCompletionFile)
+				continue
+			}
+			rc = "source " + bashCompletionFile + "\n"
+		}
+		rc += "source " + script + "\ncomplete -F _claude_launcher_complete claude-work\n"
+		sh := startReadlineShell(t, readlineHome(t), rc)
+		for _, c := range cases {
+			if got := sh.complete(c.typed, 1); got != c.want {
+				t.Errorf("bash-completion %v: %q then Tab: %q, want %q", bc, c.typed, got, c.want)
+			}
+		}
+	}
+}
+
+// completionScriptFile is completion bash's output, in a file.
+func completionScriptFile(t *testing.T) string {
+	t.Helper()
+	f := newFixture(t)
+	if code := f.run("claude-profile", "completion", "bash"); code != 0 {
+		t.Fatalf("completion bash: exit %d", code)
+	}
+	path := filepath.Join(t.TempDir(), "completion.bash")
+	if err := os.WriteFile(path, f.out.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}

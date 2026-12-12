@@ -8,70 +8,126 @@
 # but claude-profile… the program starts Claude. claude-profile is the one
 # set in _claude_profile_bin, else the one on PATH, else the package's.
 
-# _claude_profile_words sets words and cword (local in the caller) to the
-# words on the line up to the cursor's, with words that bash split at =, :
-# and @ joined again: a profile may be called me@example.com. Words are
-# joined where the line has no space between them. (bash-completion's
-# _get_comp_words_by_ref -n =:@ is not used: it does not join at @, and
-# this works without bash-completion.)
-_claude_profile_words() {
-    local line=${COMP_LINE:0:COMP_POINT} off=0 n=-1 i w gap
-    words=()
-    for ((i = 0; i <= COMP_CWORD; i++)); do
-        w=${COMP_WORDS[i]}
-        gap=0
-        while ((off < ${#line})) && [[ ${line:off:1} == [[:space:]] ]]; do
-            ((off++))
-            gap=1
-        done
-        if ((n < 0 || gap)); then
-            words[++n]=$w
-        else
-            words[n]+=$w
+# _claude_profile_line reads the line up to the cursor as bash and readline
+# do, and sets, in the caller's locals:
+#   words   the words, with their quotes and backslashes taken out (the
+#           last is the one being completed): what the program is given;
+#   prefix  the start of the last word that readline does not replace: up
+#           to the last break character in it ($COMP_WORDBREAKS: = and :
+#           by default), and up to before it for @, which bash keeps in
+#           the text it replaces (of me@ex, "me"); up to an open quote;
+#   quote   the quote the last word is open in, if any.
+# COMP_WORDS is not used: bash splits it at the break characters, and its
+# last word is not always what readline replaces.
+_claude_profile_line() {
+    local line=${COMP_LINE:0:COMP_POINT} breaks=${COMP_WORDBREAKS-$' \t\n"\'@><=;|&(:'}
+    local i c n=${#line} w= inword=0 esc=0 qprefix=
+    words=() prefix= quote=
+    for ((i = 0; i < n; i++)); do
+        c=${line:i:1}
+        if ((esc == 1)); then
+            esc=0
+            w+=$c
+            continue
         fi
-        ((off += ${#w}))
+        if ((esc == 2)); then
+            # In "…", a backslash quotes only $ ` " \.
+            esc=0
+            [[ $c == [\$\`\"\\] ]] || w+='\'
+            w+=$c
+            continue
+        fi
+        case $quote in
+        "'")
+            if [[ $c == "'" ]]; then quote=; else w+=$c; fi
+            continue
+            ;;
+        '"')
+            case $c in
+            '\') esc=2 ;;
+            '"') quote= ;;
+            *) w+=$c ;;
+            esac
+            continue
+            ;;
+        esac
+        case $c in
+        [[:space:]])
+            if ((inword)); then
+                words+=("$w")
+                w= inword=0
+            fi
+            prefix=
+            continue
+            ;;
+        '\') esc=1 ;;
+        "'" | '"')
+            quote=$c
+            qprefix=$w
+            ;;
+        *)
+            w+=$c
+            if [[ $breaks == *"$c"* ]]; then
+                if [[ $c == [@\$] ]]; then prefix=${w%?}; else prefix=$w; fi
+            fi
+            ;;
+        esac
+        inword=1
     done
-    cword=$n
+    words+=("$w")
+    if [[ $quote ]]; then
+        prefix=$qprefix
+    fi
 }
 
 # _claude_profile_reply runs "$@" with the words on the line after it and
-# turns its answer, one candidate per line, into COMPREPLY. __file__ and
+# turns its answer, one candidate per line, into COMPREPLY: each without
+# the prefix readline keeps, and quoted as the word is (backslashes, or
+# nothing inside an open quote, which readline closes). __file__ and
 # __dir__ ask for file and directory names. A failure offers nothing.
 _claude_profile_reply() {
-    local words cword
-    _claude_profile_words
+    local words prefix quote
+    _claude_profile_line
     COMPREPLY=()
-    # What bash replaces is its own last word, which may be the end of
-    # ours (example.com of me@example.com): the rest is taken off each
-    # candidate.
-    local raw=${COMP_WORDS[COMP_CWORD]} full=${words[cword]} prefix=
-    if [[ $full == *"$raw" ]]; then
-        prefix=${full%"$raw"}
-    fi
-    # A word begun with a quote is looked up without it.
-    words[cword]=${full#[\"\']}
     local out
     out=$("$@" "${words[@]}" 2>/dev/null) || return 0
-    local c q
+    local c r rest=${words[${#words[@]} - 1]#"$prefix"} n=0 last=
     while IFS= read -r c; do
         case $c in
-        __file__)
+        __file__ | __dir__)
             compopt -o filenames 2>/dev/null
-            mapfile -t -O "${#COMPREPLY[@]}" COMPREPLY < <(compgen -f -- "$raw")
-            ;;
-        __dir__)
-            compopt -o filenames 2>/dev/null
-            mapfile -t -O "${#COMPREPLY[@]}" COMPREPLY < <(compgen -d -- "$raw")
+            if [[ $c == __file__ ]]; then
+                mapfile -t -O "${#COMPREPLY[@]}" COMPREPLY < <(compgen -f -- "$rest")
+            else
+                mapfile -t -O "${#COMPREPLY[@]}" COMPREPLY < <(compgen -d -- "$rest")
+            fi
             ;;
         ?*)
             [[ $c == "$prefix"* ]] || continue
-            printf -v q %q "${c#"$prefix"}"
-            COMPREPLY+=("$q")
+            r=${c#"$prefix"}
+            case $quote in
+            "'")
+                # A ' cannot be put inside '…'.
+                [[ $r == *"'"* ]] && continue
+                ;;
+            '"')
+                r=${r//\\/\\\\}
+                r=${r//\"/\\\"}
+                r=${r//\$/\\\$}
+                r=${r//\`/\\\`}
+                ;;
+            *)
+                [[ $r ]] && printf -v r %q "$r"
+                ;;
+            esac
+            COMPREPLY+=("$r")
+            ((n++))
+            last=$c
             ;;
         esac
     done <<<"$out"
     # A value goes straight after --flag= and PROPERTY=.
-    if ((${#COMPREPLY[@]} == 1)) && [[ ${COMPREPLY[0]} == *= ]]; then
+    if ((n == 1)) && [[ $last == *= ]]; then
         compopt -o nospace 2>/dev/null
     fi
     return 0

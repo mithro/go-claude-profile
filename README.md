@@ -177,6 +177,11 @@ A Tab never runs a launcher: the script asks `claude-profile` itself, by
 that name (the one on `PATH`, else `/usr/bin/claude-profile`), and that
 reads files only. A Tab that fails offers nothing and prints nothing.
 
+A name completes whole whatever it holds: `show me@ex` gives
+`show me@example.com`, `--profile=wo` gives `--profile=work`, and a
+session named `fix the build` completes as `fix\ the\ build`, or inside
+a quote you opened (`'fix the b` gives `'fix the build'`).
+
 The package installs the script for bash-completion as
 `/usr/share/bash-completion/completions/claude-profile`, `claude-chrome`
 and `claude`: bash-completion loads it on the first Tab after one of those

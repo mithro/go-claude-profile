@@ -79,13 +79,15 @@ func TestBashScript(t *testing.T) {
 	}{
 		{"subcommand", "_claude_profile_complete", "claude-profile", "claude-profile sh",
 			[]string{"claude-profile", "sh"}, "<show>\n", "__complete|--|claude-profile|sh|"},
-		// bash splits at @: what it replaces is "ex", the end of the word.
+		// readline replaces "@ex" (bash keeps @ in the text it replaces);
+		// bash-completion takes @ out of COMP_WORDBREAKS, and then it
+		// replaces the whole word (see TestReadlineCompletion).
 		{"at", "_claude_profile_complete", "claude-profile", "claude-profile show me@ex",
-			[]string{"claude-profile", "show", "me", "@", "ex"}, "<example.com>\n", "__complete|--|claude-profile|show|me@ex|"},
+			[]string{"claude-profile", "show", "me", "@", "ex"}, "<@example.com>\n", "__complete|--|claude-profile|show|me@ex|"},
 		{"equals", "_claude_profile_complete", "claude-profile", "claude-profile run --profile=wo",
 			[]string{"claude-profile", "run", "--profile", "=", "wo"}, "<work>\n<work2>\n", "__complete|--|claude-profile|run|--profile=wo|"},
 		{"equals alone", "_claude_profile_complete", "claude-profile", "claude-profile run --profile=",
-			[]string{"claude-profile", "run", "--profile", "="}, "<=work>\n", "__complete|--|claude-profile|run|--profile=|"},
+			[]string{"claude-profile", "run", "--profile", "="}, "<work>\n", "__complete|--|claude-profile|run|--profile=|"},
 		{"empty", "_claude_profile_complete", "claude-profile", "claude-profile show ",
 			[]string{"claude-profile", "show", ""}, "", "__complete|--|claude-profile|show||"},
 		{"file", "_claude_profile_complete", "claude-profile", "claude-profile x a",
@@ -115,8 +117,12 @@ func TestBashScript(t *testing.T) {
 				t.Errorf("%s (bash-completion %s): %v: %s", c.name, bc, err, stderr.String())
 				continue
 			}
-			if got := stdout.String(); got != c.want {
-				t.Errorf("%s (bash-completion %s): COMPREPLY %q, want %q", c.name, bc, got, c.want)
+			want := c.want
+			if c.name == "at" && bc == "1" {
+				want = "<me@example.com>\n"
+			}
+			if got := stdout.String(); got != want {
+				t.Errorf("%s (bash-completion %s): COMPREPLY %q, want %q", c.name, bc, got, want)
 			}
 			if stderr.Len() != 0 {
 				t.Errorf("%s (bash-completion %s): stderr %q", c.name, bc, stderr.String())

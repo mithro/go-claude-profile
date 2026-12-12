@@ -832,13 +832,19 @@ no longer makes are removed. `status` reports them with the links;
 `internal/cli/completion.bash`) for `claude-profile`, `claude-chrome`
 and the launchers. The package ships it as
 `/usr/share/bash-completion/completions/{claude-profile,claude-chrome,claude}`;
-setup writes the per-link files above. Each completion function joins the
-words bash split at `=`, `:` and `@` again (from `COMP_LINE`: a profile
-may be `me@example.com`), passes the words up to the cursor's to a hidden
-command and turns its answer, one candidate per line, into `COMPREPLY`,
-with the part bash did not split off taken off each candidate and each
-quoted for the shell. `__file__` and `__dir__` ask for file and directory
-names (`compgen`).
+setup writes the per-link files above. Each completion function reads
+`COMP_LINE` up to the cursor as bash does (`_claude_profile_line`; not
+`COMP_WORDS`, which bash splits at `=`, `:` and `@`): the words with
+their quotes and backslashes taken out, which it passes to a hidden
+command, and what readline will replace in the last one: after its last
+`COMP_WORDBREAKS` character, from the `@` itself for `@` (bash keeps it
+in the text it replaces), and after an open quote. It turns the answer,
+one candidate per line, into `COMPREPLY`: each without the part readline
+keeps, then backslash-quoted with `printf %q`, or as it is inside an open
+quote, which readline closes. `__file__` and `__dir__` ask for file and
+directory names (`compgen`). The tests type on a real interactive bash
+on a pseudo-terminal, with and without bash-completion (which takes `@`
+out of `COMP_WORDBREAKS`).
 
 - `claude-profile __complete -- WORDS…` completes against `profileTable()`;
   `claude-chrome __complete -- WORDS…` against `chromeTable()`;
