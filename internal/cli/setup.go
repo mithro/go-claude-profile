@@ -46,7 +46,21 @@ func setupUnits(d Deps, w *world) map[string]string {
 // run by, when that is a link with such a name to the same file (a
 // packaged claude-profile that links to a file named otherwise).
 func pluginsUnits(d Deps) (units map[string]string, refused string) {
-	program := ""
+	program, refused := toolProgram(d, "the service")
+	if refused != "" {
+		return nil, refused
+	}
+	units, err := setup.PluginsUpdateUnits(program)
+	if err != nil {
+		return nil, err.Error()
+	}
+	return units, ""
+}
+
+// toolProgram is the path that runs this program as the tool, for what
+// (the service, the completion files) to run it by, or why there is none:
+// see pluginsUnits.
+func toolProgram(d Deps, what string) (program, refused string) {
 	switch {
 	case launch.IsToolName(filepath.Base(d.Self)):
 		program = d.Self
@@ -56,14 +70,22 @@ func pluginsUnits(d Deps) (units map[string]string, refused string) {
 		}
 	}
 	if program == "" {
-		return nil, fmt.Sprintf("this program's file is %s, and it was not run through a path named %s… that leads to it (it was run as %s): the service runs it by a file name, and under any name but %s… it is a launcher; run setup install through a file or link named %s",
-			d.Self, toolName, cmp.Or(d.Argv0, "?"), toolName, toolName)
+		return "", fmt.Sprintf("this program's file is %s, and it was not run through a path named %s… that leads to it (it was run as %s): %s runs it by a file name, and under any name but %s… it is a launcher; run setup install through a file or link named %s",
+			d.Self, toolName, cmp.Or(d.Argv0, "?"), what, toolName, toolName)
 	}
-	units, err := setup.PluginsUpdateUnits(program)
-	if err != nil {
-		return nil, err.Error()
+	return program, ""
+}
+
+// completionFiles are the bash completion files setup install writes, by
+// file name: one per launcher link it makes (names), which loads the
+// script by the path toolProgram gives. None, and why, when there is no
+// such path: a launcher name would start Claude at every Tab.
+func completionFiles(d Deps, names []string) (map[string]string, string) {
+	program, refused := toolProgram(d, "the completion files")
+	if refused != "" {
+		return nil, refused
 	}
-	return units, ""
+	return setup.CompletionFiles(program, names), ""
 }
 
 // invokedPath is the absolute path the program was run by (argv[0], found
@@ -118,7 +140,9 @@ func cmdSetup(args []string, d Deps) int {
 // timer and service that run plugins update (enabled with the tmpfiles
 // timer), the tmpfiles.d rule and the launcher symlinks in link_dir: one claude-XXX
 // per profile and per config (launcherLinks), without those of its own
-// that are named after nothing now. With dryRun it fails if anything
+// that are named after nothing now; and a bash completion file for each
+// of those links (completionFiles), without its own files of links that
+// are gone. With dryRun it fails if anything
 // would change; either way it fails if a path is not ours: a file or
 // another program's link where a launcher link belongs is reported and
 // left as it is.
@@ -150,6 +174,17 @@ func setupApply(d Deps, w *world, dryRun bool) int {
 	if err != nil {
 		return fail(d, err)
 	}
+	// One bash completion file per launcher link it makes; the files of
+	// links that are gone go.
+	compDir := setup.CompletionDir(d.Env, w.home)
+	var comps managed.Result
+	var compsRemoved []string
+	compFiles, compRefused := completionFiles(d, names)
+	if compRefused == "" {
+		if comps, compsRemoved, err = setup.SyncCompletions(compDir, compFiles, dryRun); err != nil {
+			return fail(d, err)
+		}
+	}
 	// A link that cannot be made or removed is reported last: it stops
 	// nothing either.
 	var links setup.LinkResult
@@ -176,9 +211,16 @@ func setupApply(d Deps, w *world, dryRun bool) int {
 	report("not managed", links.Foreign)
 	report("kept", links.Kept)
 	reportRemovedLinks(d, removed, links.Removed)
+	report(written, comps.Written)
+	report("ok", comps.Unchanged)
+	report("not managed", comps.Foreign)
+	report(removed, compsRemoved)
 	_, refused := pluginsUnits(d)
 	if refused != "" {
 		fmt.Fprintf(d.Stdout, "%-12s %s (%s)\n", "not written", filepath.Join(slice.UnitDir(d.Env, w.home), setup.PluginsUpdateTimer), refused)
+	}
+	if compRefused != "" {
+		fmt.Fprintf(d.Stdout, "%-12s %s (%s)\n", "not written", filepath.Join(compDir, setup.CompletionGlob), compRefused)
 	}
 	if linksRead {
 		// Said, and no failure: there is nothing to mend.
@@ -213,8 +255,8 @@ func setupApply(d Deps, w *world, dryRun bool) int {
 			fmt.Fprintf(d.Stdout, "%-8s %s\n", "enabled", setup.PluginsUpdateTimer)
 		}
 	}
-	bad := len(units.Foreign)+len(rule.Foreign)+len(links.Foreign) > 0 || refused != ""
-	if dryRun && (units.Changed() || rule.Changed() || len(links.Created)+len(links.Removed) > 0) {
+	bad := len(units.Foreign)+len(rule.Foreign)+len(links.Foreign)+len(comps.Foreign) > 0 || refused != ""
+	if dryRun && (units.Changed() || rule.Changed() || comps.Changed() || len(links.Created)+len(links.Removed)+len(compsRemoved) > 0) {
 		bad = true
 	}
 	if linkErr != nil {
@@ -367,12 +409,16 @@ func setupUninstall(d Deps, w *world) int {
 	if err != nil {
 		return fail(d, err)
 	}
+	comps, err := managed.Remove(setup.CompletionDir(d.Env, w.home), setup.CompletionGlob)
+	if err != nil {
+		return fail(d, err)
+	}
 	var links setup.LinkResult
 	var linkErr error
 	if linksRead {
 		links, linkErr = setup.RemoveLinks(w.cfg.LinkDir, d.Self, keep, false)
 	}
-	for _, group := range [][]string{units, rules} {
+	for _, group := range [][]string{units, rules, comps} {
 		for _, p := range group {
 			fmt.Fprintf(d.Stdout, "%-12s %s\n", "removed", p)
 		}
