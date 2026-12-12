@@ -25,6 +25,8 @@ const tcpEstablished = "01"
 // request for work); one that has lost its login or its network holds none.
 // Connections of the processes it started are not counted: a session has
 // its own, and stays connected while the server that started it is not.
+// An error is that it could not be read (the process is gone, or neither
+// table of its sockets can be read), never that there is none.
 //
 // It is what the kernel says, not what the service says: a connection whose
 // other end went away without a word stays "established" until the kernel
@@ -48,13 +50,16 @@ func Connections(procRoot string, pid int) (int, error) {
 	if len(own) == 0 {
 		return 0, nil
 	}
-	n := 0
+	n, tables := 0, 0
+	var tableErr error
 	for _, table := range []string{"tcp", "tcp6"} {
 		// The process's own network namespace: /proc/net is the reader's.
 		data, err := os.ReadFile(filepath.Join(dir, "net", table))
 		if err != nil {
+			tableErr = err
 			continue // no IPv6, or a kernel without the table
 		}
+		tables++
 		sc := bufio.NewScanner(bytes.NewReader(data))
 		for sc.Scan() {
 			// sl local rem st tx:rx tr:when retrnsmt uid timeout inode …
@@ -66,6 +71,11 @@ func Connections(procRoot string, pid int) (int, error) {
 				n++
 			}
 		}
+	}
+	if tables == 0 {
+		// Sockets and no table to look them up in: not known, which is
+		// not "none".
+		return 0, tableErr
 	}
 	return n, nil
 }
@@ -120,4 +130,21 @@ func parent(procRoot string, pid int) int {
 	}
 	ppid, _ := strconv.Atoi(string(fields[1]))
 	return ppid
+}
+
+// Children are the processes that pid started itself and that are still
+// its own: those whose parent it is.
+func Children(procRoot string, pid int) []int {
+	entries, _ := os.ReadDir(procRoot)
+	var out []int
+	for _, e := range entries {
+		child, err := strconv.Atoi(e.Name())
+		if err != nil || child <= 0 {
+			continue
+		}
+		if parent(procRoot, child) == pid {
+			out = append(out, child)
+		}
+	}
+	return out
 }

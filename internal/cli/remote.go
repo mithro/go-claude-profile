@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"net"
@@ -125,7 +126,9 @@ type remoteReading struct {
 	// without one, and watchdog and refresh leave such a profile alone.
 	LoggedIn bool `json:"logged_in"`
 	// ActiveState is systemd's word for the unit: active, activating,
-	// inactive, failed, …; "" when systemd could not be asked.
+	// inactive, failed, …; "" when systemd could not be asked, or has no
+	// such unit (it then says inactive of it, which would read as a unit
+	// that is merely stopped).
 	ActiveState string `json:"active_state"`
 	// Enabled: the unit is started with the user manager.
 	Enabled bool `json:"enabled"`
@@ -143,6 +146,10 @@ type remoteReading struct {
 	// holds (remote.Connections); Connected is that there is one.
 	Connections int  `json:"connections"`
 	Connected   bool `json:"connected"`
+	// ConnectionsError is why the connections could not be read ("" when
+	// they were): Connections is then 0 and Connected false, and neither
+	// says anything.
+	ConnectionsError string `json:"connections_error"`
 	// Sessions is how many sessions the server started are running, and
 	// Active how many of them are not idle.
 	Sessions int `json:"sessions"`
@@ -158,7 +165,8 @@ func (r *remoteServer) env() []string { return launch.EnvList(r.d.Env) }
 // read asks systemd for the unit and /proc for its server.
 func (r *remoteServer) read() remoteReading {
 	out := remoteReading{Profile: r.p.Name, Unit: r.unit, LoggedIn: r.p.Account != ""}
-	shown, _ := r.d.output(r.d.Env, "systemctl", "--user", "show", "--property=ActiveState,MainPID,UnitFileState", r.unit)
+	missing := false
+	shown, _ := r.d.output(r.d.Env, "systemctl", "--user", "show", "--property=LoadState,ActiveState,MainPID,UnitFileState", r.unit)
 	for _, line := range strings.Split(string(shown), "\n") {
 		switch k, v, _ := strings.Cut(strings.TrimSpace(line), "="); k {
 		case "ActiveState":
@@ -167,7 +175,12 @@ func (r *remoteServer) read() remoteReading {
 			out.PID, _ = strconv.Atoi(v)
 		case "UnitFileState":
 			out.Enabled = v == "enabled" || v == "enabled-runtime"
+		case "LoadState":
+			missing = v == "not-found"
 		}
+	}
+	if missing {
+		out.ActiveState, out.PID, out.Enabled = "", 0, false
 	}
 	out.Installed = installedVersion(r.d, r.w, r.d.Env)
 	if out.PID <= 0 {
@@ -178,16 +191,35 @@ func (r *remoteServer) read() remoteReading {
 		out.BinaryDeleted = out.Version != "" && strings.HasSuffix(target, " (deleted)")
 	}
 	out.Outdated = out.BinaryDeleted || (out.Installed != "" && out.Version != "" && out.Version != out.Installed)
-	out.Connections, _ = remote.Connections(r.d.ProcRoot, out.PID)
+	if n, err := remote.Connections(r.d.ProcRoot, out.PID); err != nil {
+		out.ConnectionsError = err.Error()
+	} else {
+		out.Connections = n
+	}
 	out.Connected = out.Connections > 0
-	for _, s := range sessions.Live([]profile.Profile{r.p}, r.d.ProcRoot, nil) {
+	registered := map[int]bool{}
+	// Every profile's records: a session the server starts for a project
+	// can keep its record in another profile's directory than the server's.
+	for _, s := range sessions.Live(r.w.profiles, r.d.ProcRoot, nil) {
 		// A session started by hand in the same profile is not the
 		// server's: a restart of the unit does not end it.
 		if !remote.Below(r.d.ProcRoot, s.PID, out.PID) {
 			continue
 		}
+		registered[s.PID] = true
 		out.Sessions++
 		if s.Status != "idle" {
+			out.Active++
+		}
+	}
+	// A Claude Code the server started that has not written its record
+	// yet is a session just starting: in use, whatever it goes on to say.
+	for _, pid := range remote.Children(r.d.ProcRoot, out.PID) {
+		if registered[pid] {
+			continue
+		}
+		if target, err := os.Readlink(filepath.Join(r.d.ProcRoot, strconv.Itoa(pid), "exe")); err == nil && sessions.VersionOf(target) != "" {
+			out.Sessions++
 			out.Active++
 		}
 	}
@@ -223,13 +255,17 @@ func (r *remoteServer) status(asJSON bool) int {
 		version = "unknown version"
 	}
 	switch {
+	case st.BinaryDeleted && st.Installed == "":
+		version += " (deleted)"
 	case st.BinaryDeleted:
 		version += " (deleted; installed: " + st.Installed + ")"
 	case st.Outdated:
 		version += " (installed: " + st.Installed + ")"
 	}
 	say("server       PID %d, Claude Code %s", st.PID, version)
-	if st.Connected {
+	if st.ConnectionsError != "" {
+		say("connection   unknown (cannot be read: %s)", st.ConnectionsError)
+	} else if st.Connected {
 		say("connection   connected (%s)", countOf(st.Connections, "connection"))
 	} else {
 		say("connection   not connected")
@@ -251,14 +287,42 @@ type remoteRecord struct {
 	Strikes int `json:"strikes,omitempty"`
 	// OutdatedSince is when refresh first found it on an old Claude Code.
 	OutdatedSince time.Time `json:"outdated_since,omitzero"`
+
+	// The rest is about the unit, not one process, and is kept when the
+	// server is another process: it is what stops a restart that did not
+	// help from being made again and again.
+
+	// Restarts is how many times in a row the watchdog restarted the unit
+	// without a run in between that found it connected, and LastRestart
+	// when it last did.
+	Restarts    int       `json:"watchdog_restarts,omitempty"`
+	LastRestart time.Time `json:"last_watchdog_restart,omitzero"`
+	// RefreshedFor is the installed Claude Code that refresh last
+	// restarted the unit to get onto.
+	RefreshedFor string `json:"refreshed_for,omitempty"`
+}
+
+// remoteBackoff is how long after its last restart of the unit the
+// watchdog leaves it alone, when that was its restarts-th in a row that
+// did not get the server connected: 20 minutes after the first, twice as
+// long after each one more, and never more than 6 hours.
+func remoteBackoff(restarts int) time.Duration {
+	wait := 10 * time.Minute
+	for range restarts {
+		if wait *= 2; wait >= 6*time.Hour {
+			return 6 * time.Hour
+		}
+	}
+	return wait
 }
 
 func (r *remoteServer) recordPath() string {
 	return filepath.Join(pluginsStateDir(r.w), "remote-"+r.p.Name+".json")
 }
 
-// record is the record kept for the process pid; an empty one when none is
-// kept, it cannot be read, or it is another process's.
+// record is the record kept, for the process pid: what is kept about
+// another process (or about one whose start time cannot be read, which may
+// be another) is left out, and what is kept about the unit is not.
 func (r *remoteServer) record(pid int) remoteRecord {
 	start, _ := sessions.StartTime(r.d.ProcRoot, pid)
 	fresh := remoteRecord{PID: pid, ProcStart: start}
@@ -267,7 +331,11 @@ func (r *remoteServer) record(pid int) remoteRecord {
 		return fresh
 	}
 	var rec remoteRecord
-	if json.Unmarshal(data, &rec) != nil || rec.PID != pid || rec.ProcStart != start {
+	if json.Unmarshal(data, &rec) != nil {
+		return fresh
+	}
+	if rec.PID != pid || rec.ProcStart != start || start == "" {
+		fresh.Restarts, fresh.LastRestart, fresh.RefreshedFor = rec.Restarts, rec.LastRestart, rec.RefreshedFor
 		return fresh
 	}
 	return rec
@@ -290,9 +358,15 @@ func (r *remoteServer) save(rec remoteRecord) error {
 	return os.Rename(tmp, path)
 }
 
+// errRemoteBusy is lock's when it was told not to wait and another run
+// holds the lock.
+var errRemoteBusy = errors.New("another run holds the lock")
+
 // lock makes watchdog and refresh of one profile run one at a time: both
-// read and write the record, and both restart the unit.
-func (r *remoteServer) lock() (unlock func(), err error) {
+// read and write the record, and both restart the unit. With wait unset
+// it gives errRemoteBusy instead of waiting for the other run: the
+// watchdog's next run is minutes away, and runs that wait pile up.
+func (r *remoteServer) lock(wait bool) (unlock func(), err error) {
 	dir := pluginsStateDir(r.w)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
@@ -301,8 +375,15 @@ func (r *remoteServer) lock() (unlock func(), err error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+	how := syscall.LOCK_EX
+	if !wait {
+		how |= syscall.LOCK_NB
+	}
+	if err := syscall.Flock(int(f.Fd()), how); err != nil {
 		f.Close()
+		if !wait && errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, errRemoteBusy
+		}
 		return nil, err
 	}
 	return func() { f.Close() }, nil
@@ -358,7 +439,11 @@ func (r *remoteServer) watchdog(strikes int, probe string) int {
 	if !r.loggedIn() {
 		return exitOK
 	}
-	unlock, err := r.lock()
+	unlock, err := r.lock(false)
+	if errors.Is(err, errRemoteBusy) {
+		r.note("another watchdog or refresh of profile %s is running: nothing is checked this time", r.p.Name)
+		return exitOK
+	}
 	if err != nil {
 		return fail(r.d, err)
 	}
@@ -385,8 +470,8 @@ func (r *remoteServer) watchdog(strikes int, probe string) int {
 	}
 	rec := r.record(st.PID)
 	if st.Connected {
-		if rec.Strikes != 0 {
-			rec.Strikes = 0
+		if rec.Strikes != 0 || rec.Restarts != 0 {
+			rec.Strikes, rec.Restarts, rec.LastRestart = 0, 0, time.Time{}
 			if err := r.save(rec); err != nil {
 				return fail(r.d, err)
 			}
@@ -394,8 +479,20 @@ func (r *remoteServer) watchdog(strikes int, probe string) int {
 		r.note("%s is connected (%s)", r.unit, countOf(st.Connections, "connection"))
 		return exitOK
 	}
+	if st.ConnectionsError != "" {
+		// Not known is not "none": no strike, and a failure to be seen.
+		return fail(r.d, fmt.Errorf("the connections of %s (PID %d) cannot be read: %s", r.unit, st.PID, st.ConnectionsError))
+	}
 	if !r.online(probe) {
 		r.note("%s is not connected and %s cannot be reached: the network is down, nothing is restarted", r.unit, probe)
+		// Strikes are runs in a row: one before the network went down
+		// does not count with one after it came back.
+		if rec.Strikes != 0 {
+			rec.Strikes = 0
+			if err := r.save(rec); err != nil {
+				return fail(r.d, err)
+			}
+		}
 		return exitOK
 	}
 	rec.Strikes++
@@ -406,11 +503,39 @@ func (r *remoteServer) watchdog(strikes int, probe string) int {
 		}
 		return exitOK
 	}
+	// A restart that did not get it connected is not made again at once:
+	// a login that has lapsed, or a proxy on this machine (whose
+	// connections do not count), is not put right by another one, and
+	// each one ends the sessions. It is a failure, so that it is seen.
+	now := r.d.now()
+	// A last restart in the future (the clock was set back) was just now,
+	// and is kept as that: the wait is then no longer than it should be.
+	if rec.LastRestart.After(now) {
+		rec.LastRestart = now.UTC().Truncate(time.Second)
+	}
+	if wait := remoteBackoff(rec.Restarts) - now.Sub(rec.LastRestart); rec.Restarts > 0 && wait > 0 {
+		if err := r.save(rec); err != nil {
+			return fail(r.d, err)
+		}
+		return fail(r.d, fmt.Errorf("%s is still not connected after %s by the watchdog, while %s can be reached: it is not restarted again for %s (is profile %s's login still good? try: journalctl --user -u %s)",
+			r.unit, countOf(rec.Restarts, "restart"), probe, wait.Round(time.Minute), r.p.Name, r.unit))
+	}
 	why := fmt.Sprintf("its server held no connection in %s while %s could be reached", countOf(rec.Strikes, "check"), probe)
 	if st.Active > 0 {
 		why += fmt.Sprintf("; %s not idle ends with it", countOf(st.Active, "session"))
 	}
+	// Written before the restart: afterwards the server is another
+	// process, and a run that follows at once must find the count.
+	before := rec
+	rec.Strikes, rec.Restarts, rec.LastRestart = 0, rec.Restarts+1, now.UTC().Truncate(time.Second)
+	if err := r.save(rec); err != nil {
+		return fail(r.d, err)
+	}
 	if err := r.systemctl("restart", why); err != nil {
+		// No restart was made: none is counted, and the next run tries.
+		if saveErr := r.save(before); saveErr != nil {
+			warn(r.d, "%v", saveErr)
+		}
 		return fail(r.d, err)
 	}
 	return exitOK
@@ -434,7 +559,7 @@ func (r *remoteServer) refresh(forceAfter time.Duration) int {
 	if cmdPlugins([]string{"update", r.p.Name}, r.d) != exitOK {
 		failed = true
 	}
-	unlock, err := r.lock()
+	unlock, err := r.lock(true)
 	if err != nil {
 		return fail(r.d, err)
 	}
@@ -450,6 +575,9 @@ func (r *remoteServer) refresh(forceAfter time.Duration) int {
 
 func (r *remoteServer) restartIfOutdated(forceAfter time.Duration) error {
 	st := r.read()
+	if st.ActiveState == "" {
+		return fmt.Errorf("systemd did not say what state %s is in", r.unit)
+	}
 	if st.ActiveState != "active" || st.PID <= 0 {
 		// Its next start is on the installed Claude Code anyway.
 		r.note("%s is not running: nothing to restart", r.unit)
@@ -458,14 +586,22 @@ func (r *remoteServer) restartIfOutdated(forceAfter time.Duration) error {
 	rec := r.record(st.PID)
 	if !st.Outdated {
 		r.note("%s runs the installed Claude Code (%s)", r.unit, st.Version)
-		if !rec.OutdatedSince.IsZero() {
-			rec.OutdatedSince = time.Time{}
+		if !rec.OutdatedSince.IsZero() || rec.RefreshedFor != "" {
+			rec.OutdatedSince, rec.RefreshedFor = time.Time{}, ""
 			return r.save(rec)
 		}
 		return nil
 	}
+	// Restarted for this very version already, and still not on it: the
+	// unit starts another Claude Code than the one that is installed here
+	// (a path of its own), and one more restart changes nothing.
+	if st.Installed != "" && rec.RefreshedFor == st.Installed {
+		return fmt.Errorf("%s was restarted to get onto Claude Code %s and still runs %s: it is not restarted again (does the unit start the installed claude?)",
+			r.unit, st.Installed, st.Version)
+	}
 	now := r.d.now()
-	if rec.OutdatedSince.IsZero() {
+	// Since a time in the future (the clock was set back) is since now.
+	if rec.OutdatedSince.IsZero() || rec.OutdatedSince.After(now) {
 		rec.OutdatedSince = now.UTC().Truncate(time.Second)
 		if err := r.save(rec); err != nil {
 			return err
@@ -476,12 +612,27 @@ func (r *remoteServer) restartIfOutdated(forceAfter time.Duration) error {
 		change = fmt.Sprintf("it runs Claude Code %s, whose file an update deleted", st.Version)
 	}
 	waited := now.Sub(rec.OutdatedSince)
+	why := ""
 	switch {
 	case st.idle():
-		return r.systemctl("restart", change+", and no session is in use")
+		why = change + ", and no session is in use"
 	case waited >= forceAfter:
-		return r.systemctl("restart", fmt.Sprintf("%s, for %s now; %s not idle ends with it",
-			change, waited.Round(time.Minute), countOf(st.Active, "session")))
+		why = fmt.Sprintf("%s, for %s now; %s not idle ends with it", change, waited.Round(time.Minute), countOf(st.Active, "session"))
+	}
+	if why != "" {
+		before := rec
+		rec.RefreshedFor = st.Installed
+		if err := r.save(rec); err != nil {
+			return err
+		}
+		if err := r.systemctl("restart", why); err != nil {
+			// No restart was made: the next run tries again.
+			if saveErr := r.save(before); saveErr != nil {
+				warn(r.d, "%v", saveErr)
+			}
+			return err
+		}
+		return nil
 	}
 	r.note("%s is out of date (%s) but %s not idle: it is restarted when idle, or in %s whatever runs",
 		r.unit, change, countOf(st.Active, "session"), (forceAfter - waited).Round(time.Minute))

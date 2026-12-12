@@ -2016,7 +2016,9 @@ RestartSec=30
 WantedBy=default.target
 ```
 
-The server is the unit's main process. What is said of it is read from
+The server is the unit's main process: the unit must start `claude`
+itself, not a shell or another program that starts it (the version and
+the connections read would be that program's). What is said of it is read from
 systemd (`systemctl --user show`) and from `/proc`; no request is made in
 the account's name, and the profile's login is never read.
 
@@ -2025,12 +2027,17 @@ the account's name, and the profile's login is never read.
   (it waits on a long-lived request for work, so a connected server
   always holds one). The connections of the sessions it started are not
   counted. It is what the kernel says: a connection whose other end went
-  away without a word still counts until the kernel gives up on it.
-- **Its sessions** are the running sessions of the profile that the
-  server started (`claude` processes below it). One started by hand in
+  away without a word still counts until the kernel gives up on it. A
+  server that reaches the internet only through a proxy on this machine
+  holds none that counts, and is never seen as connected: the watchdog
+  is not for such a machine.
+- **Its sessions** are the running sessions that the server started
+  (`claude` processes below it), whichever profile's directory holds
+  their records. One started by hand in
   the same profile is not counted: a restart of the unit does not end it.
   A session is **idle** when Claude Code's own record says `idle`; busy,
-  waiting for an answer, and just started all count as not idle.
+  waiting for an answer, and just started all count as not idle, and so
+  does a Claude Code the server started that has written no record yet.
 - **Out of date** means it runs another Claude Code than the installed
   one, or one whose file an update has deleted (see [Sessions on an old
   Claude Code](#sessions-on-an-old-claude-code)).
@@ -2064,15 +2071,28 @@ network is up. Run it every few minutes.
   the network is up, gets a strike. At `--strikes` strikes in a row (2)
   the unit is restarted. One strike is not enough: a run can fall just
   after the server's start. Strikes are counted for one server process,
-  and a run that finds it connected clears them.
+  and a run that finds it connected, or the network down, clears them.
+- A restart that does not get the server connected is not made again at
+  once. After the watchdog's first restart the next is at least 20
+  minutes later, the one after that 40 minutes, doubling up to 6 hours,
+  until a run finds the server connected. The runs in between exit 1
+  and say so (`still not connected after 2 restarts by the watchdog …`):
+  a login that has lapsed looks like this, and no restart puts it right.
 - **The network is up** when a TCP connection to `--probe`
-  (`api.anthropic.com:443`) is made within 10 seconds. While it is not,
+  (`api.anthropic.com:443`) is made within 10 seconds, directly: a
+  machine that reaches the internet only through a proxy is always
+  "down" to it, and its server is never restarted. While it is not,
   nothing is started, restarted or counted: the server reconnects by
   itself when the network is back.
 - Left alone, with a line that says so and exit 0: a profile that is not
   logged in, a unit that is not enabled (`systemctl --user disable` it to
   keep it down), and a unit in between states (`activating`, …).
-- Exit 1 when systemd cannot be asked or a start or restart fails.
+- Exit 1 when systemd cannot be asked or has no unit of that name, a
+  start or restart fails, or a restart is being held back as above.
+- A run that finds another `watchdog` of the same profile, or a
+  `refresh` at its restart step, checks nothing and exits 0.
+- Exit 1, with no strike, when the server's connections cannot be read
+  from `/proc`.
 
 **`remote refresh`** keeps the profile and the server current. Run it
 hourly, after whatever installs a new Claude Code.
@@ -2085,17 +2105,26 @@ hourly, after whatever installs a new Claude Code.
    sessions are idle, and otherwise once it has been out of date for
    `--force-after` (`24h`; `0` never waits), counted from the first run
    that found this server process out of date. Until then each run says
-   how long is left.
+   how long is left. It is restarted once for each installed version: if
+   the server is still on another Claude Code afterwards (the unit starts
+   a `claude` of its own, not the installed one), the next runs exit 1
+   and say so instead of restarting it every hour.
 
 A unit that is not running is not started (that is the watchdog's), and a
 profile that is not logged in is left alone (exit 0). Exit 1 when a step
-failed; the later steps are still done.
+failed (while the network is down the plugins update is one that does),
+or systemd has no unit of that name; the later steps are still done.
+Unlike the watchdog it does not ask whether the unit is enabled: a server
+that is running is brought up to date.
 
 Both keep one small record per profile,
 `~/.local/state/claude-profile/remote-PROFILE.json` (the server process
-it is about, its strikes, and since when it is out of date), and take a
-lock beside it, so a watchdog and a refresh of one profile never run at
-the same time.
+it is about, its strikes, since when it is out of date, the watchdog's
+restarts in a row and the version refresh last restarted for), and take
+a lock beside it while they look at the server and restart it, so the
+two never decide at the same time. (`refresh` applies the config and
+updates the plugins before it takes the lock: a watchdog can run
+meanwhile.)
 
 ## Configuration
 
@@ -2790,11 +2819,13 @@ Edit the file by hand:
     `doctor`'s words for it.
 - `claude-profile remote status --json --unit UNIT PROFILE` prints one
   object, every key always present: `profile`, `unit`, `logged_in`,
-  `active_state` (systemd's word; `""` when it could not be asked),
+  `active_state` (systemd's word; `""` when it could not be asked or
+  has no such unit),
   `enabled`, `pid` (the server; 0 for none), `version` and
   `installed_version` (`""` when unknown), `outdated`, `binary_deleted`,
-  `connections` and `connected`, `sessions` and `active_sessions` (those
-  not idle). See [A Remote Control server](#a-remote-control-server).
+  `connections` and `connected`, `connections_error` (`""`, or why the
+  connections could not be read: the two before it then say nothing),
+  `sessions` and `active_sessions` (those not idle). See [A Remote Control server](#a-remote-control-server).
 - `claude-profile migrate --json …` prints one object: `action` (`move` or
   `copy`), `dry_run`, `from` and `to` (profile names), `source_session_id`,
   `session_id` and `transcript` (both at the destination; `session_id`

@@ -3,10 +3,13 @@ package cli
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -53,7 +56,7 @@ func newRemoteWorld(t *testing.T, installed, running, status string) *remoteWorl
 
 // unit sets what systemd says of the unit.
 func (w *remoteWorld) unit(state string, pid int, fileState string) {
-	w.runOut = map[string]string{"systemctl --user show": "ActiveState=" + state + "\nMainPID=" +
+	w.runOut = map[string]string{"systemctl --user show": "LoadState=loaded\nActiveState=" + state + "\nMainPID=" +
 		itoa(pid) + "\nUnitFileState=" + fileState + "\n"}
 }
 
@@ -122,7 +125,7 @@ func TestRemoteStatus(t *testing.T) {
 	var keys map[string]any
 	json.Unmarshal(w.out.Bytes(), &keys)
 	for _, k := range []string{"profile", "unit", "logged_in", "active_state", "enabled", "pid", "version", "installed_version",
-		"outdated", "binary_deleted", "connections", "connected", "sessions", "active_sessions"} {
+		"outdated", "binary_deleted", "connections", "connected", "connections_error", "sessions", "active_sessions"} {
 		if _, ok := keys[k]; !ok {
 			t.Errorf("no key %q in %s", k, w.out)
 		}
@@ -432,5 +435,423 @@ func TestRemoteRefreshAppliesTheConfig(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(w.dir, "settings.json"))
 	if err != nil || !strings.Contains(string(data), `"opus"`) {
 		t.Errorf("settings.json after refresh: %q, %v", data, err)
+	}
+}
+
+// A restart that did not get the server connected is not made again at
+// once: the next ones are 20 minutes, 40 minutes, … apart, and the runs
+// in between fail, so that they are seen.
+func TestRemoteWatchdogBacksOff(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.346", "idle")
+	w.connected(false)
+	start := w.now
+	generation := 0
+	// restarted makes the server another process, as a restart does.
+	restarted := func() {
+		generation++
+		w.process(900, 1, fmt.Sprint(10000+generation), "claude remote-control --name host")
+	}
+	at := func(minutes int) (code int, ran []string) {
+		w.now = start.Add(time.Duration(minutes) * time.Minute)
+		code = w.remote("watchdog", "--unit", remoteUnit, "rc")
+		return code, w.systemctls()
+	}
+	restart := []string{"restart " + remoteUnit}
+	if code, ran := at(0); code != exitOK || ran != nil {
+		t.Fatalf("first strike: exit %d, ran %q", code, ran)
+	}
+	if code, ran := at(5); code != exitOK || !slices.Equal(ran, restart) {
+		t.Fatalf("second strike: exit %d, ran %q (%s)", code, ran, w.errb)
+	}
+	restarted()
+	if code, ran := at(10); code != exitOK || ran != nil {
+		t.Fatalf("the new server's first strike: exit %d, ran %q", code, ran)
+	}
+	// Its second strike, 10 minutes after the restart: too soon.
+	code, ran := at(15)
+	if code != exitFail || ran != nil {
+		t.Fatalf("10 minutes after a restart that did not help: exit %d, ran %q", code, ran)
+	}
+	if !strings.Contains(w.errb.String(), "still not connected after 1 restart by the watchdog") ||
+		!strings.Contains(w.errb.String(), "not restarted again for 10m0s") {
+		t.Errorf("stderr: %s", w.errb)
+	}
+	if code, ran := at(20); code != exitFail || ran != nil {
+		t.Fatalf("15 minutes after: exit %d, ran %q", code, ran)
+	}
+	// 20 minutes after the first restart: the second.
+	if code, ran := at(25); code != exitOK || !slices.Equal(ran, restart) {
+		t.Fatalf("20 minutes after: exit %d, ran %q (%s)", code, ran, w.errb)
+	}
+	restarted()
+	// The third is 40 minutes after the second: the new server's first
+	// strike is no failure, the runs held back after it are.
+	for _, c := range []struct{ minute, want int }{{30, exitOK}, {35, exitFail}, {45, exitFail}, {60, exitFail}} {
+		if code, ran := at(c.minute); ran != nil || code != c.want {
+			t.Fatalf("minute %d: exit %d, ran %q", c.minute, code, ran)
+		}
+	}
+	if code, ran := at(65); code != exitOK || !slices.Equal(ran, restart) {
+		t.Fatalf("40 minutes after the second: exit %d, ran %q (%s)", code, ran, w.errb)
+	}
+	restarted()
+	// Connected at last: the count starts again, and the next loss of
+	// the connection is restarted for after two strikes.
+	w.connected(true)
+	if code, ran := at(70); code != exitOK || ran != nil {
+		t.Fatalf("connected: exit %d, ran %q", code, ran)
+	}
+	w.connected(false)
+	at(75)
+	if code, ran := at(80); code != exitOK || !slices.Equal(ran, restart) {
+		t.Fatalf("lost again after a connected run: exit %d, ran %q (%s)", code, ran, w.errb)
+	}
+}
+
+func TestRemoteBackoff(t *testing.T) {
+	for restarts, want := range map[int]time.Duration{0: 10 * time.Minute, 1: 20 * time.Minute, 2: 40 * time.Minute,
+		5: 320 * time.Minute, 6: 6 * time.Hour, 60: 6 * time.Hour, 1000: 6 * time.Hour} {
+		if got := remoteBackoff(restarts); got != want {
+			t.Errorf("remoteBackoff(%d) = %s, want %s", restarts, got, want)
+		}
+	}
+}
+
+// A strike before the network went down does not count with one after it
+// came back.
+func TestRemoteWatchdogOfflineClearsStrikes(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.346", "idle")
+	w.connected(false)
+	w.remote("watchdog", "--unit", remoteUnit, "rc")
+	w.up = false
+	w.remote("watchdog", "--unit", remoteUnit, "rc")
+	w.up = true
+	if code := w.remote("watchdog", "--unit", remoteUnit, "rc"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, w.errb)
+	}
+	if got := w.systemctls(); got != nil {
+		t.Errorf("one strike each side of an offline run: ran %q", got)
+	}
+}
+
+// The watchdog does not wait for another run of the same profile.
+func TestRemoteWatchdogDoesNotWaitForTheLock(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.346", "idle")
+	w.connected(false)
+	dir := filepath.Join(w.home, ".local", "state", "claude-profile")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	held, err := os.OpenFile(filepath.Join(dir, "remote-rc.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	if code := w.remote("watchdog", "--unit", remoteUnit, "rc"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, w.errb)
+	}
+	if len(w.runs) != 0 || !strings.Contains(w.out.String(), "nothing is checked this time") {
+		t.Errorf("ran %q, said %q", w.runs, w.out)
+	}
+}
+
+// A Claude Code the server started that has no record yet is a session
+// starting: the server is not idle.
+func TestRemoteRefreshCountsASessionStarting(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.339", "idle")
+	versions := filepath.Join(w.home, ".local", "share", "claude", "versions")
+	w.process(902, 900, "9020", "2.1.339 --print --sdk-url https://example.org/other")
+	if err := os.Symlink(filepath.Join(versions, "2.1.339"), filepath.Join(w.d.ProcRoot, "902", "exe")); err != nil {
+		t.Fatal(err)
+	}
+	// And a child that is no Claude Code: it counts for nothing.
+	w.process(903, 900, "9030", "git status")
+	if err := os.Symlink("/usr/bin/git", filepath.Join(w.d.ProcRoot, "903", "exe")); err != nil {
+		t.Fatal(err)
+	}
+	if code := w.remote("refresh", "--unit", remoteUnit, "rc"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, w.errb)
+	}
+	if got := w.systemctls(); got != nil {
+		t.Errorf("a session starting: ran %q", got)
+	}
+	if !strings.Contains(w.out.String(), "1 session not idle") {
+		t.Errorf("output: %s", w.out)
+	}
+	w.remote("status", "--json", "--unit", remoteUnit, "rc")
+	var got remoteReading
+	json.Unmarshal(w.out.Bytes(), &got)
+	if got.Sessions != 2 || got.Active != 1 {
+		t.Errorf("status: %d sessions, %d not idle; want 2 and 1", got.Sessions, got.Active)
+	}
+}
+
+// A restart for a version that left the server on another one is not
+// made again for that version.
+func TestRemoteRefreshDoesNotRestartTwiceForOneVersion(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.339", "idle")
+	w.remote("refresh", "--unit", remoteUnit, "rc")
+	if got := w.systemctls(); !slices.Equal(got, []string{"restart " + remoteUnit}) {
+		t.Fatalf("first refresh: ran %q", got)
+	}
+	// The unit starts 2.1.339 again: a new process on the old version.
+	w.process(900, 1, "9999", "claude remote-control --name host")
+	w.now = w.now.Add(time.Hour)
+	if code := w.remote("refresh", "--unit", remoteUnit, "rc"); code != exitFail {
+		t.Fatalf("exit %d: %s", code, w.errb)
+	}
+	if got := w.systemctls(); got != nil {
+		t.Errorf("second refresh for the same version: ran %q", got)
+	}
+	if !strings.Contains(w.errb.String(), "was restarted to get onto Claude Code 2.1.346 and still runs 2.1.339") {
+		t.Errorf("stderr: %s", w.errb)
+	}
+	// A newer version installed: that is another reason.
+	w.nativeClaudeVersion("2.1.350")
+	if code := w.remote("refresh", "--unit", remoteUnit, "rc"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, w.errb)
+	}
+	if got := w.systemctls(); !slices.Equal(got, []string{"restart " + remoteUnit}) {
+		t.Errorf("refresh for a newer version: ran %q", got)
+	}
+}
+
+// nativeClaudeVersion repoints PATH's claude at versions/<installed>, as
+// an update does.
+func (w *remoteWorld) nativeClaudeVersion(installed string) {
+	w.t.Helper()
+	versions := filepath.Join(w.home, ".local", "share", "claude", "versions")
+	w.write(filepath.Join(versions, installed), "#!/bin/sh\nexit 0\n", 0o755)
+	link := filepath.Join(w.bin, "claude")
+	if err := os.Remove(link); err != nil {
+		w.t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(versions, installed), link); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+func TestRemoteRefreshFailsWhenSystemdIsSilent(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.339", "idle")
+	w.runOut = nil
+	if code := w.remote("refresh", "--unit", remoteUnit, "rc"); code != exitFail {
+		t.Fatalf("exit %d: %s", code, w.errb)
+	}
+	if got := w.systemctls(); got != nil {
+		t.Errorf("ran %q", got)
+	}
+}
+
+// failing makes every systemctl verb but show fail.
+func (w *remoteWorld) failing() {
+	run := w.d.Run
+	w.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
+		err := run(argv, env, stdin, stdout, stderr)
+		if len(argv) == 4 && argv[0] == "systemctl" && argv[2] != "show" {
+			return errors.New("exit status 1")
+		}
+		return err
+	}
+}
+
+// A restart that failed was not made: it is not counted, and is tried
+// again on the next run.
+func TestRemoteWatchdogRestartFails(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.346", "idle")
+	w.connected(false)
+	working := w.d.Run
+	w.remote("watchdog", "--unit", remoteUnit, "rc")
+	w.failing()
+	if code := w.remote("watchdog", "--unit", remoteUnit, "rc"); code != exitFail {
+		t.Fatalf("exit %d: %s", code, w.errb)
+	}
+	w.d.Run = working
+	w.now = w.now.Add(5 * time.Minute)
+	if code := w.remote("watchdog", "--unit", remoteUnit, "rc"); code != exitOK {
+		t.Fatalf("the run after a failed restart: exit %d: %s", code, w.errb)
+	}
+	if got := w.systemctls(); !slices.Equal(got, []string{"restart " + remoteUnit}) {
+		t.Errorf("the run after a failed restart: ran %q", got)
+	}
+}
+
+func TestRemoteRefreshRestartFails(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.339", "idle")
+	working := w.d.Run
+	w.failing()
+	if code := w.remote("refresh", "--unit", remoteUnit, "rc"); code != exitFail {
+		t.Fatalf("exit %d: %s", code, w.errb)
+	}
+	w.d.Run = working
+	if code := w.remote("refresh", "--unit", remoteUnit, "rc"); code != exitOK {
+		t.Fatalf("the run after a failed restart: exit %d: %s", code, w.errb)
+	}
+	if got := w.systemctls(); !slices.Equal(got, []string{"restart " + remoteUnit}) {
+		t.Errorf("the run after a failed restart: ran %q", got)
+	}
+}
+
+func TestRemoteWatchdogFailsWhenSystemdIsSilent(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.346", "idle")
+	w.connected(false)
+	w.runOut = nil
+	for range 3 {
+		if code := w.remote("watchdog", "--unit", remoteUnit, "rc"); code != exitFail {
+			t.Fatalf("exit %d: %s", code, w.errb)
+		}
+		if got := w.systemctls(); got != nil {
+			t.Fatalf("ran %q", got)
+		}
+	}
+}
+
+// Connections that cannot be read are not "no connection": no strike.
+func TestRemoteWatchdogCannotReadConnections(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.346", "idle")
+	if err := os.RemoveAll(filepath.Join(w.d.ProcRoot, "900", "net")); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if code := w.remote("watchdog", "--unit", remoteUnit, "rc"); code != exitFail {
+			t.Fatalf("exit %d: %s", code, w.errb)
+		}
+		if got := w.systemctls(); got != nil {
+			t.Fatalf("ran %q", got)
+		}
+	}
+	if !strings.Contains(w.errb.String(), "cannot be read") {
+		t.Errorf("stderr: %s", w.errb)
+	}
+	// status says it does not know, and does not say "not connected".
+	if code := w.remote("status", "--unit", remoteUnit, "rc"); code != exitOK {
+		t.Fatalf("status: exit %d: %s", code, w.errb)
+	}
+	if out := w.out.String(); !strings.Contains(out, "connection   unknown (cannot be read: ") || strings.Contains(out, "not connected") {
+		t.Errorf("status:\n%s", out)
+	}
+}
+
+// An offline run during a back-off does not end it.
+func TestRemoteWatchdogOfflineKeepsTheBackoff(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.346", "idle")
+	w.connected(false)
+	w.remote("watchdog", "--unit", remoteUnit, "rc")
+	w.remote("watchdog", "--unit", remoteUnit, "rc") // the restart
+	w.process(900, 1, "9999", "claude remote-control --name host")
+	w.up = false
+	w.remote("watchdog", "--unit", remoteUnit, "rc")
+	w.up = true
+	w.now = w.now.Add(5 * time.Minute)
+	w.remote("watchdog", "--unit", remoteUnit, "rc")
+	w.now = w.now.Add(5 * time.Minute)
+	if code := w.remote("watchdog", "--unit", remoteUnit, "rc"); code != exitFail {
+		t.Fatalf("10 minutes after a restart, an offline run in between: exit %d: %s", code, w.errb)
+	}
+	if got := w.systemctls(); got != nil {
+		t.Errorf("ran %q", got)
+	}
+}
+
+// A clock set back does not make the back-off longer than it is.
+func TestRemoteWatchdogClockSetBack(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.346", "idle")
+	w.connected(false)
+	w.remote("watchdog", "--unit", remoteUnit, "rc")
+	w.remote("watchdog", "--unit", remoteUnit, "rc") // the restart
+	w.process(900, 1, "9999", "claude remote-control --name host")
+	w.now = w.now.Add(-30 * 24 * time.Hour)
+	w.remote("watchdog", "--unit", remoteUnit, "rc")
+	w.remote("watchdog", "--unit", remoteUnit, "rc")
+	if !strings.Contains(w.errb.String(), "not restarted again for 20m0s") {
+		t.Errorf("stderr: %s", w.errb)
+	}
+	// And it is restarted 20 minutes on, not 30 days and 20 minutes on.
+	w.now = w.now.Add(20 * time.Minute)
+	if code := w.remote("watchdog", "--unit", remoteUnit, "rc"); code != exitOK {
+		t.Fatalf("20 minutes after the clock was set back: exit %d: %s", code, w.errb)
+	}
+	if got := w.systemctls(); !slices.Equal(got, []string{"restart " + remoteUnit}) {
+		t.Errorf("20 minutes after the clock was set back: ran %q", got)
+	}
+}
+
+// Once the server is on the installed version, the version it was
+// restarted for is forgotten: the same version can be restarted for again.
+func TestRemoteRefreshForgetsTheVersionOnceUpToDate(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.339", "idle")
+	w.remote("refresh", "--unit", remoteUnit, "rc")
+	versions := filepath.Join(w.home, ".local", "share", "claude", "versions")
+	exe := filepath.Join(w.d.ProcRoot, "900", "exe")
+	point := func(version, start string) {
+		w.process(900, 1, start, "claude remote-control --name host")
+		os.Remove(exe)
+		if err := os.Symlink(filepath.Join(versions, version), exe); err != nil {
+			t.Fatal(err)
+		}
+	}
+	point("2.1.346", "9100")
+	if code := w.remote("refresh", "--unit", remoteUnit, "rc"); code != exitOK || w.systemctls() != nil {
+		t.Fatalf("up to date: exit %d, ran %q", code, w.systemctls())
+	}
+	point("2.1.339", "9200")
+	if code := w.remote("refresh", "--unit", remoteUnit, "rc"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, w.errb)
+	}
+	if got := w.systemctls(); !slices.Equal(got, []string{"restart " + remoteUnit}) {
+		t.Errorf("out of date again: ran %q", got)
+	}
+}
+
+// A step that failed fails the run, and the steps after it are still done.
+func TestRemoteRefreshGoesOnAfterAFailedStep(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.339", "idle")
+	// settings.json cannot be written (it is a directory): apply fails.
+	w.config(`{"configs": {"minimal": {"from": "clean", "settings": {"model": "opus"}}}, "profiles": {"rc": {"config": "minimal"}}}`)
+	if err := os.MkdirAll(filepath.Join(w.dir, "settings.json", "in-the-way"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code := w.remote("refresh", "--unit", remoteUnit, "rc"); code != exitFail {
+		t.Fatalf("exit %d: %s", code, w.errb)
+	}
+	if got := w.systemctls(); !slices.Equal(got, []string{"restart " + remoteUnit}) {
+		t.Errorf("after a failed apply: ran %q", got)
+	}
+}
+
+// A unit systemd does not have is not a unit that is stopped: a mistyped
+// --unit fails, and starts nothing.
+func TestRemoteNoSuchUnit(t *testing.T) {
+	for _, cmd := range []string{"watchdog", "refresh"} {
+		w := newRemoteWorld(t, "2.1.346", "2.1.339", "idle")
+		w.runOut = map[string]string{"systemctl --user show": "LoadState=not-found\nActiveState=inactive\nMainPID=0\nUnitFileState=\n"}
+		if code := w.remote(cmd, "--unit", "nosuch.service", "rc"); code != exitFail {
+			t.Errorf("%s: exit %d: %s", cmd, code, w.errb)
+		}
+		if got := w.systemctls(); got != nil {
+			t.Errorf("%s: ran %q", cmd, got)
+		}
+	}
+}
+
+// A session the server started whose record is in another profile's
+// directory is the server's all the same, with the status its record says.
+func TestRemoteSessionRecordedInAnotherProfile(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.339", "idle")
+	other := w.profile("work", "me@example.org")
+	versions := filepath.Join(w.home, ".local", "share", "claude", "versions")
+	w.process(902, 900, "9020", "2.1.339 --print --sdk-url https://example.org/other")
+	if err := os.Symlink(filepath.Join(versions, "2.1.339"), filepath.Join(w.d.ProcRoot, "902", "exe")); err != nil {
+		t.Fatal(err)
+	}
+	w.write(filepath.Join(other, "sessions", "902.json"),
+		`{"pid":902,"sessionId":"22222222-d08c-51f0-bfe3-047380097b14","procStart":"9020","status":"idle"}`, 0o644)
+	w.remote("status", "--json", "--unit", remoteUnit, "rc")
+	var got remoteReading
+	json.Unmarshal(w.out.Bytes(), &got)
+	if got.Sessions != 2 || got.Active != 0 {
+		t.Errorf("status: %d sessions, %d not idle; want 2 and 0", got.Sessions, got.Active)
 	}
 }

@@ -93,6 +93,11 @@ func TestConnectionsNone(t *testing.T) {
 	if n, err := Connections(p.root, 10); err != nil || n != 0 {
 		t.Errorf("no socket: %d, %v", n, err)
 	}
+	// Sockets, and neither table to look them up in: not known.
+	p.fd(14, 3, "socket:[5]")
+	if _, err := Connections(p.root, 14); err == nil {
+		t.Error("sockets and no table gave no error")
+	}
 	// Sockets, none of them TCP (a Unix socket is in neither table), and
 	// no IPv6 table.
 	p.fd(11, 3, "socket:[5]")
@@ -132,6 +137,49 @@ func TestBelow(t *testing.T) {
 	} {
 		if got := Below(p.root, c.pid, c.ancestor); got != c.want {
 			t.Errorf("Below(%d, %d) = %v", c.pid, c.ancestor, got)
+		}
+	}
+}
+
+func TestChildren(t *testing.T) {
+	p := proc{t, t.TempDir()}
+	stat := func(pid, ppid int) { p.write(pid, "stat", fmt.Sprintf("%d (x) S %d 0 0\n", pid, ppid)) }
+	stat(100, 1)
+	stat(101, 100)
+	stat(102, 100)
+	stat(103, 101) // a grandchild is not a child
+	stat(200, 1)
+	p.write(0, "self", "") // not a process
+	got := Children(p.root, 100)
+	if len(got) != 2 || got[0]+got[1] != 203 {
+		t.Errorf("Children(100) = %v", got)
+	}
+	if got := Children(p.root, 103); got != nil {
+		t.Errorf("Children(103) = %v", got)
+	}
+}
+
+// The kernel prints each 32-bit word of an address as the machine's own
+// number: these are its lines on a little-endian machine, as written.
+func TestAddressAsTheKernelPrintsIt(t *testing.T) {
+	if binary.NativeEndian.Uint16([]byte{1, 0}) != 1 {
+		t.Skip("a big-endian machine prints these the other way round")
+	}
+	for col, want := range map[string]string{
+		"0100007F:1F90":                         "127.0.0.1",
+		"0A01A8C0:01BB":                         "192.168.1.10",
+		"00000000000000000000000001000000:01BB": "::1",
+		"0000000000000000FFFF00000100007F:01BB": "::ffff:127.0.0.1",
+		"B80D0120000000000000000001000000:01BB": "2001:db8::1",
+	} {
+		got, ok := address(col)
+		if !ok || got != netip.MustParseAddr(want) {
+			t.Errorf("address(%q) = %v, %v; want %s", col, got, ok, want)
+		}
+	}
+	for _, bad := range []string{"", "0100007F", "010000:01BB", "0100007G:01BB"} {
+		if _, ok := address(bad); ok {
+			t.Errorf("address(%q) was read", bad)
 		}
 	}
 }

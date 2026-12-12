@@ -18,8 +18,9 @@ config, because nothing applies the config after the day it was made.
 - A timer can bring the profile to its config, update its plugins, and
   move the server to the installed Claude Code: when nothing is using it,
   and after a day whatever is.
-- Both are safe to run on a machine that is not set up yet (no login) or
-  that is offline: they do nothing and exit 0.
+- Both are safe to run on a machine that is not set up yet (no login):
+  they do nothing and exit 0. Offline the watchdog does the same; the
+  refresh's plugins update fails, and nothing is restarted for it.
 
 ## Not goals
 
@@ -55,7 +56,8 @@ file descriptors (`/proc/PID/fd`), matched by inode with
 peer that is not a loopback address. A connected server was seen to hold
 two such connections to the API at all times; the sessions it starts hold
 their own and are not counted. The port is not looked at, so a server
-behind a proxy counts too. This is the kernel's view: a dead peer is
+behind a proxy on another machine counts too (one on this machine does
+not: see Left open). This is the kernel's view: a dead peer is
 noticed only when the kernel notices.
 
 **Its sessions** are the profile's registry entries
@@ -75,16 +77,32 @@ note decides it): restart when idle, or when it has been out of date for
 `--force-after` (24h) since the first refresh that found this process so.
 
 **State**: `~/.local/state/claude-profile/remote-PROFILE.json` holds the
-PID and start time it is about, the strikes and `outdated_since`; a record
-for another process is ignored. A lock file beside it serialises the two
+PID and start time it is about, the strikes and `outdated_since`; that
+part of a record for another process is ignored (the unit's part, below,
+is kept). A lock file beside it serialises the two
 commands for a profile.
 
 **A restart ends the unit's whole control group**: sessions, and anything
 a session left running. The line printed for a restart says how many
 sessions were not idle.
 
+## Restarts that do not help
+
+Two loops are possible and both are closed in the record's part that is
+kept across server processes:
+
+- **A server that never connects** (a lapsed login, a proxy on loopback).
+  The watchdog counts its own restarts in a row (`watchdog_restarts`,
+  cleared by a run that finds the server connected) and leaves at least
+  20 minutes, then 40, doubling to 6 hours, between them. The runs it
+  holds back exit 1.
+- **A unit that does not start the installed Claude Code.** refresh
+  records the installed version it restarted for (`refreshed_for`) and
+  does not restart for that version again; it exits 1 instead.
+
 ## Left open
 
-- Whether a lapsed login can be told from "not connected". Today both end
-  in a restart every `--strikes` runs while the network is up, which does
-  no harm and does not fix a lapsed login.
+- Whether a lapsed login can be told from "not connected" without reading
+  the login. Today it shows as the watchdog's held-back restarts.
+- A unit whose main process is not the server (a wrapper), and a server
+  behind a local proxy: neither is supported.

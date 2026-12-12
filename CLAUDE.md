@@ -254,9 +254,10 @@ runs in a profile. `internal/remote` reads `/proc` only (the server's own
 established TCP connections to another machine, and which processes it
 started); `internal/cli/remote.go` asks systemd for the unit, and is the
 only place that restarts one. claude-profile writes neither that unit nor
-its timers (rcfiles does): `--unit` names it. `watchdog` and `refresh`
-exit 0 when there is nothing for them to do (not logged in, not enabled,
-offline), since a timer's failed run is an alarm. The network (`Deps.Dial`)
+its timers (rcfiles does): `--unit` names it. Both exit 0 for a profile
+that is not logged in, and `watchdog` also for a unit that is not enabled
+and while offline, since a timer's failed run is an alarm (`refresh`'s
+plugins update does fail offline). The network (`Deps.Dial`)
 and the clock (`Deps.Now`) are seams; nil is the real one.
 
 `migrate` is beside the pipeline, not in it: it starts no Claude. It moves or
