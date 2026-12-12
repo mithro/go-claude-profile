@@ -202,3 +202,72 @@ func pointsAt(path, self string) bool {
 	r, err := filepath.EvalSymlinks(path)
 	return err == nil && r == self
 }
+
+// CompletionDir is where bash-completion looks for a user's own completion
+// files, which it loads by the command's name on its first Tab:
+// $BASH_COMPLETION_USER_DIR/completions (the first directory, when it
+// lists several), else $XDG_DATA_HOME/bash-completion/completions, else
+// ~/.local/share/bash-completion/completions. A relative directory is
+// ignored, as bash-completion's own XDG ones are here (xdg.Dir).
+func CompletionDir(env map[string]string, home string) string {
+	if first, _, _ := strings.Cut(env["BASH_COMPLETION_USER_DIR"], ":"); filepath.IsAbs(first) {
+		return filepath.Join(first, "completions")
+	}
+	return filepath.Join(xdg.Dir(env, "XDG_DATA_HOME", filepath.Join(home, ".local", "share")), "bash-completion", "completions")
+}
+
+// CompletionFiles are the completion files for the launcher links, by file
+// name (the link's): each loads the script program prints and completes
+// the link's name as a launcher.
+func CompletionFiles(program string, links []string) map[string]string {
+	files := map[string]string{}
+	q := shellQuote(program)
+	for _, l := range links {
+		files[l] = managed.Marker + "\n" +
+			"# Tab completion for the launcher " + l + " (claude-profile setup install).\n" +
+			"# The claude-profile below answers for it while it is there, else the one on PATH.\n" +
+			"[[ -x " + q + " ]] && _claude_launcher_bin=" + q + "\n" +
+			"declare -F _claude_launcher_complete >/dev/null ||\n" +
+			"    eval \"$(\"${_claude_launcher_bin:-claude-profile}\" completion bash)\"\n" +
+			"declare -F _claude_launcher_complete >/dev/null &&\n" +
+			"    complete -F _claude_launcher_complete " + shellQuote(l) + "\n"
+	}
+	return files
+}
+
+// shellQuote is s as one word of a shell command.
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// CompletionGlob matches every completion file of setup's: they are named
+// like the links.
+const CompletionGlob = linkPrefix + "*"
+
+// SyncCompletions makes dir hold files (managed.Sync), and removes the
+// files of its own (they start with managed.Marker) whose names start with
+// claude- and are not among them: a launcher's that is gone. With dryRun
+// nothing is changed; removed is what would be.
+func SyncCompletions(dir string, files map[string]string, dryRun bool) (r managed.Result, removed []string, err error) {
+	if r, err = managed.Sync(dir, files, dryRun); err != nil {
+		return r, nil, err
+	}
+	matches, err := filepath.Glob(filepath.Join(dir, CompletionGlob))
+	if err != nil {
+		return r, nil, err
+	}
+	for _, m := range matches {
+		if _, wanted := files[filepath.Base(m)]; wanted {
+			continue
+		}
+		data, err := os.ReadFile(m)
+		if err != nil || !managed.Owned(data) {
+			continue
+		}
+		if !dryRun {
+			if err := os.Remove(m); err != nil {
+				return r, removed, err
+			}
+		}
+		removed = append(removed, m)
+	}
+	return r, removed, nil
+}

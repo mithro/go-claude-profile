@@ -143,6 +143,12 @@ jobs:
           CGO_ENABLED=0 GOOS=linux go build -trimpath \
             -ldflags "-s -w -X ${GO_MODULE}/internal/chromecli.Version=${BINARY_VERSION}" \
             -o dist/claude-chrome ./cmd/claude-chrome
+          # The completion script is the same text on every architecture,
+          # and a cross-built binary may not run here: a host build prints
+          # it, under the tool's name (under any other it is a launcher).
+          mkdir -p "$RUNNER_TEMP/host"
+          GOARCH= GOARM= CGO_ENABLED=0 go build -o "$RUNNER_TEMP/host/claude-profile" ./cmd/claude-profile
+          "$RUNNER_TEMP/host/claude-profile" completion bash > dist/completion.bash
           curl -fsSL -o "$RUNNER_TEMP/nfpm.deb" \
             "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_$(dpkg --print-architecture).deb"
           sudo dpkg -i "$RUNNER_TEMP/nfpm.deb"
@@ -184,7 +190,11 @@ jobs:
                 claude-profile --version
                 test "$(claude-profile --version)" = "claude-profile $BINARY_VERSION"
                 claude-chrome --version
-                test "$(claude-chrome --version)" = "claude-chrome $BINARY_VERSION"'
+                test "$(claude-chrome --version)" = "claude-chrome $BINARY_VERSION"
+                for c in claude-profile claude-chrome claude; do
+                  test -f "/usr/share/bash-completion/completions/$c"
+                done
+                claude-profile completion bash | cmp - /usr/share/bash-completion/completions/claude'
             echo "::endgroup::"
           done
 

@@ -2,7 +2,8 @@
 # VERSION and ARCH are expanded from the environment by nfpm at package time
 # (nfpm does not expand them inside contents[].src, so the binaries are always
 # packaged from the fixed paths ./dist/claude-profile and ./dist/claude-chrome —
-# build them there first):
+# build them there first, and print ./dist/completion.bash with
+# claude-profile completion bash):
 #   VERSION=0.1.post3~deb13 ARCH=amd64 nfpm package -p deb -f nfpm.yaml -t dist/
 # deb.yml gets VERSION from mithro/apt-repo-action's deb-version action.
 name: claude-profile
@@ -37,6 +38,21 @@ contents:
     dst: /usr/bin/claude-chrome
     file_info:
       mode: 0755
+  # The bash completion script (claude-profile completion bash, made by
+  # deb.yml), once per command bash-completion loads it for: it reads
+  # completions/<command> on the command's first Tab.
+  - src: ./dist/completion.bash
+    dst: /usr/share/bash-completion/completions/claude-profile
+    file_info:
+      mode: 0644
+  - src: ./dist/completion.bash
+    dst: /usr/share/bash-completion/completions/claude-chrome
+    file_info:
+      mode: 0644
+  - src: ./dist/completion.bash
+    dst: /usr/share/bash-completion/completions/claude
+    file_info:
+      mode: 0644
   - src: ./README.md
     dst: /usr/share/doc/claude-profile/README.md
   - src: ./LICENSE

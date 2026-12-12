@@ -642,3 +642,165 @@ func TestSetupPluginsUpdateTimerNeedsTheToolsName(t *testing.T) {
 		t.Errorf("service: %v:\n%s", err, data)
 	}
 }
+
+// setup install writes a bash completion file for each launcher link it
+// makes, status reports them, a link that goes takes its file with it, and
+// uninstall removes them: only files of its own.
+func TestSetupInstallWritesCompletion(t *testing.T) {
+	f := newFixture(t)
+	f.profile("default", "me@example.com")
+	work := f.profile("work", "w@example.com")
+	f.profile("me@example.com", "me@example.com")
+	f.config(`{"link_dir": "~/bin"}`)
+	dir := filepath.Join(f.home, ".local", "share", "bash-completion", "completions")
+	names := []string{"claude-me-example-com", "claude-me@example.com", "claude-work"}
+	if code := f.run("claude-profile", "setup", "install"); code != exitOK {
+		t.Fatalf("install: exit %d: %s%s", code, f.out, f.errb)
+	}
+	if got := dirNames(t, dir); !slices.Equal(got, names) {
+		t.Errorf("%s holds %q, want %q", dir, got, names)
+	}
+	for _, n := range names {
+		if !strings.Contains(f.out.String(), fmt.Sprintf("%-12s %s\n", "wrote", filepath.Join(dir, n))) {
+			t.Errorf("install does not report %s:\n%s", n, f.out)
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "claude-work"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := managed.Marker + "\n# Tab completion for the launcher claude-work (claude-profile setup install).\n" +
+		"# The claude-profile below answers for it while it is there, else the one on PATH.\n" +
+		"[[ -x '" + f.d.Self + "' ]] && _claude_launcher_bin='" + f.d.Self + "'\n" +
+		"declare -F _claude_launcher_complete >/dev/null ||\n" +
+		"    eval \"$(\"${_claude_launcher_bin:-claude-profile}\" completion bash)\"\n" +
+		"declare -F _claude_launcher_complete >/dev/null &&\n" +
+		"    complete -F _claude_launcher_complete 'claude-work'\n"
+	if string(data) != want {
+		t.Errorf("claude-work:\n%s\nwant:\n%s", data, want)
+	}
+	if code := f.run("claude-profile", "setup", "status"); code != exitOK ||
+		!strings.Contains(f.out.String(), fmt.Sprintf("%-12s %s\n", "ok", filepath.Join(dir, "claude-work"))) {
+		t.Errorf("status: exit %d:\n%s", code, f.out)
+	}
+	// work goes: status would remove its file, install removes it.
+	if err := os.RemoveAll(work); err != nil {
+		t.Fatal(err)
+	}
+	if code := f.run("claude-profile", "setup", "status"); code != exitFail ||
+		!strings.Contains(f.out.String(), fmt.Sprintf("%-12s %s\n", "would remove", filepath.Join(dir, "claude-work"))) {
+		t.Errorf("status with work gone: exit %d:\n%s", code, f.out)
+	}
+	if code := f.run("claude-profile", "setup", "install"); code != exitOK ||
+		!strings.Contains(f.out.String(), fmt.Sprintf("%-12s %s\n", "removed", filepath.Join(dir, "claude-work"))) {
+		t.Errorf("install with work gone: exit %d:\n%s", code, f.out)
+	}
+	if got := dirNames(t, dir); !slices.Equal(got, names[:2]) {
+		t.Errorf("%s holds %q, want %q", dir, got, names[:2])
+	}
+}
+
+func TestSetupUninstallRemovesCompletion(t *testing.T) {
+	f := newFixture(t)
+	f.profile("work", "w@example.com")
+	f.config(`{"link_dir": "~/bin"}`)
+	dir := filepath.Join(f.home, ".local", "share", "bash-completion", "completions")
+	// The user's own, and another program's, are not setup's.
+	f.write(filepath.Join(dir, "claude-mine"), "complete -F _mine claude-mine\n", 0o644)
+	f.write(filepath.Join(dir, "git"), managed.Marker+"\n", 0o644)
+	if code := f.run("claude-profile", "setup", "install"); code != exitOK {
+		t.Fatalf("install: exit %d: %s%s", code, f.out, f.errb)
+	}
+	if code := f.run("claude-profile", "setup", "uninstall"); code != exitOK {
+		t.Fatalf("uninstall: exit %d: %s%s", code, f.out, f.errb)
+	}
+	if !strings.Contains(f.out.String(), fmt.Sprintf("%-12s %s\n", "removed", filepath.Join(dir, "claude-work"))) {
+		t.Errorf("uninstall does not report claude-work:\n%s", f.out)
+	}
+	if got := dirNames(t, dir); !slices.Equal(got, []string{"claude-mine", "git"}) {
+		t.Errorf("after uninstall %s holds %q", dir, got)
+	}
+}
+
+func TestSetupCompletionForeign(t *testing.T) {
+	f := newFixture(t)
+	f.profile("work", "w@example.com")
+	f.config(`{"link_dir": "~/bin"}`)
+	// XDG_DATA_HOME moves it; BASH_COMPLETION_USER_DIR moves it again.
+	f.d.Env["XDG_DATA_HOME"] = filepath.Join(f.home, "data")
+	dir := filepath.Join(f.home, "data", "bash-completion", "completions")
+	mine := "complete -F _mine claude-work\n"
+	f.write(filepath.Join(dir, "claude-work"), mine, 0o644)
+	if code := f.run("claude-profile", "setup", "install"); code != exitFail ||
+		!strings.Contains(f.out.String(), fmt.Sprintf("%-12s %s\n", "not managed", filepath.Join(dir, "claude-work"))) {
+		t.Errorf("install: exit %d:\n%s", code, f.out)
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, "claude-work")); string(data) != mine {
+		t.Errorf("the user's file was changed: %q", data)
+	}
+	f.d.Env["BASH_COMPLETION_USER_DIR"] = filepath.Join(f.home, "bc") + ":" + filepath.Join(f.home, "other")
+	if code := f.run("claude-profile", "setup", "install"); code != exitOK {
+		t.Errorf("install: exit %d:\n%s", code, f.out)
+	}
+	if _, err := os.Stat(filepath.Join(f.home, "bc", "completions", "claude-work")); err != nil {
+		t.Error(err)
+	}
+}
+
+// Without a path named claude-profile to run, no completion file is
+// written: under a launcher's name every Tab would start Claude.
+func TestSetupCompletionNeedsTheToolsName(t *testing.T) {
+	f := newFixture(t)
+	f.profile("work", "w@example.com")
+	f.config(`{"link_dir": "~/bin"}`)
+	f.d.Self = filepath.Join(f.root, "cc")
+	f.write(f.d.Self, "#!/bin/sh\n", 0o755)
+	dir := filepath.Join(f.home, ".local", "share", "bash-completion", "completions")
+	if code := f.run("claude-profile", "setup", "install"); code != exitFail {
+		t.Errorf("install: exit %d:\n%s", code, f.out)
+	}
+	if want := "not written  " + filepath.Join(dir, "claude-*") + " (this program's file is " + f.d.Self; !strings.Contains(f.out.String(), want) {
+		t.Errorf("install output lacks %q:\n%s", want, f.out)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("%s made: %v", dir, err)
+	}
+}
+
+// Only a link setup makes, or that is its own already, gets a completion
+// file: not a user's own file under a link's name, and none at all when
+// link_dir cannot be read. A file of its own for a link that is not its
+// own (any more) goes.
+func TestSetupCompletionOnlyForItsLinks(t *testing.T) {
+	f := newFixture(t)
+	f.profile("work", "w@example.com")
+	f.profile("me@example.com", "me@example.com")
+	f.config(`{"link_dir": "~/bin"}`)
+	bin := filepath.Join(f.home, "bin")
+	dir := filepath.Join(f.home, ".local", "share", "bash-completion", "completions")
+	// The user's own script under the dashed spelling's link name, and a
+	// completion file setup wrote for it earlier.
+	f.write(filepath.Join(bin, "claude-me-example-com"), "#!/bin/sh\n", 0o755)
+	f.write(filepath.Join(dir, "claude-me-example-com"), managed.Marker+"\n", 0o644)
+	if code := f.run("claude-profile", "setup", "install"); code != exitFail {
+		t.Errorf("install: exit %d:\n%s", code, f.out)
+	}
+	if got := dirNames(t, dir); !slices.Equal(got, []string{"claude-me@example.com", "claude-work"}) {
+		t.Errorf("%s holds %q", dir, got)
+	}
+	if !strings.Contains(f.out.String(), fmt.Sprintf("%-12s %s\n", "removed", filepath.Join(dir, "claude-me-example-com"))) {
+		t.Errorf("install does not report the file it removed:\n%s", f.out)
+	}
+
+	// link_dir cannot be read: no completion file is written or removed.
+	g := newFixture(t)
+	g.profile("work", "w@example.com")
+	g.config(`{"link_dir": "~/bin"}`)
+	g.write(filepath.Join(g.home, "bin"), "a file", 0o644)
+	gdir := filepath.Join(g.home, ".local", "share", "bash-completion", "completions")
+	g.write(filepath.Join(gdir, "claude-old"), managed.Marker+"\n", 0o644)
+	g.run("claude-profile", "setup", "install")
+	if got := dirNames(t, gdir); !slices.Equal(got, []string{"claude-old"}) {
+		t.Errorf("with link_dir unread, %s holds %q:\n%s", gdir, got, g.out)
+	}
+}
