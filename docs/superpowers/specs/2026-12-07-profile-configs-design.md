@@ -377,7 +377,11 @@ so the allow list is turned into denials per profile, at `apply` time:
   the temp directory and removed after, and stopped after 60 seconds
   (`connectorsTimeout`; `RunIn` takes a context). It is not run when the
   profile's `.claude.json` or `.credentials.json` is a link, as
-  `applyConfig` does not run Claude Code's commands through one.
+  `applyConfig` does not run Claude Code's commands through one, nor when
+  the profile trusts the temp directory or any folder above it
+  (`configs.TrustedAbove`: in its `.claude.json`, whoever put it there,
+  or in the config's `trusted_folders`, so that the first `apply` and the
+  next do the same): the next point about stdio servers would not hold.
   There no project's `.mcp.json` or per-project choices apply, and
   Claude Code starts no stdio server in a folder that is not trusted
   ("Not checked"); it still connects to the HTTP servers and the

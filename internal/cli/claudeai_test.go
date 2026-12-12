@@ -173,6 +173,15 @@ func TestApplyDryRunShowsTheDenials(t *testing.T) {
 	}
 }
 
+func realPath(t *testing.T, path string) string {
+	t.Helper()
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return real
+}
+
 // Whenever Claude Code's answer cannot be had or read, apply denies what it
 // knows and fails, and doctor notes it: nothing is taken for "no
 // connectors".
@@ -202,6 +211,17 @@ func TestConnectorsWhenTheAnswerIsNoAnswer(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, "not asked: DIR/.credentials.json is a link"},
+		"trusted by hand": {func(f *fixture, c *fakeClaude, dir string) {
+			if err := c.edit(filepath.Join(dir, ".claude.json"), func(v map[string]any) {
+				object(object(v, "projects"), realPath(t, f.home))["hasTrustDialogAccepted"] = true
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}, "not asked: the profile trusts HOME, which holds the temp directory HOME/.claude-tmp"},
+		"trusted by the config": {func(f *fixture, c *fakeClaude, dir string) {
+			f.config(`{"tmp_dir": "~/local/tmp", "profiles": {"work": {"config": "work"}}, "configs": {"work": {"from": "clean", "trusted_folders": ["~/local"],
+				"claude_ai": {"connectors": ["Claude Docs"], "synced_plugins": false}}}}`)
+		}, "not asked: the profile trusts HOME/local, which holds the temp directory HOME/local/tmp"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, c, _ := configsFixture(t)
@@ -215,7 +235,7 @@ func TestConnectorsWhenTheAnswerIsNoAnswer(t *testing.T) {
 			connectorsTimeout = 50 * time.Millisecond
 			tc.prepare(f, c, dir)
 			c.calls = nil
-			why := strings.ReplaceAll(tc.why, "DIR", dir)
+			why := strings.NewReplacer("DIR", dir, "HOME", realPath(t, f.home)).Replace(tc.why)
 			if code := f.run("claude-profile", "apply", "work"); code != exitFail || !strings.Contains(f.errb.String(), "FAILED: claude.ai connectors: Claude Code could not be asked which the account has ("+why) {
 				t.Errorf("apply: exit %d:\n%s", code, f.errb)
 			}
@@ -226,7 +246,7 @@ func TestConnectorsWhenTheAnswerIsNoAnswer(t *testing.T) {
 			if !strings.Contains(f.out.String(), "note  profile work: claude.ai connectors: Claude Code could not be asked which the account has ("+why) {
 				t.Errorf("doctor:\n%s", f.out)
 			}
-			if strings.HasSuffix(name, "a link") && slices.Contains(c.calls, "mcp list") {
+			if strings.HasPrefix(tc.why, "not asked") && slices.Contains(c.calls, "mcp list") {
 				t.Errorf("mcp list was run: %q", c.calls)
 			}
 		})

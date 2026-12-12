@@ -1604,7 +1604,11 @@ Code which connectors the account has, with `claude mcp list`:
   a few seconds;
 - stopped after 60 seconds;
 - not at all when the profile's `.claude.json` or `.credentials.json` is
-  a link (to another profile's file, which Claude Code could write to).
+  a link (to another profile's file, which Claude Code could write to);
+- not at all when the profile trusts the temp directory or a folder above
+  it, by hand or through the config's `trusted_folders`: Claude Code
+  would then start the profile's stdio servers. Set `tmp_dir` to a
+  directory outside the trusted folders.
 
 Claude Code may update the profile's own `.claude.json` while it runs
 (as any `claude` command does). Only a config that names its connectors
