@@ -148,6 +148,10 @@ type remoteReading struct {
 	// Active how many of them are not idle.
 	Sessions int `json:"sessions"`
 	Active   int `json:"active_sessions"`
+
+	// connectionsErr is why the server's connections could not be read
+	// (Connections is then 0, and says nothing).
+	connectionsErr error
 }
 
 // idle reports whether a restart would interrupt nothing: every session
@@ -179,7 +183,7 @@ func (r *remoteServer) read() remoteReading {
 		out.BinaryDeleted = out.Version != "" && strings.HasSuffix(target, " (deleted)")
 	}
 	out.Outdated = out.BinaryDeleted || (out.Installed != "" && out.Version != "" && out.Version != out.Installed)
-	out.Connections, _ = remote.Connections(r.d.ProcRoot, out.PID)
+	out.Connections, out.connectionsErr = remote.Connections(r.d.ProcRoot, out.PID)
 	out.Connected = out.Connections > 0
 	registered := map[int]bool{}
 	for _, s := range sessions.Live([]profile.Profile{r.p}, r.d.ProcRoot, nil) {
@@ -457,6 +461,10 @@ func (r *remoteServer) watchdog(strikes int, probe string) int {
 		r.note("%s is connected (%s)", r.unit, countOf(st.Connections, "connection"))
 		return exitOK
 	}
+	if st.connectionsErr != nil {
+		// Not known is not "none": no strike, and a failure to be seen.
+		return fail(r.d, fmt.Errorf("the connections of %s (PID %d) cannot be read: %w", r.unit, st.PID, st.connectionsErr))
+	}
 	if !r.online(probe) {
 		r.note("%s is not connected and %s cannot be reached: the network is down, nothing is restarted", r.unit, probe)
 		// Strikes are runs in a row: one before the network went down
@@ -482,7 +490,9 @@ func (r *remoteServer) watchdog(strikes int, probe string) int {
 	// connections do not count), is not put right by another one, and
 	// each one ends the sessions. It is a failure, so that it is seen.
 	now := r.d.now()
-	if wait := remoteBackoff(rec.Restarts) - now.Sub(rec.LastRestart); rec.Restarts > 0 && wait > 0 {
+	// A last restart in the future (the clock was set back) was just now.
+	since := max(now.Sub(rec.LastRestart), 0)
+	if wait := remoteBackoff(rec.Restarts) - since; rec.Restarts > 0 && wait > 0 {
 		if err := r.save(rec); err != nil {
 			return fail(r.d, err)
 		}
@@ -493,11 +503,18 @@ func (r *remoteServer) watchdog(strikes int, probe string) int {
 	if st.Active > 0 {
 		why += fmt.Sprintf("; %s not idle ends with it", countOf(st.Active, "session"))
 	}
+	// Written before the restart: afterwards the server is another
+	// process, and a run that follows at once must find the count.
+	before := rec
 	rec.Strikes, rec.Restarts, rec.LastRestart = 0, rec.Restarts+1, now.UTC().Truncate(time.Second)
 	if err := r.save(rec); err != nil {
 		return fail(r.d, err)
 	}
 	if err := r.systemctl("restart", why); err != nil {
+		// No restart was made: none is counted, and the next run tries.
+		if saveErr := r.save(before); saveErr != nil {
+			warn(r.d, "%v", saveErr)
+		}
 		return fail(r.d, err)
 	}
 	return exitOK
@@ -581,11 +598,19 @@ func (r *remoteServer) restartIfOutdated(forceAfter time.Duration) error {
 		why = fmt.Sprintf("%s, for %s now; %s not idle ends with it", change, waited.Round(time.Minute), countOf(st.Active, "session"))
 	}
 	if why != "" {
+		before := rec
 		rec.RefreshedFor = st.Installed
 		if err := r.save(rec); err != nil {
 			return err
 		}
-		return r.systemctl("restart", why)
+		if err := r.systemctl("restart", why); err != nil {
+			// No restart was made: the next run tries again.
+			if saveErr := r.save(before); saveErr != nil {
+				warn(r.d, "%v", saveErr)
+			}
+			return err
+		}
+		return nil
 	}
 	r.note("%s is out of date (%s) but %s not idle: it is restarted when idle, or in %s whatever runs",
 		r.unit, change, countOf(st.Active, "session"), (forceAfter - waited).Round(time.Minute))

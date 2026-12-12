@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -483,9 +484,10 @@ func TestRemoteWatchdogBacksOff(t *testing.T) {
 		t.Fatalf("20 minutes after: exit %d, ran %q (%s)", code, ran, w.errb)
 	}
 	restarted()
-	// The third is 40 minutes after the second.
-	for _, m := range []int{30, 35, 45, 60} {
-		if code, ran := at(m); ran != nil {
+	// The third is 40 minutes after the second: the new server's first
+	// strike is no failure, the runs held back after it are.
+	for m, want := range map[int]int{30: exitOK, 35: exitFail, 45: exitFail, 60: exitFail} {
+		if code, ran := at(m); ran != nil || code != want {
 			t.Fatalf("minute %d: exit %d, ran %q", m, code, ran)
 		}
 	}
@@ -640,5 +642,166 @@ func TestRemoteRefreshFailsWhenSystemdIsSilent(t *testing.T) {
 	}
 	if got := w.systemctls(); got != nil {
 		t.Errorf("ran %q", got)
+	}
+}
+
+// failing makes every systemctl verb but show fail.
+func (w *remoteWorld) failing() {
+	run := w.d.Run
+	w.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
+		err := run(argv, env, stdin, stdout, stderr)
+		if len(argv) == 4 && argv[0] == "systemctl" && argv[2] != "show" {
+			return errors.New("exit status 1")
+		}
+		return err
+	}
+}
+
+// A restart that failed was not made: it is not counted, and is tried
+// again on the next run.
+func TestRemoteWatchdogRestartFails(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.346", "idle")
+	w.connected(false)
+	working := w.d.Run
+	w.remote("watchdog", "--unit", remoteUnit, "rc")
+	w.failing()
+	if code := w.remote("watchdog", "--unit", remoteUnit, "rc"); code != exitFail {
+		t.Fatalf("exit %d: %s", code, w.errb)
+	}
+	w.d.Run = working
+	w.now = w.now.Add(5 * time.Minute)
+	if code := w.remote("watchdog", "--unit", remoteUnit, "rc"); code != exitOK {
+		t.Fatalf("the run after a failed restart: exit %d: %s", code, w.errb)
+	}
+	if got := w.systemctls(); !slices.Equal(got, []string{"restart " + remoteUnit}) {
+		t.Errorf("the run after a failed restart: ran %q", got)
+	}
+}
+
+func TestRemoteRefreshRestartFails(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.339", "idle")
+	working := w.d.Run
+	w.failing()
+	if code := w.remote("refresh", "--unit", remoteUnit, "rc"); code != exitFail {
+		t.Fatalf("exit %d: %s", code, w.errb)
+	}
+	w.d.Run = working
+	if code := w.remote("refresh", "--unit", remoteUnit, "rc"); code != exitOK {
+		t.Fatalf("the run after a failed restart: exit %d: %s", code, w.errb)
+	}
+	if got := w.systemctls(); !slices.Equal(got, []string{"restart " + remoteUnit}) {
+		t.Errorf("the run after a failed restart: ran %q", got)
+	}
+}
+
+func TestRemoteWatchdogFailsWhenSystemdIsSilent(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.346", "idle")
+	w.connected(false)
+	w.runOut = nil
+	for range 3 {
+		if code := w.remote("watchdog", "--unit", remoteUnit, "rc"); code != exitFail {
+			t.Fatalf("exit %d: %s", code, w.errb)
+		}
+		if got := w.systemctls(); got != nil {
+			t.Fatalf("ran %q", got)
+		}
+	}
+}
+
+// Connections that cannot be read are not "no connection": no strike.
+func TestRemoteWatchdogCannotReadConnections(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.346", "idle")
+	if err := os.RemoveAll(filepath.Join(w.d.ProcRoot, "900", "net")); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if code := w.remote("watchdog", "--unit", remoteUnit, "rc"); code != exitFail {
+			t.Fatalf("exit %d: %s", code, w.errb)
+		}
+		if got := w.systemctls(); got != nil {
+			t.Fatalf("ran %q", got)
+		}
+	}
+	if !strings.Contains(w.errb.String(), "cannot be read") {
+		t.Errorf("stderr: %s", w.errb)
+	}
+}
+
+// An offline run during a back-off does not end it.
+func TestRemoteWatchdogOfflineKeepsTheBackoff(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.346", "idle")
+	w.connected(false)
+	w.remote("watchdog", "--unit", remoteUnit, "rc")
+	w.remote("watchdog", "--unit", remoteUnit, "rc") // the restart
+	w.process(900, 1, "9999", "claude remote-control --name host")
+	w.up = false
+	w.remote("watchdog", "--unit", remoteUnit, "rc")
+	w.up = true
+	w.now = w.now.Add(5 * time.Minute)
+	w.remote("watchdog", "--unit", remoteUnit, "rc")
+	w.now = w.now.Add(5 * time.Minute)
+	if code := w.remote("watchdog", "--unit", remoteUnit, "rc"); code != exitFail {
+		t.Fatalf("10 minutes after a restart, an offline run in between: exit %d: %s", code, w.errb)
+	}
+	if got := w.systemctls(); got != nil {
+		t.Errorf("ran %q", got)
+	}
+}
+
+// A clock set back does not make the back-off longer than it is.
+func TestRemoteWatchdogClockSetBack(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.346", "idle")
+	w.connected(false)
+	w.remote("watchdog", "--unit", remoteUnit, "rc")
+	w.remote("watchdog", "--unit", remoteUnit, "rc") // the restart
+	w.process(900, 1, "9999", "claude remote-control --name host")
+	w.now = w.now.Add(-30 * 24 * time.Hour)
+	w.remote("watchdog", "--unit", remoteUnit, "rc")
+	w.remote("watchdog", "--unit", remoteUnit, "rc")
+	if !strings.Contains(w.errb.String(), "not restarted again for 20m0s") {
+		t.Errorf("stderr: %s", w.errb)
+	}
+}
+
+// Once the server is on the installed version, the version it was
+// restarted for is forgotten: the same version can be restarted for again.
+func TestRemoteRefreshForgetsTheVersionOnceUpToDate(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.339", "idle")
+	w.remote("refresh", "--unit", remoteUnit, "rc")
+	versions := filepath.Join(w.home, ".local", "share", "claude", "versions")
+	exe := filepath.Join(w.d.ProcRoot, "900", "exe")
+	point := func(version, start string) {
+		w.process(900, 1, start, "claude remote-control --name host")
+		os.Remove(exe)
+		if err := os.Symlink(filepath.Join(versions, version), exe); err != nil {
+			t.Fatal(err)
+		}
+	}
+	point("2.1.346", "9100")
+	if code := w.remote("refresh", "--unit", remoteUnit, "rc"); code != exitOK || w.systemctls() != nil {
+		t.Fatalf("up to date: exit %d, ran %q", code, w.systemctls())
+	}
+	point("2.1.339", "9200")
+	if code := w.remote("refresh", "--unit", remoteUnit, "rc"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, w.errb)
+	}
+	if got := w.systemctls(); !slices.Equal(got, []string{"restart " + remoteUnit}) {
+		t.Errorf("out of date again: ran %q", got)
+	}
+}
+
+// A step that failed fails the run, and the steps after it are still done.
+func TestRemoteRefreshGoesOnAfterAFailedStep(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.339", "idle")
+	// settings.json cannot be written (it is a directory): apply fails.
+	w.config(`{"configs": {"minimal": {"from": "clean", "settings": {"model": "opus"}}}, "profiles": {"rc": {"config": "minimal"}}}`)
+	if err := os.MkdirAll(filepath.Join(w.dir, "settings.json", "in-the-way"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code := w.remote("refresh", "--unit", remoteUnit, "rc"); code != exitFail {
+		t.Fatalf("exit %d: %s", code, w.errb)
+	}
+	if got := w.systemctls(); !slices.Equal(got, []string{"restart " + remoteUnit}) {
+		t.Errorf("after a failed apply: ran %q", got)
 	}
 }

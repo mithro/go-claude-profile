@@ -1992,8 +1992,10 @@ network is up. Run it every few minutes.
   keep it down), and a unit in between states (`activating`, …).
 - Exit 1 when systemd cannot be asked, a start or restart fails, or a
   restart is being held back as above.
-- A run that finds a `refresh` or another `watchdog` of the same profile
-  running checks nothing and exits 0.
+- A run that finds another `watchdog` of the same profile, or a
+  `refresh` at its restart step, checks nothing and exits 0.
+- Exit 1, with no strike, when the server's connections cannot be read
+  from `/proc`.
 
 **`remote refresh`** keeps the profile and the server current. Run it
 hourly, after whatever installs a new Claude Code.
@@ -2019,8 +2021,10 @@ Both keep one small record per profile,
 `~/.local/state/claude-profile/remote-PROFILE.json` (the server process
 it is about, its strikes, since when it is out of date, the watchdog's
 restarts in a row and the version refresh last restarted for), and take
-a lock beside it, so a watchdog and a refresh of one profile never run
-at the same time.
+a lock beside it while they look at the server and restart it, so the
+two never decide at the same time. (`refresh` applies the config and
+updates the plugins before it takes the lock: a watchdog can run
+meanwhile.)
 
 ## Configuration
 
