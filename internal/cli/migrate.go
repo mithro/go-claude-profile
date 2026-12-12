@@ -142,7 +142,7 @@ func cmdMigrate(args []string, d Deps) int {
 	if !loggedIn(d, w, dst) {
 		warn(d, "profile %s is not logged in, so Claude Code cannot resume the session there yet (log it in with: CLAUDE_CONFIG_DIR=%s claude auth login)", dst.Name, dst.Dir)
 	}
-	if plan.Restricted && (!strings.EqualFold(src.Account, dst.Account) || plan.Owner == migrate.OwnerRestricted) {
+	if plan.Owner == migrate.OwnerRestricted {
 		warn(d, "session %s started in an organisation with limited retention; Claude Code may refuse to resume it on %s's sign-in", hit.SessionID, dst.Name)
 	}
 	if !*dryRun {

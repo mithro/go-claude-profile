@@ -60,45 +60,68 @@ type recorded struct {
 // one, wherever it stands and whatever ID it names, holds against a later
 // one for another organisation.
 func readOwner(transcript, id string) (recorded, error) {
-	f, err := os.Open(transcript)
+	var out recorded
+	var held Owner // the first restricted owner
+	cut, err := eachOwner(transcript, func(o Owner, session string, restricted bool) bool {
+		if restricted && !out.restricted {
+			out.restricted, held = true, o
+		}
+		if session == id && o.Account != "" {
+			out.owner = o
+		}
+		return true
+	})
 	if err != nil {
 		return recorded{}, err
 	}
-	defer f.Close()
-	var out recorded
-	var held Owner // the first restricted owner
-	br := bufio.NewReaderSize(f, 1<<20)
-	for {
-		line, err := br.ReadBytes('\n')
-		if o, session, restricted, ok := ownerRecord(line); ok {
-			if restricted && !out.restricted {
-				out.restricted, held = true, o
-			}
-			if session == id {
-				out.owner = o
-			}
-		}
-		if len(line) > 0 {
-			out.cut = line[len(line)-1] != '\n'
-		}
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return recorded{}, err
-		}
-	}
+	out.cut = cut
 	if out.restricted && (out.owner == Owner{} || !strings.EqualFold(out.owner.Organization, held.Organization)) {
 		out.owner = held
 	}
 	return out, nil
 }
 
+// eachOwner calls f with each session-owner record of a transcript until f
+// returns false. cut: the last line read has no end.
+func eachOwner(transcript string, f func(o Owner, session string, restricted bool) bool) (cut bool, err error) {
+	file, err := os.Open(transcript)
+	if err != nil {
+		return false, err
+	}
+	defer file.Close()
+	br := bufio.NewReaderSize(file, 1<<20)
+	for {
+		line, err := br.ReadBytes('\n')
+		if err != nil && err != io.EOF {
+			return false, err
+		}
+		if len(line) > 0 {
+			cut = line[len(line)-1] != '\n'
+		}
+		if o, session, restricted, ok := ownerRecord(line); ok && !f(o, session, restricted) || err == io.EOF {
+			return cut, nil
+		}
+	}
+}
+
 // ownerRecord reads a line of a transcript as a session-owner record; ok is
-// false for any other, and for one that names no account.
+// false for any other, and for one that names no account. Only a restricted
+// one is returned without an account: a restriction that cannot be read
+// whole is still one, and what it cannot say leaves the owner alone.
 func ownerRecord(line []byte) (o Owner, session string, restricted, ok bool) {
+	plain := bytes.Contains(line, []byte(`"session-owner"`))
+	// The type, or a key, can be written with an escape.
+	if !plain && !bytes.Contains(line, []byte(`\u`)) {
+		return Owner{}, "", false, false
+	}
+	// Claude Code skips the NULs a crash can leave before a line, and a
+	// byte order mark.
+	line = bytes.TrimLeft(line, "\x00\ufeff \t\r")
 	var r map[string]json.RawMessage
-	if !bytes.Contains(line, []byte(`"session-owner"`)) || json.Unmarshal(line, &r) != nil {
+	if json.Unmarshal(line, &r) != nil {
+		if plain && bytes.Contains(line, []byte(`"restricted"`)) {
+			return Owner{}, "", true, true
+		}
 		return Owner{}, "", false, false
 	}
 	text := func(key string) string {
@@ -106,8 +129,7 @@ func ownerRecord(line []byte) (o Owner, session string, restricted, ok bool) {
 		json.Unmarshal(r[key], &s)
 		return s
 	}
-	o = Owner{text("accountUuid"), text("organizationUuid")}
-	if text("type") != "session-owner" || o.Account == "" {
+	if text("type") != "session-owner" {
 		return Owner{}, "", false, false
 	}
 	// A list of reasons. Anything else there that is not plainly nothing
@@ -117,7 +139,8 @@ func ownerRecord(line []byte) (o Owner, session string, restricted, ok bool) {
 	default:
 		restricted = true
 	}
-	return o, text("sessionId"), restricted, true
+	o = Owner{text("accountUuid"), text("organizationUuid")}
+	return o, text("sessionId"), restricted, restricted || o.Account != ""
 }
 
 // planOwner works out what is done about the owner, and the record to add
@@ -127,16 +150,16 @@ func (p *Plan) planOwner() error {
 	if err != nil {
 		return err
 	}
-	p.Restricted = has.restricted
 	switch {
+	// First, and for an owner that is not known in full too.
+	case has.restricted && (has.owner.Account == "" || has.owner != p.Login):
+		p.Owner = OwnerRestricted
 	case has.owner == Owner{}:
 		p.Owner = OwnerNone
 	case p.Login.Account == "":
 		p.Owner = OwnerUnknown
 	case has.owner == p.Login:
 		p.Owner = OwnerSame
-	case has.restricted:
-		p.Owner = OwnerRestricted
 	default:
 		p.Owner = OwnerChanged
 		// Without "via", which says how the account was signed in to and

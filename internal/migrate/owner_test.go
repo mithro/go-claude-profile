@@ -60,15 +60,24 @@ func TestOwnerState(t *testing.T) {
 		{"restricted once", ownerLine(acctA, orgA, `,"restricted":["ldr"]`, idA) + transcript + ownerLine(acctB, orgB, "", idA), b, OwnerRestricted},
 		{"restricted under another session's ID", ownerLine(acctA, orgA, `,"restricted":["ldr"]`, idB) + transcript, b, OwnerRestricted},
 		{"restricted, and the same account", transcript + ownerLine(acctA, orgA, `,"restricted":["ldr"]`, idA), a, OwnerSame},
+		// Records that are not read as a whole, with an older plain one that
+		// must not count for them.
+		{"restricted, after NULs", ownerLine(acctA, orgA, "", idA) + transcript + "\x00\x00\x00" + ownerLine(acctA, orgA, `,"restricted":["ldr"]`, idA), b, OwnerRestricted},
+		{"restricted, its type escaped", ownerLine(acctA, orgA, "", idA) + strings.Replace(ownerLine(acctA, orgA, `,"restricted":["ldr"]`, idA), "session-owner", `session\u002downer`, 1), b, OwnerRestricted},
+		{"restricted, its key escaped", ownerLine(acctA, orgA, "", idA) + strings.Replace(ownerLine(acctA, orgA, `,"restricted":["ldr"]`, idA), "restricted", `restricte\u0064`, 1), b, OwnerRestricted},
+		{"restricted, with no account", ownerLine(acctA, orgA, "", idA) + `{"type":"session-owner","restricted":["ldr"],"sessionId":"` + idA + `"}` + "\n", b, OwnerRestricted},
+		{"restricted, with no account, and alone", `{"type":"session-owner","restricted":["ldr"],"sessionId":"` + idA + `"}` + "\n", b, OwnerRestricted},
+		{"restricted, after a byte order mark", "\ufeff" + ownerLine(acctA, orgA, `,"restricted":["ldr"]`, idA) + transcript, b, OwnerRestricted},
+		{"restricted, and not whole JSON", ownerLine(acctA, orgA, "", idA) + `{"type":"session-owner","accountUuid":"` + acctA + `","restricted":["ldr"],"sess` + "\n", b, OwnerRestricted},
+		{"restricted, and no account at the destination", ownerLine(acctA, orgA, `,"restricted":["ldr"]`, idA), Owner{}, OwnerRestricted},
+		{"an owner after NULs", transcript + "\x00\x00" + ownerLine(acctA, orgA, "", idA), b, OwnerChanged},
+		{"a message that quotes a restricted one", transcript + ownerLine(acctA, orgA, "", idA) + line("user", idA, `,"message":"\u0061 {\"type\":\"session-owner\",\"restricted\":[\"ldr\"]}"`), b, OwnerChanged},
 		{"an empty list is no restriction", transcript + ownerLine(acctA, orgA, `,"restricted":[]`, idA), b, OwnerChanged},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := owned(t, tc.body, "", tc.login)
 			if p.Owner != tc.want {
 				t.Errorf("owner %q, want %q", p.Owner, tc.want)
-			}
-			if p.Restricted != strings.HasPrefix(tc.name, "restricted") {
-				t.Errorf("restricted %v", p.Restricted)
 			}
 			if err := p.Apply(); err != nil {
 				t.Fatal(err)

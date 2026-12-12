@@ -56,13 +56,9 @@ type Plan struct {
 	Request
 	Items []Item // the transcript first
 	// Owner is what is done about the account the session belongs to.
-	Owner OwnerState
-	// Restricted: the transcript names an owner that Claude Code keeps to
-	// its organisation (one with limited retention), refusing to resume the
-	// session on another organisation's sign-in.
-	Restricted bool
-	owner      []byte // the record added to the destination's transcript, if any
-	history    []byte // prompt-history lines for the destination's history.jsonl
+	Owner   OwnerState
+	owner   []byte // the record added to the destination's transcript, if any
+	history []byte // prompt-history lines for the destination's history.jsonl
 	// created is every path Apply made at the destination, in the order made;
 	// made is each as Apply left it.
 	created []string

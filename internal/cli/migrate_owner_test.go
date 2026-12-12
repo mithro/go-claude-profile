@@ -111,6 +111,18 @@ func TestMigrateWarnsOfAnotherOrganisationWithTheSameEmail(t *testing.T) {
 	}
 }
 
+// A restricted session is warned about though neither profile names an
+// email to compare, nor the destination an account.
+func TestMigrateWarnsOfARestrictedSessionWithoutAccounts(t *testing.T) {
+	f, _, work := migrateFixture(t)
+	f.profile("work", "")
+	f.profile("home", "")
+	f.write(filepath.Join(work, "projects", "-src", sid+".jsonl"), ownerRecord("work", `,"restricted":["ldr"]`, sid), 0o600)
+	if got := f.run("claude-profile", "migrate", "--copy", "--dry-run", "--to", "home", sid); got != exitOK || !strings.Contains(f.errb.String(), "limited retention") {
+		t.Errorf("exit %d: %s", got, f.errb)
+	}
+}
+
 // The screens' move gives the session to its new profile's account, and
 // says so on the footer.
 func TestMoveSaysTheOwner(t *testing.T) {
