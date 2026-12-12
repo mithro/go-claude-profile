@@ -50,6 +50,13 @@ func TestLauncherComplete(t *testing.T) {
 		{[]string{"cc", "--", "cc", "-pc", "--mo"}, []string{"--model"}},
 		{[]string{"claude", "--", "claude", "--flag-from-a-newer-claude", "--effort", "x"}, []string{"xhigh"}},
 		{[]string{"claude", "--", "claude", "mcp", "add", "--newer", "--scope", "u"}, []string{"user"}},
+		// --prompt-suggestions takes every value its help lists; --tmux
+		// takes "classic" only after = (--tmux alone is a flag, and a
+		// word after it is the prompt).
+		{[]string{"claude", "--", "claude", "--prompt-suggestions", "o"}, []string{"off", "on"}},
+		{[]string{"claude", "--", "claude", "--tmux="}, []string{"--tmux=classic"}},
+		{[]string{"claude", "--", "claude", "--tmux", "--eff"}, []string{"--effort"}},
+		{[]string{"claude", "--", "claude", "--tmux", "a"}, []string{"accept-program", "agents", "attach", "auth", "auto-mode"}},
 	}
 	for _, c := range cases {
 		got := f.complete(append([]string{"__complete-launcher"}, c.args...)...)

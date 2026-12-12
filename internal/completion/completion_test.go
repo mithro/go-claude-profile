@@ -106,6 +106,26 @@ func TestCompleteOptionalAndMany(t *testing.T) {
 	check(t, []string{"claude-profile", "run", "--", "--add-dir", "a", "-p", "m"}, "mcp")
 }
 
+// An EqOnly flag's value is offered after = and is never the next word:
+// alone, the flag takes no value (Claude Code's --tmux=classic).
+func TestCompleteEqOnly(t *testing.T) {
+	c := Cmd{Name: "p", Flags: []Flag{{Names: []string{"--tmux"}, EqOnly: true, Value: &Arg{Kind: Words, Words: []string{"classic"}}}},
+		Args: []Arg{{Kind: Profile}}}
+	cases := []struct {
+		words []string
+		want  []string
+	}{
+		{[]string{"p", "--tmux="}, []string{"--tmux=classic"}},
+		{[]string{"p", "--tmux", "w"}, []string{"work", "work2"}},
+		{[]string{"p", "--tmux=classic", "w"}, []string{"work", "work2"}},
+	}
+	for _, tc := range cases {
+		if got := Complete(c, tc.words, len(tc.words)-1, src); !slices.Equal(got, tc.want) {
+			t.Errorf("Complete(%q) = %q, want %q", tc.words, got, tc.want)
+		}
+	}
+}
+
 // A command whose flags are parsed with Go's flag package takes them only
 // before its first positional argument: after it, a word is an argument.
 func TestCompleteFlagsFirst(t *testing.T) {
