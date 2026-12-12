@@ -1,9 +1,13 @@
 package cli
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mithro/go-claude-profile/internal/completion"
 )
@@ -83,5 +87,85 @@ func TestClaudeTableShape(t *testing.T) {
 		if !slices.ContainsFunc(subs, func(c completion.Cmd) bool { return c.Name == name }) {
 			t.Errorf("no %s", name)
 		}
+	}
+}
+
+func TestLauncherResume(t *testing.T) {
+	f := newFixture(t)
+	work := f.profile("work", "work@example.org")
+	other := f.profile("other", "me@example.com")
+	const idW, idO = "11111111-2222-3333-4444-555555555555", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+	f.transcript(work, idW, filepath.Join(f.root, "src"), "work-session", 0)
+	f.transcript(other, idO, filepath.Join(f.root, "src"), "other session", 0)
+	cases := []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"claude-work", "--", "claude-work", "--resume", ""}, []string{idW, "work-session"}},
+		{[]string{"claude-work", "--", "claude-work", "-r", "w"}, []string{"work-session"}},
+		{[]string{"claude-work", "--", "claude-work", "--resume=w"}, []string{"--resume=work-session"}},
+		{[]string{"claude", "--", "claude", "--resume", ""}, []string{idW, idO, "other session", "work-session"}},
+		{[]string{"cc", "--", "cc", "-r", "o"}, []string{"other session"}},
+		{[]string{"claude-gone", "--", "claude-gone", "--resume", ""}, nil},
+		{[]string{"claude-gone", "--", "claude-gone", "--mo"}, []string{"--model"}},
+	}
+	for _, c := range cases {
+		got := f.complete(append([]string{"__complete-launcher"}, c.args...)...)
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%q: %q, want %q", c.args, got, c.want)
+		}
+	}
+	if got := f.complete("__complete", "--", "claude-profile", "resume", "w"); !slices.Equal(got, []string{"work-session"}) {
+		t.Errorf("resume w: %q", got)
+	}
+}
+
+// TestSessionNamesFast: a Tab reads no more of a transcript than its tail,
+// however many and however long they are.
+func TestSessionNamesFast(t *testing.T) {
+	f := newFixture(t)
+	work := f.profile("work", "work@example.org")
+	const n, size = 200, 2 << 20
+	var want []string
+	for i := range n {
+		id := fmt.Sprintf("%08x-0000-4000-8000-%012x", i, i)
+		name := fmt.Sprintf("session-%03d", i)
+		want = append(want, id, name)
+		path := f.transcript(work, id, filepath.Join(f.root, "src"), name, 0)
+		// 2 MiB long, and sparse: the hole before the records reads as
+		// zeros, and takes no room on disk.
+		tail, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		file, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := file.WriteAt(append([]byte("\n"), tail...), size-int64(len(tail))-1); err != nil {
+			t.Fatal(err)
+		}
+		if err := file.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	slices.Sort(want)
+	start := time.Now()
+	got := f.complete("__complete", "--", "claude-profile", "resume", "")
+	took := time.Since(start)
+	if !slices.Equal(got, want) {
+		t.Errorf("got %d candidates, want %d: %q…", len(got), len(want), got[:min(4, len(got))])
+	}
+	if took > 300*time.Millisecond {
+		t.Errorf("took %v, more than 300ms", took)
+	}
+}
+
+func TestChromeNamesComplete(t *testing.T) {
+	f := newFixture(t)
+	f.profile("work", "work@example.org")
+	f.config(`{"chromes": {"work": {"account": "work@example.org"}, "docs": {"account": "work@example.org", "purpose": "docs"}}}`)
+	if got := f.complete("__complete", "--", "claude-profile", "chrome", "work", ""); !slices.Equal(got, []string{"docs", "work"}) {
+		t.Errorf("chrome work: %q", got)
 	}
 }

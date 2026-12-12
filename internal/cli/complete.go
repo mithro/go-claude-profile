@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/mithro/go-claude-profile/internal/completion"
+	"github.com/mithro/go-claude-profile/internal/profile"
+	"github.com/mithro/go-claude-profile/internal/resume"
 	"github.com/mithro/go-claude-profile/internal/slice"
 	"github.com/mithro/go-claude-profile/internal/usage"
 )
@@ -107,6 +109,25 @@ func (s *liveSource) Names(k completion.Kind) []string {
 			out = append(out, p.Account)
 		}
 		return append(out, w.cfg.AccountEmails()...)
+	case completion.Session:
+		owner := ""
+		if s.named {
+			p, ok := profile.Find(w.profiles, s.only)
+			if !ok {
+				return nil // a launcher of no profile: it has no sessions
+			}
+			owner = p.Name
+		}
+		var out []string
+		for _, r := range resume.Refs(w.profiles) {
+			if owner == "" || r.Profile == owner {
+				out = append(out, r.ID)
+				out = append(out, r.Names...)
+			}
+		}
+		return out
+	case completion.Chrome:
+		return w.cfg.ChromeNames()
 	}
 	return nil
 }
