@@ -228,6 +228,28 @@ func TestLimitsForkAndOrphanAreStillItsOwnScope(t *testing.T) {
 	}
 }
 
+// A plugin's hook runs a claude -p of its own when a session starts, in the
+// session's scope and orphaned: the session can still be limited meanwhile,
+// and the helper cannot.
+func TestLimitsWhileAHelperClaudeRuns(t *testing.T) {
+	f := limitsWorld(t)
+	work := filepath.Join(f.home, ".claude-work")
+	f.process(510, 1, "5151", "claude")
+	f.write(filepath.Join(f.d.ProcRoot, "510", "cgroup"), "0::"+limitsScope+"\n", 0o644)
+	f.write(filepath.Join(f.d.CgroupRoot, limitsScope, "cgroup.procs"), "500\n510\n", 0o644)
+	f.write(filepath.Join(work, "sessions", "510.json"), `{"pid":510,"sessionId":"`+sidPast+`","procStart":"5151","status":"busy","entrypoint":"sdk-cli"}`, 0o644)
+	if code := f.run("claude-profile", "limits", sidRun, "MemoryMax=4G"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	if got := systemctlRuns(f); len(got) != 1 || got[0] != "systemctl --user set-property --runtime run-p500-i1.scope MemoryMax=4G" {
+		t.Errorf("ran %q", got)
+	}
+	f.runs = nil
+	if code := f.run("claude-profile", "limits", "510", "MemoryMax=4G"); code != exitFail || !strings.Contains(f.errb.String(), "shares its scope with 1 other") || len(systemctlRuns(f)) != 0 {
+		t.Errorf("the helper: exit %d: %s", code, f.errb)
+	}
+}
+
 // One session open in two terminals: each Claude is in its own scope, and
 // the limits are those of the process named, never the first with the ID.
 func TestLimitsOfTheProcessNamed(t *testing.T) {

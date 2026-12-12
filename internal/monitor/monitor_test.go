@@ -196,6 +196,41 @@ func TestScopeOwnUnlessStartedInsideIt(t *testing.T) {
 	}
 }
 
+// A Claude the session runs for itself (claude -p from a hook, a plugin or
+// a tool: its entrypoint is sdk-…) is one of the scope's processes, not
+// another session that shares it, also once its parent has gone. The helper
+// does not own the scope, and scope_shared_with counts it as before.
+func TestScopeOwnWithAHelperClaudeInIt(t *testing.T) {
+	for _, parent := range []int{500, 1} {
+		w := newWorld(t)
+		scope := w.scope("run-p500-i1.scope")
+		w.process(500, 1, 100, 2, 0, scope)
+		w.process(510, parent, 0, 1, 0, scope)
+		w.cg(scope, map[string]string{"cgroup.procs": "500\n510", "cpu.stat": "usage_usec 99000000",
+			"memory.current": "999999", "memory.max": "8589934592"})
+		a, b := live(sidA, 500), live(sidB, 510)
+		a.Entrypoint, b.Entrypoint = "cli", "sdk-cli"
+		got := w.take(New(), t0, a, b).Sessions
+		by := map[string]Session{got[0].ID: got[0], got[1].ID: got[1]}
+		if s := by[sidA]; !s.OwnScope || s.SharedWith != 1 || s.Sharers != 0 || s.UsageFrom != FromScope || s.CPUUsec != 99000000 {
+			t.Errorf("helper's parent %d, the session: %+v", parent, s)
+		}
+		if s := by[sidB]; s.OwnScope || s.SharedWith != 1 || s.Sharers != 1 || s.UsageFrom != FromProcesses {
+			t.Errorf("helper's parent %d, the helper: %+v", parent, s)
+		}
+		// Two sessions a person drives, or two helpers with no such session,
+		// do share it.
+		for _, e := range []string{"cli", "sdk-cli", ""} {
+			a.Entrypoint, b.Entrypoint = e, e
+			for _, s := range w.take(New(), t0, a, b).Sessions {
+				if s.OwnScope || s.Sharers != 1 {
+					t.Errorf("both %q: %+v", e, s)
+				}
+			}
+		}
+	}
+}
+
 // A session with no scope of its own is its processes added up, another
 // session's processes left out; two sessions in one scope are each their
 // own processes, under the scope's limits.

@@ -755,7 +755,9 @@ and marked `⌂`), each account's Chromes after its profiles:
   started from inside another one, which shares that one's scope, and for
   one started inside a scope by a process still in it (a tmux server
   started from another Claude puts its panes' sessions in that Claude's
-  scope): the limit shown is then on them all together.
+  scope): the limit shown is then on them all together. A Claude that the
+  session runs for itself, by a hook, a plugin or a tool (`claude -p`),
+  shares nothing: it is one of the session's processes.
 - **`MODEL`, `OUT`, `CTX`** come from the transcript: the model of the
   last request, the output tokens of the whole session, and the size of
   the conversation as the last request sent it (input and cached input).
