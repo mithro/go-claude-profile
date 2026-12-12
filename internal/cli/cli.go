@@ -90,6 +90,11 @@ type Deps struct {
 	Chdir func(dir string) error
 	// CheckTmp validates the temp directory.
 	CheckTmp func(dir string, uid int) error
+	// Dial makes a TCP connection to addr and closes it: remote watchdog's
+	// question whether the network is up. nil: the real network.
+	Dial func(addr string, timeout time.Duration) error
+	// Now is the time. nil: the clock's.
+	Now func() time.Time
 }
 
 // OSDeps returns the real process's dependencies.

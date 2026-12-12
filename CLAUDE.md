@@ -246,6 +246,17 @@ part (mark, where, name) never scrolls; the other columns do (`View`).
 Try it by hand only in a private tmux server with `XDG_STATE_HOME` set to
 a scratch directory: its settings write the real columns file otherwise.
 
+`remote` is beside the pipeline too, and is for timers: it looks after a
+Remote Control server (`claude remote-control`) that a systemd user unit
+runs in a profile. `internal/remote` reads `/proc` only (the server's own
+established TCP connections to another machine, and which processes it
+started); `internal/cli/remote.go` asks systemd for the unit, and is the
+only place that restarts one. claude-profile writes neither that unit nor
+its timers (rcfiles does): `--unit` names it. `watchdog` and `refresh`
+exit 0 when there is nothing for them to do (not logged in, not enabled,
+offline), since a timer's failed run is an alarm. The network (`Deps.Dial`)
+and the clock (`Deps.Now`) are seams; nil is the real one.
+
 `migrate` is beside the pipeline, not in it: it starts no Claude. It moves or
 forks one session's files between two profiles (`internal/migrate`: plan,
 apply with rollback, verify against the source, and only then remove the
