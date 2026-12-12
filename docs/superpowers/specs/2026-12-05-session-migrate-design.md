@@ -328,6 +328,14 @@ of 2.1.346 have the same names):
   and text, `unknownRetention`), before it suspends, and gives the command,
   which needs no flag. It resumes the session at once, and the resume is
   what marks it: a warning afterwards would be too late.
+- The footer's one line would cut the command off, so a refusal with a
+  command (`MsgDone.Command`) is drawn over the screen's last lines, whole,
+  until the next key (`internal/tui/refusal.go`). The command is cut only at
+  the screen's edge, with nothing put in it, and its rows are written so that
+  the terminal wraps them itself (`frame`): copied, it is one line. With a
+  line end in it, a shell would run `migrate` without the session. Where
+  there is no room for both, the command comes before the reason. The reason
+  leaves out the policy's path, which the command gives.
 - A `restricted` record shows that the organisation had limited retention
   when it was written. That there is none shows nothing. The transcripts are
   read only when the policy leaves it unknown, as there can be many.
