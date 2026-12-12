@@ -34,6 +34,9 @@ func Refs(profiles []profile.Profile) []Ref {
 	for _, p := range profiles {
 		files, _ := filepath.Glob(filepath.Join(p.Dir, "sessions", "*.json"))
 		for _, f := range files {
+			if !regular(f) {
+				continue
+			}
 			data, err := os.ReadFile(f)
 			if err != nil {
 				continue
@@ -60,7 +63,7 @@ func Refs(profiles []profile.Profile) []Ref {
 				continue
 			}
 			real, err := filepath.EvalSymlinks(m)
-			if err != nil || l.seen[real] {
+			if err != nil || l.seen[real] || !regular(real) {
 				continue
 			}
 			l.seen[real] = true
@@ -75,6 +78,13 @@ func Refs(profiles []profile.Profile) []Ref {
 		}
 	}
 	return out
+}
+
+// regular says whether path is a regular file (through symlinks): a FIFO
+// or a device under a transcript's name would block the Tab that opens it.
+func regular(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && fi.Mode().IsRegular()
 }
 
 // lastValue is the field key of the last record of type typ in buf with

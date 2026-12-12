@@ -5,7 +5,9 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/mithro/go-claude-profile/internal/profile"
 )
@@ -58,5 +60,36 @@ func TestLastValue(t *testing.T) {
 		if got := lastValue(buf, "agent-name", "agentName"); got != wantAgent {
 			t.Errorf("%q: agent %q, Names says %q", body, got, wantAgent)
 		}
+	}
+}
+
+// A FIFO (or anything else but a regular file) under a transcript's or a
+// registry's name is skipped: opening it would block the Tab.
+func TestRefsSkipsWhatIsNotAFile(t *testing.T) {
+	work := filepath.Join(t.TempDir(), ".claude-work")
+	mkfile(t, filepath.Join(work, "projects", "-src", idA+".jsonl"), lines(title("my session", idA)))
+	mkfile(t, filepath.Join(work, "sessions", "1.json"), `{"pid":1,"sessionId":"`+idB+`","name":"one"}`)
+	for _, p := range []string{filepath.Join(work, "projects", "-src", idB+".jsonl"), filepath.Join(work, "sessions", "2.json")} {
+		if err := syscall.Mkfifo(p, 0o600); err != nil {
+			t.Skipf("no FIFO: %v", err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(work, "projects", "-src", "00000000-0000-4000-8000-000000000001.jsonl"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan []Ref, 1)
+	go func() { done <- Refs([]profile.Profile{{Name: "work", Dir: work}}) }()
+	select {
+	case got := <-done:
+		sort.Slice(got, func(i, j int) bool { return got[i].ID < got[j].ID })
+		want := []Ref{
+			{Profile: "work", ID: idA, Names: []string{"my session"}},
+			{Profile: "work", ID: idB, Names: []string{"one"}},
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("Refs = %+v, want %+v", got, want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Refs blocked on a FIFO")
 	}
 }
