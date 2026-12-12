@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -821,5 +822,54 @@ func TestConfigClaudeAI(t *testing.T) {
 	}
 	if p := f.Configs["plain"].ClaudeAI; p != nil {
 		t.Errorf("plain: %+v", p)
+	}
+}
+
+// The folders a config trusts are written absolute or from ~/, and are
+// kept as clean absolute paths.
+func TestConfigTrustedFolders(t *testing.T) {
+	f, err := Load(writeConfig(t, `{"configs": {
+		"w": {"from": "clean", "trusted_folders": ["~/local/", "/srv//code", "~/a/./b", "/home/user2"]},
+		"plain": {"from": "clean"}}}`), "/home/u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := f.Configs["w"].TrustedFolders, []string{"/home/u/local", "/srv/code", "/home/u/a/b", "/home/user2"}; !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if got := f.Configs["plain"].TrustedFolders; len(got) != 0 {
+		t.Errorf("plain: %q", got)
+	}
+}
+
+// Trust is a security boundary: a folder that is or holds the home folder
+// would trust everything in it, and a path that is not plain is not taken.
+func TestConfigTrustedFoldersRefused(t *testing.T) {
+	for folder, why := range map[string]string{
+		"":               "must be absolute",
+		"local":          "must be absolute",
+		"./local":        "must be absolute",
+		"~other/x":       "must be absolute",
+		"~/../x":         "must not have ..",
+		"/srv/../home/u": "must not have ..",
+		"~/a/..":         "must not have ..",
+		"/":              "home folder",
+		"//":             "home folder",
+		"~":              "home folder",
+		"~/":             "home folder",
+		"~/.":            "home folder",
+		"/home/u":        "home folder",
+		"/home/u/":       "home folder",
+		"/home":          "home folder",
+		"~/a\nb":         "control character",
+	} {
+		body, err := json.Marshal(map[string]any{"configs": map[string]any{"w": map[string]any{"from": "clean", "trusted_folders": []string{"~/ok", folder}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = Load(writeConfig(t, string(body)), "/home/u")
+		if err == nil || !strings.Contains(err.Error(), "configs.w.trusted_folders: ") || !strings.Contains(err.Error(), why) {
+			t.Errorf("%q: %v, want an error with %q", folder, err, why)
+		}
 	}
 }

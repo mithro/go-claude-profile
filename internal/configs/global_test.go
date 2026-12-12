@@ -1,0 +1,508 @@
+package configs
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// profileWith makes a profile directory of home holding .claude.json with
+// text in it, readable by its owner only as Claude Code leaves it.
+func profileWith(t *testing.T, home, text string) Dir {
+	t.Helper()
+	dir := filepath.Join(home, ".claude-work")
+	d := Dir{Path: dir, GlobalJSON: filepath.Join(dir, ".claude.json")}
+	write(t, d.GlobalJSON, text)
+	if err := os.Chmod(d.GlobalJSON, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// aboutGlobal is what Diff says of the first run and of trust.
+func aboutGlobal(t *testing.T, e *Expected, dir Dir) []string {
+	t.Helper()
+	diffs, err := Diff(e, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, d := range diffs {
+		if d.Kind == KindFirstRun || d.Kind == KindTrust {
+			mark := ""
+			if d.Mismatch() {
+				mark = "✗ "
+			}
+			out = append(out, mark+d.Name()+": "+d.What)
+		}
+	}
+	return out
+}
+
+func resolveIn(t *testing.T, home, config, name string) *Expected {
+	t.Helper()
+	e, err := Resolve(loadConfig(t, home, config), home, noProfiles, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+// The mark follows ~/.claude, whatever the config is made from: the person
+// has seen the screens or has not.
+func TestFirstRunFollowsTheBase(t *testing.T) {
+	for text, want := range map[string]bool{
+		`{"hasCompletedOnboarding": true}`:   true,
+		`{"hasCompletedOnboarding": false}`:  false,
+		`{"hasCompletedOnboarding": "true"}`: false,
+		`{}`:                                 false,
+		"":                                   false, // no file
+	} {
+		home := newHome(t)
+		mkdir(t, filepath.Join(home, ".claude"))
+		mkdir(t, filepath.Join(home, "base"))
+		if text != "" {
+			write(t, filepath.Join(home, ".claude.json"), text)
+		}
+		dir := profileWith(t, home, `{"oauthAccount": {}}`)
+		for _, name := range []string{"default", "clean", "dir"} {
+			e := resolveIn(t, home, `{"configs": {"dir": {"from": "~/base"}}}`, name)
+			got := aboutGlobal(t, e, dir)
+			if e.FirstRunDone != want || (len(got) == 1) != want {
+				t.Errorf("%s from %q: %v, %q", name, text, e.FirstRunDone, got)
+			}
+			if want && !strings.HasPrefix(got[0], "✗ .claude.json hasCompletedOnboarding: missing") {
+				t.Errorf("%q", got)
+			}
+		}
+	}
+}
+
+// A ~/.claude.json that cannot be read says nothing of the first run, and
+// does not stop a config that takes nothing else from it.
+func TestFirstRunWithABrokenBaseFile(t *testing.T) {
+	home := newHome(t)
+	write(t, filepath.Join(home, ".claude.json"), `[1]`)
+	if e := resolveIn(t, home, `{}`, "clean"); e.FirstRunDone || !hasNote(e, "first run") {
+		t.Errorf("%v %q", e.FirstRunDone, e.Notes)
+	}
+}
+
+// Each folder is looked up under the path Claude Code looks it up by: the
+// one with its links followed. Whether it is there makes no difference:
+// what is there of the path is followed, and the rest is kept.
+func TestTrustedFoldersAreResolved(t *testing.T) {
+	home := newHome(t)
+	mkdir(t, filepath.Join(home, "real", "code"))
+	symlink(t, "real", filepath.Join(home, "link"))
+	symlink(t, filepath.Join(home, "link", "later"), filepath.Join(home, "dangling"))
+	symlink(t, "../link/code", filepath.Join(home, "real", "up"))
+	write(t, filepath.Join(home, "file"), "x")
+	for folder, want := range map[string]string{
+		"~/real/code":       "real/code",
+		"~/link/code":       "real/code",
+		"~/real/up":         "real/code",
+		"~/link/gone/deep":  "real/gone/deep",
+		"~/gone/deep":       "gone/deep",
+		"~/dangling":        "real/later",
+		"~/dangling/deeper": "real/later/deeper",
+		"~/file":            "file",
+		"~/file/in":         "file/in",
+	} {
+		want = filepath.Join(home, want)
+		e := resolveIn(t, home, `{"configs": {"w": {"from": "clean", "trusted_folders": ["`+folder+`", "`+want+`"]}}}`, "w")
+		if !slices.Equal(e.Trusted, []string{want}) || len(e.Notes) > 0 {
+			t.Errorf("%s: %q %q, want %s", folder, e.Trusted, e.Notes, want)
+		}
+		dir := profileWith(t, home, `{"projects": {"`+want+`": {"hasTrustDialogAccepted": false}}}`)
+		if got := aboutGlobal(t, e, dir); !slices.Equal(got, []string{"✗ trusted folder " + want + ": missing (Claude Code asks there before it uses the folder)"}) {
+			t.Errorf("%s: %q", folder, got)
+		}
+		if _, err := ApplyGlobal(e, dir, false); err != nil {
+			t.Errorf("%s: %v", folder, err)
+		}
+		if got := aboutGlobal(t, e, dir); len(got) > 0 {
+			t.Errorf("%s after apply: %q", folder, got)
+		}
+	}
+}
+
+// A path that cannot be followed may lead anywhere: it is refused.
+func TestTrustedFolderThatCannotBeFollowed(t *testing.T) {
+	home := newHome(t)
+	symlink(t, "b", filepath.Join(home, "a"))
+	symlink(t, "a", filepath.Join(home, "b"))
+	cfg := loadConfig(t, home, `{"configs": {"w": {"from": "clean", "trusted_folders": ["~/a/x"]}}}`)
+	if _, err := Resolve(cfg, home, noProfiles, "w"); err == nil || !strings.Contains(err.Error(), "trusted_folders: "+home+"/a/x") {
+		t.Errorf("%v", err)
+	}
+}
+
+// The folder a program is run in is trusted by an entry for it or for any
+// above it, in the profile's file or still to be put there by the config.
+func TestTrustedAbove(t *testing.T) {
+	home := newHome(t)
+	mkdir(t, filepath.Join(home, "big", "tmp"))
+	symlink(t, "big/tmp", filepath.Join(home, "tmp"))
+	big, tmp := filepath.Join(home, "big"), filepath.Join(home, "big", "tmp")
+	entry := func(folder, value string) string {
+		return `{"projects": {"` + folder + `": {"hasTrustDialogAccepted": ` + value + `}}}`
+	}
+	for _, tc := range []struct {
+		file   string
+		config []string
+		want   string
+	}{
+		{`{}`, nil, ""}, {"", nil, ""},
+		{entry(tmp, "true"), nil, tmp},
+		{entry(big, "true"), nil, big},
+		{entry("/", "true"), nil, "/"},
+		{entry(big, "false"), nil, ""},
+		{entry(home+"/bi", "true"), nil, ""},
+		{entry(tmp+"/below", "true"), nil, ""},
+		{`{}`, []string{big}, big},
+	} {
+		dir := profileWith(t, home, tc.file)
+		if tc.file == "" {
+			remove(t, dir.GlobalJSON)
+		}
+		got, err := TrustedAbove(&Expected{Trusted: tc.config}, dir, filepath.Join(home, "tmp"))
+		if err != nil || got != tc.want {
+			t.Errorf("%s %q: %q %v, want %q", tc.file, tc.config, got, err, tc.want)
+		}
+	}
+	if _, err := TrustedAbove(&Expected{}, profileWith(t, home, `[`), tmp); err == nil {
+		t.Error("a file that cannot be read is taken for one with no trust")
+	}
+}
+
+// A link to the home folder, or to one that holds it, is as bad as naming
+// it, and so is the home folder under its other name.
+func TestTrustedFolderThatLeadsToTheHomeFolder(t *testing.T) {
+	real := newHome(t)
+	home := filepath.Join(real, "people", "me")
+	mkdir(t, home)
+	alias := filepath.Join(real, "alias")
+	symlink(t, home, alias)
+	symlink(t, home, filepath.Join(home, "self"))
+	symlink(t, "/", filepath.Join(home, "top"))
+	symlink(t, filepath.Dir(home), filepath.Join(home, "up"))
+	symlink(t, "gone/../..", filepath.Join(home, "roundabout"))
+	for _, tc := range []struct{ home, folder string }{
+		{home, "~/self"}, {home, "~/top"}, {home, "~/up"}, {home, "~/roundabout"}, {home, alias}, {alias, home}, {alias, filepath.Dir(home)},
+	} {
+		cfg := loadConfig(t, tc.home, `{"configs": {"w": {"from": "clean", "trusted_folders": ["`+tc.folder+`"]}}}`)
+		if _, err := Resolve(cfg, tc.home, noProfiles, "w"); err == nil || !strings.Contains(err.Error(), "home folder") {
+			t.Errorf("home %s, %s: %v", tc.home, tc.folder, err)
+		}
+	}
+}
+
+// A config with no list gives no trust, and trust the profile has beyond
+// the list is never reported, for an exact config either.
+func TestOtherTrustIsNotReported(t *testing.T) {
+	home := newHome(t)
+	mkdir(t, filepath.Join(home, "a"))
+	dir := profileWith(t, home, `{"projects": {"/other": {"hasTrustDialogAccepted": true}, "`+home+`/a": {"hasTrustDialogAccepted": true}}}`)
+	for _, list := range []string{"", `, "trusted_folders": []`, `, "trusted_folders": ["~/a"]`} {
+		e := resolveIn(t, home, `{"configs": {"w": {"from": "clean", "exact": true`+list+`}}}`, "w")
+		if got := aboutGlobal(t, e, dir); len(got) > 0 {
+			t.Errorf("%s: %q", list, got)
+		}
+		if changes, err := ApplyGlobal(e, dir, false); err != nil || len(changes) > 0 {
+			t.Errorf("%s: %v %v", list, changes, err)
+		}
+	}
+}
+
+const realistic = `{
+  "numStartups": 12345678901234567890123,
+  "cost": 1.0,
+  "tiny": 1e-400,
+  "text": "a<b>&é😀é",
+  "oauthAccount": {
+    "emailAddress": "w@example.com"
+  },
+  "projects": {
+    "/srv/one": {
+      "allowedTools": [],
+      "hasTrustDialogAccepted": false,
+      "lastCost": 0.10
+    },
+    "/srv/other": {
+      "hasTrustDialogAccepted": true
+    }
+  },
+  "unknownKey": [1, {"x": null}]
+}
+`
+
+// Only what is asked for changes: every other byte of the file stays, and
+// so does its mode.
+func TestApplyGlobalKeepsTheRestOfTheFile(t *testing.T) {
+	home := newHome(t)
+	dir := profileWith(t, home, realistic)
+	e := &Expected{FirstRunDone: true, Trusted: []string{"/srv/one", `/srv/q"<é`}}
+	planned, err := ApplyGlobal(e, dir, true)
+	if err != nil || len(planned) != 3 || read(t, dir.GlobalJSON) != realistic {
+		t.Fatalf("dry run: %v %v", planned, err)
+	}
+	changes, err := ApplyGlobal(e, dir, false)
+	if err != nil || len(changes) != 3 {
+		t.Fatalf("%v %v", changes, err)
+	}
+	want := strings.Replace(realistic, `"hasTrustDialogAccepted": false`, `"hasTrustDialogAccepted": true`, 1)
+	want = strings.Replace(want, "\"hasTrustDialogAccepted\": true\n    }\n  },", "\"hasTrustDialogAccepted\": true\n    },\n    \"/srv/q\\\"<é\": {\"hasTrustDialogAccepted\": true}\n  },", 1)
+	want = strings.Replace(want, "[1, {\"x\": null}]", "[1, {\"x\": null}],\n  \"hasCompletedOnboarding\": true", 1)
+	if got := read(t, dir.GlobalJSON); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	if fi, err := os.Stat(dir.GlobalJSON); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("mode: %v %v", fi.Mode(), err)
+	}
+	for _, c := range append(planned, changes...) {
+		if c.Path != ".claude.json" || len(c.Have)+len(c.Want) > 0 {
+			t.Errorf("a change shows the file: %+v", c)
+		}
+	}
+	if again, err := ApplyGlobal(e, dir, false); err != nil || len(again) > 0 {
+		t.Errorf("again: %v %v", again, err)
+	}
+	entries, err := os.ReadDir(dir.Path)
+	if err != nil || len(entries) != 1 {
+		t.Errorf("left behind: %v %v", entries, err)
+	}
+}
+
+// Shapes of file the edit must get right, or refuse.
+func TestApplyGlobalShapes(t *testing.T) {
+	e := &Expected{FirstRunDone: true, Trusted: []string{"/a"}}
+	for in, want := range map[string]string{
+		`{}`:                       `{"hasCompletedOnboarding": true,"projects": {"/a": {"hasTrustDialogAccepted": true}}}`,
+		` { "x" : 1 } `:            ` { "x" : 1, "hasCompletedOnboarding": true, "projects": {"/a": {"hasTrustDialogAccepted": true}} } `,
+		`{"projects":{}}`:          `{"projects":{"/a": {"hasTrustDialogAccepted": true}},"hasCompletedOnboarding": true}`,
+		`{"projects":{"/a":{}}}`:   `{"projects":{"/a":{"hasTrustDialogAccepted": true}},"hasCompletedOnboarding": true}`,
+		`{"projects":{"/a":null}}`: `{"projects":{"/a":{"hasTrustDialogAccepted": true}},"hasCompletedOnboarding": true}`,
+		// Of a key that is there twice, the last counts.
+		`{"hasCompletedOnboarding":true,"hasCompletedOnboarding":0}`: `{"hasCompletedOnboarding":true,"hasCompletedOnboarding":true,"projects": {"/a": {"hasTrustDialogAccepted": true}}}`,
+		`{"projects":[]}`:         "", // refused
+		`{"projects":{"/a":"x"}}`: "",
+		`{"a":1} {"b":2}`:         "",
+		`[]`:                      "",
+		`{"a":`:                   "",
+	} {
+		dir := profileWith(t, newHome(t), in)
+		_, err := ApplyGlobal(e, dir, false)
+		got := read(t, dir.GlobalJSON)
+		switch {
+		case want == "" && (err == nil || got != in):
+			t.Errorf("%s: not refused (%v), now %s", in, err, got)
+		case want != "" && (err != nil || got != want):
+			t.Errorf("%s: %v\ngot  %s\nwant %s", in, err, got, want)
+		}
+	}
+}
+
+// Another profile's file is not changed through a link, and no file is
+// made where Claude Code has none.
+func TestApplyGlobalWritesOnlyTheProfilesOwnFile(t *testing.T) {
+	home := newHome(t)
+	e := &Expected{FirstRunDone: true}
+	write(t, filepath.Join(home, ".claude.json"), `{}`)
+	dir := profileWith(t, home, `{}`)
+	remove(t, dir.GlobalJSON)
+	if _, err := ApplyGlobal(e, dir, false); !errors.Is(err, fs.ErrNotExist) || exists(dir.GlobalJSON) {
+		t.Errorf("no file: %v", err)
+	}
+	symlink(t, filepath.Join(home, ".claude.json"), dir.GlobalJSON)
+	for _, dryRun := range []bool{true, false} {
+		if _, err := ApplyGlobal(e, dir, dryRun); !errors.Is(err, ErrSharedFile) {
+			t.Errorf("a link: %v", err)
+		}
+	}
+	if got := read(t, filepath.Join(home, ".claude.json")); got != `{}` {
+		t.Errorf("written through the link: %s", got)
+	}
+}
+
+// Claude Code holds .claude.json.lock (a directory) while it rewrites the
+// file: what it writes meanwhile is kept.
+func TestApplyGlobalWaitsForClaudeCodesLock(t *testing.T) {
+	dir := profileWith(t, newHome(t), `{}`)
+	lock := dir.GlobalJSON + ".lock"
+	mkdir(t, lock)
+	done := make(chan error)
+	go func() {
+		_, err := ApplyGlobal(&Expected{FirstRunDone: true}, dir, false)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("it did not wait: %v", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+	write(t, dir.GlobalJSON, `{"theirs": 1}`)
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, dir.GlobalJSON); got != `{"theirs": 1,"hasCompletedOnboarding": true}` {
+		t.Errorf("%s", got)
+	}
+	if exists(lock) {
+		t.Error("the lock is left")
+	}
+}
+
+// A lock nobody has touched for longer than Claude Code's own limit is one
+// a crash left; one that stays fresh is given up on, and not taken.
+func TestApplyGlobalStaleAndHeldLocks(t *testing.T) {
+	defer func(d time.Duration) { globalLockWait = d }(globalLockWait)
+	globalLockWait = 100 * time.Millisecond
+	dir := profileWith(t, newHome(t), `{}`)
+	lock := dir.GlobalJSON + ".lock"
+	mkdir(t, lock)
+	if _, err := ApplyGlobal(&Expected{FirstRunDone: true}, dir, false); err == nil || !strings.Contains(err.Error(), lock) {
+		t.Errorf("held: %v", err)
+	}
+	if !exists(lock) || read(t, dir.GlobalJSON) != `{}` {
+		t.Error("the file or somebody's lock was changed")
+	}
+	old := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(lock, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApplyGlobal(&Expected{FirstRunDone: true}, dir, false); err != nil || exists(lock) {
+		t.Errorf("stale: %v", err)
+	}
+}
+
+// A lock that another program removes as soon as it is made (it took it for
+// the one a crash left) is tried for again.
+func TestApplyGlobalTriesAgainForALockGoneAtOnce(t *testing.T) {
+	dir := profileWith(t, newHome(t), `{}`)
+	n := 0
+	afterGlobalLock = func() {
+		if n++; n == 1 {
+			if err := os.Remove(dir.GlobalJSON + ".lock"); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	defer func() { afterGlobalLock = func() {} }()
+	if _, err := ApplyGlobal(&Expected{FirstRunDone: true}, dir, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, dir.GlobalJSON); n != 2 || got != `{"hasCompletedOnboarding": true}` {
+		t.Errorf("after %d locks: %s", n, got)
+	}
+	if _, err := os.Lstat(dir.GlobalJSON + ".lock"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the lock is left: %v", err)
+	}
+}
+
+// A write that does not take the lock (Claude Code does that when it
+// cannot get it) between the reading and the last look before the rename is
+// not lost: the change is made again on what is there then.
+func TestApplyGlobalSeesAWriteWithoutTheLock(t *testing.T) {
+	dir := profileWith(t, newHome(t), `{}`)
+	n := 0
+	beforeGlobalRename = func() {
+		if n++; n == 1 {
+			write(t, dir.GlobalJSON, `{"theirs": 1}`)
+		}
+	}
+	defer func() { beforeGlobalRename = func() {} }()
+	if _, err := ApplyGlobal(&Expected{FirstRunDone: true}, dir, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, dir.GlobalJSON); n != 2 || got != `{"theirs": 1,"hasCompletedOnboarding": true}` {
+		t.Errorf("%d: %s", n, got)
+	}
+}
+
+// Only a directory is Claude Code's lock. A file or a link of that name is
+// somebody's, however old, and stays.
+func TestApplyGlobalRemovesOnlyADirectory(t *testing.T) {
+	for _, kind := range []string{"file", "link"} {
+		home := newHome(t)
+		dir := profileWith(t, home, `{}`)
+		lock := dir.GlobalJSON + ".lock"
+		old := time.Now().Add(-time.Minute)
+		if kind == "file" {
+			write(t, lock, "x")
+			if err := os.Chtimes(lock, old, old); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			mkdir(t, filepath.Join(home, "elsewhere"))
+			symlink(t, filepath.Join(home, "elsewhere"), lock)
+		}
+		_, err := ApplyGlobal(&Expected{FirstRunDone: true}, dir, false)
+		if err == nil || !strings.Contains(err.Error(), "not a directory") {
+			t.Errorf("%s: %v", kind, err)
+		}
+		if !exists(lock) || read(t, dir.GlobalJSON) != `{}` {
+			t.Errorf("%s: it was removed, or the file was written", kind)
+		}
+	}
+}
+
+// Two writers can both take over a stale lock: the one whose lock was
+// taken away tries again, and does not remove the other's.
+func TestApplyGlobalTriesAgainWhenItsLockIsTakenOver(t *testing.T) {
+	dir := profileWith(t, newHome(t), `{}`)
+	lock := dir.GlobalJSON + ".lock"
+	n := 0
+	beforeGlobalRename = func() {
+		if n++; n > 1 {
+			return
+		}
+		if err := os.Remove(lock); err != nil {
+			t.Error(err)
+		}
+		mkdir(t, lock)
+		at := time.Now().Add(-time.Second)
+		if err := os.Chtimes(lock, at, at); err != nil {
+			t.Error(err)
+		}
+		go func() {
+			time.Sleep(100 * time.Millisecond)
+			if !exists(lock) {
+				t.Error("the other's lock was removed")
+			}
+			os.WriteFile(dir.GlobalJSON, []byte(`{"theirs": 1}`), 0o600)
+			os.Remove(lock)
+		}()
+	}
+	defer func() { beforeGlobalRename = func() {} }()
+	if _, err := ApplyGlobal(&Expected{FirstRunDone: true}, dir, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, dir.GlobalJSON); n != 2 || got != `{"theirs": 1,"hasCompletedOnboarding": true}` || exists(lock) {
+		t.Errorf("%d: %s", n, got)
+	}
+}
+
+// Trying again ends with the wait.
+func TestApplyGlobalGivesUpOnAFileThatKeepsChanging(t *testing.T) {
+	defer func(d time.Duration) { globalLockWait = d }(globalLockWait)
+	globalLockWait = 200 * time.Millisecond
+	dir := profileWith(t, newHome(t), `{}`)
+	text := `{}`
+	beforeGlobalRename = func() { text += " "; write(t, dir.GlobalJSON, text) }
+	defer func() { beforeGlobalRename = func() {} }()
+	if _, err := ApplyGlobal(&Expected{FirstRunDone: true}, dir, false); !errors.Is(err, errChanged) {
+		t.Errorf("%v", err)
+	}
+	if read(t, dir.GlobalJSON) != text || exists(dir.GlobalJSON+".lock") {
+		t.Error("written, or the lock is left")
+	}
+}

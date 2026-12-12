@@ -93,8 +93,10 @@ var connectorsTimeout = 60 * time.Second
 // A connector settings.json denies is not reported. An answer that cannot
 // be read is an error (configs.ParseMCPList). It is not asked when the
 // profile's .claude.json or .credentials.json is a link: Claude Code
-// could write through it to another profile's file.
-func accountConnectors(d Deps, w *world, dir configs.Dir) ([]string, error) {
+// could write through it to another profile's file. Nor is it when the
+// profile trusts the temp directory or a folder above it (by hand, or with
+// e's config): the stdio servers would then be started.
+func accountConnectors(d Deps, w *world, dir configs.Dir, e *configs.Expected) ([]string, error) {
 	for _, path := range []string{dir.GlobalJSON, filepath.Join(dir.Path, ".credentials.json")} {
 		if isLink(path) {
 			return nil, fmt.Errorf("not asked: %s is a link to a file other profiles use, which Claude Code could write to", path)
@@ -106,6 +108,11 @@ func accountConnectors(d Deps, w *world, dir configs.Dir) ([]string, error) {
 	}
 	if err := tmpdir.Ensure(w.cfg.TmpDir); err != nil {
 		return nil, err
+	}
+	if trusted, err := configs.TrustedAbove(e, dir, w.cfg.TmpDir); err != nil {
+		return nil, fmt.Errorf("not asked: whether the profile trusts the temp directory %s cannot be told: %w", w.cfg.TmpDir, err)
+	} else if trusted != "" {
+		return nil, fmt.Errorf("not asked: the profile trusts %s, which holds the temp directory %s that claude mcp list is run in, so it would start the profile's own MCP servers; set tmp_dir in config.json to a directory outside it", trusted, w.cfg.TmpDir)
 	}
 	empty, err := os.MkdirTemp(w.cfg.TmpDir, "connectors-")
 	if err != nil {
@@ -141,7 +148,7 @@ func forProfile(d Deps, w *world, dir configs.Dir, e *configs.Expected) (*config
 	if !e.LimitsConnectors {
 		return e, "", nil
 	}
-	reported, err := accountConnectors(d, w, dir)
+	reported, err := accountConnectors(d, w, dir, e)
 	why := ""
 	if err != nil {
 		why = fmt.Sprintf("claude.ai connectors: Claude Code could not be asked which the account has (%v), so only those connected to before or denied already are known", err)
@@ -159,7 +166,7 @@ type applied struct {
 }
 
 // applyConfig makes the profile in dir what e expects: the files and links
-// first, then the MCP servers, marketplaces and plugins through Claude
+// first, then the first run and the trusted folders in its .claude.json, then the MCP servers, marketplaces and plugins through Claude
 // Code's own commands, removing the servers and plugins an exact config
 // does not give. Each change is a line on d.Stderr. With dryRun nothing is
 // changed, and each file's diff is printed whole.
@@ -190,6 +197,21 @@ func applyConfig(d Deps, w *world, dir configs.Dir, e *configs.Expected, dryRun 
 	case errors.Is(err, configs.ErrInTheWay):
 		res.failures = append(res.failures, err.Error()+" (nothing is made or replaced there: move it away, or make the directory the profile's own)")
 	case err != nil:
+		return res, err
+	}
+
+	// The two things Claude Code has no command for. The commands below
+	// rewrite .claude.json too, and keep what they find in it.
+	marks, err := configs.ApplyGlobal(e, dir, dryRun)
+	for _, c := range marks {
+		res.changes++
+		if err == nil {
+			say("%s: %s", c.Path, c.What)
+			continue
+		}
+		res.failures = append(res.failures, fmt.Sprintf("%s: %s: not done: %v", c.Path, c.What, err))
+	}
+	if err != nil && len(marks) == 0 {
 		return res, err
 	}
 
@@ -826,6 +848,9 @@ func pickerConfigs(w *world) []tui.Config {
 		}
 		if c := s.ClaudeAI; c != nil && c.SyncedPlugins != nil && !*c.SyncedPlugins {
 			with = append(with, "no synced plugins")
+		}
+		if n := len(s.TrustedFolders); n > 0 {
+			with = append(with, countOf(n, "trusted folder"))
 		}
 		if len(with) > 0 {
 			about += ", with " + strings.Join(with, ", ")

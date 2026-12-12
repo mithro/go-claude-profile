@@ -66,7 +66,7 @@ type invProfile struct {
 	Skills     []invSkill     `json:"skills"`
 	// OtherDifferences are the differences doctor reports that are about
 	// none of the things above: settings.json's keys, CLAUDE.md, links
-	// outside skills/.
+	// outside skills/, the first run, a trusted folder.
 	OtherDifferences []invDifference `json:"other_differences"`
 	// Notes say what could not be read or checked.
 	Notes []string `json:"notes"`
@@ -222,7 +222,7 @@ func verdict(d configs.Difference) (config, mark string) {
 // extra (the config does not give it), or differs.
 func diffConfig(d configs.Difference) string {
 	switch d.Kind {
-	case configs.KindPlugin:
+	case configs.KindPlugin, configs.KindFirstRun, configs.KindTrust:
 		return cfgMissing
 	case configs.KindExtraPlugin, configs.KindExtraMCP:
 		return cfgExtra

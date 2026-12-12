@@ -93,6 +93,14 @@ type Expected struct {
 	// scope: an MCP server or a plugin it does not give is a mismatch
 	// (ExtraPlugins), which apply removes.
 	Exact bool
+	// FirstRunDone is set when the default profile has been through Claude
+	// Code's first-run screens (the theme, the security note): the profile
+	// is then marked as having been too, and does not show them again.
+	FirstRunDone bool
+	// Trusted are the folders the profile trusts without Claude Code
+	// asking, as Claude Code records them (links followed), sorted, there
+	// or not.
+	Trusted []string
 }
 
 // Resolve works out what the config named name gives a profile now: bases
@@ -108,6 +116,10 @@ func Resolve(cfg *config.File, home string, lookup Lookup, name string) (*Expect
 	// Where the marketplaces' sources are looked up: the base, or for a
 	// clean config the default profile.
 	known := def.Path
+	e.firstRun(def.GlobalJSON)
+	if err := e.trusted(s.TrustedFolders, home); err != nil {
+		return nil, err
+	}
 	switch {
 	case s.From == config.ConfigClean:
 		settings, err := readObject(filepath.Join(def.Path, "settings.json"))
@@ -523,13 +535,19 @@ const (
 	// KindUnknownConnector is a connector the config allows that Claude
 	// Code does not report for the account: reported, and not a mismatch.
 	KindUnknownConnector = "unknown-connector"
+	// KindFirstRun is a .claude.json that does not say the first-run
+	// screens have been seen, where the default profile's does.
+	KindFirstRun = "first-run"
+	// KindTrust is a folder the config has trusted and .claude.json does
+	// not.
+	KindTrust = "trust"
 )
 
 // Difference is one way a profile differs from its config.
 type Difference struct {
 	Kind string
-	// Key is the settings key, the link's path, the plugin's ID or the
-	// MCP server's name; Entry is the entry of a settings key compared
+	// Key is the settings key, the link's path, the plugin's ID, the
+	// folder or the MCP server's name; Entry is the entry of a settings key compared
 	// entry by entry.
 	Key, Entry string
 	// What says what is wrong, in a few words.
@@ -570,6 +588,10 @@ func (d Difference) Name() string {
 		return "plugin " + d.Key
 	case KindConnector, KindUnknownConnector:
 		return "claude.ai connector " + d.Key
+	case KindFirstRun:
+		return ".claude.json " + d.Key
+	case KindTrust:
+		return "trusted folder " + d.Key
 	}
 	return "MCP server " + d.Key
 }
@@ -709,10 +731,12 @@ func Diff(e *Expected, dir Dir) ([]Difference, error) {
 		}
 	}
 
-	servers, err := MCPServers(dir.GlobalJSON)
-	if err != nil {
+	global, err := readObject(dir.GlobalJSON)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
+	out = append(out, globalDiffs(e, global)...)
+	servers, _ := global["mcpServers"].(map[string]any)
 	names := map[string]bool{}
 	for k := range servers {
 		names[k] = true
@@ -1015,6 +1039,12 @@ func orEmpty(m map[string]any) map[string]any {
 // replace writes data to path through a temporary file beside it. With
 // keep, what was at path stays as <path>.before-apply.
 func replace(path string, data []byte, keep bool) error {
+	return replaceIf(path, data, keep, func() error { return nil })
+}
+
+// replaceIf is replace, unless check, asked just before path changes,
+// gives an error.
+func replaceIf(path string, data []byte, keep bool, check func() error) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
 	if err != nil {
 		return err
@@ -1039,6 +1069,9 @@ func replace(path string, data []byte, keep bool) error {
 		return err
 	}
 	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := check(); err != nil {
 		return err
 	}
 	if keep {
