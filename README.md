@@ -1296,6 +1296,10 @@ checked against afterwards. Two are built in:
   same MCP servers, and the same plugins, installed.
 - **`clean`**: nothing but the status line of `~/.claude/settings.json`.
 
+With any config, a new profile does not show Claude Code's first-run
+screens again when `~/.claude` has been through them: see
+[First run and trusted folders](#first-run-and-trusted-folders).
+
 Others are written in `config.json`, each a base plus changes:
 
 ```json
@@ -1316,6 +1320,7 @@ Others are written in `config.json`, each a base plus changes:
 | `links` | A path inside the profile → the path it links to, added to the links the base gives. |
 | `claude_ai` | What the profile's claude.ai account brings into it: see [claude.ai connectors and synced plugins](#claudeai-connectors-and-synced-plugins). Left out, all of it, as Claude Code has it. |
 | `exact` | `true`: the config is all its profiles have; `apply` removes MCP servers and user-scope plugins it does not give, and `doctor` fails on them. See [Exact configs](#exact-configs). Left out or `false`: they are left alone. |
+| `trusted_folders` | Folders the config's profiles trust without Claude Code asking, for example `["~/local"]`: **such a folder's own hooks, settings and MCP servers are used, and they can run commands as you**. Each absolute, or starting `~/`. Left out: none, and Claude Code asks, as it does by itself. Read [First run and trusted folders](#first-run-and-trusted-folders) before using it. |
 | `account` | The address `new` asks Claude's login for when `--account` is not given and `config.json` does not already give the new profile an account (`profiles.<name>.account`, which then is the one asked for); it is recorded as `profiles.<name>.account` for the new profile. It is not part of what a profile is compared with: `apply` and `doctor`'s config check ignore it. `doctor`'s account check compares the account a profile is logged in as with `profiles.<name>.account`, as for any profile. |
 
 A config's name is one a profile can have (`work`, `platform.example.com`,
@@ -1354,6 +1359,8 @@ A config cannot be made from the profile it is given to.
 
 **What `new` does.** It works the config out (an error stops it before
 anything is made), writes the files and links, runs the login, then
+marks the first run as done and the config's folders as trusted (see
+[First run and trusted folders](#first-run-and-trusted-folders)), then
 asks Claude Code itself to add the MCP servers (`claude mcp add-json`,
 the definition on stdin: it can hold a token), the marketplaces and the
 plugins (`claude plugin marketplace add`, `claude plugin install`).
@@ -1433,7 +1440,8 @@ the config gives *now* (the base is read as it is today), and fails on any
 difference: a `settings.json` key (compared as JSON, key order ignored),
 `CLAUDE.md`, a link, a plugin switched on and not installed, an MCP
 server, a claude.ai connector the config does not allow and the profile
-does not deny. A difference of at most 20 lines is shown as a diff (`-` the
+does not deny, a first run not marked as done where `~/.claude` has had
+it, a folder the config trusts and the profile does not. A difference of at most 20 lines is shown as a diff (`-` the
 profile's, `+` the config's); a longer one as its counts:
 
 ```
@@ -1469,7 +1477,8 @@ changes nothing but `config.json`. A note never fails `doctor`, and
 **`apply` mends.** It replaces `settings.json` and `CLAUDE.md` (the old
 file is kept beside it as `<name>.before-apply`), corrects links, removes
 links in `skills/`, `agents/`, `commands/` and `output-styles/` that the
-config no longer gives, adds missing MCP servers (one that differs is
+config no longer gives, marks the first run as done and the config's
+folders as trusted, adds missing MCP servers (one that differs is
 removed and added again) and installs missing plugins. It never replaces
 a regular file or directory where a link belongs (it says so and exits
 1), and refuses `default` and a profile that is not logged in. Extra MCP
@@ -1477,6 +1486,76 @@ servers are left alone. A plugin the config does not switch on loses its
 `enabledPlugins` entry with the rest of `settings.json`; its installed
 files stay. For an [exact](#exact-configs) config, both are removed
 instead. A `settings.json` keeps its mode.
+
+### First run and trusted folders
+
+Claude Code keeps two things in each profile's `.claude.json` that a new
+profile would otherwise be asked for again. `new` and `apply` set them,
+`doctor` and `inventory` report a missing one, and **a launch writes
+nothing there**.
+
+**The first run.** Without `hasCompletedOnboarding`, Claude Code's first
+launch asks for the theme and shows its security note. With any config,
+the built-in ones too, the profile is marked as having been through them
+when `~/.claude.json` says the default profile has (whatever the config
+is made from). When it does not say so, nothing is marked or reported,
+and Claude Code shows the screens.
+
+**Trusted folders.** Claude Code asks "Is this a project you created or
+one you trust?" before it uses a folder, and remembers the answer per
+profile. A config can answer it beforehand:
+
+```json
+"configs": {
+  "work": { "from": "default", "trusted_folders": ["~/local", "~/src/tool"] }
+}
+```
+
+**What listing a folder means.** The question is the check between a
+folder's files and your account. In a trusted folder Claude Code uses
+the folder's own settings, hooks and MCP servers without that question
+(the settings alone can name commands to run): whoever can write to the
+folder can run commands as you, in every profile made from the config. So list only folders that
+nobody else writes to and that you do not unpack or clone other people's
+work into. It covers:
+
+- **the folders below it, those added later included**, as far as they
+  are in no git repository of their own;
+- **for a git repository listed by its top folder, all of it**, with its
+  linked worktrees (`git worktree`), wherever they are;
+- **not the git repositories inside a listed folder.** With `~/local`
+  listed, Claude Code still asks in `~/local/tool` when that is a
+  repository: list `~/local/tool` too. (Seen with Claude Code 2.1.346; it
+  is Claude Code's rule, and another version may have another.)
+
+A folder is absolute or starts with `~/`, with no `..` in it. `/`, the
+home folder and any folder that holds it are refused, under any name: a
+link that leads to one is refused when the config is used. (Claude Code
+itself never records trust of the home folder, but would go by such an
+entry for nearly everything in it.) A link is otherwise followed, and
+the folder it leads to now is the one recorded, because that is the path
+Claude Code looks up; if the link is changed later, `doctor` reports the
+new folder as missing, and the old one stays trusted. A path that is no
+folder on this machine is not recorded: `apply` and `doctor` say so in a
+`note`, and the rest of the config is used.
+
+Trust the profile has for other folders, from your own answers or from a
+list that was longer, is never removed and never reported, by an
+[exact](#exact-configs) config either. To take trust away, set
+`hasTrustDialogAccepted` to `false` under that folder in `projects` in
+the profile's `.claude.json`, with no session of the profile running.
+
+**How `.claude.json` is changed.** It is Claude Code's file and holds
+your account, so only those values are set, and every other byte stays
+as it is. It is written as Claude Code writes it, so sessions of the
+profile may be running: under Claude Code's own lock
+(`.claude.json.lock`, waited for up to 15 seconds), to a file beside it
+that is renamed over it, with its mode kept. Where it is a link,
+nothing is written and each change is a failure. Its contents are never
+printed.
+
+`configs.<name>.trusted_folders` is a new key: a claude-profile older
+than this rejects a `config.json` that holds it.
 
 ### claude.ai connectors and synced plugins
 
@@ -1624,6 +1703,7 @@ Left alone, exact or not:
 - claude.ai connectors (`claude_ai.connectors` governs them) and plugins
   synced from claude.ai, `NAME@synced` (`claude_ai.synced_plugins`
   governs them);
+- folders the profile trusts beyond the config's `trusted_folders`;
 - MCP servers and plugins of a project (project or local scope, a
   project's `.mcp.json`), and the servers a plugin brings;
 - plugins installed from the plugin directory (`…@anthropic-plugin-directory`:
@@ -1731,7 +1811,8 @@ every other difference `doctor` reports, by `doctor`'s name for it (a
 key of `settings.json`, `deniedMcpServers` only when entries that are no
 connector's differ too, `CLAUDE.md`, a link in `agents`, `commands`,
 `output-styles` or elsewhere, a hidden entry of `skills` such as
-`.trash`, `settings.json` being a link), with what it is (`missing`,
+`.trash`, `settings.json` being a link, the first run not marked as done,
+a folder the config trusts and the profile does not), with what it is (`missing`,
 `differs`, `extra`). That group is there only when some profile shown
 has such a difference. A skill that comes with a plugin is not a row:
 `--json` gives each plugin's skills.
@@ -1952,7 +2033,7 @@ the command wrote.
 | `session_limits` | Limits for every session's scope. | `MemoryHigh=6G`, `MemoryMax=8G`, `MemorySwapMax=2G`, `TasksMax=4096` |
 | `profiles.<name>.account` | The account this profile should be logged into; a mismatch is a warning (a launch) or a failure (`doctor`), and `new` refuses a login into another. | none |
 | `profiles.<name>.config` | The [config](#configs) the profile was made from; `doctor` compares the profile with it. Written by `new` and `apply`. Not for `default`. | none (not checked) |
-| `configs.<name>` | A [config](#configs): `from` (required), `settings`, `plugins`, `claude_md`, `links`, `claude_ai` (`connectors`, `synced_plugins`), `exact`, `account`. The name is one a profile can have. | `default` and `clean` are built in |
+| `configs.<name>` | A [config](#configs): `from` (required), `settings`, `plugins`, `claude_md`, `links`, `claude_ai` (`connectors`, `synced_plugins`), `exact`, `trusted_folders`, `account`. The name is one a profile can have. | `default` and `clean` are built in |
 | `profiles.<name>.slice_limits` | Limits for all of the profile's sessions together. | none |
 | `profiles.<name>.session_limits` | Per-session overrides for this profile. | none |
 | `profiles.<name>.chromes` | The Chromes this profile's sessions may use, by name; the first is the default. Each must exist in `chromes`; a Chrome may be listed by several profiles. `claude-profile chrome` and the picker's `c` write this key. | none |

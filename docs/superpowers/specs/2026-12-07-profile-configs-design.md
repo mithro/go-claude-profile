@@ -47,7 +47,9 @@ one). Nothing afterwards says whether a profile still has them.
 - A profile that is half set up and looks finished. Every step that
   fails is printed, and `doctor` fails until it is repaired.
 - Writing Claude Code's own files behind its back where it has a command
-  for the job (`.claude.json`, `plugins/`).
+  for the job (MCP servers in `.claude.json`, `plugins/`). It has none for
+  the first run and for trust: see [First run and folder
+  trust](#first-run-and-folder-trust).
 
 ## What a config is
 
@@ -73,6 +75,7 @@ A config is a base plus changes:
 | `links` | Map of a path inside the profile to the path it links to. Added to the links the base gives; an entry replaces the base's for the same path. |
 | `claude_ai` | What the claude.ai account brings: `connectors` (the connectors the profiles get, an allow list) and `synced_plugins` (`syncClaudeAiPlugins`). See [claude.ai connectors and synced plugins](#claudeai-connectors-and-synced-plugins). |
 | `exact` | `true`: the config is all its profiles have at user scope. `apply` removes the MCP servers and plugins it does not give, and `doctor` fails on them. Left out or `false`: they are left alone, as before. See [Exact configs](#exact-configs). |
+| `trusted_folders` | Folders the profiles trust without Claude Code asking. Left out: none. See [First run and folder trust](#first-run-and-folder-trust). |
 | `account` | The address `new` asks the login for when `--account` is not given. An address as `--account` takes it (one word, one `@` between two parts, no leading dash: it becomes an argument of `claude auth login`). |
 
 Two configs are built in and cannot be redefined: `default`
@@ -154,7 +157,8 @@ nothing else.
 
 Nothing else is taken from a base, whatever it holds and whether or not
 it is a symlink there. In particular not `.claude.json` apart from
-`mcpServers`, not `.credentials.json`, not `plugins/`, not `projects/`.
+`mcpServers` (and, from the default profile's only, whether the first
+run is done), not `.credentials.json`, not `plugins/`, not `projects/`.
 Any other link a profile should have is named in the config's `links`,
 whose keys must stay inside the profile.
 
@@ -233,6 +237,80 @@ not quietly ignored.
 Added after the login with `claude mcp add-json --scope user <name>
 <json>` (the JSON on stdin with `-`, never on the command line: a server
 definition can hold a token in `env` or `headers`).
+
+### First run and folder trust
+
+Issue #103, the owner, 13 December 2026: "When I open a claude profile I
+have never opened before I still get the theme choice, security note, and
+folder trust prompts." Decided: the first run is done in "New / apply /
+doctor / sync / etc."; folder trust is "Probably whatever the config sets
+as default for a profile (which for my default profile would probably
+atleast include `~/local`)." A launch writes nothing to `.claude.json`.
+
+**What was seen with Claude Code 2.1.346** (13 December 2026), in
+throwaway homes and config directories, with no login:
+
+- With no `.claude.json`, or `hasCompletedOnboarding` `false`, it starts
+  with the theme choice. With `hasCompletedOnboarding: true` it goes
+  straight to the trust question. `lastOnboardingVersion` makes no
+  difference, absent or old, and it does not add it: it is not written.
+- A yes to the trust question sets
+  `projects[PATH].hasTrustDialogAccepted`, PATH being the folder with
+  its links followed, or for a folder in a git repository the top of the
+  repository. An entry with only that key is enough; Claude Code adds
+  the rest.
+- An entry is looked up for the folder (links followed) and those above
+  it, no higher than the top of the folder's repository. So trust of
+  `~/local` covers a plain folder under it, and **not a repository under
+  it**: Claude Code still asks there. A repository's trust covers its
+  linked worktrees, inside it or elsewhere, and not a repository nested
+  in it. An entry under a link's own path, or with a slash at the end,
+  is not matched.
+- A yes in the home folder is not recorded, as its text says. An entry
+  for the home folder written by hand is honoured for the folders under
+  it all the same: hence the refusal below.
+- It writes `.claude.json` under a lock, the directory
+  `.claude.json.lock`: `mkdir`, read the file again, write a file beside
+  it, `rename`, `rmdir`. With the lock held by another it waited about
+  15 seconds for a new one, and took one last touched 20 seconds ago at
+  once. A running session kept what another program had put in the file.
+- It rewrites the whole file, and its JSON numbers with it (`1.0`
+  becomes `1`, a large integer loses digits). This tool does not.
+
+**What is done.**
+
+- `Resolve`: `Expected.FirstRunDone` is the default profile's
+  `hasCompletedOnboarding` (`~/.claude.json`), for every config, the
+  clean one too: it says what the person has seen, not what the base
+  holds. A file that cannot be read counts as not having it, with a
+  note.
+- `Expected.Trusted` is `trusted_folders` with links followed. The load
+  refuses what is not absolute or from `~/`, has a `..` or a control
+  character, or is or holds the home folder (`/` included); `Resolve`
+  refuses it again after following links, the home folder's own
+  included. What is no folder here cannot be resolved, and an entry
+  under its name would trust whatever comes to be there: it is not
+  recorded (`Expected.NoFolder`, a note from `apply` and `doctor`),
+  which keeps one `config.json` usable on machines with different
+  folders.
+- `Diff`: `KindFirstRun` and `KindTrust` are mismatches; `KindNoFolder`
+  is a note. A listed folder needs an entry of its own, whatever is
+  trusted above it. Trust for a folder that is not listed is never
+  mentioned, `exact` included: the list says what is trusted at least.
+  `inventory` has both mismatches under Settings and files, as
+  `missing`.
+- `ApplyGlobal` (`internal/configs/global.go`) sets the values in the
+  text of the file, each by its place (`setTrue`), so every other byte
+  stays; checks that the result says what was meant; and writes it under
+  Claude Code's lock, 0600 kept, through a file beside it. Just before
+  the rename the file must still be the one that was read and the lock
+  still this program's: Claude Code has a way to write without the lock
+  ("saveGlobalConfig fallback"). If it changed, the edit is made again
+  on what is there. A `.claude.json` that is a link is not changed, and
+  one that is not there is not made. No change shows any of the file.
+- `applyConfig` (so `new` and `apply`) does it after the files and
+  before Claude Code's own commands. A failure is a step that failed:
+  the rest carries on.
 
 ### claude.ai connectors and synced plugins
 
@@ -463,7 +541,8 @@ Order, so that a failure leaves the least behind:
    spec, "Creating a profile".
 4. For a config that names its claude.ai connectors, ask Claude Code
    which the account has and deny the others (connectors are known only
-   once logged in), then add MCP servers, then marketplaces and plugins.
+   once logged in), then mark the first run and the trusted folders in
+   `.claude.json` (the login makes it), then add MCP servers, then marketplaces and plugins.
    Progress goes to stderr, one line per item.
 5. Record `profiles.<name>.config` in `config.json`, and with it
    `profiles.<name>.account` when the account was the config's. In the code this
@@ -579,6 +658,9 @@ For each profile with a recorded config, one check `profile NAME config
 - MCP servers: missing or different. Extra servers are a `note`; for an
   exact config they fail, and so does a plugin installed at user scope
   that the config does not switch on (see [Exact configs](#exact-configs)).
+- the first run not marked as done, where the default profile's is, and a
+  trusted folder not recorded; a listed path that is no folder is a
+  `note` (see [First run and folder trust](#first-run-and-folder-trust)).
 - claude.ai connectors, for a config that names them: one the account
   has that the config does not allow and the profile does not deny; one
   the config allows that the account lacks is a `note` (see [claude.ai
@@ -709,7 +791,7 @@ line; `show --json` gains `"config"` (always present, `""` when none).
 ## Compatibility
 
 `configs` (in this meaning), `configs.<name>.account`,
-`configs.<name>.claude_ai` and
+`configs.<name>.claude_ai`, `configs.<name>.trusted_folders` and
 `profiles.<name>.config` are keys an older binary does not know: it
 rejects a `config.json` that holds any of them, and `new` always writes
 the last. Both binaries come from one package, so they move together; a
@@ -752,7 +834,8 @@ repository.
   expected state (settings as a JSON object, links, MCP servers, plugins
   with their marketplaces' sources); `Diff(expected, dir)` gives the
   differences; `ExtraPlugins` the plugins an exact config does not give,
-  and `KeepMCP` keeps the definitions of the servers `apply` removes; `ApplyFiles` writes the files and links; `Unified` is the
+  and `KeepMCP` keeps the definitions of the servers `apply` removes; `ApplyFiles` writes the files and links, `ApplyGlobal`
+  the first run and trust in `.claude.json`; `Unified` is the
   line diff. No program is run here.
 - `internal/cli/configs.go`: `apply`, the steps `new` shares with it
   (running `claude plugin …` and `claude mcp …` through `Deps.Run`),

@@ -220,8 +220,10 @@ starts with and is checked against: an entry of `configs` in
 `internal/config` reads `config.json` (`config.File`), a config is a
 `config.Template` there, and `internal/configs` works out what a
 profile made from a config holds (`Resolve`), how a profile differs from
-it (`Diff`) and writes the files and links (`ApplyFiles`); it runs no
-program. `internal/cli/configs.go` has `apply`, `doctor`'s check and the
+it (`Diff`) and writes the files and links (`ApplyFiles`) and the first
+run and folder trust in the profile's `.claude.json` (`ApplyGlobal`: under
+Claude Code's own lock, every other byte kept; a launch never writes
+there); it runs no program. `internal/cli/configs.go` has `apply`, `doctor`'s check and the
 steps `new` shares with them, which ask Claude Code itself for MCP
 servers and plugins (`claude mcp add-json NAME -`, the definition on
 stdin; `claude plugin …`) with the calling session's variables removed.

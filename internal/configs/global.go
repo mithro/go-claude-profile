@@ -20,9 +20,11 @@ import (
 
 // The keys of .claude.json a config sets. Claude Code (2.1.346) shows the
 // theme choice and the security note when the first is not true, and asks
-// before it uses a folder that has no projects.PATH entry, of its own or
-// for a folder above it, with the last true. There is no command of its
-// own for either.
+// before it uses a folder unless projects.PATH has the last true, for the
+// folder or for one above it. It looks no higher than the top of the
+// folder's own git repository (a linked worktree counts as in the main
+// one), so trust of a folder does not reach the repositories in it. There
+// is no command of its own for either.
 const (
 	keyOnboarded = "hasCompletedOnboarding"
 	keyProjects  = "projects"

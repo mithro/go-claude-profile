@@ -85,7 +85,8 @@ type Template struct {
 	Exact bool `json:"exact"`
 	// TrustedFolders are the folders the profiles trust without being
 	// asked: Claude Code uses the hooks, settings and MCP servers of one,
-	// and of the folders below it. Absolute, or starting with ~/; never a
+	// and of the folders below it that are in no git repository of their
+	// own. Absolute, or starting with ~/; never a
 	// folder that is or holds the home folder (validateTrusted).
 	TrustedFolders []string `json:"trusted_folders"`
 }
