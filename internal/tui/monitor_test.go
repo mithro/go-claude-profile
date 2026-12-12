@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -648,6 +649,12 @@ func TestMonitorHelp(t *testing.T) {
 	s := stripSGR(strings.Join(m.View(), "\n"))
 	if !strings.Contains(s, "Keys") || !strings.Contains(s, "Symbols") {
 		t.Errorf("the help:\n%s", s)
+	}
+	// Every letter of the session's menu is in the help.
+	for _, r := range menuKeys {
+		if !slices.ContainsFunc(monitorKeys, func(k helpKey) bool { return slices.Contains(strings.Fields(k.Key), string(r)) }) {
+			t.Errorf("the help lacks the menu's %q", r)
+		}
 	}
 	for _, l := range marks.Legend() {
 		if !strings.Contains(s, l.Word) || !strings.Contains(s, l.Meaning) {
