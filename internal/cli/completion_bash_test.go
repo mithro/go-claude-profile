@@ -110,7 +110,7 @@ func TestBashScript(t *testing.T) {
 			os.Remove(log)
 			cmd := exec.Command(bash, append([]string{"--norc", "--noprofile", driver, script, bc, c.fn, c.cmd, c.line}, c.words...)...)
 			cmd.Dir = files
-			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "STUB_LOG=" + log, "_claude_profile_bin=" + stub}
+			cmd.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "HOME=" + dir, "STUB_LOG=" + log}
 			var stdout, stderr bytes.Buffer
 			cmd.Stdout, cmd.Stderr = &stdout, &stderr
 			if err := cmd.Run(); err != nil {

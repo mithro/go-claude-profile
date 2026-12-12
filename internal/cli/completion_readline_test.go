@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/mithro/go-claude-profile/internal/setup"
 )
 
 // readlineShell is an interactive bash on a pseudo-terminal, completing
@@ -39,7 +41,7 @@ func startReadlineShell(t *testing.T, home, rc string) *readlineShell {
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(self, filepath.Join(bin, "claude-profile")); err != nil {
+	if err := os.Symlink(self, filepath.Join(bin, "claude-profile")); err != nil && !os.IsExist(err) {
 		t.Fatal(err)
 	}
 	rcFile := filepath.Join(home, "rc.bash")
@@ -194,4 +196,36 @@ func completionScriptFile(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+// A launcher's file from setup install works when the program it names
+// has gone: the claude-profile on PATH answers. claude-profile's own Tab
+// never uses that program.
+func TestReadlineCompletionSetupFile(t *testing.T) {
+	home := readlineHome(t)
+	gone := filepath.Join(home, "gone", "claude-profile")
+	file := filepath.Join(home, "claude-work.bash")
+	if err := os.WriteFile(file, []byte(setup.CompletionFiles(gone, []string{"claude-work"})["claude-work"]), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sh := startReadlineShell(t, home, "source "+file+"\n")
+	if got := sh.complete("claude-work --mo", 1); got != "claude-work --model " {
+		t.Errorf("claude-work --mo then Tab: %q", got)
+	}
+	if got := sh.complete("claude-work --resume fix\\ the\\ b", 1); got != "claude-work --resume fix\\ the\\ build " {
+		t.Errorf("claude-work --resume: %q", got)
+	}
+	// With the script loaded already (the package's), and a program that
+	// is there but answers nothing: claude-profile's Tab goes to the one
+	// on PATH all the same.
+	if err := os.MkdirAll(filepath.Dir(gone), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(gone, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sh = startReadlineShell(t, home, "source "+completionScriptFile(t)+"\nsource "+file+"\n")
+	if got := sh.complete("claude-profile lis", 1); got != "claude-profile list " {
+		t.Errorf("claude-profile lis then Tab: %q", got)
+	}
 }

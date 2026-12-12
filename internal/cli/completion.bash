@@ -6,7 +6,8 @@
 # names it offers (profiles, sessions, Chromes) are always the current
 # ones. A launcher is never run by its own name for this: under any name
 # but claude-profile… the program starts Claude. claude-profile is the one
-# set in _claude_profile_bin, else the one on PATH, else the package's.
+# on PATH, else the package's; for a launcher, the one a file of setup
+# install's set in _claude_launcher_bin, while it is there.
 
 # _claude_profile_line reads the line up to the cursor as bash and readline
 # do, and sets, in the caller's locals:
@@ -134,7 +135,8 @@ _claude_profile_reply() {
 }
 
 _claude_profile_program() {
-    local bin=${_claude_profile_bin:-$(type -P claude-profile)}
+    local bin
+    bin=$(type -P claude-profile)
     printf '%s' "${bin:-/usr/bin/claude-profile}"
 }
 
@@ -143,14 +145,17 @@ _claude_profile_complete() {
 }
 
 _claude_chrome_complete() {
-    local bin=${_claude_chrome_bin:-$(type -P claude-chrome)}
+    local bin
+    bin=$(type -P claude-chrome)
     _claude_profile_reply "${bin:-/usr/bin/claude-chrome}" __complete --
 }
 
 # A launcher: claude, cc or claude-XXX. Its name says whose sessions
 # --resume offers; claude-profile answers for it.
 _claude_launcher_complete() {
-    _claude_profile_reply "$(_claude_profile_program)" __complete-launcher "${1##*/}" --
+    local bin=${_claude_launcher_bin-}
+    [[ $bin && -x $bin ]] || bin=$(_claude_profile_program)
+    _claude_profile_reply "$bin" __complete-launcher "${1##*/}" --
 }
 
 complete -F _claude_profile_complete claude-profile

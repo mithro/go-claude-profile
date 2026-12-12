@@ -670,8 +670,12 @@ func TestSetupInstallWritesCompletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := managed.Marker + "\n# Tab completion for the launcher claude-work (claude-profile setup install).\n" +
-		"_claude_profile_bin='" + f.d.Self + "'\neval \"$('" + f.d.Self + "' completion bash)\"\n" +
-		"complete -F _claude_launcher_complete 'claude-work'\n"
+		"# The claude-profile below answers for it while it is there, else the one on PATH.\n" +
+		"[[ -x '" + f.d.Self + "' ]] && _claude_launcher_bin='" + f.d.Self + "'\n" +
+		"declare -F _claude_launcher_complete >/dev/null ||\n" +
+		"    eval \"$(\"${_claude_launcher_bin:-claude-profile}\" completion bash)\"\n" +
+		"declare -F _claude_launcher_complete >/dev/null &&\n" +
+		"    complete -F _claude_launcher_complete 'claude-work'\n"
 	if string(data) != want {
 		t.Errorf("claude-work:\n%s\nwant:\n%s", data, want)
 	}

@@ -190,7 +190,9 @@ and `claude`: bash-completion loads it on the first Tab after one of those
 names. `setup install` writes one file per `claude-XXX` link of its own in
 `$XDG_DATA_HOME/bash-completion/completions/` (by default
 `~/.local/share/bash-completion/completions/`; `$BASH_COMPLETION_USER_DIR/completions`
-when that is set), named like the link. Its first line is the "Managed by
+when that is set), named like the link: the launcher's Tab asks the
+`claude-profile` that ran `setup install`, or the one on `PATH` once that
+file is gone. Its first line is the "Managed by
 claude-profile" marker: only a file with it is rewritten or removed, and
 another file of that name is listed as `not managed`.
 

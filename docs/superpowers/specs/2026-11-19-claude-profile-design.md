@@ -820,9 +820,11 @@ the same name in `setup.CompletionDir` (`$BASH_COMPLETION_USER_DIR/completions`,
 the first directory when it lists several, else
 `$XDG_DATA_HOME/bash-completion/completions`, else
 `~/.local/share/bash-completion/completions`), under the marker rule
-(`setup.SyncCompletions`): it sets `_claude_profile_bin` to the program's
-path, evals `completion bash` run by that path, and registers the link's
-name. The path is the one the plugins update service runs
+(`setup.SyncCompletions`): it sets `_claude_launcher_bin` to the
+program's path while that is executable, evals `completion bash` (run by
+that path, else by the `claude-profile` on `PATH`) unless the script is
+loaded already, and registers the link's name only when the script's
+function is there (a Tab never says "function not found"). The path is the one the plugins update service runs
 (`toolProgram`); without one no file is written, and the line `not
 written` says why (exit 1). Its own files named `claude-*` for any other
 name are removed. When `link_dir` cannot be read no completion file is
@@ -857,8 +859,9 @@ out of `COMP_WORDBREAKS`).
   `claude --help`). `run`'s words after `--` or its first positional are
   Claude's too.
 - A launcher is never run for a Tab: the script calls `claude-profile`
-  (`_claude_profile_bin`, else the one on `PATH`, else
-  `/usr/bin/claude-profile`) with the launcher's name as NAME. NAME
+  (the one on `PATH`, else `/usr/bin/claude-profile`; for a launcher,
+  `_claude_launcher_bin` first, set by setup's files, while it is
+  executable) with the launcher's name as NAME. NAME
   `claude-XXX` completes the sessions of the profile XXX after
   `--resume`/`-r` (none when XXX names no profile); any other name every
   profile's.

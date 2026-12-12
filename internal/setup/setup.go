@@ -225,9 +225,12 @@ func CompletionFiles(program string, links []string) map[string]string {
 	for _, l := range links {
 		files[l] = managed.Marker + "\n" +
 			"# Tab completion for the launcher " + l + " (claude-profile setup install).\n" +
-			"_claude_profile_bin=" + q + "\n" +
-			"eval \"$(" + q + " completion bash)\"\n" +
-			"complete -F _claude_launcher_complete " + shellQuote(l) + "\n"
+			"# The claude-profile below answers for it while it is there, else the one on PATH.\n" +
+			"[[ -x " + q + " ]] && _claude_launcher_bin=" + q + "\n" +
+			"declare -F _claude_launcher_complete >/dev/null ||\n" +
+			"    eval \"$(\"${_claude_launcher_bin:-claude-profile}\" completion bash)\"\n" +
+			"declare -F _claude_launcher_complete >/dev/null &&\n" +
+			"    complete -F _claude_launcher_complete " + shellQuote(l) + "\n"
 	}
 	return files
 }
