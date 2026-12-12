@@ -196,6 +196,30 @@ func ReadAccount(path string) (account, note string) {
 	return g.OauthAccount.EmailAddress, ""
 }
 
+// LoginLapsed reports whether the login in dir has been emptied out: a
+// .credentials.json whose claudeAiOauth entry holds no access token, no
+// refresh token, or a zero expiry. Claude Code leaves oauthAccount in
+// .claude.json when that happens, so the account name alone is not proof of a
+// working login. A missing or unreadable file is not a lapsed login: this only
+// speaks when the file says so.
+func LoginLapsed(dir string) bool {
+	data, err := os.ReadFile(filepath.Join(dir, ".credentials.json"))
+	if err != nil {
+		return false
+	}
+	var g struct {
+		Oauth *struct {
+			AccessToken  string `json:"accessToken"`
+			RefreshToken string `json:"refreshToken"`
+			ExpiresAt    int64  `json:"expiresAt"`
+		} `json:"claudeAiOauth"`
+	}
+	if err := json.Unmarshal(data, &g); err != nil || g.Oauth == nil {
+		return false
+	}
+	return g.Oauth.AccessToken == "" || g.Oauth.RefreshToken == "" || g.Oauth.ExpiresAt == 0
+}
+
 // Find returns the profile with the given name, in either spelling of an
 // address (config.SameName): the one with that name, else the one whose
 // name is its other spelling. A dashed name that is the other spelling of
