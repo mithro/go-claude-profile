@@ -306,8 +306,10 @@ throwaway homes and config directories, with no login:
   Claude Code's lock, 0600 kept, through a file beside it. Just before
   the rename the file must still be the one that was read and the lock
   still this program's: Claude Code has a way to write without the lock
-  ("saveGlobalConfig fallback"). If it changed, the edit is made again
-  on what is there. A `.claude.json` that is a link is not changed, and
+  ("saveGlobalConfig fallback"), and two programs can both take over a
+  lock a crash left. In either case it is tried again on what is there
+  then, for 15 seconds in all. Only a directory is ever removed as a
+  lock: a file or a link of its name is a failure. A `.claude.json` that is a link is not changed, and
   one that is not there is not made. No change shows any of the file.
 - `applyConfig` (so `new` and `apply`) does it after the files and
   before Claude Code's own commands. A failure is a step that failed:

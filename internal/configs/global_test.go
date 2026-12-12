@@ -403,3 +403,82 @@ func TestApplyGlobalSeesAWriteWithoutTheLock(t *testing.T) {
 		t.Errorf("%d: %s", n, got)
 	}
 }
+
+// Only a directory is Claude Code's lock. A file or a link of that name is
+// somebody's, however old, and stays.
+func TestApplyGlobalRemovesOnlyADirectory(t *testing.T) {
+	for _, kind := range []string{"file", "link"} {
+		home := newHome(t)
+		dir := profileWith(t, home, `{}`)
+		lock := dir.GlobalJSON + ".lock"
+		old := time.Now().Add(-time.Minute)
+		if kind == "file" {
+			write(t, lock, "x")
+			if err := os.Chtimes(lock, old, old); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			mkdir(t, filepath.Join(home, "elsewhere"))
+			symlink(t, filepath.Join(home, "elsewhere"), lock)
+		}
+		_, err := ApplyGlobal(&Expected{FirstRunDone: true}, dir, false)
+		if err == nil || !strings.Contains(err.Error(), "not a directory") {
+			t.Errorf("%s: %v", kind, err)
+		}
+		if !exists(lock) || read(t, dir.GlobalJSON) != `{}` {
+			t.Errorf("%s: it was removed, or the file was written", kind)
+		}
+	}
+}
+
+// Two writers can both take over a stale lock: the one whose lock was
+// taken away tries again, and does not remove the other's.
+func TestApplyGlobalTriesAgainWhenItsLockIsTakenOver(t *testing.T) {
+	dir := profileWith(t, newHome(t), `{}`)
+	lock := dir.GlobalJSON + ".lock"
+	n := 0
+	beforeGlobalRename = func() {
+		if n++; n > 1 {
+			return
+		}
+		if err := os.Remove(lock); err != nil {
+			t.Error(err)
+		}
+		mkdir(t, lock)
+		at := time.Now().Add(-time.Second)
+		if err := os.Chtimes(lock, at, at); err != nil {
+			t.Error(err)
+		}
+		go func() {
+			time.Sleep(100 * time.Millisecond)
+			if !exists(lock) {
+				t.Error("the other's lock was removed")
+			}
+			os.WriteFile(dir.GlobalJSON, []byte(`{"theirs": 1}`), 0o600)
+			os.Remove(lock)
+		}()
+	}
+	defer func() { beforeGlobalRename = func() {} }()
+	if _, err := ApplyGlobal(&Expected{FirstRunDone: true}, dir, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, dir.GlobalJSON); n != 2 || got != `{"theirs": 1,"hasCompletedOnboarding": true}` || exists(lock) {
+		t.Errorf("%d: %s", n, got)
+	}
+}
+
+// Trying again ends with the wait.
+func TestApplyGlobalGivesUpOnAFileThatKeepsChanging(t *testing.T) {
+	defer func(d time.Duration) { globalLockWait = d }(globalLockWait)
+	globalLockWait = 200 * time.Millisecond
+	dir := profileWith(t, newHome(t), `{}`)
+	text := `{}`
+	beforeGlobalRename = func() { text += " "; write(t, dir.GlobalJSON, text) }
+	defer func() { beforeGlobalRename = func() {} }()
+	if _, err := ApplyGlobal(&Expected{FirstRunDone: true}, dir, false); !errors.Is(err, errChanged) {
+		t.Errorf("%v", err)
+	}
+	if read(t, dir.GlobalJSON) != text || exists(dir.GlobalJSON+".lock") {
+		t.Error("written, or the lock is left")
+	}
+}

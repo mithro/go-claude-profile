@@ -213,21 +213,30 @@ func ApplyGlobal(e *Expected, dir Dir, dryRun bool) ([]Change, error) {
 	if dryRun {
 		return out, nil
 	}
-	release, held, err := lockGlobal(dir.GlobalJSON)
-	if err != nil {
-		return out, err
-	}
-	defer release()
-	for range 5 {
-		if err = writeGlobal(e, dir.GlobalJSON, held); !errors.Is(err, errChanged) {
+	for deadline := time.Now().Add(globalLockWait); ; time.Sleep(globalLockPoll) {
+		release, held, err := lockGlobal(dir.GlobalJSON, deadline)
+		if err != nil {
 			return out, err
 		}
+		err = writeGlobal(e, dir.GlobalJSON, held)
+		release()
+		if !errors.Is(err, errChanged) && !errors.Is(err, errLostLock) {
+			return out, err
+		}
+		if time.Now().After(deadline) {
+			return out, fmt.Errorf("%s could not be written: %w", dir.GlobalJSON, err)
+		}
 	}
-	return out, fmt.Errorf("%s keeps changing: %w", dir.GlobalJSON, err)
 }
 
-// errChanged is writeGlobal's when the file was written while it worked.
-var errChanged = errors.New("something else wrote to it at the same time")
+// What writeGlobal gives when it wrote nothing because something else was
+// at work: the file was written meanwhile, or the lock is another's now
+// (two programs can both take over one that a crash left). Both are tried
+// again.
+var (
+	errChanged  = errors.New("something else keeps writing to it")
+	errLostLock = errors.New("another program keeps taking over its lock")
+)
 
 // beforeGlobalRename is for the tests.
 var beforeGlobalRename = func() {}
@@ -270,7 +279,7 @@ func writeGlobal(e *Expected, path string, held func() bool) error {
 		case !os.SameFile(was, now) || !now.ModTime().Equal(was.ModTime()) || now.Size() != was.Size():
 			return errChanged
 		case !held():
-			return fmt.Errorf("%s was taken over by another program, so nothing was written", path+".lock")
+			return errLostLock
 		}
 		return nil
 	})
@@ -365,19 +374,27 @@ const globalLockStale = 10 * time.Second
 // takes one that a crash left to be old enough.
 var globalLockWait = 15 * time.Second
 
-// lockGlobal takes Claude Code's lock on the .claude.json at path. held
+// globalLockPoll is how often it is tried for meanwhile.
+const globalLockPoll = 50 * time.Millisecond
+
+// lockGlobal takes Claude Code's lock on the .claude.json at path, waiting
+// for it until deadline. Only a directory is ever removed: the lock is one,
+// and an empty one (so syscall.Rmdir: os.Remove removes files too). held
 // reports whether it is still this program's, and release gives it back.
-func lockGlobal(path string) (release func(), held func() bool, err error) {
+func lockGlobal(path string, deadline time.Time) (release func(), held func() bool, err error) {
 	lock := path + ".lock"
-	for deadline := time.Now().Add(globalLockWait); ; time.Sleep(50 * time.Millisecond) {
+	for ; ; time.Sleep(globalLockPoll) {
 		if err := os.Mkdir(lock, 0o755); err == nil {
 			break
 		} else if !errors.Is(err, fs.ErrExist) {
 			return nil, nil, err
 		}
-		if fi, err := os.Lstat(lock); err == nil && time.Since(fi.ModTime()) > globalLockStale {
-			// Only an empty directory goes: that is all the lock is.
-			if err := os.Remove(lock); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		fi, err := os.Lstat(lock)
+		if err == nil && !fi.IsDir() {
+			return nil, nil, fmt.Errorf("%s is not a directory, so it is not Claude Code's lock, and it is in the way of it: remove it if it is nobody's", lock)
+		}
+		if err == nil && time.Since(fi.ModTime()) > globalLockStale {
+			if err := syscall.Rmdir(lock); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return nil, nil, fmt.Errorf("%s is a lock a crash left, and cannot be removed: %w", lock, err)
 			}
 			continue
@@ -396,7 +413,7 @@ func lockGlobal(path string) (release func(), held func() bool, err error) {
 	}
 	return func() {
 		if held() {
-			os.Remove(lock)
+			_ = syscall.Rmdir(lock)
 		}
 	}, held, nil
 }
