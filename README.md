@@ -184,6 +184,14 @@ A name completes whole whatever it holds: `show me@ex` gives
 session named `fix the build` completes as `fix\ the\ build`, or inside
 a quote you opened (`'fix the b` gives `'fix the build'`).
 
+After a redirection, Tab completes file names, on any of these lines:
+`claude -p "…" > out<Tab>`, `< pro<Tab>`, `2>er<Tab>`, `>> lo<Tab>`.
+The redirection is not an argument, so `claude -p x > out.md --eff<Tab>`
+still gives `--effort`. After `&>`, `&>>`, `>|` and `>&` bash completes
+the file names itself, but no flag completes later on such a line
+(`claude -p x 2>&1 --mo<Tab>`): it reads `&` and `|` as the start of
+another command, and does not ask this completion.
+
 The package installs the script for bash-completion as
 `/usr/share/bash-completion/completions/claude-profile`, `claude-chrome`
 and `claude`: bash-completion loads it on the first Tab after one of those

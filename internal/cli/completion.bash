@@ -17,13 +17,18 @@
 #           to the last break character in it ($COMP_WORDBREAKS: = and :
 #           by default), and up to before it for @, which bash keeps in
 #           the text it replaces (of me@ex, "me"); up to an open quote;
-#   quote   the quote the last word is open in, if any.
+#   quote   the quote the last word is open in, if any;
+#   target  1 when the last word is a redirection's target (> FILE, 2>FILE,
+#           < FILE, >> FILE, …): it completes file names. A redirection
+#           and its target are left out of words: they are no argument.
+#           <(…) and >(…) are no redirection but (part of) a word.
 # COMP_WORDS is not used: bash splits it at the break characters, and its
 # last word is not always what readline replaces.
 _claude_profile_line() {
     local line=${COMP_LINE:0:COMP_POINT} breaks=${COMP_WORDBREAKS-$' \t\n"\'@><=;|&(:'}
     local i c n=${#line} w= inword=0 esc=0 qprefix=
-    words=() prefix= quote=
+    local quoted=0 depth=0 # a quote or \ in the word; ( open in its <(…)
+    words=() prefix= quote= target=0
     for ((i = 0; i < n; i++)); do
         c=${line:i:1}
         if ((esc == 1)); then
@@ -52,18 +57,48 @@ _claude_profile_line() {
             continue
             ;;
         esac
+        if ((depth)) || [[ ${line:i:2} == [\<\>]\( ]]; then
+            # Inside <(…), spaces and operators are the word's too.
+            case $c in
+            '(') ((depth++)) ;;
+            ')') ((depth--)) ;;
+            [\<\>[:space:]])
+                w+=$c
+                if ((!depth)); then
+                    w+='(' depth=1 inword=1
+                    ((i++))
+                fi
+                prefix=$w
+                continue
+                ;;
+            esac
+        fi
         case $c in
         [[:space:]])
             if ((inword)); then
-                words+=("$w")
-                w= inword=0
+                # A redirection's target is no argument.
+                ((target)) || words+=("$w")
+                w= inword=0 target=0 quoted=0
             fi
             prefix=
             continue
             ;;
-        '\') esc=1 ;;
+        [\<\>])
+            # A redirection: its operator (with the descriptor before it,
+            # 2>, and the rest of it, >> >| >& <> <<) and the word after it.
+            # Before it, a word of its own ends (a>b, "2">b).
+            if ((inword)) && { ((quoted)) || [[ ! $w =~ ^[0-9]+$ ]]; }; then
+                ((target)) || words+=("$w")
+            fi
+            while ((i + 1 < n)) && [[ ${line:i+1:1} == [\<\>\|\&] ]]; do
+                ((i++))
+            done
+            w= inword=0 target=1 quoted=0 prefix=
+            continue
+            ;;
+        '\') esc=1 quoted=1 ;;
         "'" | '"')
-            quote=$c
+            quote=$c quoted=1
             qprefix=$w
             ;;
         *)
@@ -87,9 +122,26 @@ _claude_profile_line() {
 # nothing inside an open quote, which readline closes). __file__ and
 # __dir__ ask for file and directory names. A failure offers nothing.
 _claude_profile_reply() {
-    local words prefix quote
+    local words prefix quote target
     _claude_profile_line
     COMPREPLY=()
+    if ((target)); then
+        # A redirection's target: file names, the whole word being one
+        # (less what readline keeps of it); the program is not asked.
+        local f cur=${words[${#words[@]} - 1]}
+        compopt -o filenames 2>/dev/null
+        while IFS= read -r f; do
+            [[ $f == "$prefix"* ]] || continue
+            if [[ $prefix && -d $f ]]; then
+                # readline looks for the name without the prefix, and
+                # would not see that it is a directory.
+                f+=/
+                compopt -o nospace 2>/dev/null
+            fi
+            COMPREPLY+=("${f#"$prefix"}")
+        done < <(compgen -f -- "$cur")
+        return 0
+    fi
     local out
     out=$("$@" "${words[@]}" 2>/dev/null) || return 0
     local c r rest=${words[${#words[@]} - 1]#"$prefix"} n=0 last=

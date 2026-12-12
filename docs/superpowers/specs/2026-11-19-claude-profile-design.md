@@ -847,9 +847,18 @@ in the text it replaces), and after an open quote. It turns the answer,
 one candidate per line, into `COMPREPLY`: each without the part readline
 keeps, then backslash-quoted with `printf %q`, or as it is inside an open
 quote, which readline closes. `__file__` and `__dir__` ask for file and
-directory names (`compgen`). The tests type on a real interactive bash
-on a pseudo-terminal, with and without bash-completion (which takes `@`
-out of `COMP_WORDBREAKS`).
+directory names (`compgen`). A redirection (`>`, `>>`, `<`, `<>`, `<<`,
+with a descriptor before it, `2>`, and its target attached or not) is
+left out of the words, and when the cursor is in its target the
+function completes file names itself (`compgen -f` of the whole word,
+`-o filenames`) and asks no program: `COMP_LINE` holds the line as typed,
+redirections included. `<(…)` and `>(…)` are text of a word, up to their
+closing parenthesis, and quoted digits before `>` are a word, not a
+descriptor. After `&>`, `&>>`, `>|` and `>&` bash completes the file names
+itself and never calls the function, nor for a flag later on such a line
+(`2>&1 --mo`): it takes `&` and `|` as the start of a command. The tests
+type on a real interactive bash on a pseudo-terminal, with and without
+bash-completion (which takes `@` out of `COMP_WORDBREAKS`).
 
 - `claude-profile __complete -- WORDS…` completes against `profileTable()`;
   `claude-chrome __complete -- WORDS…` against `chromeTable()`;
