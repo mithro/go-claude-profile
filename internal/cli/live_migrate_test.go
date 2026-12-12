@@ -170,9 +170,9 @@ func TestLiveMigrateResume(t *testing.T) {
 	}
 	checkOwner := func(p profile.Profile) {
 		t.Helper()
-		account, organization := profile.ReadAccountIDs(p.GlobalJSON(w.home))
+		account, organization, _ := profile.ReadAccountIDs(p.GlobalJSON(w.home))
 		plan, err := migrate.New(migrate.Request{SrcDir: p.Dir, DstDir: t.TempDir(), SessionID: res.SessionID, Transcript: res.Transcript,
-			Login: migrate.Owner{Account: account, Organization: organization}})
+			Login: migrate.Owner{Account: account, Organization: organization}, AllowLimitedRetention: true})
 		if err != nil {
 			t.Fatal(err)
 		}

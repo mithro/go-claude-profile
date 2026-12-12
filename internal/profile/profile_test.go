@@ -430,23 +430,23 @@ func TestIsOwn(t *testing.T) {
 }
 
 func TestReadAccountIDs(t *testing.T) {
-	for _, tc := range []struct{ body, account, organization string }{
-		{`{"oauthAccount": {"emailAddress": "me@example.com", "accountUuid": "a", "organizationUuid": "o"}}`, "a", "o"},
-		{`{"oauthAccount": {"accountUuid": "a"}}`, "a", ""},
-		{account("me@example.com"), "", ""},
-		{`{"oauthAccount": null}`, "", ""},
-		{`{}`, "", ""},
-		{`not JSON`, "", ""},
+	for _, tc := range []struct{ body, account, organization, kind string }{
+		{`{"oauthAccount": {"emailAddress": "me@example.com", "accountUuid": "a", "organizationUuid": "o", "organizationType": "claude_team"}}`, "a", "o", "claude_team"},
+		{`{"oauthAccount": {"accountUuid": "a"}}`, "a", "", ""},
+		{account("me@example.com"), "", "", ""},
+		{`{"oauthAccount": null}`, "", "", ""},
+		{`{}`, "", "", ""},
+		{`not JSON`, "", "", ""},
 	} {
 		path := filepath.Join(t.TempDir(), ".claude.json")
 		if err := os.WriteFile(path, []byte(tc.body), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if a, o := ReadAccountIDs(path); a != tc.account || o != tc.organization {
-			t.Errorf("%s: %q, %q", tc.body, a, o)
+		if a, o, k := ReadAccountIDs(path); a != tc.account || o != tc.organization || k != tc.kind {
+			t.Errorf("%s: %q, %q, %q", tc.body, a, o, k)
 		}
 	}
-	if a, o := ReadAccountIDs(filepath.Join(t.TempDir(), "none")); a != "" || o != "" {
-		t.Errorf("a missing file: %q, %q", a, o)
+	if a, o, k := ReadAccountIDs(filepath.Join(t.TempDir(), "none")); a != "" || o != "" || k != "" {
+		t.Errorf("a missing file: %q, %q, %q", a, o, k)
 	}
 }

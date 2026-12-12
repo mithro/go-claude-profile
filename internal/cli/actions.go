@@ -321,6 +321,13 @@ func moveSession(d Deps, s sessions.Session, to string) (string, error) {
 		return "", err
 	}
 	if _, err := migrate.New(migrateRequest(w, src, dst, hit)); err != nil {
+		if why := limitedRetention(dst, err); why != "" {
+			first := ""
+			if s.State == sessions.Running {
+				first = ", once it is suspended or has exited"
+			}
+			return "", fmt.Errorf("moved nothing: %s. To move it all the same%s: %s migrate --move --allow-limited-retention --to %s %s", why, first, toolName, dst.Name, s.ID)
+		}
 		return "", err
 	}
 	if !loggedIn(d, w, dst) {

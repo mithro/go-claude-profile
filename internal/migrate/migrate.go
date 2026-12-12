@@ -37,6 +37,12 @@ type Request struct {
 	// Login is the account the destination profile is logged in as: the
 	// session's owner there. Zero when it names none.
 	Login Owner
+	// LoginType is Claude Code's name for the kind of organisation that
+	// Login is in, such as claude_max; "" when it is not known.
+	LoginType string
+	// AllowLimitedRetention lets the session go to an organisation with
+	// limited retention, which is refused otherwise.
+	AllowLimitedRetention bool
 	// KeepOut, if set, reports whether a path is somewhere nothing may be
 	// written (the profile reserved for Claude Desktop). A destination
 	// that leads there through a link is refused.
@@ -56,9 +62,11 @@ type Plan struct {
 	Request
 	Items []Item // the transcript first
 	// Owner is what is done about the account the session belongs to.
-	Owner   OwnerState
-	owner   []byte // the record added to the destination's transcript, if any
-	history []byte // prompt-history lines for the destination's history.jsonl
+	Owner OwnerState
+	// Retention is what is known of the destination's organisation.
+	Retention Retention
+	owner     []byte // the record added to the destination's transcript, if any
+	history   []byte // prompt-history lines for the destination's history.jsonl
 	// created is every path Apply made at the destination, in the order made;
 	// made is each as Apply left it.
 	created []string
@@ -195,6 +203,9 @@ func New(r Request) (*Plan, error) {
 			}
 		}
 		p.history = keep
+	}
+	if err := p.planRetention(); err != nil {
+		return nil, err
 	}
 	if err := p.planOwner(); err != nil {
 		return nil, err

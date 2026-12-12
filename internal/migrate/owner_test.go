@@ -30,7 +30,9 @@ func owned(t *testing.T, body, newID string, login Owner) *Plan {
 	if err := os.Chtimes(tr, old, old); err != nil {
 		t.Fatal(err)
 	}
-	return plan(t, Request{SrcDir: src, DstDir: dst, SessionID: idA, Transcript: tr, NewID: newID, Login: login})
+	return plan(t, Request{SrcDir: src, DstDir: dst, SessionID: idA, Transcript: tr, NewID: newID, Login: login,
+		// Some of the sessions say it of the destination: see TestRetention.
+		AllowLimitedRetention: true})
 }
 
 func TestOwnerState(t *testing.T) {
