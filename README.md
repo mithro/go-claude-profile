@@ -192,15 +192,23 @@ when that is set), named like the link. Its first line is the "Managed by
 claude-profile" marker: only a file with it is rewritten or removed, and
 another file of that name is listed as `not managed`.
 
-`cc` and other launcher names you link by hand get nothing: add the line
+`cc` and other launcher names you link by hand get nothing. Add these
+lines to `~/.bashrc` (for another name, change the last word): the
+script is loaded the first time Tab is pressed after `cc`, from
+claude-profile itself, so they work with the package's lazily loaded copy
+and without the package alike.
 
 ```
-complete -F _claude_launcher_complete cc
+_cc_complete() {
+    declare -F _claude_launcher_complete >/dev/null ||
+        eval "$(claude-profile completion bash)"
+    _claude_launcher_complete "$@"
+}
+complete -F _cc_complete cc
 ```
 
-to `~/.bashrc`, after bash-completion is loaded. Without the package (a
-release's binary, or a build from source), load the script in
-`~/.bashrc` instead:
+Without the package (a release's binary, or a build from source), load
+the script for the other names in `~/.bashrc` too:
 
 ```
 eval "$(claude-profile completion bash)"

@@ -157,6 +157,31 @@ func TestReadlineCompletion(t *testing.T) {
 	}
 }
 
+// The README's lines for cc work in a shell where nothing has loaded the
+// script yet, as with the package's lazily loaded copy.
+func TestReadlineCompletionCC(t *testing.T) {
+	data, err := os.ReadFile("../../README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snippet string
+	for _, block := range strings.Split(string(data), "```") {
+		if strings.Contains(block, "complete -F _cc_complete cc") {
+			snippet = block
+		}
+	}
+	if snippet == "" {
+		t.Fatal("the README has no lines that complete cc (complete -F _cc_complete cc)")
+	}
+	sh := startReadlineShell(t, readlineHome(t), snippet)
+	if got := sh.complete("cc --mo", 1); got != "cc --model " {
+		t.Errorf("cc --mo then Tab: %q", got)
+	}
+	if got := sh.complete("cc --resume fix\\ the\\ b", 1); got != "cc --resume fix\\ the\\ build " {
+		t.Errorf("cc --resume: %q", got)
+	}
+}
+
 // completionScriptFile is completion bash's output, in a file.
 func completionScriptFile(t *testing.T) string {
 	t.Helper()
