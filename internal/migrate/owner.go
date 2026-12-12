@@ -111,8 +111,7 @@ func eachOwner(transcript string, f func(o Owner, session string, restricted boo
 // whole is still one, and what it cannot say leaves the owner alone.
 func ownerRecord(line []byte) (o Owner, session string, restricted, ok bool) {
 	plain := bytes.Contains(line, []byte(`"session-owner"`))
-	// The type, or a key, can be written with an escape.
-	if !plain && !bytes.Contains(line, []byte(`\u`)) {
+	if !plain && !escapesOwner(line) {
 		return Owner{}, "", false, false
 	}
 	// Claude Code skips the NULs a crash can leave before a line, and a
@@ -142,6 +141,25 @@ func ownerRecord(line []byte) (o Owner, session string, restricted, ok bool) {
 	}
 	o = Owner{text("accountUuid"), text("organizationUuid")}
 	return o, text("sessionId"), restricted, restricted || o.Account != ""
+}
+
+// escapesOwner reports whether a line has an escape that "session-owner" can
+// be written with: one of its letters or its dash. Most escapes are others
+// (terminal colours, what Go writes for < and >), in long lines that would
+// be slow to parse. The letters are all it can hide in: a name with none of
+// them escaped stands in the line as it is.
+func escapesOwner(line []byte) bool {
+	for {
+		i := bytes.Index(line, []byte(`\u00`))
+		if i < 0 || len(line) < i+6 {
+			return false
+		}
+		switch string(line[i+4 : i+6]) {
+		case "73", "65", "69", "6f", "6F", "6e", "6E", "2d", "2D", "77", "72":
+			return true
+		}
+		line = line[i+4:]
+	}
 }
 
 // planOwner works out what is done about the owner, and the record to add

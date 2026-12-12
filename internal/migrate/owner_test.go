@@ -2,6 +2,7 @@ package migrate
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -254,6 +255,32 @@ func TestOwnerOfALinkedTranscript(t *testing.T) {
 		if got, _ := os.Readlink(p.Transcript()); got != real {
 			t.Errorf("links to %q, want %q", got, real)
 		}
+	}
+}
+
+// Terminal colours and what Go writes for < and > put an escape in many
+// long lines. Those are passed over unparsed, which takes no memory; an
+// owner's is not, however it is written.
+func TestOwnerRecordWithEscapes(t *testing.T) {
+	long := []byte(line("user", idA, `,"message":"`+strings.Repeat(`\u001b[31m\u003cb\u003e text `, 100)+`"`))
+	if n := testing.AllocsPerRun(10, func() { ownerRecord(long) }); n != 0 {
+		t.Errorf("a line of terminal output took %v allocations", n)
+	}
+	const name = "session-owner"
+	all := ""
+	for i, c := range name {
+		for _, form := range []string{`\u%04x`, `\u%04X`} {
+			esc := fmt.Sprintf(form, c)
+			escaped := strings.Replace(ownerLine(acctA, orgA, `,"restricted":["ldr"]`, idA), name, name[:i]+esc+name[i+1:], 1)
+			if _, _, restricted, ok := ownerRecord([]byte(escaped)); !ok || !restricted {
+				t.Errorf("not read: %s", escaped)
+			}
+		}
+		all += fmt.Sprintf(`\u%04x`, c)
+	}
+	escaped := strings.Replace(ownerLine(acctA, orgA, `,"restricted":["ldr"],"note":"\u001b"`, idA), name, all, 1)
+	if _, _, restricted, ok := ownerRecord([]byte(escaped)); !ok || !restricted {
+		t.Errorf("not read: %s", escaped)
 	}
 }
 
