@@ -247,7 +247,7 @@ make build      # ./claude-profile and ./claude-chrome
 | `claude-profile settings [--path] PROFILE` | Open the profile's `settings.json` in `$VISUAL` or `$EDITOR` (split into words as a shell would, so a path with a space may be quoted; no shell is run); `--path` prints where it is. |
 | `claude-profile list [--json]` | Accounts, profiles and their config directories, then the [configs](#configs) a profile can be made from (the two built in, then `config.json`'s), each with its base. Warns on stderr when limits set in `config.json` cannot take effect (the slice units are not set up, or `claude` is not claude-profile); the output and exit status are unchanged. |
 | `claude-profile which [--json] <session-uuid \| session-name \| pid>` | The profile, config directory and account that own a session or a running Claude. |
-| `claude-profile migrate [--move \| --copy] [--to P] [--from P] [--dry-run] [--json] [session-uuid \| session-name]` | Move a session to another profile (never into `default`), or fork it there; with no session, choose it and whatever else was not given in a full-screen picker, or, where that cannot open, a usage error (exit 2) that says what to give (see [Migrating a session](#migrating-a-session)). |
+| `claude-profile migrate [--move \| --copy] [--to P] [--from P] [--allow-limited-retention] [--dry-run] [--json] [session-uuid \| session-name]` | Move a session to another profile (never into `default`), or fork it there; with no session, choose it and whatever else was not given in a full-screen picker, or, where that cannot open, a usage error (exit 2) that says what to give (see [Migrating a session](#migrating-a-session)). |
 | `claude-profile new [--account EMAIL] [--config NAME] NAME` | Create `~/.claude-NAME`, give it a config (the one named NAME when there is one, in `config.json` or the built-in `clean`, else the one named after its account, `--account` or `profiles.NAME.account`, else `default`, unless `--config` names another: see [Configs](#configs)) and run Claude's own login in it, for `--account`, else for the account `config.json` already gives the profile (`profiles.NAME.account`), else for the config's `account`. If the login ends in another account than that one (compared without case), `new` logs it out again (`claude auth logout`), records nothing, adds no MCP server or plugin and exits 1, naming both accounts and how to finish the profile: see [Configs](#configs). An `--account` that is not an email address, or a config that does not exist, is a usage error. |
 | `claude-profile apply [--config NAME] [--dry-run] PROFILE` | Bring a profile to its config, or to `--config NAME`, which is then recorded for it. `--dry-run` prints what would change, with the diffs, and changes nothing (exit 1 when there is something to do). A profile with no config recorded is given one only when it is logged in to the account it is for (exit 1 otherwise). See [Configs](#configs). |
 | `claude-profile plugins update [--dry-run] [-v] [PROFILE...]` | Update the plugins of the profiles named, or of every profile but `default`: refresh the marketplaces, compare each plugin's copy with the marketplace's, update one with a new version, and reinstall one whose files changed without a new version. One line per plugin changed; `-v` also lists the ones left as they are, and why. `--dry-run` compares with the marketplaces as last fetched, and fetches and changes nothing. Exit 1 when anything failed. See [Updating plugins](#updating-plugins). |
@@ -1023,6 +1023,37 @@ claude-profile: a session must be named: the session picker cannot open (stdin i
   - `--json` has it as `owner`, always there: `changed`, `same`, `none` (the
     transcript names no owner), `unknown` (the destination names no account)
     or `restricted`.
+- **An account with limited retention is refused.** Some organisations keep
+  conversations for a limited time only. Claude Code marks a session that is
+  resumed on such an organisation's login, and refuses to resume it on any
+  other organisation's from then on. `migrate` therefore refuses, for a move,
+  a copy and a dry run alike, before anything is written (exit 1).
+  `--allow-limited-retention` does it all the same. The flag lifts this
+  refusal only: the owner of a session that is already restricted stays as
+  it is. With `--copy`, the original at least stays where it can be resumed.
+  - **What is caught.** A destination where Claude Code has saved its
+    organisation's policy (`policy-limits.json` in the profile) and the
+    policy names limited retention. Claude Code saves it when it starts on a
+    Team, Enterprise or API key login. Where there is no such file for the
+    login's organisation, a transcript that this organisation has
+    restricted, in the destination or the session's own, counts too.
+  - **What is not.** A Team or Enterprise login whose policy is not saved and
+    that has restricted no session there: one that Claude Code has not been
+    started with yet, or could not fetch the policy for. The migration goes
+    on, with the warning `cannot tell whether profile work's organisation has
+    limited retention`; start Claude Code once in the profile to settle it.
+    The same without the warning when `.claude.json` does not say what kind
+    of organisation it is, or names no account. The saved policy can also be
+    out of date: an organisation that has changed its retention since Claude
+    Code last ran in the profile is judged by the old one. And `migrate` goes
+    by the account in `.claude.json`: it does not see a login or an API key
+    that only the environment gives.
+  - A Pro or Max login has no such policy: nothing is asked or said.
+  - `--json` has it as `retention`, always there: `limited`, `ordinary` or
+    `unknown`.
+- **A transcript that is itself a symlink** is copied as the link it is, so
+  it cannot be given to another account: where its owner would have to
+  change, the migration is refused, a dry run too.
 - **Verified before it is reported.** After copying, both sides are read
   again and compared: the same files, each one's content (for a fork, the
   source's with the new session ID in its `sessionId` fields), mode and
@@ -1080,7 +1111,9 @@ Limits:
 - Claude Code decides whether the destination's account may resume the
   session. It refuses one that started in an organisation with limited
   retention on another organisation's sign-in; `migrate` warns about those,
-  and leaves their owner as it is. An organisation's policy on where its
+  and leaves their owner as it is. A session from elsewhere comes under the
+  same rule once it is resumed in such an organisation: see "An account with
+  limited retention is refused" above. An organisation's policy on where its
   conversations may be used is checked apart from the owner, and holds
   after a migration too.
   It also warns when the destination is not logged in, including a login
@@ -1129,7 +1162,9 @@ what was done about the session's owner when there is something to say:
 `(owner now profile <profile>'s account)`, as `migrate` says it. Everything
 that would refuse the move (a reserved, unknown, logged-out or own
 destination, a running session in no tmux pane or on a tmux server
-claude-suspend cannot reach, no claude-suspend, a destination that has
+claude-suspend cannot reach, no claude-suspend, an account with limited
+retention, for which the footer gives the `migrate` command with
+`--allow-limited-retention`, a destination that has
 the session already, the session open in another Claude too, or a running
 Claude whose registry entry cannot be read) is checked before anything is
 suspended. When the move fails after the suspend, the session is looked
@@ -2602,6 +2637,8 @@ Edit the file by hand:
   `{"from", "to"}` for each file or directory transferred, `owner`, what is
   done about the account the session belongs to (`changed`, `same`, `none`,
   `unknown` or `restricted`: see [Migrating a session](#migrating-a-session)),
+  `retention`, what is known of limited retention in the destination's
+  organisation (`limited`, `ordinary` or `unknown`),
   and, unless it was a dry run, `verified`: `{"files", "bytes"}` read back
   and found identical, but for the owner record when `owner` is `changed`.
 

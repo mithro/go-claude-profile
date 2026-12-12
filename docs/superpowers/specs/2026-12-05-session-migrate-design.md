@@ -14,7 +14,7 @@ moved outright, or forked so both profiles have their own copy.
 
 ```
 claude-profile migrate [--move | --copy] [--to PROFILE] [--from PROFILE]
-                       [--dry-run] [--json] [SESSION-UUID|SESSION-NAME]
+                       [--allow-limited-retention] [--dry-run] [--json] [SESSION-UUID|SESSION-NAME]
 ```
 
 - With a session named, exactly one of `--move` and `--copy` and `--to` are
@@ -206,6 +206,9 @@ whose source reads the same records the same way.
   owner.
 - The first `restricted` record, whatever ID it names, outweighs a later
   one for another organisation.
+- On a login whose organisation has limited retention, Claude Code adds
+  `restricted` to the owner of a session that login owns, as it goes on with
+  it (`T4a`, `A4a`): see Limited retention.
 - The dialog's copy makes a fork that starts with a `session-owner` record
   of the login, without the old ones, and where there is nothing yet to fork
   it appends that record to the transcript there is. Then it sets the
@@ -244,15 +247,68 @@ owner without.
 
 - `restricted` is read more widely than Claude Code reads it: a reason it
   does not know, or a value of another type, counts.
-- An organisation's policy that its conversations are used only there is
-  kept in other records (`credential_org`), compared apart from the owner.
-  They travel as they are, so it holds at the destination.
+- A record that cannot be read whole counts when it is restricted: one with
+  no account, with its type written with an escape, after NULs or a byte
+  order mark, or not whole JSON. Each leaves the owner alone.
+- A transcript that is a symlink is copied as one, so no record can be added:
+  a change of owner is refused, before anything is copied.
+- What else Claude Code keeps about the organisation is in records of other
+  types: `credential_org` (its policy that its conversations are used only
+  there, compared apart from the owner), `hybrid-organization` and
+  `history-suppression`. They travel as they are, so they hold at the
+  destination.
 - The command and the screens' move say it in one line from the same place
   (`ownerLine`).
 - Not shown by any test here: that the dialog stays away in a real Claude
   Code. `make test-migrate-live` resumes with `-p`, which shows no dialog;
   between two accounts it does show that 2.1.341 and later, where `-p` can
   refuse another account's session, do not.
+
+## Limited retention
+
+Asked for on 13 December 2026: "Make migrate refuse migration into a limited
+retention account without an extra override flag." A session put there and
+resumed is marked `restricted`, and can then be resumed nowhere else.
+
+**Where it is written down**, from the same JavaScript (2.1.337; the strings
+of 2.1.346 have the same names):
+
+- What `T4a` and `A4a` ask (`Y6`) is the list `compliance_taints` in the
+  organisation's policy, for the entry `ldr`. `T4a` also wants the policy to
+  have been fetched by that process, so a saved one marks nothing by itself.
+- The policy comes from the server, at each start and then from time to time,
+  for a Team, Enterprise or API key login. A Pro or Max one is not asked about
+  (`prosumer_oauth`). `.claude.json` has nothing of it.
+- It is saved as `policy-limits.json` in the config directory, mode 0600.
+  `policy-limits.json.stamp.json` beside it says whose it is: `identity` is
+  the SHA-256 of `org:` and the organisation's UUID in lower case (of other
+  text for an API key, or a token whose organisation is not known). With no
+  stamp Claude Code takes the policy for the login's; with another's, it does
+  not use it. Logging out removes the policy.
+
+**So** the destination is, in this order (`retention.go`):
+
+| State (`retention` in the JSON) | When |
+|---|---|
+| `limited` | the saved policy is the login's organisation's, or has no stamp, and has `ldr` |
+| `ordinary` | it is, and has not; or the login is a Pro or Max one |
+| `limited` | a transcript there, or the session's own, has a `restricted` owner record of this organisation |
+| `unknown` | anything else, a login that names no account or organisation included |
+
+- `limited` is refused by `migrate.New`, so in a dry run too, and by the
+  screens' move before it suspends. `--allow-limited-retention` is for the
+  command only: a key in the screens would be too easy to press.
+- It is refused for a session of that same organisation as well: the rule is
+  about where a session goes.
+- `unknown` goes on. The command warns when the login's type is known, as it
+  then is Team or Enterprise; where it is not known the README says so.
+- A `restricted` record shows that the organisation had limited retention
+  when it was written. That there is none shows nothing. The transcripts are
+  read only when there is no policy to go by and the login is not Pro or Max,
+  as there can be many.
+- The policy's own hash in the stamp is not compared: that guards against a
+  write cut short.
+- Not seen on a real limited-retention account: there was none to look at.
 
 ## Picking
 
