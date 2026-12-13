@@ -217,7 +217,9 @@ widths.
 would like to rework the way the "default" profile is displayed. Due to
 it's special nature, it should be kept seperate from other items which
 are sorted per login. This applies to both the tui and the monitor
-output." Asked where it goes: "Top, own heading". So the reserved
+output." (Here "default" is the name `~/.claude` is listed under; since
+13 December 2026 the owner's word means an account's profile, see "An
+account's default profile".) Asked where it goes: "Top, own heading". So the reserved
 profiles are the first section, under the heading "Claude Desktop
 (~/.claude)", and not under the account they are logged in to; the
 account is on a line of its own below the row (`RowInfo`: "as

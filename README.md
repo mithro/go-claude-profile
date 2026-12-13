@@ -26,9 +26,11 @@ You can make as many profiles as you like, and call them what you like
 
 - **An account's default profile** is the one named after the account:
   for the account me@example.com it is the profile `me@example.com`, and
-  `claude-me@example.com` is Claude in it. Each account has its own. The
-  picker lists it first under the account, and offers to make it where it
-  is missing. See
+  `claude-me@example.com` is Claude in it (once `setup install` has made
+  that command: see [Once per user on each
+  host](#once-per-user-on-each-host)). Each account can have its own: the
+  picker lists it first under the account and, where it is missing, offers
+  to make it (a few addresses cannot have one). See
   [An account's default profile](#an-accounts-default-profile).
 - **`~/.claude`** is where Claude Desktop works, and Claude Code when it is
   started without claude-profile. claude-profile shows its account,
@@ -1367,17 +1369,23 @@ spelling](#two-spellings-of-an-address), `me-example-com`, does as well.
 Nothing in `config.json` says which profile it is: the name and the login
 do.
 
-- **Starting it:** by its name, as any profile: `claude-me@example.com`,
-  or `claude-profile run --profile me@example.com`.
+- **Starting it:** by its name, as any profile: `claude-profile run
+  --profile me@example.com`, or `claude-me@example.com`. The second is a
+  link that `claude-profile setup install` makes: run that again after
+  making a profile (see [Once per user on each
+  host](#once-per-user-on-each-host)).
 - **Finding it:** the picker and the monitor list it first under its
   account, marked `⌂`. `list` and the JSON output do not mark it: there
   it is the profile whose name is its account.
 - **Making it:** Enter on the picker's row `⌂me@example.com + create`, or
   `claude-profile new --account me@example.com me@example.com`. It starts
-  with the [config](#configs) named after the account when there is one.
+  with the [config](#configs) named after the account when there is one,
+  else with a copy of what `~/.claude` has (the built-in config
+  `default`).
 - **Nothing falls back to it.** A launch that does not say which profile
-  asks, or is an error: it does not take the account's default profile. A
-  session is resumed in the profile that holds it. Where the default
+  asks, or is an error (only a [help or version
+  request](#how-the-profile-is-chosen) does neither): it does not take the
+  account's default profile. A session is resumed in the profile that holds it. Where the default
   profile is missing, its name is the name of a missing profile, as any
   other would be.
 - **An account can be without one.** The profile with its name may be
@@ -1400,11 +1408,9 @@ nothing in it. To work at a terminal with the same account, use that
 account's [default profile](#an-accounts-default-profile), or any other
 profile of it.
 
-In what follows `default` is the name `~/.claude` has in commands (see
-[The name `default`](#the-name-default)).
-
 - **Refused** (a usage error, exit 2, naming the profiles that can be
-  used): `run --profile default`; `resume`, and `run -- --resume`, of a
+  used; [`default`](#the-name-default) is the name `~/.claude` has in
+  commands): `run --profile default`; `resume`, and `run -- --resume`, of a
   session only `~/.claude` holds; `migrate --to default`; `chrome default
   CHROME`; `settings default`; `apply default`.
 - **Ignored:** an inherited `CLAUDE_PROFILE=default` (a session Claude
@@ -1419,9 +1425,10 @@ In what follows `default` is the name `~/.claude` has in commands (see
   `n`, `N`, `r`, `s`, `c` and Enter on a past session only say that it is
   reserved. Its sessions and its plugins can still be looked at, and
   Enter, Enter on a running one goes to its tmux window.
-- **Still reported:** `list`, `sessions`, `show`, `which`, `inventory`,
-  `monitor` and `doctor` show it, with its account, its sessions or its
-  plugins, each as for any profile; `chrome default` and `settings
+- **Still reported:** `list`, `sessions`, `show`, `which`, `inventory` and
+  `monitor` show its account, its sessions or its plugins; `list` and
+  `show` mark it as reserved for Claude Desktop, and `doctor` has only a
+  note that says so, with its account. `chrome default` and `settings
   --path default` print what is set. The JSON of `list`, `which` and
   `show` says `"reserved": true`.
 - **The one change made in it:** `migrate --move --from default` takes a
@@ -1459,11 +1466,11 @@ profile](#an-accounts-default-profile), which has the account's name:
 
 | Where | What `default` stands for |
 |---|---|
-| `list`, `sessions`, the picker, the monitor, and `profile` or `name` in the JSON output | `~/.claude` |
+| a profile in `list`, `sessions`, `inventory`, the picker and the monitor; in the JSON output, `profile`, and the `name` of a profile | `~/.claude` |
 | `--profile default`, `--from default`, `show default`, `claude-default`, `CLAUDE_PROFILE=default` | `~/.claude` |
 | `"default": true` on a profile in `list --json` | this profile is `~/.claude` |
 | `"from": "default"` in a config | made from what `~/.claude` has |
-| the config `default` (`--config default`, `"config": "default"`) | the built-in config that is a copy of what `~/.claude` has, and no more: see [Configs](#configs) |
+| the config `default` (`--config default`, `"config": "default"`, and under `configs` in `list` and `list --json`) | the built-in config that is a copy of what `~/.claude` has, and no more: see [Configs](#configs) |
 
 The name is part of what scripts and `config.json` files rely on, so it
 stays as it is. Used as a plain word on this page, "default" keeps its
