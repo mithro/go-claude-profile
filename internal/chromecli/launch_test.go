@@ -61,7 +61,8 @@ func TestGuardCommandFailsClosed(t *testing.T) {
 // count or the command itself finds them; 2 is kept for NEEDS USER.
 func TestLauncherUsage(t *testing.T) {
 	for _, args := range [][]string{{"stop"}, {"close-chrome", "x"}, {"adopt", "d"}, {"status", "a", "b"}, {"start", "--nope"},
-		{"start", "--fresh", "--profile", "Default"}, {"close-chrome", "x", "notapid"}, {"x", "a"}, {"x", "a", "--"},
+		{"start", "--fresh", "--profile", "Default"},
+		{"start", "chat", "--purpose", "chat"}, {"start", "--hosts", "a.example.com"}, {"start", "--home", "https://a.example.com/"}, {"close-chrome", "x", "notapid"}, {"x", "a"}, {"x", "a", "--"},
 		{"screenshot", "a"}, {"click", "a", "x", "1"}, {"click", "a", "1"}, {"type", "a"}, {"key", "a"}, {"release"}, {"release", "a", "b"}, {"windows"},
 		{"doctor", "x"}} {
 		f := newFixture(t)
