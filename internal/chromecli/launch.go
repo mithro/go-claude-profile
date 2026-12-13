@@ -145,8 +145,9 @@ func newLauncher(d Deps, cfg *config.File) (*launcher.Launcher, error) {
 				continue
 			}
 			known := false
-			for _, name := range cfg.ChromeNames() {
-				if chromeproc.Realpath(cfg.Chromes[name].UserDataDir(paths.Home, name)) == chromeproc.Realpath(p.UserDataDir) {
+			// l.Cfg, not cfg: start may have added a Chrome since.
+			for _, name := range l.Cfg.ChromeNames() {
+				if chromeproc.Realpath(l.Cfg.Chromes[name].UserDataDir(paths.Home, name)) == chromeproc.Realpath(p.UserDataDir) {
 					known = true
 				}
 			}
@@ -244,19 +245,34 @@ func first(pos []string) string {
 
 func init() {
 	launcherCommand("start", "start a Chrome (default: the session's first), validate it and grant it to this session",
-		"[NAME] [--fresh | --profile DIR] [--seed-colour] [--timeout SECONDS]", [2]int{0, 1},
+		"[NAME | --purpose PURPOSE [--hosts HOST,...] [--home URL]] [--fresh | --profile DIR] [--seed-colour] [--timeout SECONDS]", [2]int{0, 1},
 		func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
 			fresh := fs.Bool("fresh", false, "make a missing account Chrome empty instead of copying your Chrome's profile")
 			profile := fs.String("profile", "", "the profile of your Chrome to copy (a directory name, e.g. \"Profile 2\")")
 			seed := fs.Bool("seed-colour", false, "use Chrome's own (muted) colour theme instead of the theme extension, for a profile that cannot take it")
 			timeout := fs.Int("timeout", 90, "seconds to wait for the Claude extension to connect")
+			purpose := fs.String("purpose", "", "this session's account's Chrome for PURPOSE (e.g. discord), added to config.json if the account has none")
+			hosts := fs.String("hosts", "", "with --purpose, for a Chrome that is added: the only hosts it may reach, comma-separated")
+			home := fs.String("home", "", "with --purpose, for a Chrome that is added: its https:// start page")
 			return func(l *launcher.Launcher, pos []string) error {
 				if *fresh && *profile != "" {
 					return usage.Errorf("--fresh and --profile exclude each other")
 				}
+				o := launcher.CreateOptions{Fresh: *fresh, Profile: *profile, Purpose: *purpose, Home: *home}
+				switch {
+				case *purpose != "" && len(pos) > 0:
+					return usage.Errorf("--purpose %s names the Chrome already: leave %s out", *purpose, pos[0])
+				case *purpose == "" && (*hosts != "" || *home != ""):
+					return usage.Errorf("--hosts and --home need --purpose")
+				}
+				for _, h := range strings.Split(*hosts, ",") {
+					if h = strings.TrimSpace(h); h != "" {
+						o.Hosts = append(o.Hosts, h)
+					}
+				}
 				l.SeedColour = *seed
 				l.Timeout = time.Duration(*timeout) * time.Second
-				return l.Start(first(pos), launcher.CreateOptions{Fresh: *fresh, Profile: *profile})
+				return l.Start(first(pos), o)
 			}
 		})
 	launcherCommand("status", "the nested display and each Chrome: process, scope, deviceId, theme, grant", "[NAME]",

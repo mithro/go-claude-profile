@@ -29,7 +29,7 @@ func (l *Launcher) Start(name string, o CreateOptions) error {
 	if err != nil {
 		return err
 	}
-	c, err := l.pick(name, account)
+	c, add, err := l.own(name, account, o)
 	if err != nil {
 		return err
 	}
@@ -53,6 +53,11 @@ func (l *Launcher) Start(name string, o CreateOptions) error {
 		return err
 	}
 	defer lock.Release()
+	if add {
+		if c, err = l.addOwn(c); err != nil {
+			return err
+		}
+	}
 	err = l.start(c, account, o)
 	var me *mcp.Error
 	if errors.As(err, &me) {

@@ -302,6 +302,126 @@ func (l *Launcher) pick(name, account string) (Chrome, error) {
 	return c, nil
 }
 
+// allows is whether CLAUDE_CHROMES lets the session use the Chrome name of
+// purpose: it lists the name, or, for a purpose Chrome, any account's
+// Chrome for that purpose (a list names a purpose by any of its Chromes).
+// Unset, everything is allowed.
+func (l *Launcher) allows(name, purpose string) bool {
+	allowed := l.allowed()
+	if allowed == nil || slices.Contains(allowed, name) {
+		return true
+	}
+	return purpose != "" && slices.ContainsFunc(allowed, func(n string) bool {
+		c, ok := l.Cfg.Chromes[n]
+		return ok && c.Purpose == purpose
+	})
+}
+
+// own is the Chrome start and check work on, as pick, except that a purpose
+// Chrome is always the session account's own one: a name that is another
+// account's purpose Chrome, or a purpose, or o.Purpose, stands for the
+// Chrome that account has for the purpose, whatever the other account's
+// is doing. add is true when config.json does not have that Chrome yet:
+// Start adds it (addOwn), with the hosts and home of another account's
+// Chrome for the purpose unless o gives them.
+func (l *Launcher) own(name, account string, o CreateOptions) (c Chrome, add bool, err error) {
+	purpose, like := o.Purpose, ""
+	switch {
+	case purpose != "":
+		if name != "" {
+			return Chrome{}, false, refuse("--purpose %s names the Chrome already; leave %s out", purpose, name)
+		}
+		if err := config.ValidChromeName(purpose); err != nil {
+			return Chrome{}, false, refuse("invalid purpose %q: use lower-case letters, digits and dashes, starting with a letter or digit", purpose)
+		}
+	case name == "":
+		c, err = l.pick(name, account)
+		return c, false, err
+	default:
+		have, ok := l.Cfg.Chromes[name]
+		switch {
+		case ok && (have.Purpose == "" || strings.EqualFold(have.Account, account)):
+			c, err = l.pick(name, account)
+			return c, false, err
+		case ok:
+			purpose, like = have.Purpose, name
+		case len(l.Cfg.PurposeChromes(name)) > 0:
+			purpose = name
+		default:
+			c, err = l.pick(name, account) // refuses the unknown name
+			return c, false, err
+		}
+	}
+	asked := name
+	if asked == "" {
+		asked = "--purpose " + purpose
+	}
+	notAllowed := func(n string) error {
+		return refuse("%s (%s) is not one of this session's Chromes (%s=%s); start one of those, or start Claude through "+
+			"a claude-profile profile that lists a %s Chrome", n, asked, ChromesEnv, strings.Join(l.allowed(), ","), purpose)
+	}
+	if n, ok := l.Cfg.PurposeChrome(purpose, account); ok {
+		if o.Hosts != nil || o.Home != "" {
+			return Chrome{}, false, refuse("%s, the %s Chrome of %s, exists already: --hosts and --home apply only when it is added; "+
+				"change them in %s", n, purpose, account, config.Path(l.Env, l.Paths.Home))
+		}
+		if !l.allows(n, purpose) {
+			return Chrome{}, false, notAllowed(n)
+		}
+		if n != name {
+			l.say("%s: the %s Chrome of %s is %s", asked, purpose, account, n)
+		}
+		c, err = l.chrome(n)
+		return c, false, err
+	}
+	nc := config.Chrome{Purpose: purpose, Account: account}
+	others := l.Cfg.PurposeChromes(purpose)
+	if like == "" && len(others) > 0 {
+		like = others[0]
+	}
+	if like != "" {
+		t := l.Cfg.Chromes[like]
+		nc.Hosts, nc.Home, nc.CDP = slices.Clone(t.Hosts), t.Home, t.CDP
+	}
+	if o.Hosts != nil {
+		nc.Hosts = o.Hosts
+	}
+	if o.Home != "" {
+		nc.Home = o.Home
+	}
+	// The first Chrome of a purpose is named after it, as the ones written
+	// by hand are; another account's has the account in its name.
+	n := purpose
+	if _, taken := l.Cfg.Chromes[n]; taken {
+		n = config.OwnChromeName(purpose, account)
+	}
+	if _, taken := l.Cfg.Chromes[n]; taken {
+		return Chrome{}, false, refuse("%s has no %s Chrome, and the name a new one would get, %s, is another Chrome's; add one "+
+			"under another name to chromes in %s", account, purpose, n, config.Path(l.Env, l.Paths.Home))
+	}
+	if !l.allows(n, purpose) {
+		return Chrome{}, false, notAllowed(n)
+	}
+	return Chrome{Name: n, C: nc, Dest: nc.UserDataDir(l.Paths.Home, n)}, true, nil
+}
+
+// addOwn writes c, which own found missing, to config.json and reads the
+// file again. Called under the start lock, so two sessions that start the
+// same new Chrome add it once.
+func (l *Launcher) addOwn(c Chrome) (Chrome, error) {
+	path := config.Path(l.Env, l.Paths.Home)
+	if err := config.AddChrome(path, l.Paths.Home, c.Name, c.C); err != nil {
+		return Chrome{}, refuse("cannot add the %s Chrome of %s: %v", c.C.Purpose, c.C.Account, err)
+	}
+	cfg, err := config.Load(path, l.Paths.Home)
+	if err != nil {
+		return Chrome{}, refuse("%v", err)
+	}
+	l.Cfg = cfg
+	l.say("added %s to chromes in %s: the %s Chrome of %s, in %s", c.Name, path, c.C.Purpose, c.C.Account, c.Dest)
+	return l.chrome(c.Name)
+}
+
 // checkAccount refuses a Chrome of another account than the session's:
 // validation would run against the wrong browser list and time out.
 func checkAccount(c Chrome, account string) error {
