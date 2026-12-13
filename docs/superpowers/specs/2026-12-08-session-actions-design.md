@@ -233,7 +233,7 @@ All of them go through `Deps.Run`, so the tests record the commands.
   `internal/migrate` (`--move`), and resumed by Enter to its
   placeholder, which finds it in its new profile; a suspended or past
   one is moved and, if suspended, resumed the same way. Refusals are
-  migrate's own (into `default`, a session running elsewhere). When the
+  migrate's own (into `~/.claude`, a session running elsewhere). When the
   move fails after the suspend, the session is left suspended in its old
   profile and the footer says so; Enter in its pane resumes it there.
   Built: `moveSession` (`internal/cli/actions.go`) checks, before

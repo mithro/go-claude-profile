@@ -77,10 +77,20 @@ Out of scope, each a later spec:
 
 ### Discovery
 
-- `~/.claude` is the profile named `default`. It is reserved for Claude
-  Desktop (see below): discovered and reported, never launched in.
+- `~/.claude` is Claude Desktop's directory, and Claude Code's own when it
+  runs without claude-profile. It is discovered and reported, under the
+  name `default`, and never launched in (see "`~/.claude`, the reserved
+  profile").
 - Each directory `~/.claude-<name>` containing `.claude.json` or
   `.credentials.json` is the profile `<name>`.
+- An account's **default profile** is the one named after the account and
+  logged in to it: `me@example.com`, or its dashed spelling
+  `me-example-com`, for me@example.com (`profile.Profile.IsOwn`; shown as
+  the picker's design says, "An account's default profile"). That is what
+  the words mean in every design (the owner, 13 December 2026, issue
+  #111), and never `~/.claude`. The name `default` in the interface
+  (commands, `config.json`, the JSON, the built-in config) is older than
+  the words and stands for `~/.claude`; it is not renamed.
 - The tool config can add directories outside this pattern
   (`extra_profiles`: name to path) and hide discovered ones
   (`ignore_profiles`, for example `old`).
@@ -150,11 +160,12 @@ Out of scope, each a later spec:
 - A config's name follows the profile's rule: the config named after a
   profile is that profile's by default.
 
-### The reserved profile
+### `~/.claude`, the reserved profile
 
 Decided by the owner on 7 December 2026 (issue #41). Claude Desktop
 starts its own Claude Code sessions in `~/.claude`; command-line sessions
-there overwrote its login and settings. So `default` is reserved:
+there overwrote its login and settings. So `~/.claude`, the profile
+`default`, is reserved:
 
 - Nothing is started, resumed or continued in it, whatever chose it:
   `run --profile`, `resume`, an inherited `CLAUDE_PROFILE`
@@ -193,8 +204,8 @@ there overwrote its login and settings. So `default` is reserved:
 
 ### Config directory handed to Claude
 
-- `default` is never handed to Claude by this tool (see "The reserved
-  profile"). Claude itself, run with `CLAUDE_CONFIG_DIR` unset, reads
+- `~/.claude` is never handed to Claude by this tool (see "`~/.claude`,
+  the reserved profile"). Claude itself, run with `CLAUDE_CONFIG_DIR` unset, reads
   `~/.claude.json`; with the variable set to `~/.claude` it would read
   `~/.claude/.claude.json`, a different file. That is why the profile's
   account is read from `~/.claude.json`.
@@ -216,11 +227,12 @@ there overwrote its login and settings. So `default` is reserved:
 
 0. Without `--config`, the config is the one named `<name>`, else the
    one named after its account (`--account`, else
-   `profiles.<name>.account`), else `default` (`config.StartingConfig`;
+   `profiles.<name>.account`), else the built-in `default`
+   (`config.StartingConfig`;
    the account's config since issue #68, the owner, 8 December 2026:
    "Yes, account's config is the fallback"). The picker's chooser starts
-   on the same one, and its row for an account's own profile with no
-   profile yet (`+ create`) uses it. `claude-XXX` makes a missing profile only from the
+   on the same one, and its row for an account's default profile that
+   is not there yet (`+ create`) uses it. `claude-XXX` makes a missing profile only from the
    config XXX (`2026-12-07-names-and-configs-design.md`, section 1).
 1. Refuses if the name is invalid, reserved or already exists.
 2. Creates `~/.claude-<name>` with mode 0700.
@@ -490,7 +502,7 @@ items should not update the last profile used any time").
   (`cmd/claude-chrome`), so this is reached only through a link or copy
   made by hand.
 - The profile exists: launch. `claude-default` is refused as `run
-  --profile default` is (reserved for Claude Desktop).
+  --profile default` is (it is `~/.claude`, reserved for Claude Desktop).
 - No profile, and XXX is in `ignore_profiles`: usage error, as for `run
   --profile` (which says there is no such profile).
 - No profile and a config XXX (`config.ConfigNamed`: the built-in
@@ -551,8 +563,8 @@ that reaches 4 does not open the picker and needs no terminal
 it (`lastSeen`: this terminal's record in `last.json`, else the
 machine's), when that one can still be started in, else in the first
 profile that can. The
-names design says "then `default`"; `default` is reserved for Claude
-Desktop and nothing is started there, so it is the first usable profile
+names design says "then `default`"; that is `~/.claude`, reserved for
+Claude Desktop, and nothing is started there, so it is the first usable profile
 instead, and with none the picker's rule applies. `last.json` is read and
 not written. A flag given as another option's value
 (`--append-system-prompt -v`) is taken for a request too: the scan keeps
@@ -622,11 +634,11 @@ removed, and that variable does nothing.
     NAME -- --resume <session> (profiles: <names>)`. `<session>` is as
     given, or a quoted Go string when it has anything in it but letters,
     digits, `-`, `.` and `_`.
-  - `<names>` never includes the reserved `default`; with no other
+  - `<names>` never includes `~/.claude` (`default`); with no other
     profile it is `none yet: make one with claude-profile new NAME`.
   - What the launch found on the way is put in front: that no profile has
     the session to resume, that several have it, or that the inherited
-    `CLAUDE_PROFILE` is not used, because it is `default` or because it
+    `CLAUDE_PROFILE` is not used, because it is `default` (`~/.claude`) or because it
     names no profile (`The inherited CLAUDE_PROFILE=<value> is not used:
     there is no such profile.`, the value with its control characters
     made spaces, `term.Printable`). The picker, where it opens, shows the
@@ -639,9 +651,9 @@ removed, and that variable does nothing.
   group: each profile, and "new profile
   under this account". `list` prints the same groups. The picker lays
   them out differently (issue #68; the owner's decisions of 8 December
-  2026 are quoted in `2026-12-06-profile-picker-design.md`): Claude
-  Desktop's profile first, under a heading of its own, and not under its
-  account; each account's own profile (named as the account) first in
+  2026 are quoted in `2026-12-06-profile-picker-design.md`):
+  `~/.claude` first, under a heading of its own, and not under its
+  account; each account's default profile (named as the account) first in
   its account, marked `⌂`, or, where there is none and the address can
   be a profile's name, a row that makes it. `list` and `list --json`
   keep `menu.Build`'s order: their order is an interface.
@@ -774,7 +786,7 @@ any other way do not. It is idempotent and writes only per-user files:
   of a name that is an address (`claude-me@example.org` and
   `claude-me-example-org`). `link_dir` is made
   when there is a link to make and it is missing. Not linked: the
-  reserved profile (`default`, or another name for its directory) and a
+  reserved profile (`~/.claude`, under any name) and a
   name in `ignore_profiles`, which such a launcher would only refuse; the
   built-in configs `default` and `clean`, which every machine has (a
   profile called `clean` gets its link as a profile); and anything whose
@@ -1112,7 +1124,7 @@ touching the real home directory.
 ## Testing
 
 - Table tests over fixture trees under `testdata`: profile directories with
-  and without logins, the `default` special case, back-symlinked project
+  and without logins, the special case of `~/.claude`, back-symlinked project
   directories, session registries, transcripts.
 - `internal/launch` tests assert the exact environment and `systemd-run`
   argument list through an injected exec function.

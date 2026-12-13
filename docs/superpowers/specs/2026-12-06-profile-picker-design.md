@@ -170,9 +170,10 @@ environment.
  ↑↓ move  Enter open  1-9 profile  n new session  + new profile  Tab window  ? keys and symbols  q quit
 ```
 
-- **Left.** Claude Desktop's profile first, in a section of its own (see
-  "The reserved profile"); then accounts as headings in their colour;
-  under each its own profile first (see "An account's own profile"),
+- **Left.** `~/.claude` first, in a section of its own (see
+  "`~/.claude`, the reserved profile"); then accounts as headings in their
+  colour; under each its default profile first (see "An account's default
+  profile"),
   then its other profiles (numbered, for the digit shortcuts) and "+ new
   profile". (Until launch presets were removed, which
   `2026-12-07-names-and-configs-design.md` decided, a profile's presets
@@ -199,9 +200,9 @@ environment.
   magenta `⇄` remote control. `NO_COLOR`
   turns colours off; bold, dim and reverse stay.
 
-### The reserved profile
+### `~/.claude`, the reserved profile
 
-`default` (`~/.claude`) is Claude Desktop's (issue #41; the rule is in
+`~/.claude`, listed as `default`, is Claude Desktop's (issue #41; the rule is in
 `2026-11-19-claude-profile-design.md`). Its row is drawn like any
 profile's, without a number, and can be entered: its sessions and its
 plugins are information. `n`, `N`, `r`, `s`, `c`, Enter on New session,
@@ -216,7 +217,9 @@ widths.
 would like to rework the way the "default" profile is displayed. Due to
 it's special nature, it should be kept seperate from other items which
 are sorted per login. This applies to both the tui and the monitor
-output." Asked where it goes: "Top, own heading". So the reserved
+output." (Here "default" is the name `~/.claude` is listed under; since
+13 December 2026 the owner's word means an account's profile, see "An
+account's default profile".) Asked where it goes: "Top, own heading". So the reserved
 profiles are the first section, under the heading "Claude Desktop
 (~/.claude)", and not under the account they are logged in to; the
 account is on a line of its own below the row (`RowInfo`: "as
@@ -224,7 +227,7 @@ me@example.com", or "not logged in"), which the cursor passes over.
 Everything else stays: its counts, its sessions, the inventory pane, no
 number. `list` keeps it under its account (its order and its JSON are
 an interface). *(the builder's call)* Every reserved profile is in the
-section, `default` and another name for its directory alike (an
+section, `~/.claude` and another name for that directory alike (an
 `extra_profiles` entry or a `~/.claude-<name>` link to it), since what
 is reserved is the directory; the heading is the same.
 
@@ -234,7 +237,10 @@ make a profile): the first profile that is not reserved, else the first
 row that makes nothing (so the reserved profile when it is alone, as
 before), else the first row.
 
-### An account's own profile
+### An account's default profile
+
+(The word is the owner's, issue #111; the picker's own texts, the code
+and earlier versions of this design call it the account's own profile.)
 
 Issue #68. The owner, 8 December 2026: "There should also be a
 different item which is the "default" config / profile for an account.
@@ -244,8 +250,8 @@ exactly as the account (`me@example.org` under me@example.org), or its
 dashed spelling (`me-example-org`: the owner's "Make me@example.org and
 me-example-org be the same profile and config", with their own address as
 the example; "Whichever exists"), is the
-account's own profile; one on disk under both spellings is no one's
-own, and shows the warning to remove or merge one. The row that creates
+account's default profile; one on disk under both spellings is no
+account's, and shows the warning to remove or merge one. The row that creates
 it creates the address, as the row shows it *(the builder's choice)*. It is the
 first row of its account, marked `⌂` *(the builder's choice of glyph:
 one column wide, of neutral width, and used nowhere else in the picker
@@ -288,7 +294,7 @@ a session`).
 |---|---|
 | ↑ ↓ (j k), PgUp PgDn, Home End | move in the pane that has the cursor |
 | Enter, → (l) on a profile | into the right pane, onto what was done there last |
-| Enter on `⌂ … + create` | create the account's own profile, log it in, launch in it; → (l) does nothing there, as on "+ new profile" |
+| Enter on `⌂ … + create` | create the account's default profile, log it in, launch in it; → (l) does nothing there, as on "+ new profile" |
 | ← (h), Esc | back to the left pane; Esc there quits |
 | 1-9 | that profile, into its right pane |
 | n / N | a new session, where the Tab switch says / in a new tmux window |
@@ -298,7 +304,7 @@ a session`).
 | ? | every key and what each symbol means |
 | c | choose the profile's default Chrome (writes `config.json`) |
 | p | the profile's plugins, skills, MCP servers and marketplaces |
-| + (a) | a new profile under the account the cursor is in; the config chooser starts on the config the profile would get without one: its own name's, else the account's, else `default` |
+| + (a) | a new profile under the account the cursor is in; the config chooser starts on the config the profile would get without one: its own name's, else the account's, else the built-in `default` |
 | / | filter the sessions by text |
 | Tab | start sessions in this window or a new tmux window (remembered) |
 | Ctrl-R | load everything again |
@@ -712,9 +718,9 @@ is what a person types (issue #24). So:
 - **More than one is refused** as a usage error (exit 2) that lists each
   match's ID, profile and title, each made one line of plain text
   (`printable`). Two exact matches are more than one.
-- **The reserved profile.** A match only the `default` profile holds is
+- **The reserved profile.** A match only `~/.claude` holds is
   refused as by ID. The same session held by another profile too is
-  resumed there. Another session in `default` with a matching title is a
+  resumed there. Another session in `~/.claude` with a matching title is a
   second match: it is listed, not passed over.
 
 ### Writing config.json
@@ -994,14 +1000,14 @@ actions, no remembered choice. A migration from inside the profile picker
 ## Piece 2: a new profile gets the usual settings (built)
 
 Designed in `2026-12-07-profile-configs-design.md`: a new profile is made
-from a config (the `default` profile's, a clean one, or one written in
+from a config (what `~/.claude` has, a clean one, or one written in
 `config.json`), `doctor` checks each profile against its config, and
 `apply` brings one back. "+ new profile" asks for the config after the
 name, with the cursor on the config named after the profile when there
 is one, else on the one named after the account it is made under (issue
 #68; the owner, 8 December 2026, asked whether the account's config is
 the fallback: "Yes, account's config is the fallback"), else on
-`default`.
+the built-in `default`.
 
 ## Piece 3: `claude-profile monitor`
 
@@ -1024,17 +1030,17 @@ its own columns file and, in tmux, its window's name.
   difference between two readings held in memory.
 - **A session with no scope of its own is shown**, with its processes
   added up from `/proc` and a memory limit of `-`. That is every session of
-  `default` (Claude Desktop's) and any started as plain `claude`.
+  `~/.claude` (Claude Desktop's) and any started as plain `claude`.
 - **Grouped by account, then profile**, as the picker and `list` are.
   Since issue #68 (the owner, 8 December 2026: "Top, own heading", and
-  for an account's own profile "First, marked, always shown"), Claude
-  Desktop's profile is first, under the heading "Claude Desktop
+  for an account's default profile "First, marked, always shown"),
+  `~/.claude` is first, under the heading "Claude Desktop
   (~/.claude)", with its account in its row's name ("default
   (me@example.com, no slice, 1 running)"), and not under its account;
-  an account's own profile is first in its account, marked `⌂`. The
-  monitor lists only what runs, so an account's own profile with no profile yet
-  has no row there, and the heading of an empty section is left out.
-  `monitor.Slice.Reserved` says which profile is Claude Desktop's; it is
+  an account's default profile is first in its account, marked `⌂`. The
+  monitor lists only what runs, so a default profile that is not there yet
+  has no row, and the heading of an empty section is left out.
+  `monitor.Slice.Reserved` says which profile is `~/.claude`; it is
   not in the JSON (`json:"-"`): `monitor --json` keeps its keys, and
   `list --json` says which profile is reserved.
 

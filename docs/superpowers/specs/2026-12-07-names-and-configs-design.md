@@ -147,7 +147,7 @@ includes `me@example.com`).
 goes through, with the resume lookup left out. Also usage errors, exit 2:
 any `claude-…` name where the rest cannot be a profile's name (it is not
 taken for `claude`), and a profile in `ignore_profiles`. `claude-default`
-is refused as `run --profile default` is: the profile is Claude
+is refused as `run --profile default` is: it is `~/.claude`, Claude
 Desktop's. What `new` refuses (`default` when there is no `~/.claude`, a
 directory in the way) is refused before anything is said or made. "At a
 terminal" is the picker's rule (`pickerTerminal`: stdin a terminal, a
@@ -195,7 +195,7 @@ Today it opens the picker to print a version number.
 
 *(as built)* The flags are Claude Code's own: `--help`, `-h`,
 `--version`, `-v`. It has no `-V` (checked against 2.1.337), so `-V` is
-not a request. `default` cannot be the fallback: it is reserved for
+not a request. `default` (`~/.claude`) cannot be the fallback: it is reserved for
 Claude Desktop and nothing is started there, so the order is the last
 profile used when it can still be started in, then the first profile
 that can; with no such profile the picker's rule applies. `run` with no
@@ -222,7 +222,9 @@ A config is what #45 built as a setup, under the owner's word.
 - Commands: `new [--config NAME] NAME`, `apply [--config NAME] PROFILE`,
   `doctor --configs=fail|warn|skip`. The picker's "+ new" asks for the
   config. `internal/setups` becomes `internal/configs`.
-- The built-in configs keep their names, `default` and `clean`.
+- The built-in configs keep their names, `default` (what `~/.claude` has;
+  it is not the config of an account's default profile, which is the one
+  named after the account) and `clean`.
 - README and specs say "config" throughout; the setups spec is renamed
   and kept current.
 
@@ -247,7 +249,7 @@ decision 2)*:
   it as `profiles.<name>.account`.
 - **The config with the profile's name is the default.** `new XXX`
   without `--config` uses the config XXX when there is one (in
-  `config.json`, or the built-in `clean`), else `default`; the picker's
+  `config.json`, or the built-in `clean`), else the built-in `default`; the picker's
   chooser starts on the same one. This is what `claude-XXX` relies on, and it settles #22: a
   profile and a config sharing a name is the normal case, and nothing is
   refused.
@@ -255,10 +257,10 @@ decision 2)*:
   *(changed by issue #68)* The owner, 8 December 2026, asked whether an
   account's own config should come between: "Yes, account's config is
   the fallback". So the order is the config XXX, then the config named
-  after the profile's account, then `default`. The account is the one
+  after the profile's account, then the built-in `default`. The account is the one
   the profile is made for, as it is known before any config is read:
   `--account`, else `profiles.XXX.account`; in the picker, the account
-  whose "+ new profile" it is, or whose own profile (`+ create`) is
+  whose "+ new profile" it is, or whose default profile (`+ create`) is
   being created. The name is compared exactly (a config's name is a
   profile's, so an address in upper case has none). One function says
   it (`config.StartingConfig`), and `createProfile` and the picker's
@@ -271,7 +273,7 @@ decision 2)*:
   config with the same name", and `setup install` makes a `claude-XXX`
   link for a config XXX, not for an account's, so the stricter rule is
   kept; `new XXX` makes it from the account's config. For an account's
-  own profile the two agree: its name is the account's, so the config
+  default profile the two agree: its name is the account's, so the config
   XXX is the account's config.
 
 **Links.** `setup install` makes one `claude-XXX` link per profile and
@@ -483,7 +485,7 @@ accept either. (The examples here use example addresses.)
   `profiles`, `configs` or `extra_profiles` is a load error naming both.
 - **`new`** makes the spelling typed and refuses a name whose other
   spelling is on disk ("already exists as …"). *(My call: the picker's
-  row that creates an account's own profile creates the address, as the
+  row that creates an account's default profile creates the address, as the
   row shows it.)*
 - **`setup install`** links both spellings of a profile or config named as
   an address. *(My call: a dashed name is linked under its address only

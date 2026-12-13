@@ -23,10 +23,10 @@ claude-profile migrate [--move | --copy] [--to PROFILE] [--from PROFILE]
 - With no session named, everything not given by a flag is chosen in a
   full-screen picker, or, where that cannot open, the command is a usage
   error that says what to give (see Picking).
-- `default` (`~/.claude`) is reserved for Claude Desktop: `--to default` is
-  refused and the picker does not offer it as a destination. `--from default`
-  works in both modes; a move out is the one change this tool makes there
-  (the owner's decision, 7 December 2026, issue #41). A destination whose
+- `~/.claude` (the profile `default`) is reserved for Claude Desktop:
+  `--to default` is refused and the picker does not offer it as a
+  destination. `--from default` works in both modes; a move out is the
+  one change this tool makes there (the owner's decision, 7 December 2026, issue #41). A destination whose
   `projects`, other copied-into directory or `history.jsonl` is a link
   into `~/.claude` is refused, as one that links into the source is.
 - The session is found the way `which` and `--resume` find it. `--from` is

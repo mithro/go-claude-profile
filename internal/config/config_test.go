@@ -292,7 +292,7 @@ func TestLoadRejectsConfigs(t *testing.T) {
 	cases := map[string]struct{ body, want string }{
 		"profile unknown config":       {`{"configs": {"work": {"from": "clean"}, "alpha": {"from": "clean"}}, "profiles": {"p": {"config": "nope"}}}`, `profiles.p.config: no config named "nope" (configs: default, clean, alpha, work)`},
 		"profile unknown, no configs":  {`{"profiles": {"p": {"config": "work"}}}`, `profiles.p.config: no config named "work" (configs: default, clean)`},
-		"default profile with config":  {`{"profiles": {"default": {"config": "clean"}}}`, "profiles.default.config: the default profile is what configs are made from"},
+		"default profile with config":  {`{"profiles": {"default": {"config": "clean"}}}`, "profiles.default.config: default is ~/.claude, which configs are made from; it cannot have one"},
 		"default profile own config":   {`{"profiles": {"default": {"config": "default"}}}`, "profiles.default.config"},
 		"config not a string":          {`{"profiles": {"p": {"config": ["clean"]}}}`, "cannot unmarshal"},
 		"config named default":         {`{"configs": {"default": {"from": "clean"}}}`, `configs: "default" is built in and cannot be redefined`},

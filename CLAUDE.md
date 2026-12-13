@@ -95,6 +95,39 @@ TMPDIR=$PWD/_tmp GOTMPDIR=$PWD/_tmp go test -race -run 'TestChromeCDP' ./interna
   `internal/cli.Version` and `internal/chromecli.Version` with `-ldflags -X`.
   The owner makes the `vX.Y` tags by hand: never create or push one.
 
+## Words for profiles
+
+Two different things were once both called "default". Keep them apart in
+the README, the specs, issues, pull requests and whatever the program
+prints:
+
+- **An account's default profile** is the profile named after the account
+  and logged in to it: `me@example.com` (or `me-example-com`) for
+  me@example.com. An account has at most one: it may not be made yet (the
+  picker offers to), and a few addresses cannot have one. The rule is
+  `profile.Profile.IsOwn`; the code and the picker's texts call it the
+  account's *own* profile, which is the same thing. Only the picker and
+  the monitor treat it specially (first, marked `⌂`; the picker also has
+  the `+ create` row): nothing falls back to it.
+- **`~/.claude`** is what Claude Desktop uses, and Claude Code run without
+  claude-profile. claude-profile knows it and reports on it, and starts
+  and changes nothing in it (`migrate --move` out of it apart). Write
+  `~/.claude`, or "Claude Desktop's" where that is the point.
+- **Never write "the default profile" for `~/.claude`.** When the owner
+  says "default" of a profile or a config, it is the account's, never
+  `~/.claude`. Quotes of the owner stay as they were said; in one from
+  before 13 December 2026 the word may be the listed name `default`,
+  which is `~/.claude`. Older code comments still say "the default
+  profile" for `~/.claude`: read them so, and correct them when you
+  change that code.
+- **The literal `default` is `~/.claude` all the same**: in code
+  (`Profile.Default`, the name `"default"`), in `config.json`
+  (`"from": "default"`, the built-in config `default`), on the command
+  line and in the JSON. It is an interface: do not rename it in passing.
+  Where a reader meets it, say that it is `~/.claude`; the README explains
+  it once, under "The name `default`", for the rest to link to.
+- "Default" for a value, a flag or a Chrome is the ordinary word.
+
 ## Architecture
 
 Two binaries from one module, sharing `internal/config` (one
