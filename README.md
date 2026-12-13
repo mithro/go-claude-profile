@@ -90,7 +90,7 @@ of the links.
 says otherwise; it is made if there is a link to put in it) `setup
 install` makes one symlink to claude-profile per profile and per config in
 `config.json`, named `claude-XXX`: run under that name, the program is
-Claude in the profile XXX (see [Commands](#commands)). A config's link is
+Claude in the profile XXX (see [Usage](#usage)). A config's link is
 how its profile gets made the first time. `link_dir` must be on `PATH` for
 the names to be typed as commands. A profile or config named as an address
 gets a link under both [spellings](#two-spellings-of-an-address):
