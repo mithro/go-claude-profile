@@ -1385,9 +1385,9 @@ do.
 - **Nothing falls back to it.** A launch that does not say which profile
   asks, or is an error (only a [help or version
   request](#how-the-profile-is-chosen) does neither): it does not take the
-  account's default profile. A session is resumed in the profile that holds it. Where the default
-  profile is missing, its name is the name of a missing profile, as any
-  other would be.
+  account's default profile. A session is resumed in the profile that
+  holds it. Where the default profile is missing, its name is the name of
+  a missing profile, as any other would be.
 - **An account can be without one.** The profile with its name may be
   logged in to another account or to none, or be on disk under both
   spellings, or be in `ignore_profiles`. And an address that cannot be a
