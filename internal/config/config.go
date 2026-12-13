@@ -318,7 +318,7 @@ func (f *File) validate(home string) error {
 		}
 		if p.Config != "" {
 			if name == "default" {
-				return fmt.Errorf("profiles.default.config: the default profile is what configs are made from; it cannot have one")
+				return fmt.Errorf("profiles.default.config: default is ~/.claude, which configs are made from; it cannot have one")
 			}
 			if _, ok := f.ConfigNamed(p.Config); !ok {
 				return fmt.Errorf("profiles.%s.config: no config named %q (configs: %s)", name, p.Config, strings.Join(f.ConfigNames(), ", "))
