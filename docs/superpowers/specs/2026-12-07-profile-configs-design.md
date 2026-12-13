@@ -39,8 +39,7 @@ one). Nothing afterwards says whether a profile still has them.
 - Keeping profiles in step automatically. Drift is reported by `doctor`
   and repaired by `apply`, both run by a person.
 - Knowing anything about the dot-claude repository. What the owner
-  usually has is "what the `default` profile has", read from `~/.claude`
-  as it is.
+  usually has is "what `~/.claude` has", read as it is.
 
 ## Anti-goals
 
@@ -68,7 +67,7 @@ A config is a base plus changes:
 
 | key | meaning |
 |---|---|
-| `from` | Required. `clean`, a profile's name (`default` is `~/.claude`), or a directory (absolute, or starting `~/`). A name that is neither `clean` nor a profile is an error when the config is used, and a failed check in `doctor`. |
+| `from` | Required. `clean`, a profile's name (`default` is `~/.claude`, not an account's default profile), or a directory (absolute, or starting `~/`). A name that is neither `clean` nor a profile is an error when the config is used, and a failed check in `doctor`. |
 | `settings` | Top-level `settings.json` keys laid over the base's. A value replaces the base's value whole (no deep merge), except `enabledPlugins` and `extraKnownMarketplaces`, which are merged entry by entry (a `null` entry removes that entry). `null` removes the key. |
 | `plugins` | `name@marketplace` entries set to `true` in `enabledPlugins`, after `settings`. |
 | `claude_md` | A file whose content becomes the profile's `CLAUDE.md`, instead of the base's (absolute, or starting `~/`). |
@@ -90,7 +89,7 @@ without `--config` uses the config NAME when there is one, in
 be a profile's name), else the config named after the account it is
 made for (`--account`, else `profiles.<name>.account`; issue #68, the
 owner, 8 December 2026: "Yes, account's config is the fallback"), and
-`default` when there is neither (`config.StartingConfig`). `--config`
+the built-in `default` when there is neither (`config.StartingConfig`). `--config`
 names another. A profile and a
 config sharing a name is the normal case, and nothing refuses it (this
 settles issue #22, which was about a profile and a launch preset). The
@@ -130,7 +129,7 @@ several matches no one command is given: which config the profile keeps
 to from then on is the user's choice. A profile that is not logged in is
 not compared (`apply` would refuse it), and one that cannot be compared
 with any config is reported with the error. Each config is resolved once
-for the whole run. The `default` profile cannot have a
+for the whole run. `~/.claude` (`profiles.default`) cannot have a
 config (it is the base).
 
 ### What a base gives
@@ -151,18 +150,18 @@ From a profile or directory `B`:
 4. **MCP servers**: the top-level `mcpServers` object of
    `B/.claude.json`.
 
-From `clean`: no `CLAUDE.md`, and a `settings.json` holding only the `statusLine` of the
-`default` profile's `settings.json` (or `{}` when it has none), and
+From `clean`: no `CLAUDE.md`, and a `settings.json` holding only the
+`statusLine` of `~/.claude/settings.json` (or `{}` when it has none), and
 nothing else.
 
 Nothing else is taken from a base, whatever it holds and whether or not
 it is a symlink there. In particular not `.claude.json` apart from
-`mcpServers` (and, from the default profile's only, whether the first
+`mcpServers` (and, from `~/.claude.json` only, whether the first
 run is done), not `.credentials.json`, not `plugins/`, not `projects/`.
 Any other link a profile should have is named in the config's `links`,
 whose keys must stay inside the profile.
 
-For the `default` profile, `B/.claude.json` is `~/.claude.json` when
+For `~/.claude`, `B/.claude.json` is `~/.claude.json` when
 that is where Claude Code keeps it (`profile.GlobalJSON`).
 
 **A base that is not there.** When `~/.claude` does not exist, the
@@ -279,8 +278,8 @@ throwaway homes and config directories, with no login:
 
 **What is done.**
 
-- `Resolve`: `Expected.FirstRunDone` is the default profile's
-  `hasCompletedOnboarding` (`~/.claude.json`), for every config, the
+- `Resolve`: `Expected.FirstRunDone` is the `hasCompletedOnboarding` of
+  `~/.claude.json`, for every config, the
   clean one too: it says what the person has seen, not what the base
   holds. A file that cannot be read counts as not having it, with a
   note.
@@ -523,7 +522,7 @@ claude-profile doctor [--configs=fail|warn|skip]
 Order, so that a failure leaves the least behind:
 
 1. Check the name (as today), choose the config (`--config`, else the
-   one named after the profile, else `default`) and the account
+   one named after the profile, else the built-in `default`) and the account
    (`--account`, else `profiles.<name>.account`, else the config's), and resolve the config completely: base
    readable, settings computed, `CLAUDE.md` read, links' targets exist. Any error here
    stops before anything is made (usage error, exit 2, for an unknown
@@ -559,7 +558,7 @@ Order, so that a failure leaves the least behind:
    file it makes when there was none.
 
 `--config` with no value is a usage error; `new --config clean NAME` and
-`new --config work NAME` pick another than the profile's own or `default`.
+`new --config work NAME` pick another than the one it would get without.
 
 ### `apply`
 
@@ -594,7 +593,7 @@ this exists gets a config, and the repair for a failed `doctor`.
   left alone, unless the config is exact (then those installed at user
   scope are uninstalled, except what an enabled plugin depends on and
   what came from the plugin directory).
-- Refuses the `default` profile, and a profile that is not logged in
+- Refuses `~/.claude` (`default`), and a profile that is not logged in
   (the login it suggests has `--claudeai --email ACCOUNT` when an
   account is expected: `profiles.<name>.account`, else the config's).
   With no recorded config and no `--config`, a usage error.
@@ -665,7 +664,7 @@ For each profile with a recorded config, one check `profile NAME config
 - MCP servers: missing or different. Extra servers are a `note`; for an
   exact config they fail, and so does a plugin installed at user scope
   that the config does not switch on (see [Exact configs](#exact-configs)).
-- the first run not marked as done, where the default profile's is, and a
+- the first run not marked as done, where `~/.claude.json` has it done, and a
   trusted folder not recorded (see [First run and folder
   trust](#first-run-and-folder-trust)).
 - claude.ai connectors, for a config that names them: one the account
@@ -866,7 +865,7 @@ real one was found to (see Plugins).
 On 7 December 2026 `~/.claude` here is still a symlink to the dot-claude
 checkout (the layout `install.py` migrates away from). Read as a base,
 it gives a copy of the checkout's own `CLAUDE.md`, not of
-`home/CLAUDE.md`, and no links. That is the same thing the `default`
-profile itself gets today, so the rule above is right, but new profiles
+`home/CLAUDE.md`, and no links. That is the same thing a session in
+`~/.claude` itself gets today, so the rule above is right, but new profiles
 here get the intended instructions only after `install.py --apply` has
 migrated `~/.claude` (and then `apply`, since `doctor` will fail them).
