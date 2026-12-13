@@ -169,10 +169,13 @@ func (f *File) validateChromes() error {
 			if !plainNameRE.MatchString(c.Purpose) {
 				return fmt.Errorf("chromes.%s: invalid purpose %q: use lower-case letters, digits and dashes", name, c.Purpose)
 			}
-			if other, ok := purposes[c.Purpose]; ok {
-				return fmt.Errorf("chromes: purpose %q is used by both %s and %s; there is one Chrome per purpose", c.Purpose, other, name)
+			// One per purpose and account: two accounts may each have their
+			// own Chrome for a purpose (their logins are different ones).
+			key := c.Purpose + "\x00" + strings.ToLower(c.Account)
+			if other, ok := purposes[key]; ok {
+				return fmt.Errorf("chromes: purpose %q of %s is used by both %s and %s; an account has one Chrome per purpose", c.Purpose, c.Account, other, name)
 			}
-			purposes[c.Purpose] = name
+			purposes[key] = name
 			if c.Hosts != nil && len(c.Hosts) == 0 {
 				return fmt.Errorf("chromes.%s: hosts is empty; leave it out for no host limit", name)
 			}
@@ -225,6 +228,51 @@ func (d Display) validate() error {
 		return fmt.Errorf("display.vnc_display: %d is not from 0 to 99", *n)
 	}
 	return nil
+}
+
+// PurposeChrome is the name of account's Chrome for purpose; ok is false
+// when the account has none. Accounts are compared ignoring case.
+func (f *File) PurposeChrome(purpose, account string) (name string, ok bool) {
+	for _, n := range f.ChromeNames() {
+		if c := f.Chromes[n]; c.Purpose == purpose && purpose != "" && strings.EqualFold(c.Account, strings.TrimSpace(account)) {
+			return n, true
+		}
+	}
+	return "", false
+}
+
+// PurposeChromes lists every account's Chrome for purpose, sorted by name.
+func (f *File) PurposeChromes(purpose string) []string {
+	var out []string
+	for _, n := range f.ChromeNames() {
+		if c := f.Chromes[n]; c.Purpose == purpose && purpose != "" {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// OwnChromeName is the name a new Chrome of account for purpose gets: the
+// purpose, then the account with every run of other characters than
+// lower-case letters and digits as one dash ("discord-me-example-com").
+func OwnChromeName(purpose, account string) string {
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(strings.TrimSpace(account)) {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			if dash && b.Len() > 0 {
+				b.WriteByte('-')
+			}
+			dash = false
+			b.WriteRune(r)
+		} else {
+			dash = true
+		}
+	}
+	if b.Len() == 0 {
+		return purpose
+	}
+	return purpose + "-" + b.String()
 }
 
 // ChromeNames lists the Chromes, sorted.

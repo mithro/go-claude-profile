@@ -268,6 +268,57 @@ func SetDefaultChrome(path, home, profile, chrome string) error {
 	})
 }
 
+// AddChrome adds the purpose Chrome name to the chromes of the config.json
+// at path: its purpose and account, and its hosts, home and cdp when it has
+// them (a colour is not written: the Chrome has its account's). A Chrome
+// of that name that is already there is left as it is when it has the same
+// purpose and account, and is an error otherwise. Like SetDefaultChrome, a
+// change the result of which Load would reject changes nothing.
+func AddChrome(path, home, name string, c Chrome) error {
+	same := func(have Chrome) bool {
+		return have.Purpose == c.Purpose && strings.EqualFold(have.Account, c.Account)
+	}
+	return edit(path, home, func(root *object, f *File) error {
+		if err := ValidChromeName(name); err != nil {
+			return err
+		}
+		if c.Purpose == "" {
+			return fmt.Errorf("chromes.%s: only a purpose Chrome is added by a command", name)
+		}
+		if have, ok := f.Chromes[name]; ok {
+			if same(have) {
+				return nil
+			}
+			return fmt.Errorf("a Chrome named %q is already in %s, and is not the %s Chrome of %s", name, path, c.Purpose, c.Account)
+		}
+		chromes, err := root.child(root.field("chromes"))
+		if err != nil {
+			return err
+		}
+		entry := &object{{"purpose", c.Purpose}, {"account", c.Account}}
+		if len(c.Hosts) > 0 {
+			hosts := make([]any, len(c.Hosts))
+			for i, h := range c.Hosts {
+				hosts[i] = h
+			}
+			entry.set("hosts", hosts)
+		}
+		if c.Home != "" {
+			entry.set("home", c.Home)
+		}
+		if c.CDP {
+			entry.set("cdp", true)
+		}
+		chromes.set(name, entry)
+		return nil
+	}, func(after *File) error {
+		if have, ok := after.Chromes[name]; !ok || !same(have) {
+			return fmt.Errorf("%s would not be the %s Chrome of %s", name, c.Purpose, c.Account)
+		}
+		return nil
+	})
+}
+
 // SetProfileConfig records name as the config of profile in the config.json
 // at path (profiles.<profile>.config). name must be a config the file knows.
 // Like SetDefaultChrome, a change the result of which Load would reject
