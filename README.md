@@ -2382,7 +2382,7 @@ the command wrote.
 | `profiles.<name>.session_limits` | Per-session overrides for this profile. | none |
 | `profiles.<name>.chromes` | The Chromes this profile's sessions may use, by name; the first is the default. Each must exist in `chromes`; a Chrome may be listed by several profiles. `claude-profile chrome` and the picker's `c` write this key. | none |
 | `chromes.<name>.account` | The Claude account the Chrome's extension is signed in to. | required |
-| `chromes.<name>.purpose` | Makes it a purpose Chrome (one per purpose); without it, it is an account Chrome. | none |
+| `chromes.<name>.purpose` | Makes it a purpose Chrome (an account has one per purpose; two accounts may each have their own); without it, it is an account Chrome. `claude-chrome start` adds one for the session's account: see [A purpose Chrome of your own account](#a-purpose-chrome-of-your-own-account). | none |
 | `chromes.<name>.hosts` | Purpose Chrome only: dotted host names it may reach (plus their subdomains); no single labels such as `localhost`, no IP addresses. | no host limit |
 | `chromes.<name>.home` | Purpose Chrome only: its `https://` start page; with `hosts`, on one of them. | none |
 | `chromes.<name>.color` | Purpose Chrome only: overrides the account's colour. An account Chrome always has its account's colour. | the account's |
@@ -3062,6 +3062,7 @@ and writes the same records, so it can take over the Python's Chromes (see
 | Command | What it does |
 |---|---|
 | `claude-chrome start [NAME]` | Makes NAME (default: the first of `CLAUDE_CHROMES`, else the session's account Chrome) run and work, grants it to the calling session and prints `deviceId=...`. Exit 0 ready, 1 refused (the message names the fix), 2 NEEDS USER. |
+| `claude-chrome start --purpose PURPOSE [--hosts HOST,...] [--home URL]` | The same for the purpose Chrome the session's account has for PURPOSE, which is added to config.json when the account has none (below). |
 | `claude-chrome status [NAME]` | The nested display, and each Chrome's process, scope, `deviceId`, `theme: ok\|missing` (`missing (seed colour)` after `start --seed-colour`), host limit, whether this session holds a grant for it, and `profile="..."`, the Chrome profile name `start` gives it. |
 | `claude-chrome check [NAME]` | Validates a running Chrome again and refreshes the grant. |
 | `claude-chrome stop NAME` | Closes the Chrome as its X button does (pages run their unload handlers), then stops what is left. The nested display stays. |
@@ -3091,7 +3092,11 @@ EX_USAGE; exit 2 means only NEEDS USER.
    NAME must be one of them; otherwise any Chrome of the session's account.
 2. **Account check.** The session's account is `claude auth status`, run
    with the caller's environment (so it follows `CLAUDE_CONFIG_DIR`); it
-   must be the Chrome's `account`.
+   must be the Chrome's `account`. An account Chrome of another account is
+   refused. A purpose Chrome of another account is never used: NAME then
+   stands for the session's own account's Chrome for that purpose, which
+   is added when missing (see
+   [A purpose Chrome of your own account](#a-purpose-chrome-of-your-own-account)).
 3. **Running already?** It is reused, or repaired: a suspended Chrome is
    resumed, a lost window reopened, and one that does not answer on its own
    socket for 30 s restarted. One running with the wrong setup (for a
@@ -3271,6 +3276,66 @@ to a grant file holds a lock on the directory's `.lock`.
   browser of this user running with `--user-data-dir` NAME's directory,
   through its windows' close buttons when it is on the nested display, then
   SIGTERM. Then `claude-chrome start NAME`.
+
+#### A purpose Chrome of your own account
+
+A purpose Chrome (a dedicated browser for one job, such as `discord`)
+belongs to one Claude account: its Claude extension is signed in to that
+account, and only sessions of that account can drive it. So each account
+has its own Chrome for a purpose, and any session can make and start the
+one of its own account:
+
+```
+claude-chrome start discord              # or: claude-chrome start --purpose discord
+```
+
+- **Which Chrome it is.** NAME may be the Chrome's own name, the name of
+  another account's Chrome for the purpose, or the purpose itself. All
+  three mean the Chrome the session's account has for that purpose, and
+  `start` says which one that is (`discord: the discord Chrome of
+  claude@example.com is discord-claude-example-com`). `check` takes the
+  same names. Every other command takes only a Chrome's own name, which
+  `start` and `status` print.
+- **Another account's Chrome is ignored.** Whether it runs or not, it is
+  not used, checked, stopped or changed, and its grants stay as they are.
+  Two accounts' Chromes for one purpose are two browsers with two
+  user-data-dirs and two logins to the site.
+- **Added when missing.** When the session's account has no Chrome for the
+  purpose, `start` adds one to `chromes` in config.json and says so
+  (`added discord-claude-example-com to chromes in …`), then starts it. It
+  is empty, like every purpose Chrome, so the first start ends in NEEDS
+  USER (exit 2): sign its Claude extension in to the session's account and
+  log in to the site in it, then run `start` again.
+  - Its `hosts`, `home` and `cdp` are those of another account's Chrome
+    for the purpose (the one named, else the first by name), so it has the
+    same host limit. `--hosts a.com,b.com` and `--home URL` (only with
+    `--purpose`) give its own; they apply only when it is added, and are
+    refused for a Chrome that exists, whose settings are config.json's.
+    With no such Chrome and no flags it has no host limit and no home.
+  - Its `color` is not copied: it has its account's colour, so the two
+    accounts' Chromes can be told apart. Its Chrome profile is named after
+    the purpose and its account (`Discord · claude@example.com`).
+  - Its name is the purpose when no Chrome has that name, else the
+    purpose and the account with dashes
+    (`discord-claude-example-com`, in `~/.config/chrome-purpose-<name>`).
+    When that name is another Chrome's too, `start` refuses: add the
+    Chrome by hand under another name.
+  - A purpose that no Chrome has is made only by `--purpose`: a NAME that
+    is neither a Chrome nor a purpose is refused as before.
+  - The file is written under the lock every `start` holds, so two
+    sessions that start the same new Chrome add it once. A `hosts` or
+    `home` that config.json would not accept is refused and nothing is
+    written.
+- **`CLAUDE_CHROMES` still decides.** In a session whose profile lists its
+  Chromes, the account's own Chrome for a purpose may be started when the
+  list names it, or names any account's Chrome for that purpose (a list
+  names a purpose by any of its Chromes). Otherwise it is refused, as any
+  Chrome outside the list is.
+- **Upgrading.** A `claude-chrome` or `claude-profile` from before this
+  rejects a config.json in which two Chromes have the same `purpose`
+  (`purpose "discord" is used by both …; there is one Chrome per
+  purpose`), so install the new package on every host that shares the
+  file before a second account's Chrome is added.
 
 #### Copying a profile while Chrome runs
 

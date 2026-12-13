@@ -209,7 +209,9 @@ gone: a Chrome that cannot be reused is refused, never routed around.
 | mcp_server_failure_starts_nothing | launcher `TestIdentity/the browser MCP server failing starts no Chrome` |
 | second_start_waits_for_the_first | state `TestLockSerialises` |
 | stop_needs_a_name_when_several_run | chromecli `TestLauncherUsage` (stop always needs NAME) |
-| other_accounts_instances_ignored | launcher `TestStartRefusals/another account's Chrome` |
+| other_accounts_instances_ignored | launcher `TestStartRefusals/another account's Chrome` (an account Chrome: refused), `TestStartOwnPurposeChrome` (a purpose Chrome: the session account's own is added and started, the other's is left running and unchanged) |
+| (new) start --purpose adds a purpose nobody has; the next account's is made like it | launcher `TestStartNewPurpose`; config `TestPurposePerAccount` |
+| (new) what adding refuses: outside CLAUDE_CHROMES, bad hosts or home, a taken name; check adds nothing | launcher `TestOwnPurposeRefusals`; chromecli `TestLauncherUsage` |
 
 ## test_guard_browser.py → guard `guard_test.go`
 
