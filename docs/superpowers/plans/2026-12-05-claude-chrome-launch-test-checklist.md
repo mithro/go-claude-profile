@@ -211,6 +211,9 @@ gone: a Chrome that cannot be reused is refused, never routed around.
 | stop_needs_a_name_when_several_run | chromecli `TestLauncherUsage` (stop always needs NAME) |
 | other_accounts_instances_ignored | launcher `TestStartRefusals/another account's Chrome` (an account Chrome: refused), `TestStartOwnPurposeChrome` (a purpose Chrome: the session account's own is added and started, the other's is left running and unchanged) |
 | (new) start --purpose adds a purpose nobody has; the next account's is made like it | launcher `TestStartNewPurpose`; config `TestPurposePerAccount` |
+| review fix: under a `CLAUDE_CHROMES` list that names another account's purpose Chrome, start and check reach the account's own by the listed name, its own name and no name; `--hosts`/`--home` are refused there | launcher `TestOwnPurposeChromeUnderList`, `TestOwnPurposeRefusals/a session with a list…` |
+| review fix: a Chrome another session added after config.json was read is seen under the start lock; an existing user-data-dir is not taken over | launcher `TestOwnPurposeChromeAddedMeanwhile`, `TestOwnPurposeRefusals/a directory that is there already…` |
+| review fix: doctor fails an account Chrome listed by another account's profile and only notes a purpose Chrome; an empty `--purpose`, `--hosts` or `--home` is a usage error | cli `TestDoctorConfig`; chromecli `TestLauncherUsage` |
 | (new) what adding refuses: outside CLAUDE_CHROMES, bad hosts or home, a taken name; check adds nothing | launcher `TestOwnPurposeRefusals`; chromecli `TestLauncherUsage` |
 
 ## test_guard_browser.py → guard `guard_test.go`

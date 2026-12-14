@@ -326,10 +326,16 @@ Adds checks:
      session account's own (`Launcher.own`): a NAME that is another
      account's purpose Chrome, or a purpose some Chrome has, or
      `--purpose`, stands for the Chrome the session's account has for that
-     purpose. The other account's Chrome is not read, used or changed,
-     running or not. `check` resolves the same way and adds nothing.
-   - When the account has none, `start` adds it (`config.AddChrome`, under
-     the start lock, then config.json is read again): `purpose` and
+     purpose. The other account's Chrome is not used, validated, stopped or
+     changed, running or not. `check` resolves the same way and adds
+     nothing. No NAME, with `CLAUDE_CHROMES` set, is the list's first and
+     resolves the same way; the account's own purpose Chrome is allowed
+     when the list names it or any account's Chrome of the purpose.
+   - When the account has none, `start` adds it (under the start lock:
+     config.json is read again and the Chrome resolved again, then
+     `config.AddChrome`). A session with a `CLAUDE_CHROMES` list may not
+     give `--hosts` or `--home`, and a user-data-dir that exists already
+     is refused, not taken over. It gets `purpose` and
      `account`, with `hosts`, `home` and `cdp` of the other account's
      Chrome (the named one, else the first by name) unless `--hosts` or
      `--home` give them. `color` is not copied, so it has its account's
