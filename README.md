@@ -284,7 +284,7 @@ make build      # ./claude-profile and ./claude-chrome
 | `claude-profile remote status [--json] --unit UNIT PROFILE`<br>`claude-profile remote watchdog --unit UNIT [--strikes N] [--probe HOST:PORT] PROFILE`<br>`claude-profile remote refresh --unit UNIT [--force-after DURATION] PROFILE` | Look after the Remote Control server (`claude remote-control`) that the systemd user unit UNIT runs in PROFILE: say what it is doing, restart it when it holds no connection while the network is up, and bring its profile and its Claude Code up to date. For timers; claude-profile installs neither them nor the unit. See [A Remote Control server](#a-remote-control-server). |
 | `claude-profile setup install \| status \| uninstall` | Per-user files: slice units, the plugins update timer, the temp-dir cleanup rule, one `claude-XXX` launcher symlink per profile and per config in `link_dir`, and a bash completion file for each link (see [Once per user on each host](#once-per-user-on-each-host)). |
 | `claude-profile completion bash` | Print the bash completion script (see [Tab completion](#tab-completion)). Not listed by `help`. |
-| `claude-profile doctor [--configs=fail\|warn\|skip]` | Check that launching will work, that each profile matches its config (see [Configs](#configs); `--configs=warn` reports a difference without failing, `skip` leaves the check out), that `config.json` loads, that `setup install`'s files are there and current ("not set up" or "out of date"), that the plugins update timer runs (a note, only when a profile has plugins), the plugins whose reinstall failed (a note), that `claude` runs claude-profile (see [above](#make-claude-run-claude-profile)), and that each Chrome matches its profiles' accounts (with a warning for a Chrome whose account is neither in `accounts` nor logged in to any profile); it notes each running session on an old or deleted Claude Code (see [Sessions on an old Claude Code](#sessions-on-an-old-claude-code)). |
+| `claude-profile doctor [--configs=fail\|warn\|skip]` | Check that launching will work, that each profile matches its config (see [Configs](#configs); `--configs=warn` reports a difference without failing, `skip` leaves the check out), that `config.json` loads, that `setup install`'s files are there and current ("not set up" or "out of date"), that the plugins update timer runs (a note, only when a profile has plugins), the plugins whose reinstall failed (a note), that `claude` runs claude-profile (see [above](#make-claude-run-claude-profile)), and that each account Chrome matches its profiles' accounts (a purpose Chrome of another account is a note: it names the purpose; with a warning for a Chrome whose account is neither in `accounts` nor logged in to any profile); it notes each running session on an old or deleted Claude Code (see [Sessions on an old Claude Code](#sessions-on-an-old-claude-code)). |
 
 **The name the program is run as says what it is.** The package installs
 it as `claude-profile`; the other names are symlinks to it.
@@ -2309,9 +2309,10 @@ meanwhile.)
 `~/.config/claude-profile/config.json` (or under `$XDG_CONFIG_HOME`). It is
 optional; unknown keys are an error.
 
-Both you and claude-profile write the file. Every command that writes it
-(`chrome PROFILE CHROME`, the picker's `c`, `colour ACCOUNT` with a
-colour or `--clear`, `new`, the picker's "+ new" and `apply`) makes this
+You, claude-profile and claude-chrome write the file. Every command that
+writes it (`chrome PROFILE CHROME`, the picker's `c`, `colour ACCOUNT` with a
+colour or `--clear`, `new`, the picker's "+ new", `apply`, and
+`claude-chrome start` when it adds a purpose Chrome) makes this
 its first key, wherever a `_comment` was before and whatever it said (a
 file with an older text gets this one at the next write):
 
@@ -2330,16 +2331,19 @@ is there twice in one object`); delete one of the two. Reading the file,
 `_comment` is accepted at the top level only, must be a string, and its
 text is ignored; it is in no command's output.
 
-**Which keys have a command, and which you edit.** Three keys are set
+**Which keys have a command, and which you edit.** Four keys are set
 by a command: `profiles.<name>.chromes` (`chrome PROFILE CHROME`, the
 picker's `c`), `profiles.<name>.config` (`new`, the picker's "+ new",
 `apply`; `new` also writes `profiles.<name>.account` when the config
 names an account) and an account's `color` in `accounts` (`colour ACCOUNT`, which
-also adds an account that is not in `accounts` yet; it removes none).
+also adds an account that is not in `accounts` yet; it removes none),
+and a new purpose Chrome in `chromes` (`claude-chrome start`, which adds
+`chromes.<name>` for the session's account and changes or removes none:
+see [A purpose Chrome of your own account](#a-purpose-chrome-of-your-own-account)).
 Every other key in the table below, `_comment` apart, is set
 by editing the file, and that is the
-normal way to set it. A key that gains a command (`chromes`: issue #10)
-joins the three above. A hand edit is
+normal way to set it (the rest of `chromes` too: issue #10). A key that
+gains a command joins the four above. A hand edit is
 kept: the commands keep every key they find, and `claude-profile doctor`
 names a key or a value that does not load. Nothing locks the file, and a
 command replaces it whole from what it read a moment before: save your
@@ -2382,7 +2386,7 @@ the command wrote.
 | `profiles.<name>.session_limits` | Per-session overrides for this profile. | none |
 | `profiles.<name>.chromes` | The Chromes this profile's sessions may use, by name; the first is the default. Each must exist in `chromes`; a Chrome may be listed by several profiles. `claude-profile chrome` and the picker's `c` write this key. | none |
 | `chromes.<name>.account` | The Claude account the Chrome's extension is signed in to. | required |
-| `chromes.<name>.purpose` | Makes it a purpose Chrome (one per purpose); without it, it is an account Chrome. | none |
+| `chromes.<name>.purpose` | Makes it a purpose Chrome (an account has one per purpose; two accounts may each have their own); without it, it is an account Chrome. `claude-chrome start` adds one for the session's account: see [A purpose Chrome of your own account](#a-purpose-chrome-of-your-own-account). | none |
 | `chromes.<name>.hosts` | Purpose Chrome only: dotted host names it may reach (plus their subdomains); no single labels such as `localhost`, no IP addresses. | no host limit |
 | `chromes.<name>.home` | Purpose Chrome only: its `https://` start page; with `hosts`, on one of them. | none |
 | `chromes.<name>.color` | Purpose Chrome only: overrides the account's colour. An account Chrome always has its account's colour. | the account's |
@@ -3062,6 +3066,7 @@ and writes the same records, so it can take over the Python's Chromes (see
 | Command | What it does |
 |---|---|
 | `claude-chrome start [NAME]` | Makes NAME (default: the first of `CLAUDE_CHROMES`, else the session's account Chrome) run and work, grants it to the calling session and prints `deviceId=...`. Exit 0 ready, 1 refused (the message names the fix), 2 NEEDS USER. |
+| `claude-chrome start --purpose PURPOSE [--hosts HOST,...] [--home URL]` | The same for the purpose Chrome the session's account has for PURPOSE, which is added to config.json when the account has none (below). |
 | `claude-chrome status [NAME]` | The nested display, and each Chrome's process, scope, `deviceId`, `theme: ok\|missing` (`missing (seed colour)` after `start --seed-colour`), host limit, whether this session holds a grant for it, and `profile="..."`, the Chrome profile name `start` gives it. |
 | `claude-chrome check [NAME]` | Validates a running Chrome again and refreshes the grant. |
 | `claude-chrome stop NAME` | Closes the Chrome as its X button does (pages run their unload handlers), then stops what is left. The nested display stays. |
@@ -3088,10 +3093,17 @@ EX_USAGE; exit 2 means only NEEDS USER.
 `start`:
 
 1. **Name check.** With `CLAUDE_CHROMES` set (by `claude-profile run`),
-   NAME must be one of them; otherwise any Chrome of the session's account.
+   NAME must be one of them, and no NAME means the first; otherwise any
+   Chrome of the session's account. A purpose Chrome in the list names its
+   purpose: the session's account's own Chrome for it is allowed by that,
+   under any of its names (step 2).
 2. **Account check.** The session's account is `claude auth status`, run
    with the caller's environment (so it follows `CLAUDE_CONFIG_DIR`); it
-   must be the Chrome's `account`.
+   must be the Chrome's `account`. An account Chrome of another account is
+   refused. A purpose Chrome of another account is never used: NAME then
+   stands for the session's own account's Chrome for that purpose, which
+   is added when missing (see
+   [A purpose Chrome of your own account](#a-purpose-chrome-of-your-own-account)).
 3. **Running already?** It is reused, or repaired: a suspended Chrome is
    resumed, a lost window reopened, and one that does not answer on its own
    socket for 30 s restarted. One running with the wrong setup (for a
@@ -3271,6 +3283,80 @@ to a grant file holds a lock on the directory's `.lock`.
   browser of this user running with `--user-data-dir` NAME's directory,
   through its windows' close buttons when it is on the nested display, then
   SIGTERM. Then `claude-chrome start NAME`.
+
+#### A purpose Chrome of your own account
+
+A purpose Chrome (a dedicated browser for one job, such as `discord`)
+belongs to one Claude account: its Claude extension is signed in to that
+account, and only sessions of that account can drive it. So each account
+has its own Chrome for a purpose, and any session can make and start the
+one of its own account:
+
+```
+claude-chrome start discord              # or: claude-chrome start --purpose discord
+```
+
+- **Which Chrome it is.** NAME may be the Chrome's own name, the name of
+  another account's Chrome for the purpose, or the purpose itself. All
+  three mean the Chrome the session's account has for that purpose, and
+  `start` says which one that is (`discord: the discord Chrome of
+  claude@example.com is discord-claude-example-com`). `check` takes the
+  same names. Every other command takes only a Chrome's own name, which
+  `start` and `status` print.
+- **Another account's Chrome is ignored.** Whether it runs or not, it is
+  not used, checked, stopped or changed, and its grants stay as they are.
+  (Its recorded deviceId is read, as every other Chrome's is, so that the
+  browser list is never matched to the wrong one.)
+  Two accounts' Chromes for one purpose are two browsers with two
+  user-data-dirs and two logins to the site.
+- **Added when missing.** When the session's account has no Chrome for the
+  purpose, `start` adds one to `chromes` in config.json and says so
+  (`added discord-claude-example-com to chromes in …`), then starts it. It
+  is empty, like every purpose Chrome, so the first start ends in NEEDS
+  USER (exit 2): sign its Claude extension in to the session's account and
+  log in to the site in it, then run `start` again.
+  - Its `hosts`, `home` and `cdp` are those of another account's Chrome
+    for the purpose (the one named, else the first by name), so it has the
+    same host limit. `--hosts a.com,b.com` and `--home URL` (only with
+    `--purpose`) give its own; they apply only when it is added, and are
+    refused for a Chrome that exists, whose settings are config.json's.
+    With no such Chrome and no flags it has no host limit and no home.
+  - Its `color` is not copied: it has its account's colour, so the two
+    accounts' Chromes can be told apart. Its Chrome profile is named after
+    the purpose and its account (`Discord · claude@example.com`).
+  - Its name is the purpose when no Chrome has that name, else the
+    purpose and the account with dashes
+    (`discord-claude-example-com`, in `~/.config/chrome-purpose-<name>`).
+    When that name is another Chrome's too, `start` refuses: add the
+    Chrome by hand under another name.
+  - A directory that is there already is not taken over, since it may
+    hold another Chrome's logins: `start` refuses and writes nothing.
+    Move it away, or, if it is this Chrome's, add the Chrome to `chromes`
+    by hand.
+  - A purpose that no Chrome has is made only by `--purpose`: a NAME that
+    is neither a Chrome nor a purpose is refused as before.
+  - The file is written under the lock every `start` holds, and read
+    again under it first, so two sessions that start the same new Chrome
+    add it once, and the second is treated as for a Chrome that exists.
+    (claude-profile's commands and your editor do not take that lock: see
+    [Configuration](#configuration).) A `hosts` or
+    `home` that config.json would not accept is refused and nothing is
+    written.
+- **`CLAUDE_CHROMES` still decides.** In a session whose profile lists its
+  Chromes, the account's own Chrome for a purpose may be started when the
+  list names it, or names any account's Chrome for that purpose (a list
+  names a purpose by any of its Chromes). Otherwise it is refused, as any
+  Chrome outside the list is. `start` and `check` without NAME take the
+  list's first, by the same rule. Such a session cannot choose the limits
+  of a Chrome it adds: `--hosts` and `--home` are refused, and the new
+  Chrome has those of the one listed. `claude-profile doctor` and
+  `chrome PROFILE CHROME` note a profile that lists another account's
+  purpose Chrome, and fail or warn only for an account Chrome.
+- **Upgrading.** A `claude-chrome` or `claude-profile` from before this
+  rejects a config.json in which two Chromes have the same `purpose`
+  (`purpose "discord" is used by both …; there is one Chrome per
+  purpose`), so install the new package on every host that shares the
+  file before a second account's Chrome is added.
 
 #### Copying a profile while Chrome runs
 

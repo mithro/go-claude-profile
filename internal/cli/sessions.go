@@ -365,8 +365,13 @@ func cmdChrome(args []string, d Deps) int {
 			return fail(d, err)
 		}
 		fmt.Fprintf(d.Stderr, "%s is now the default Chrome of %s, for sessions started from now on (%s).\n", args[1], p.Name, path)
-		if ca := w.cfg.Chromes[args[1]].Account; ca != "" && p.Account != "" && !strings.EqualFold(ca, p.Account) {
-			warn(d, "Chrome %s is logged in as %s, profile %s as %s", args[1], ca, p.Name, p.Account)
+		if c := w.cfg.Chromes[args[1]]; c.Account != "" && p.Account != "" && !strings.EqualFold(c.Account, p.Account) {
+			if c.Purpose != "" {
+				fmt.Fprintf(d.Stderr, "%s is the %s Chrome of %s: sessions of %s (%s) get that account's own %s Chrome, which "+
+					"`claude-chrome start` adds when it is missing.\n", args[1], c.Purpose, c.Account, p.Name, p.Account, c.Purpose)
+			} else {
+				warn(d, "Chrome %s is logged in as %s, profile %s as %s", args[1], c.Account, p.Name, p.Account)
+			}
 		}
 		return exitOK
 	}

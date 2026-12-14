@@ -51,8 +51,12 @@ New terms:
     signed in to that account. It may start as a copy of the user's own
     Chrome profile for that account.
   - **Purpose Chrome**: made for one job (for example `discord`). Always
-    fresh, never a copy. Exactly one per purpose. It may be limited to a list
-    of hosts.
+    fresh, never a copy. Exactly one per purpose and account: its extension
+    is signed in to one account, so each account has its own (the owner,
+    13 December 2026: any session may "launch/setup a dedicated chrome
+    browser+profile (like the discord profile) under it's own account",
+    ignoring one "currently running on a different account"). It may be
+    limited to a list of hosts.
 - **Display**: the X display a Chrome's window appears on.
 - **Grant**: the record that a session may drive a given Chrome, with that
   Chrome's `deviceId`.
@@ -176,7 +180,9 @@ so `display` is a host setting.
   - an account Chrome: `account` only;
   - a purpose Chrome: `purpose`, plus optional `hosts` and `home`.
 - A purpose Chrome also names the `account` its extension signs in to,
-  because the browser list is per account.
+  because the browser list is per account. Two Chromes may have the same
+  `purpose` when their accounts differ (compared ignoring case); two of
+  one account are an error.
 - `hosts` turns on the host limit. Chrome may then reach only those hosts,
   their subdomains, and the fixed base hosts Claude and the extension need.
 - `color` is optional. It overrides the account's colour for a purpose Chrome.
@@ -294,6 +300,7 @@ Adds checks:
 |---|---|
 | `list [--json]` | Discovery: every user-data-dir on the host, its profiles, sign-in and sync state, running browser (pid, display, debugging port), lock state, and whether it is a `claude-chrome` Chrome. Replaces `chrome-profiles.py`. Never reads extension storage, cookies or credentials |
 | `start [NAME]` | Makes NAME (default: first of `CLAUDE_CHROMES`) run and be validated, then grants it to the calling session |
+| `start --purpose PURPOSE [--hosts H,...] [--home URL]` | The same for the session account's Chrome for PURPOSE, added to config.json when the account has none |
 | `status [NAME]` | Process, display, scope, grant and `deviceId` state |
 | `check [NAME]` | Re-validates the extension and refreshes the grant |
 | `stop NAME` / `close-chrome NAME PID` | Graceful close (WM_DELETE_WINDOW, then SIGTERM); the second form is the logout guard's. A Chrome that relaunched itself (a new process outside its scope) is stopped too: `stop` finds the browser of our uid whose own `--user-data-dir` is NAME's directory, checks it again before signalling, and closes it the same way |
@@ -315,6 +322,27 @@ Adds checks:
    must equal the Chrome's `account`. Otherwise refuse and name both accounts.
    This fixes today's failure mode, where validation runs against the wrong
    account and times out.
+   - That refusal is for account Chromes. A purpose Chrome is always the
+     session account's own (`Launcher.own`): a NAME that is another
+     account's purpose Chrome, or a purpose some Chrome has, or
+     `--purpose`, stands for the Chrome the session's account has for that
+     purpose. The other account's Chrome is not used, validated, stopped or
+     changed, running or not. `check` resolves the same way and adds
+     nothing. No NAME, with `CLAUDE_CHROMES` set, is the list's first and
+     resolves the same way; the account's own purpose Chrome is allowed
+     when the list names it or any account's Chrome of the purpose.
+   - When the account has none, `start` adds it (under the start lock:
+     config.json is read again and the Chrome resolved again, then
+     `config.AddChrome`). A session with a `CLAUDE_CHROMES` list may not
+     give `--hosts` or `--home`, and a user-data-dir that exists already
+     is refused, not taken over. It gets `purpose` and
+     `account`, with `hosts`, `home` and `cdp` of the other account's
+     Chrome (the named one, else the first by name) unless `--hosts` or
+     `--home` give them. `color` is not copied, so it has its account's
+     colour. It is named `<purpose>` when that name is free, else
+     `<purpose>-<account, dashed>`; if that is taken too, refuse.
+   - `CLAUDE_CHROMES` allows it when it lists the Chrome, or any account's
+     Chrome for the same purpose.
 3. **Running already?** Reuse it. A purpose Chrome running without its host
    limit is refused as wrongly set up.
 4. **Create if missing.**

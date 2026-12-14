@@ -132,9 +132,12 @@ func (l *Launcher) Check(name string) error {
 	if err != nil {
 		return err
 	}
-	c, err := l.pick(name, account)
+	c, add, err := l.own(name, account, CreateOptions{})
 	if err != nil {
 		return err
+	}
+	if add {
+		return refuse("%s has no %s Chrome yet; run `claude-chrome start --purpose %s`", account, c.C.Purpose, c.C.Purpose)
 	}
 	if err := checkAccount(c, account); err != nil {
 		return err

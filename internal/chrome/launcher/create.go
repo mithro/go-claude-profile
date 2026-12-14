@@ -16,10 +16,18 @@ import (
 	"github.com/mithro/go-claude-profile/internal/xdg"
 )
 
-// CreateOptions choose how a missing account Chrome is made.
+// CreateOptions choose how a missing Chrome is made.
 type CreateOptions struct {
-	Fresh   bool   // empty, even if a user profile of the account exists
-	Profile string // the user profile to copy, e.g. "Profile 2"
+	Fresh   bool   // an account Chrome: empty, even if a user profile of the account exists
+	Profile string // an account Chrome: the user profile to copy, e.g. "Profile 2"
+	// Purpose asks for the session account's Chrome for this purpose, which
+	// is added to config.json when the account has none (start --purpose).
+	Purpose string
+	// Hosts and Home are a Chrome's that start --purpose adds; nil and ""
+	// take those of another account's Chrome for the purpose, if there is
+	// one.
+	Hosts []string
+	Home  string
 }
 
 func exists(path string) bool {

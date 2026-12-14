@@ -2,7 +2,10 @@ package config
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -111,7 +114,9 @@ func TestLoadChromesRejects(t *testing.T) {
 		"home no purpose":  {chrome(`{"account": "a@example.com", "home": "https://a.com/"}`), "chromes.x: hosts and home need purpose"},
 		"purpose name":     {chrome(`{"purpose": "Discord", "account": "a@example.com"}`), `chromes.x: invalid purpose "Discord"`},
 		"purpose twice": {`{"chromes": {"b": {"purpose": "d", "account": "a@example.com"}, "a": {"purpose": "d", "account": "a@example.com"}}}`,
-			`chromes: purpose "d" is used by both a and b`},
+			`chromes: purpose "d" of a@example.com is used by both a and b`},
+		"purpose twice, case": {`{"chromes": {"b": {"purpose": "d", "account": "A@Example.com"}, "a": {"purpose": "d", "account": "a@example.com"}}}`,
+			`an account has one Chrome per purpose`},
 		"hosts empty":   {purpose(`"hosts": []`), "chromes.x: hosts is empty"},
 		"color":         {purpose(`"color": {"light": "#fff", "dark": "#000000", "xterm": 20}`), "chromes.x.color: light"},
 		"color missing": {purpose(`"color": {"light": "#ffffff", "dark": "#000000"}`), "chromes.x.color: xterm"},
@@ -238,5 +243,83 @@ func TestChromeProfileName(t *testing.T) {
 		if got := tc.c.ProfileName(); got != tc.want {
 			t.Errorf("%+v: ProfileName() = %q, want %q", tc.c, got, tc.want)
 		}
+	}
+}
+
+// Two accounts may each have their own Chrome for one purpose.
+func TestPurposePerAccount(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	os.WriteFile(path, []byte(`{"chromes": {
+		"discord": {"purpose": "discord", "account": "a@example.com", "hosts": ["discord.com"], "home": "https://discord.com/x",
+			"color": {"light": "#5865f2", "dark": "#5865f2", "xterm": 63}},
+		"work": {"account": "b@example.org"}}}`), 0o644)
+	f, err := Load(path, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, ok := f.PurposeChrome("discord", "A@example.com"); !ok || n != "discord" {
+		t.Errorf("a's: %q %v", n, ok)
+	}
+	if _, ok := f.PurposeChrome("discord", "b@example.org"); ok {
+		t.Error("b has none yet")
+	}
+	if _, ok := f.PurposeChrome("", "b@example.org"); ok {
+		t.Error("an account Chrome is no purpose Chrome")
+	}
+	name := OwnChromeName("discord", " B@Example.org ")
+	if name != "discord-b-example-org" {
+		t.Fatalf("name %q", name)
+	}
+	tmpl := f.Chromes["discord"]
+	c := Chrome{Purpose: "discord", Account: "b@example.org", Hosts: tmpl.Hosts, Home: tmpl.Home}
+	if err := AddChrome(path, dir, name, c); err != nil {
+		t.Fatal(err)
+	}
+	// Again: nothing changes, and no error.
+	before, _ := os.ReadFile(path)
+	if err := AddChrome(path, dir, name, c); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Errorf("a second add changed the file:\n%s", after)
+	}
+	f, err = Load(path, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := f.Chromes[name]
+	if got.Account != "b@example.org" || got.Purpose != "discord" || !slices.Equal(got.Hosts, []string{"discord.com"}) ||
+		got.Home != "https://discord.com/x" || got.Color != nil {
+		t.Errorf("added %+v", got)
+	}
+	if n, _ := f.PurposeChrome("discord", "b@example.org"); n != name {
+		t.Errorf("b's is %q", n)
+	}
+	if got := f.PurposeChromes("discord"); !slices.Equal(got, []string{"discord", name}) {
+		t.Errorf("all %v", got)
+	}
+	if got.UserDataDir("/h", name) != "/h/.config/chrome-purpose-discord-b-example-org" {
+		t.Errorf("dir %q", got.UserDataDir("/h", name))
+	}
+	// A name that is taken by another Chrome is refused, and so is an
+	// account Chrome.
+	if err := AddChrome(path, dir, "work", c); err == nil || !strings.Contains(err.Error(), "already") {
+		t.Errorf("taken name: %v", err)
+	}
+	if err := AddChrome(path, dir, "plain", Chrome{Account: "b@example.org"}); err == nil {
+		t.Error("an account Chrome was added")
+	}
+	if err := AddChrome(path, dir, "Bad Name", c); err == nil {
+		t.Error("a bad name was added")
+	}
+	// A second Chrome of the same purpose and account does not load, so
+	// nothing is written.
+	before, _ = os.ReadFile(path)
+	if err := AddChrome(path, dir, "discord-2", c); err == nil || !strings.Contains(err.Error(), "one Chrome per purpose") {
+		t.Errorf("second of the account: %v", err)
+	}
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Error("a refused add changed the file")
 	}
 }

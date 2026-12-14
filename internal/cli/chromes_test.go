@@ -293,6 +293,7 @@ func TestDoctorConfig(t *testing.T) {
 	const newer = "a newer claude-profile's key, one an older version had (the README's Upgrading section says what replaced it), or a typo; " +
 		"upgrade the package or fix the key"
 	discord := `"discord": {"purpose": "discord", "account": "claude@example.org"}`
+	org := `"org": {"account": "claude@example.org"}`
 	cases := map[string]struct {
 		config   string
 		code     int
@@ -308,10 +309,14 @@ func TestDoctorConfig(t *testing.T) {
 			[]string{`FAIL  config.json: `, `profiles.work.chromes: no Chrome named "nope" in chromes`}, []string{newer}},
 		"malformed colour": {`{"accounts": [{"email": "a@example.com", "color": {"light": "#12", "dark": "#000000", "xterm": 20}}]}`, exitFail,
 			[]string{`FAIL  config.json: `, `accounts[0].color: light: "#12" is not a #rrggbb colour`}, []string{newer}},
-		"Chrome account differs from configured": {`{"profiles": {"work": {"account": "claude@example.com", "chromes": ["discord"]}}, "chromes": {` + discord + `}}`, exitFail,
-			[]string{"FAIL  chrome discord (claude@example.org): its account is claude@example.org, but profile work is claude@example.com"}, nil},
-		"Chrome account differs from logged in": {`{"profiles": {"work": {"chromes": ["discord"]}}, "chromes": {` + discord + `}}`, exitFail,
-			[]string{"FAIL  chrome discord (claude@example.org): its account is claude@example.org, but profile work is claude@example.com"}, nil},
+		"Chrome account differs from configured": {`{"profiles": {"work": {"account": "claude@example.com", "chromes": ["org"]}}, "chromes": {` + org + `}}`, exitFail,
+			[]string{"FAIL  chrome org (claude@example.org): its account is claude@example.org, but profile work is claude@example.com"}, nil},
+		"Chrome account differs from logged in": {`{"profiles": {"work": {"chromes": ["org"]}}, "chromes": {` + org + `}}`, exitFail,
+			[]string{"FAIL  chrome org (claude@example.org): its account is claude@example.org, but profile work is claude@example.com"}, nil},
+		"purpose Chrome of another account names the purpose": {`{"profiles": {"work": {"chromes": ["discord"]}}, "chromes": {` + discord + `}}`, exitOK,
+			[]string{"ok    chrome discord (claude@example.org)",
+				"note  chrome discord is the discord Chrome of claude@example.org, but profile work is claude@example.com: sessions of such a profile " +
+					"get their own account's discord Chrome, which claude-chrome start adds when it is missing"}, []string{"FAIL"}},
 		"Chrome account matches": {`{"profiles": {"work": {"account": "Claude@Example.COM", "chromes": ["c"]}}, "chromes": {"c": {"account": "claude@example.com"}}}`, exitOK,
 			[]string{"ok    chrome c (claude@example.com)"}, []string{"FAIL", "warn"}},
 		"Chrome account unknown": {`{"chromes": {"c": {"account": "nobody@example.com"}}}`, exitOK,
