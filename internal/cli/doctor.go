@@ -129,7 +129,17 @@ func cmdDoctor(args []string, d Deps) int {
 	}
 	for _, name := range w.cfg.ChromeNames() {
 		c := w.cfg.Chromes[name]
-		check("chrome "+name+" ("+c.Account+")", checkChromeAccount(w, name, c))
+		others := chromeOtherAccounts(w, name, c)
+		var err error
+		if len(others) > 0 && c.Purpose == "" {
+			err = fmt.Errorf("its account is %s, but %s", c.Account, strings.Join(others, "; "))
+		}
+		check("chrome "+name+" ("+c.Account+")", err)
+		if len(others) > 0 && c.Purpose != "" {
+			// A purpose Chrome in a list names the purpose.
+			fmt.Fprintf(d.Stdout, "note  chrome %s is the %s Chrome of %s, but %s: sessions of such a profile get their own account's %s Chrome, "+
+				"which claude-chrome start adds when it is missing\n", name, c.Purpose, c.Account, strings.Join(others, "; "), c.Purpose)
+		}
 		if !knownAccount(w, c.Account) {
 			fmt.Fprintf(d.Stdout, "warn  chrome %s: its account %s is neither in accounts nor logged in to any profile\n", name, c.Account)
 		}
@@ -140,10 +150,12 @@ func cmdDoctor(args []string, d Deps) int {
 	return exitOK
 }
 
-// checkChromeAccount compares a Chrome's account with that of every profile
-// listing it: the profile's configured account, else the one it is logged in
-// to. A session can only use a browser signed in to its own account.
-func checkChromeAccount(w *world, name string, c config.Chrome) error {
+// chromeOtherAccounts are the profiles that list a Chrome and are of another
+// account than it: the profile's configured account, else the one it is
+// logged in to. A session can only use a browser signed in to its own
+// account, so for an account Chrome this is a mistake; a purpose Chrome of
+// another account stands for the profile's account's Chrome of that purpose.
+func chromeOtherAccounts(w *world, name string, c config.Chrome) []string {
 	var bad []string
 	for _, pn := range slices.Sorted(maps.Keys(w.cfg.Profiles)) {
 		pc := w.cfg.ProfileConf(pn)
@@ -160,10 +172,7 @@ func checkChromeAccount(w *world, name string, c config.Chrome) error {
 			bad = append(bad, fmt.Sprintf("profile %s is %s", pn, acct))
 		}
 	}
-	if len(bad) > 0 {
-		return fmt.Errorf("its account is %s, but %s", c.Account, strings.Join(bad, "; "))
-	}
-	return nil
+	return bad
 }
 
 func hasProfile(ps []profile.Profile, name string) bool {
