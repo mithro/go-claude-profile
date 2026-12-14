@@ -346,6 +346,29 @@ func TestOwnPurposeChromeAddedMeanwhile(t *testing.T) {
 	if now, _ := os.ReadFile(path); string(now) != string(file) {
 		t.Error("config.json changed")
 	}
+	// An account Chrome of another account that took the name asked for
+	// meanwhile is refused as it always is, and not started.
+	add("c1", config.Chrome{Purpose: "solo", Account: "b@example.org"})
+	if err := w.l.reloadConfig(); err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	raw, _ := os.ReadFile(path)
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc["chromes"].(map[string]any)["solo"] = map[string]any{"account": "b@example.org"}
+	raw, _ = json.Marshal(doc)
+	if err := os.WriteFile(path, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	spawned := len(w.exec.Spawned)
+	if err := w.start("solo", CreateOptions{}); ExitCode(err) != 1 || !strings.Contains(err.Error(), "solo belongs to b@example.org") {
+		t.Errorf("%v\n%s", err, w.out.String())
+	}
+	if len(w.exec.Spawned) != spawned || exists(filepath.Join(w.l.Paths.Home, ".config", "chrome-nested-solo")) {
+		t.Error("another account's Chrome was started")
+	}
 	// Another account's, which took the purpose's name: this one's gets
 	// the name with its account, and the other's limits.
 	add("late", config.Chrome{Purpose: "late", Account: "b@example.org", Hosts: []string{"late.example.net"}})

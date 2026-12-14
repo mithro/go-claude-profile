@@ -29,24 +29,31 @@ func (l *Launcher) Start(name string, o CreateOptions) error {
 	if err != nil {
 		return err
 	}
-	c, add, err := l.own(name, account, o)
+	// resolve is the Chrome to start, checked, and no longer this session's
+	// to drive until it is validated again.
+	resolve := func() (c Chrome, add bool, err error) {
+		if c, add, err = l.own(name, account, o); err != nil {
+			return c, false, err
+		}
+		if err := checkAccount(c, account); err != nil {
+			return c, false, err
+		}
+		if c.C.Purpose != "" && (o.Fresh || o.Profile != "") {
+			return c, false, refuse("%s is a purpose Chrome, which is always made empty; --fresh and --profile are for account Chromes", c.Name)
+		}
+		if sid := l.sid(); sid != "" {
+			if err := l.Paths.RevokeSession(sid, c.Dest); err != nil {
+				return c, false, err
+			}
+		}
+		return c, add, nil
+	}
+	c, add, err := resolve()
 	if err != nil {
 		return err
 	}
-	if err := checkAccount(c, account); err != nil {
-		return err
-	}
-	if c.C.Purpose != "" && (o.Fresh || o.Profile != "") {
-		return refuse("%s is a purpose Chrome, which is always made empty; --fresh and --profile are for account Chromes", c.Name)
-	}
 	if err := l.needProxy(); err != nil {
 		return err
-	}
-	// Until it is validated again, this session may not drive it.
-	if sid := l.sid(); sid != "" {
-		if err := l.Paths.RevokeSession(sid, c.Dest); err != nil {
-			return err
-		}
 	}
 	lock, err := l.Paths.TakeLock()
 	if err != nil {
@@ -55,11 +62,12 @@ func (l *Launcher) Start(name string, o CreateOptions) error {
 	defer lock.Release()
 	if add {
 		// Another session may have added it, or taken its name, since the
-		// config was read: decide again on the file as it is under the lock.
+		// config was read: decide again, with every check, on the file as
+		// it is under the lock.
 		if err := l.reloadConfig(); err != nil {
 			return err
 		}
-		if c, add, err = l.own(name, account, o); err != nil {
+		if c, add, err = resolve(); err != nil {
 			return err
 		}
 		if add {
