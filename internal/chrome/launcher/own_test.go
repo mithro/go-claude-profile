@@ -250,12 +250,113 @@ func TestOwnPurposeRefusals(t *testing.T) {
 			t.Error("not added")
 		}
 	})
-	t.Run("check adds nothing", func(t *testing.T) {
+	t.Run("a session with a list takes the listed Chrome's limits", func(t *testing.T) {
 		w, path := asB(t)
+		w.l.Env[ChromesEnv] = "chat"
 		before, _ := os.ReadFile(path)
-		if err := w.l.Check("chat"); ExitCode(err) != 1 || !strings.Contains(err.Error(), "has no chat Chrome yet; run `claude-chrome start chat`") {
+		o := CreateOptions{Purpose: "chat", Hosts: []string{"elsewhere.example.net"}, Home: "https://elsewhere.example.net/"}
+		if err := w.start("", o); ExitCode(err) != 1 || !strings.Contains(err.Error(), "leave --hosts and --home out") {
 			t.Errorf("%v", err)
 		}
 		unchanged(t, w, path, before)
 	})
+	t.Run("a directory that is there already is not taken over", func(t *testing.T) {
+		w, path := asB(t)
+		dir := filepath.Join(w.l.Paths.Home, ".config", "chrome-purpose-plain")
+		if err := os.MkdirAll(filepath.Join(dir, "Default"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		before, _ := os.ReadFile(path)
+		if err := w.start("", CreateOptions{Purpose: "plain"}); ExitCode(err) != 1 || !strings.Contains(err.Error(), dir+" exists already") {
+			t.Errorf("%v", err)
+		}
+		unchanged(t, w, path, before)
+	})
+	t.Run("check adds nothing", func(t *testing.T) {
+		w, path := asB(t)
+		before, _ := os.ReadFile(path)
+		if err := w.l.Check("chat"); ExitCode(err) != 1 || !strings.Contains(err.Error(), "has no chat Chrome yet; run `claude-chrome start --purpose chat`") {
+			t.Errorf("%v", err)
+		}
+		unchanged(t, w, path, before)
+	})
+}
+
+// A session whose list names another account's purpose Chrome reaches its
+// own by every name start and check take: the listed name, its own name,
+// and no name at all (the list's first).
+func TestOwnPurposeChromeUnderList(t *testing.T) {
+	w := newWorld(t)
+	path := w.onDisk()
+	w.account = "b@example.org"
+	w.l.Env[ChromesEnv] = "chat"
+	const own = "chat-b-example-org"
+	if err := w.l.Check(""); ExitCode(err) != 1 || !strings.Contains(err.Error(), "has no chat Chrome yet") {
+		t.Errorf("check before it exists: %v", err)
+	}
+	if err := w.start("", CreateOptions{}); ExitCode(err) != 2 || !strings.Contains(err.Error(), "NEEDS USER: "+own) {
+		t.Fatalf("%v\n%s", err, w.out.String())
+	}
+	if _, ok := w.reloaded(path).Chromes[own]; !ok {
+		t.Fatal("not added")
+	}
+	w.loggedIn[own] = true
+	file, _ := os.ReadFile(path)
+	for _, name := range []string{own, "chat", ""} {
+		if err := w.start(name, CreateOptions{}); err != nil || !strings.Contains(w.out.String(), "deviceId=dev-"+own) {
+			t.Errorf("start %q: %v\n%s", name, err, w.out.String())
+		}
+		w.out.Reset()
+		if err := w.l.Check(name); err != nil || !strings.Contains(w.out.String(), "deviceId=dev-"+own) {
+			t.Errorf("check %q: %v\n%s", name, err, w.out.String())
+		}
+	}
+	if now, _ := os.ReadFile(path); string(now) != string(file) {
+		t.Error("config.json changed again")
+	}
+	// A list that names no chat Chrome still keeps it out, by any name.
+	w.l.Env[ChromesEnv] = "work"
+	for _, name := range []string{own, "chat"} {
+		if err := w.start(name, CreateOptions{}); ExitCode(err) != 1 || !strings.Contains(err.Error(), "CLAUDE_CHROMES=work") {
+			t.Errorf("start %q outside the list: %v", name, err)
+		}
+	}
+}
+
+// What another session's start wrote after this one read config.json is
+// seen under the start lock: nothing is added twice, and the options are
+// judged against the file as it is.
+func TestOwnPurposeChromeAddedMeanwhile(t *testing.T) {
+	w := newWorld(t)
+	path := w.onDisk()
+	add := func(name string, c config.Chrome) {
+		t.Helper()
+		if err := config.AddChrome(path, w.l.Paths.Home, name, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The same account's: its hosts stand, and --hosts is refused as for
+	// one that was there all along.
+	add("newp", config.Chrome{Purpose: "newp", Account: "a@example.com", Hosts: []string{"one.example.net"}})
+	file, _ := os.ReadFile(path)
+	err := w.start("", CreateOptions{Purpose: "newp", Hosts: []string{"two.example.net"}})
+	if ExitCode(err) != 1 || !strings.Contains(err.Error(), "exists already") || strings.Contains(w.out.String(), "added") {
+		t.Errorf("%v\n%s", err, w.out.String())
+	}
+	if now, _ := os.ReadFile(path); string(now) != string(file) {
+		t.Error("config.json changed")
+	}
+	// Another account's, which took the purpose's name: this one's gets
+	// the name with its account, and the other's limits.
+	add("late", config.Chrome{Purpose: "late", Account: "b@example.org", Hosts: []string{"late.example.net"}})
+	if err := w.start("", CreateOptions{Purpose: "late"}); ExitCode(err) != 2 {
+		t.Fatalf("%v\n%s", err, w.out.String())
+	}
+	cfg := w.reloaded(path)
+	if got := cfg.Chromes["late-a-example-com"]; got.Account != "a@example.com" || !slices.Equal(got.Hosts, []string{"late.example.net"}) {
+		t.Errorf("a's: %+v", got)
+	}
+	if got := cfg.Chromes["late"]; got.Account != "b@example.org" {
+		t.Errorf("b's was changed: %+v", got)
+	}
 }

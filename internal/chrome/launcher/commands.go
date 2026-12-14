@@ -137,7 +137,7 @@ func (l *Launcher) Check(name string) error {
 		return err
 	}
 	if add {
-		return refuse("%s has no %s Chrome yet; run `claude-chrome start %s`", account, c.C.Purpose, name)
+		return refuse("%s has no %s Chrome yet; run `claude-chrome start --purpose %s`", account, c.C.Purpose, c.C.Purpose)
 	}
 	if err := checkAccount(c, account); err != nil {
 		return err

@@ -259,7 +259,15 @@ func init() {
 					return usage.Errorf("--fresh and --profile exclude each other")
 				}
 				o := launcher.CreateOptions{Fresh: *fresh, Profile: *profile, Purpose: *purpose, Home: *home}
+				empty := ""
+				fs.Visit(func(f *flag.Flag) {
+					if slices.Contains([]string{"purpose", "hosts", "home"}, f.Name) && strings.TrimSpace(f.Value.String()) == "" {
+						empty = f.Name
+					}
+				})
 				switch {
+				case empty != "":
+					return usage.Errorf("--%s needs a value", empty)
 				case *purpose != "" && len(pos) > 0:
 					return usage.Errorf("--purpose %s names the Chrome already: leave %s out", *purpose, pos[0])
 				case *purpose == "" && (*hosts != "" || *home != ""):

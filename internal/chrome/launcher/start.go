@@ -54,8 +54,18 @@ func (l *Launcher) Start(name string, o CreateOptions) error {
 	}
 	defer lock.Release()
 	if add {
-		if c, err = l.addOwn(c); err != nil {
+		// Another session may have added it, or taken its name, since the
+		// config was read: decide again on the file as it is under the lock.
+		if err := l.reloadConfig(); err != nil {
 			return err
+		}
+		if c, add, err = l.own(name, account, o); err != nil {
+			return err
+		}
+		if add {
+			if c, err = l.addOwn(c); err != nil {
+				return err
+			}
 		}
 	}
 	err = l.start(c, account, o)

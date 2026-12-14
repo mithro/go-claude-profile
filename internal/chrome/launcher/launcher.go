@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -334,15 +335,19 @@ func (l *Launcher) own(name, account string, o CreateOptions) (c Chrome, add boo
 		if err := config.ValidChromeName(purpose); err != nil {
 			return Chrome{}, false, refuse("invalid purpose %q: use lower-case letters, digits and dashes, starting with a letter or digit", purpose)
 		}
-	case name == "":
-		c, err = l.pick(name, account)
-		return c, false, err
 	default:
+		if allowed := l.allowed(); name == "" && len(allowed) > 0 {
+			name = allowed[0] // the session's default, which may name a purpose
+		}
 		have, ok := l.Cfg.Chromes[name]
 		switch {
-		case ok && (have.Purpose == "" || strings.EqualFold(have.Account, account)):
+		case name == "", ok && have.Purpose == "":
 			c, err = l.pick(name, account)
 			return c, false, err
+		case ok && strings.EqualFold(have.Account, account):
+			// The account's own purpose Chrome by its name: allowed as it
+			// is by its purpose, below.
+			purpose = have.Purpose
 		case ok:
 			purpose, like = have.Purpose, name
 		case len(l.Cfg.PurposeChromes(name)) > 0:
@@ -373,6 +378,13 @@ func (l *Launcher) own(name, account string, o CreateOptions) (c Chrome, add boo
 		}
 		c, err = l.chrome(n)
 		return c, false, err
+	}
+	// A session with a list gets the Chrome its list names, for its own
+	// account: the same limits, not ones it picks.
+	if l.allowed() != nil && (o.Hosts != nil || o.Home != "") {
+		return Chrome{}, false, refuse("this session has a list of Chromes (%s=%s), so the %s Chrome added for %s has the hosts and home "+
+			"of the one listed; leave --hosts and --home out, or add the Chrome to chromes in %s", ChromesEnv,
+			strings.Join(l.allowed(), ","), purpose, account, config.Path(l.Env, l.Paths.Home))
 	}
 	nc := config.Chrome{Purpose: purpose, Account: account}
 	others := l.Cfg.PurposeChromes(purpose)
@@ -405,19 +417,38 @@ func (l *Launcher) own(name, account string, o CreateOptions) (c Chrome, add boo
 	return Chrome{Name: n, C: nc, Dest: nc.UserDataDir(l.Paths.Home, n)}, true, nil
 }
 
+// reloadConfig reads config.json again: under the start lock, what another
+// session's start added a moment ago is in it.
+func (l *Launcher) reloadConfig() error {
+	path := config.Path(l.Env, l.Paths.Home)
+	cfg, err := config.Load(path, l.Paths.Home)
+	if err != nil {
+		return refuse("%v", err)
+	}
+	l.Cfg = cfg
+	return nil
+}
+
 // addOwn writes c, which own found missing, to config.json and reads the
-// file again. Called under the start lock, so two sessions that start the
-// same new Chrome add it once.
+// file again. Called under the start lock, on a config read under it, so
+// two sessions that start the same new Chrome add it once. A directory
+// that is there already is not taken over: it may hold another Chrome's
+// logins.
 func (l *Launcher) addOwn(c Chrome) (Chrome, error) {
 	path := config.Path(l.Env, l.Paths.Home)
+	if _, err := os.Lstat(c.Dest); err == nil {
+		return Chrome{}, refuse("cannot add the %s Chrome of %s as %s: its directory %s exists already, and a new purpose Chrome "+
+			"starts empty; move the directory away, or, if it is this Chrome's, add %s to chromes in %s by hand",
+			c.C.Purpose, c.C.Account, c.Name, c.Dest, c.Name, path)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return Chrome{}, refuse("cannot add the %s Chrome of %s: %v", c.C.Purpose, c.C.Account, err)
+	}
 	if err := config.AddChrome(path, l.Paths.Home, c.Name, c.C); err != nil {
 		return Chrome{}, refuse("cannot add the %s Chrome of %s: %v", c.C.Purpose, c.C.Account, err)
 	}
-	cfg, err := config.Load(path, l.Paths.Home)
-	if err != nil {
-		return Chrome{}, refuse("%v", err)
+	if err := l.reloadConfig(); err != nil {
+		return Chrome{}, err
 	}
-	l.Cfg = cfg
 	l.say("added %s to chromes in %s: the %s Chrome of %s, in %s", c.Name, path, c.C.Purpose, c.C.Account, c.Dest)
 	return l.chrome(c.Name)
 }
