@@ -55,6 +55,10 @@ type Plugin struct {
 	// can then not be installed from here (a plugin synced from the
 	// account, for one).
 	Source string
+	// Why says why apply cannot install a plugin with no Source, and what
+	// mends it; "" for one synced from the account, which Claude Code
+	// syncs itself.
+	Why string
 }
 
 // Expected is what a profile made from a config holds.
@@ -320,8 +324,14 @@ func (e *Expected) plugins(known string) error {
 			}
 			added[market] = map[string]any{"source": source}
 		}
-		if p.Source = sourceArg(source); p.Source == "" {
+		switch p.Source = sourceArg(source); {
+		case p.Source != "":
+		case market == SyncedMarketplace:
 			e.Notes = append(e.Notes, fmt.Sprintf("plugin %s: no source is known for the marketplace %s, so it cannot be installed from here", id, market))
+		case source == nil:
+			p.Why = fmt.Sprintf("no source is known for its marketplace %s, so apply cannot install it; list %s under extraKnownMarketplaces in the config's settings", market, market)
+		default:
+			p.Why = fmt.Sprintf("apply cannot add its marketplace %s, whose source %s; add %s to the profile with claude plugin marketplace add, then install the plugin", market, sourceKind(source), market)
 		}
 		e.Plugins = append(e.Plugins, p)
 	}
@@ -329,6 +339,16 @@ func (e *Expected) plugins(known string) error {
 		e.Settings[keyMarketplaces] = added
 	}
 	return nil
+}
+
+// sourceKind says, for a sentence, what a source sourceArg gives "" for
+// is.
+func sourceKind(source any) string {
+	s, _ := source.(map[string]any)
+	if kind, _ := s["source"].(string); s["ref"] == nil && s["path"] == nil {
+		return fmt.Sprintf("is of the kind %q", kind)
+	}
+	return "names a branch, a tag or a subdirectory"
 }
 
 // sourceArg is a marketplace's source as `claude plugin marketplace add`
@@ -521,7 +541,10 @@ const (
 	KindClaudeMD = "CLAUDE.md"
 	KindLink     = "link"
 	KindPlugin   = "plugin" // switched on, and not installed
-	KindMCP      = "mcp"
+	// KindPluginUnreachable is a plugin switched on and not installed
+	// that apply cannot install (Plugin.Why): a mismatch all the same.
+	KindPluginUnreachable = "plugin-unreachable"
+	KindMCP               = "mcp"
 	// KindExtraMCP is an MCP server the profile has and the config does
 	// not: reported, and a mismatch only when the config is exact.
 	KindExtraMCP = "extra-mcp"
@@ -584,7 +607,7 @@ func (d Difference) Name() string {
 		return "CLAUDE.md"
 	case KindLink:
 		return d.Key
-	case KindPlugin, KindExtraPlugin:
+	case KindPlugin, KindPluginUnreachable, KindExtraPlugin:
 		return "plugin " + d.Key
 	case KindConnector, KindUnknownConnector:
 		return "claude.ai connector " + d.Key
@@ -713,8 +736,12 @@ func Diff(e *Expected, dir Dir) ([]Difference, error) {
 		return nil, err
 	}
 	for _, p := range e.Plugins {
-		if p.Source != "" && !installed[p.ID] {
+		switch {
+		case installed[p.ID]:
+		case p.Source != "":
 			out = append(out, Difference{Kind: KindPlugin, Key: p.ID, What: "switched on, and not installed"})
+		case p.Why != "":
+			out = append(out, Difference{Kind: KindPluginUnreachable, Key: p.ID, What: "switched on, and not installed: " + p.Why})
 		}
 	}
 	if e.Exact {

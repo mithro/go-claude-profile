@@ -665,7 +665,7 @@ func TestResolveMarketplaces(t *testing.T) {
 }
 
 // Kinds of source `claude plugin marketplace add` cannot be given leave
-// the plugin without one.
+// the plugin without one, and say so.
 func TestResolveMarketplaceSourceKinds(t *testing.T) {
 	home := newHome(t)
 	write(t, filepath.Join(home, ".claude", "settings.json"), `{
@@ -683,14 +683,15 @@ func TestResolveMarketplaceSourceKinds(t *testing.T) {
 	want := []Plugin{
 		{ID: "a@url", Marketplace: "url", Source: "https://example.com/marketplace.json"},
 		{ID: "b@file", Marketplace: "file", Source: "/srv/marketplace.json"},
-		{ID: "c@npm", Marketplace: "npm", Source: ""},
-		{ID: "d@bare", Marketplace: "bare", Source: ""},
+		{ID: "c@npm", Marketplace: "npm", Why: `apply cannot add its marketplace npm, whose source is of the kind "npm"; add npm to the profile with claude plugin marketplace add, then install the plugin`},
+		{ID: "d@bare", Marketplace: "bare", Why: "no source is known for its marketplace bare, so apply cannot install it; list bare under extraKnownMarketplaces in the config's settings"},
 	}
 	if !reflect.DeepEqual(e.Plugins, want) {
 		t.Errorf("Plugins = %+v, want %+v", e.Plugins, want)
 	}
-	if !hasNote(e, "c@npm") || !hasNote(e, "d@bare") || hasNote(e, "a@url") || hasNote(e, "b@file") {
-		t.Errorf("Notes = %q, want one each for c@npm and d@bare only", e.Notes)
+	// They are differences, not notes (TestDiffPluginsApplyCannotInstall).
+	if len(e.Notes) != 0 {
+		t.Errorf("Notes = %q, want none", e.Notes)
 	}
 }
 
@@ -1289,6 +1290,62 @@ func TestDiffLinks(t *testing.T) {
 		write(t, f.path("skills", "synced", "x", "SKILL.md"), "x\n")
 		expect(t, f.diff(t))
 	})
+}
+
+// A plugin switched on whose marketplace apply cannot add is a difference
+// until it is installed, saying why; one synced from the account is not:
+// Claude Code syncs it itself.
+func TestDiffPluginsApplyCannotInstall(t *testing.T) {
+	home := newHome(t)
+	makeBase(t, home, pluginSettings)
+	write(t, filepath.Join(home, ".claude", "plugins", "known_marketplaces.json"), knownMarketplaces)
+	cfg := loadConfig(t, home, `{"configs": {"more": {"from": "default", "plugins": ["lone@nowhere", "pinned@pin"],
+		"settings": {"extraKnownMarketplaces": {"pin": {"source": {"source": "github", "repo": "o/p", "ref": "dev"}}}}}}}`)
+	e, err := Resolve(cfg, home, noProfiles, "more")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nowhere := "no source is known for its marketplace nowhere, so apply cannot install it; list nowhere under extraKnownMarketplaces in the config's settings"
+	pin := "apply cannot add its marketplace pin, whose source names a branch, a tag or a subdirectory; add pin to the profile with claude plugin marketplace add, then install the plugin"
+	why := map[string]string{}
+	for _, p := range e.Plugins {
+		why[p.ID] = p.Why
+	}
+	if want := map[string]string{"a@gh": "", "b@dirm": "", "c@gitm": "", "d@known": "", "data@synced": "", "lone@nowhere": nowhere, "pinned@pin": pin}; !maps.Equal(why, want) {
+		t.Errorf("Why:\n got %q\nwant %q", why, want)
+	}
+	// Only the synced plugin is left to a note: the others are differences.
+	if len(e.Notes) != 1 || !strings.Contains(e.Notes[0], "data@synced") {
+		t.Errorf("Notes = %q, want one, about data@synced", e.Notes)
+	}
+	profile := filepath.Join(home, ".claude-more")
+	mkdir(t, profile)
+	if _, err := ApplyFiles(e, profile, false); err != nil {
+		t.Fatal(err)
+	}
+	dir := Dir{Path: profile, GlobalJSON: filepath.Join(profile, ".claude.json")}
+	write(t, dir.GlobalJSON, `{"mcpServers": `+baseMCP+`}`)
+	installed := `"a@gh": [{}], "b@dirm": [{}], "c@gitm": [{}], "d@known": [{}]`
+	write(t, filepath.Join(profile, "plugins", "installed_plugins.json"), `{"version": 2, "plugins": {`+installed+`}}`)
+	diffs, err := Diff(e, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, diffs,
+		Difference{Kind: KindPluginUnreachable, Key: "lone@nowhere", What: "switched on, and not installed: " + nowhere},
+		Difference{Kind: KindPluginUnreachable, Key: "pinned@pin", What: "switched on, and not installed: " + pin})
+	for _, d := range diffs {
+		if !d.Mismatch() || d.Name() != "plugin "+d.Key {
+			t.Errorf("%s: Mismatch %v, Name %q", d.Key, d.Mismatch(), d.Name())
+		}
+	}
+	// Installed by hand, they match.
+	write(t, filepath.Join(profile, "plugins", "installed_plugins.json"), `{"version": 2, "plugins": {`+installed+`, "lone@nowhere": [{}], "pinned@pin": [{}]}}`)
+	diffs, err = Diff(e, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, diffs)
 }
 
 func TestDiffPlugins(t *testing.T) {
