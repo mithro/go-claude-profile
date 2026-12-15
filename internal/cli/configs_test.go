@@ -169,7 +169,9 @@ func (c *fakeClaude) run(argv, env []string, stdin io.Reader, stdout, stderr io.
 		if data, err := os.ReadFile(filepath.Join(dir, "plugins", "known_marketplaces.json")); err == nil {
 			json.Unmarshal(data, &known)
 		}
-		if known[market] == nil {
+		// The plugin directory needs no marketplace added, as in the real
+		// one.
+		if known[market] == nil && market != "anthropic-plugin-directory" {
 			io.WriteString(stderr, "not found in marketplace\n")
 			return errors.New("exit status 1")
 		}
@@ -698,6 +700,25 @@ func TestPluginApplyCannotInstall(t *testing.T) {
 	f.run("claude-profile", "inventory", "work")
 	if got := cells(t, f.out.String(), "work"); got["lone"]["work"] != "✗ not installed" {
 		t.Errorf("inventory: lone is %q, want ✗ not installed\n%s", got["lone"]["work"], f.out)
+	}
+}
+
+// apply installs a plugin from the plugin directory with no marketplace
+// added first: Claude Code resolves that marketplace itself.
+func TestApplyInstallsFromThePluginDirectory(t *testing.T) {
+	f, c, _ := configsFixture(t)
+	f.config(`{"configs": {"c": {"from": "clean", "plugins": ["g@anthropic-plugin-directory"]}}}`)
+	if code := f.run("claude-profile", "new", "--config", "c", "work"); code != exitOK {
+		t.Fatalf("new: exit %d\n%s", code, f.errb)
+	}
+	var asked []string
+	for _, call := range c.calls {
+		if strings.HasPrefix(call, "plugin ") {
+			asked = append(asked, call)
+		}
+	}
+	if want := []string{"plugin install g@anthropic-plugin-directory --scope user"}; !slices.Equal(asked, want) {
+		t.Errorf("claude was asked %q, want %q", asked, want)
 	}
 }
 

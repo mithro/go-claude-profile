@@ -322,10 +322,12 @@ func applyConfig(d Deps, w *world, dir configs.Dir, e *configs.Expected, dryRun 
 	failed := map[string]bool{}
 	for _, p := range e.Plugins {
 		// One whose marketplace the profile already knows is installed
-		// from it, though no source for it is known.
+		// from it, though no source for it is known; one from the plugin
+		// directory needs no marketplace added.
 		switch {
 		case installed[p.ID]:
 			continue
+		case p.Directory:
 		case p.Source == "" && p.Why != "" && !known[p.Marketplace]:
 			res.changes++
 			res.failures = append(res.failures, "plugin "+p.ID+": not installed: "+p.Why)
@@ -339,14 +341,14 @@ func applyConfig(d Deps, w *world, dir configs.Dir, e *configs.Expected, dryRun 
 			res.failures = append(res.failures, fmt.Sprintf("plugin %s: not installed, %s is a link to what other profiles use", p.ID, sharedStore))
 			continue
 		}
-		if !known[p.Marketplace] && !failed[p.Marketplace] {
+		if !p.Directory && !known[p.Marketplace] && !failed[p.Marketplace] {
 			if run("marketplace "+p.Marketplace+": added from "+p.Source, nil, p.Source, "plugin", "marketplace", "add", p.Source) {
 				known[p.Marketplace] = true
 			} else {
 				failed[p.Marketplace] = true
 			}
 		}
-		if failed[p.Marketplace] {
+		if !p.Directory && failed[p.Marketplace] {
 			res.changes++
 			res.failures = append(res.failures, "plugin "+p.ID+": not installed, its marketplace could not be added")
 			continue
