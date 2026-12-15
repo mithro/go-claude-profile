@@ -672,15 +672,27 @@ func TestHomeChanged(t *testing.T) {
 		{"https://a.example.com/", "https://b.example.com/", "https://a.example.com/", true},
 		{"", "https://b.example.com/", "", true},
 		{"https://a.example.com/", "", "https://a.example.com/", true},
+		// As config.json accepts a home: a space in it, any case of scheme.
+		{"https://a.example.com/a b", "https://a.example.com/a b", "https://a.example.com/a b", false},
+		{"https://a.example.com/?q=x y", "https://a.example.com/?q=x", "https://a.example.com/?q=x y", true},
+		{"HTTPS://a.example.com/", "HTTPS://a.example.com/", "HTTPS://a.example.com/", false},
+		{"HTTPS://a.example.com/", "https://a.example.com/", "HTTPS://a.example.com/", true},
+		{"https://a.example.com/?u=https://b.example.com/", "https://a.example.com/?u=https://b.example.com/", "https://a.example.com/?u=https://b.example.com/", false},
 	} {
 		old, changed := HomeChanged(args(tc.running), tc.now)
 		if old != tc.old || changed != tc.changed {
 			t.Errorf("%+v: %q %v", tc, old, changed)
 		}
 		// As /proc shows a running Chrome: one string, spaces between.
-		old, changed = HomeChanged([]string{strings.Join(args(tc.running), " ")}, tc.now)
+		line := strings.Join(args(tc.running), " ")
+		old, changed = HomeChanged([]string{line}, tc.now)
 		if old != tc.old || changed != tc.changed {
 			t.Errorf("%+v, in one string: %q %v", tc, old, changed)
+		}
+		// A switch Chrome added after the home is not part of it.
+		old, changed = HomeChanged([]string{line + " --flag-switches-begin --flag-switches-end"}, tc.now)
+		if old != tc.old || changed != tc.changed {
+			t.Errorf("%+v, with switches after it: %q %v", tc, old, changed)
 		}
 	}
 }
