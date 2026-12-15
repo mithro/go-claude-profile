@@ -95,6 +95,17 @@ func Names() []string {
 	return out
 }
 
+// NameOf is the name of the colour of Named that has all three of c's
+// values, "" when none has: a colour set by name and not changed since.
+func NameOf(c Colour) string {
+	for _, n := range Named {
+		if n.Xterm == c.Xterm && strings.EqualFold(n.Light, c.Light) && strings.EqualFold(n.Dark, c.Dark) {
+			return n.Name
+		}
+	}
+	return ""
+}
+
 // NextDefault is the first colour of Named with Default that taken does not
 // report as another account's.
 func NextDefault(taken func(Colour) bool) (NamedColour, bool) {

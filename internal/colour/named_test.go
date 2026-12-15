@@ -81,6 +81,28 @@ func TestNamedDefaults(t *testing.T) {
 	}
 }
 
+func TestNameOf(t *testing.T) {
+	for _, n := range Named {
+		if got := NameOf(n.Colour); got != n.Name {
+			t.Errorf("NameOf(%+v) = %q, want %q", n.Colour, got, n.Name)
+		}
+	}
+	green, _ := ByName("green")
+	upper := Colour{Light: "#23501B", Dark: "#A0D490", Xterm: green.Xterm}
+	if got := NameOf(upper); got != "green" {
+		t.Errorf("in upper case: %q", got)
+	}
+	// One value changed, the reserved colour, and a colour of the list
+	// that has a name of Named with other values: none is a named colour.
+	other := green
+	other.Xterm = 34
+	for _, c := range []Colour{other, Reserved, Palette[0].Colour, {}} {
+		if got := NameOf(c); got != "" {
+			t.Errorf("NameOf(%+v) = %q, want none", c, got)
+		}
+	}
+}
+
 func TestByName(t *testing.T) {
 	green := Colour{Light: "#23501b", Dark: "#a0d490", Xterm: 70}
 	steel := Colour{Light: "#3b475e", Dark: "#bac7e3", Xterm: 110}

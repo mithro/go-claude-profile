@@ -16,18 +16,18 @@ import (
 )
 
 func init() {
-	register(command{"colour", "show, set or clear an account's colour: colour ACCOUNT [VALUE | --next | --show | --clear]", cmdColour})
+	register(command{"colour", "show, set or clear an account's colour: colour [ACCOUNT] [VALUE | --next | --show | --clear]", cmdColour})
 	// The config key's spelling works too; help lists the one above.
 	register(command{"color", "", cmdColour})
 }
 
 // colourUsage is the one line a usage error ends with.
-const colourUsage = "usage: " + toolName + " colour ACCOUNT [VALUE | --next | --show | --clear] (" + toolName + " colour --help says more)\n"
+const colourUsage = "usage: " + toolName + " colour [ACCOUNT] [VALUE | --next | --show | --clear] (" + toolName + " colour --help says more)\n"
 
 const colourHelp = "usage: " + toolName + " colour ACCOUNT [VALUE] [--light HEX] [--dark HEX]\n" +
 	"                             [--xterm N]\n" +
 	"       " + toolName + " colour ACCOUNT --next\n" +
-	"       " + toolName + " colour ACCOUNT --show [--json]\n" +
+	"       " + toolName + " colour [ACCOUNT] [--show] [--json]\n" +
 	"       " + toolName + " colour ACCOUNT --clear\n" + `
 Sets the colour of an account (its email): the colour of its heading in the
 picker and in list, of the status line, and of its Chromes' theme. It is
@@ -66,9 +66,14 @@ backgrounds) and xterm (an xterm-256 number, 16 to 255, for terminals).
                 steel-blue, sage and mauve, which look too much like another
                 of them in a terminal. It takes no VALUE.
   --show        print the account's colour and change nothing; for an
-                account without one, the colour reserved for such accounts
+                account without one, the colour reserved for such accounts.
+                A colour that is one of the named ones, in all three
+                values, is shown with its name. Without ACCOUNT: every
+                account's colour, as list orders the accounts; so does the
+                command with no argument at all.
   --json        with --show: {"email", "color": {"light", "dark", "xterm"},
-                "color_source": "config" or "fallback"}
+                "color_name": the name or "", "color_source": "config" or
+                "fallback"}; without ACCOUNT, a list of them
   --clear       remove the colour; the account stays in "accounts"
 
 The colour reserved for accounts without one (xterm 243, #767676) is
@@ -127,8 +132,11 @@ func cmdColour(args []string, d Deps) int {
 			return fail(d, notAColour("VALUE", pos[1]))
 		}
 	}
+	// Without ACCOUNT, --show is about every account; so is the command
+	// with nothing at all.
+	all := len(pos) == 0 && (*show || len(given) == 0)
 	switch {
-	case len(pos) < 1 || len(pos) > 2:
+	case len(pos) > 2 || len(pos) == 0 && !all:
 		return fail(d, usage.Errorf("an account (its email) and at most one colour are expected\n%s", strings.TrimSuffix(colourUsage, "\n")))
 	case *show && *clear, (*show || *clear) && (len(pos) == 2 || parts):
 		return fail(d, usage.Errorf("--show and --clear each stand alone: neither takes a colour, nor the other\n%s", strings.TrimSuffix(colourUsage, "\n")))
@@ -141,6 +149,25 @@ func cmdColour(args []string, d Deps) int {
 	if err != nil {
 		return fail(d, err)
 	}
+	if all {
+		accounts := []accountOut{}
+		for _, email := range w.accountEmails() {
+			accounts = append(accounts, w.accountOf(email))
+		}
+		if *asJSON {
+			return writeJSON(d, accounts)
+		}
+		if len(accounts) == 0 {
+			fmt.Fprintf(d.Stderr, "There are no accounts: no profile is logged in, and config.json has none in accounts.\n")
+		}
+		for i, a := range accounts {
+			if i > 0 {
+				fmt.Fprintln(d.Stdout)
+			}
+			showColour(d, a)
+		}
+		return exitOK
+	}
 	acct, err := w.colourAccount(pos[0])
 	if err != nil {
 		return fail(d, err)
@@ -148,18 +175,13 @@ func cmdColour(args []string, d Deps) int {
 	path := config.Path(d.Env, w.home)
 	switch {
 	case *show:
-		c, src := w.cfg.ColourFor(acct.email)
 		if !acct.known() {
 			warn(d, "%s is in no profile and not in accounts", acct.email)
 		}
 		if *asJSON {
-			return writeJSON(d, accountOut{Email: acct.email, Color: c, ColorSource: src})
+			return writeJSON(d, w.accountOf(acct.email))
 		}
-		head := "colour from config.json"
-		if src != config.ColourFromConfig {
-			head = "no colour set; this is the colour reserved for accounts without one"
-		}
-		printColour(d, acct.email, head, c)
+		showColour(d, w.accountOf(acct.email))
 		return exitOK
 	case *clear:
 		if acct.current == nil {
@@ -527,12 +549,31 @@ palette:
 	return choices, current, note
 }
 
+// showColour prints what --show says of an account: where its colour is
+// from, the colour's name when it is a named one, and its values.
+func showColour(d Deps, a accountOut) {
+	head := "colour from config.json"
+	if a.ColorSource != config.ColourFromConfig {
+		head = "no colour set; this is the colour reserved for accounts without one"
+	}
+	printNamedColour(d, a.Email, head, a.ColorName, a.Color)
+}
+
 // printColour prints an account's colour on stdout: a line saying what it
 // is, then its three values, each with a swatch where stdout is a terminal
 // that takes colours.
 func printColour(d Deps, email, what string, c colour.Colour) {
+	printNamedColour(d, email, what, "", c)
+}
+
+// printNamedColour is printColour with the colour's name, when it has one,
+// on a line before the values.
+func printNamedColour(d Deps, email, what, name string, c colour.Colour) {
 	out := printableWriter{d.Stdout}
 	fmt.Fprintf(out, "%s: %s\n", email, what)
+	if name != "" {
+		fmt.Fprintf(out, "  name   %s\n", name)
+	}
 	ct := d.Env["COLORTERM"]
 	for _, l := range colourLines(c, colourOn(d, d.Stdout), ct == "truecolor" || ct == "24bit") {
 		// The swatches are this program's own escape sequences.
