@@ -1567,8 +1567,10 @@ whose marketplace has neither, or has a source `claude plugin
 marketplace add` cannot be given (one pinned to a branch or a
 subdirectory, or of another kind), is not installed either: that is a
 failed step, which says what mends it (list the marketplace under
-`extraKnownMarketplaces` in the config's `settings`, or add it to the
-profile by hand), and `doctor` reports the plugin. A step that fails is
+`extraKnownMarketplaces` in the config's `settings`, or for the
+built-in `default` in `~/.claude/settings.json`; or add it to the
+profile by hand: a marketplace the profile knows is installed from),
+and `doctor` reports the plugin. A step that fails is
 printed and the rest carry on; `new` then exits 1 and names the `apply`
 command that retries. The config is recorded as `profiles.<name>.config`.
 **The login.** Before it starts, `new` names the account to sign in
@@ -1652,15 +1654,6 @@ FAIL  profile work config (default): 1 difference; to mend, run claude-profile a
         +"opus"
 ```
 
-A plugin switched on whose marketplace `apply` cannot add (see
-[What `new` does](#configs)) is not sent to `apply`: its line says
-what mends it.
-
-```
-FAIL  profile work config (code): 1 difference, which apply cannot mend: see below
-      plugin tool@market: switched on, and not installed: no source is known for its marketplace market, so apply cannot install it; list market under extraKnownMarketplaces in the config's settings
-```
-
 So a `/model` in either the base or the profile fails `doctor` until
 `apply` is run, or the difference is written into the config's
 `settings`. MCP server definitions and the values under `env` in
@@ -1683,6 +1676,15 @@ profile that is not logged in is only said to be so (`apply` refuses
 it). `apply --config NAME` gives it one; where the profile matches, that
 changes nothing but `config.json`. A note never fails `doctor`, and
 `--configs=skip` leaves these out too.
+
+A plugin switched on whose marketplace `apply` cannot add (see
+[What `new` does](#configs)) is not sent to `apply`: its line says
+what mends it.
+
+```
+FAIL  profile work config (code): 1 difference, which apply cannot mend: see below
+      plugin tool@market: switched on, and not installed: no source is known for its marketplace market, so apply cannot install it; list market under extraKnownMarketplaces in the config's settings
+```
 
 **`apply` mends.** It replaces `settings.json` and `CLAUDE.md` (the old
 file is kept beside it as `<name>.before-apply`), corrects links, removes

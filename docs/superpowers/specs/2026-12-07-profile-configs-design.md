@@ -190,7 +190,12 @@ marketplace has no source `marketplace add` can be given (none in the
 settings' `extraKnownMarketplaces` or the base's
 `known_marketplaces.json`, or one of another kind, or with a `ref` or
 a `path`) is not installed either, and is a failure that says why and
-what mends it (`Plugin.Why`); `doctor` reports it as missing. Found in
+what mends it (`Plugin.Why`): the entry goes in the config's
+`settings`, or, for a built-in config, which has none, in its base's
+`settings.json`. A marketplace the profile itself already knows (its
+own `known_marketplaces.json`) needs no source: `apply` installs from
+it, and `doctor` sends the reader to `apply` for it. `doctor`
+reports such a plugin as missing. Found in
 an audit on 14 December 2026 (issue #113): a shared `settings.json`
 turned a plugin on everywhere, and only the machines where its
 marketplace had once been added by hand had its source, so the others
