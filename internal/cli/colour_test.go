@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -352,29 +353,35 @@ func TestColourRefusals(t *testing.T) {
 		"an empty VALUE": {[]string{"me@example.com", ""}, `VALUE: "" is not a colour`},
 		"a blank VALUE":  {[]string{"me@example.com", "  "}, `VALUE: "  " is not a colour`},
 		// After -- nothing is a flag.
-		"--clear after --":        {[]string{"--", "other@example.com", "--clear"}, `VALUE: "--clear" is not a colour`},
-		"--show after --":         {[]string{"other@example.com", "--", "--show"}, `VALUE: "--show" is not a colour`},
-		"a flag after --":         {[]string{"--", "me@example.com", "93", "--xterm", "94"}, "at most one colour"},
-		"-- as a flag's value":    {[]string{"me@example.com", "93", "--light", "--", "--clear"}, "--show and --clear each stand alone"},
-		"bad --light":             {[]string{"me@example.com", "93", "--light", "blue"}, `--light: "blue" is not a hex colour`},
-		"empty --dark":            {[]string{"me@example.com", "93", "--dark", ""}, `--dark: "" is not a hex colour`},
-		"--xterm a hex":           {[]string{"me@example.com", "93", "--xterm", "d75f00"}, `--xterm: "d75f00" is not an xterm-256 colour number`},
-		"--xterm 12":              {[]string{"me@example.com", "d75f00", "--xterm", "12"}, "--xterm: 12 is one of the terminal's own"},
-		"--xterm -1":              {[]string{"me@example.com", "d75f00", "--xterm", "-1"}, "--xterm"},
-		"--dark alone, no colour": {[]string{"me@example.com", "--dark", "112233"}, "--dark alone does not make a colour"},
-		"no account":              {nil, "an account (its email) and at most one colour are expected"},
-		"three words":             {[]string{"me@example.com", "93", "94"}, "at most one colour"},
-		"--show and --clear":      {[]string{"me@example.com", "--show", "--clear"}, "--show and --clear each stand alone"},
-		"--show with a colour":    {[]string{"me@example.com", "--show", "93"}, "--show and --clear each stand alone"},
-		"--clear with a colour":   {[]string{"other@example.com", "93", "--clear"}, "--show and --clear each stand alone"},
-		"--clear with a flag":     {[]string{"other@example.com", "--clear", "--xterm", "93"}, "--show and --clear each stand alone"},
-		"--json alone":            {[]string{"me@example.com", "--json"}, "--json goes with --show"},
-		"--json with a colour":    {[]string{"me@example.com", "93", "--json"}, "--json goes with --show"},
-		"not an email":            {[]string{"nobody", "93"}, `"nobody" is not an account's email address`},
-		"two @":                   {[]string{"a@b@c", "93"}, "is not an account's email address"},
-		"a profile":               {[]string{"home", "93"}, `"home" is a profile, and a colour belongs to an account: claude-profile colour me@example.com`},
-		"an empty account":        {[]string{"", "93"}, "is not an account's email address"},
-		"an unknown flag":         {[]string{"me@example.com", "--hex", "d75f00"}, "flag provided but not defined: -hex"},
+		"--clear after --":           {[]string{"--", "other@example.com", "--clear"}, `VALUE: "--clear" is not a colour`},
+		"--show after --":            {[]string{"other@example.com", "--", "--show"}, `VALUE: "--show" is not a colour`},
+		"a flag after --":            {[]string{"--", "me@example.com", "93", "--xterm", "94"}, "at most one colour"},
+		"-- as a flag's value":       {[]string{"me@example.com", "93", "--light", "--", "--clear"}, "--show and --clear each stand alone"},
+		"bad --light":                {[]string{"me@example.com", "93", "--light", "blue"}, `--light: "blue" is not a hex colour`},
+		"empty --dark":               {[]string{"me@example.com", "93", "--dark", ""}, `--dark: "" is not a hex colour`},
+		"--xterm a hex":              {[]string{"me@example.com", "93", "--xterm", "d75f00"}, `--xterm: "d75f00" is not an xterm-256 colour number`},
+		"--xterm 12":                 {[]string{"me@example.com", "d75f00", "--xterm", "12"}, "--xterm: 12 is one of the terminal's own"},
+		"--xterm -1":                 {[]string{"me@example.com", "d75f00", "--xterm", "-1"}, "--xterm"},
+		"--dark alone, no colour":    {[]string{"me@example.com", "--dark", "112233"}, "--dark alone does not make a colour"},
+		"--clear and no account":     {[]string{"--clear"}, "an account (its email) and at most one colour are expected"},
+		"--next and no account":      {[]string{"--next"}, "an account (its email) and at most one colour are expected"},
+		"--xterm and no account":     {[]string{"--xterm", "93"}, "an account (its email) and at most one colour are expected"},
+		"--json and no account":      {[]string{"--json"}, "--json goes with --show"},
+		"--show --clear, no account": {[]string{"--show", "--clear"}, "--show and --clear each stand alone"},
+		"--show --next, no account":  {[]string{"--show", "--next"}, "--next stands alone"},
+		"--show --xterm, no account": {[]string{"--show", "--xterm", "93"}, "--show and --clear each stand alone"},
+		"three words":                {[]string{"me@example.com", "93", "94"}, "at most one colour"},
+		"--show and --clear":         {[]string{"me@example.com", "--show", "--clear"}, "--show and --clear each stand alone"},
+		"--show with a colour":       {[]string{"me@example.com", "--show", "93"}, "--show and --clear each stand alone"},
+		"--clear with a colour":      {[]string{"other@example.com", "93", "--clear"}, "--show and --clear each stand alone"},
+		"--clear with a flag":        {[]string{"other@example.com", "--clear", "--xterm", "93"}, "--show and --clear each stand alone"},
+		"--json alone":               {[]string{"me@example.com", "--json"}, "--json goes with --show"},
+		"--json with a colour":       {[]string{"me@example.com", "93", "--json"}, "--json goes with --show"},
+		"not an email":               {[]string{"nobody", "93"}, `"nobody" is not an account's email address`},
+		"two @":                      {[]string{"a@b@c", "93"}, "is not an account's email address"},
+		"a profile":                  {[]string{"home", "93"}, `"home" is a profile, and a colour belongs to an account: claude-profile colour me@example.com`},
+		"an empty account":           {[]string{"", "93"}, "is not an account's email address"},
+		"an unknown flag":            {[]string{"me@example.com", "--hex", "d75f00"}, "flag provided but not defined: -hex"},
 		// No terminal here (go test's stdin is none): the list cannot
 		// be shown, so a colour must be given.
 		"nothing, and no terminal": {[]string{"me@example.com"}, "give a colour (VALUE, --next, or --light, --dark, --xterm), --show or --clear: the list of colours to choose from needs a terminal, and stdin is not a terminal"},
@@ -410,7 +417,7 @@ func TestColourWithoutAValueNeedsThePickersTerminal(t *testing.T) {
 		tc.set(f)
 		before := f.configText()
 		if code := f.run("claude-profile", "colour", "me@example.com"); code != exitUsage || !strings.Contains(f.errb.String(), "needs a terminal, and "+tc.want) ||
-			!strings.Contains(f.errb.String(), "usage: claude-profile colour ACCOUNT [VALUE | --next | --show | --clear]") {
+			!strings.Contains(f.errb.String(), "usage: claude-profile colour [ACCOUNT] [VALUE | --next | --show | --clear]") {
 			t.Errorf("%s: exit %d: %s", name, code, f.errb)
 		}
 		if f.configText() != before {
@@ -511,7 +518,7 @@ func TestColourWithAConfigThatDoesNotLoad(t *testing.T) {
 
 func TestColourHelp(t *testing.T) {
 	f := colourFixture(t)
-	if code := f.run("claude-profile", "help"); code != exitOK || !strings.Contains(f.out.String(), "\n  colour     show, set or clear an account's colour: colour ACCOUNT [VALUE | --next | --show | --clear]\n") {
+	if code := f.run("claude-profile", "help"); code != exitOK || !strings.Contains(f.out.String(), "\n  colour     show, set or clear an account's colour: colour [ACCOUNT] [VALUE | --next | --show | --clear]\n") {
 		t.Errorf("help: %d\n%s", code, f.out)
 	}
 	// The second spelling works and is not listed.
@@ -660,6 +667,100 @@ func TestColourChoices(t *testing.T) {
 	choices, current, note = w.colourChoices(acct)
 	if len(choices) != len(colour.Palette)-2 || current != 1 || choices[current].Xterm != 100 || note != "2 of the 12 colours are not listed: other accounts have them." {
 		t.Errorf("%d choices, current %d, note %q", len(choices), current, note)
+	}
+}
+
+// A colour that is a named one is shown with its name, and no other is.
+func TestColourShowNamesTheColour(t *testing.T) {
+	f := colourFixture(t)
+	if code := f.run("claude-profile", "colour", "me@example.com", "Steel"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	// Setting it prints what it always did.
+	if got := f.out.String(); got != "me@example.com: colour set\n  xterm  110    \n  light  #3b475e\n  dark   #bac7e3\n" {
+		t.Errorf("set: %q", got)
+	}
+	if code := f.run("claude-profile", "colour", "me@example.com", "--show"); code != exitOK ||
+		f.out.String() != "me@example.com: colour from config.json\n  name   steel-blue\n  xterm  110    \n  light  #3b475e\n  dark   #bac7e3\n" {
+		t.Errorf("--show: %d %q", code, f.out)
+	}
+	if code := f.run("claude-profile", "colour", "me@example.com", "--show", "--json"); code != exitOK || !strings.Contains(f.out.String(), `"color_name": "steel-blue"`) {
+		t.Errorf("--show --json: %d %s", code, f.out)
+	}
+	if code := f.run("claude-profile", "list", "--json"); code != exitOK || !strings.Contains(f.out.String(), `"color_name": "steel-blue"`) || !strings.Contains(f.out.String(), `"color_name": ""`) {
+		t.Errorf("list --json: %d %s", code, f.out)
+	}
+	// In upper case in config.json it is the named colour still.
+	f.config(strings.ReplaceAll(strings.ReplaceAll(f.configText(), "#3b475e", "#3B475E"), "#bac7e3", "#BAC7E3"))
+	if code := f.run("claude-profile", "colour", "me@example.com", "--show"); code != exitOK || !strings.Contains(f.out.String(), "  name   steel-blue\n") {
+		t.Errorf("--show in upper case: %d %q %s", code, f.out, f.errb)
+	}
+	// One value changed: it is the named colour no more.
+	if code := f.run("claude-profile", "colour", "me@example.com", "--xterm", "111"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	if code := f.run("claude-profile", "colour", "me@example.com", "--show"); code != exitOK || strings.Contains(f.out.String(), "name") {
+		t.Errorf("--show of a changed colour: %d %q", code, f.out)
+	}
+	if code := f.run("claude-profile", "colour", "me@example.com", "--show", "--json"); code != exitOK || !strings.Contains(f.out.String(), `"color_name": ""`) {
+		t.Errorf("--show --json of a changed colour: %d %s", code, f.out)
+	}
+}
+
+// Without ACCOUNT, --show is about every account, in list's order; and so
+// is the command with nothing at all.
+func TestColourShowEveryAccount(t *testing.T) {
+	f := colourFixture(t)
+	if code := f.run("claude-profile", "colour", "me@example.com", "green"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	before := f.configText()
+	if code := f.run("claude-profile", "list", "--json"); code != exitOK {
+		t.Fatalf("list --json: exit %d: %s", code, f.errb)
+	}
+	var list listOutput
+	if err := json.Unmarshal(f.out.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.AccountDetails) < 3 {
+		t.Fatalf("the fixture has %d accounts", len(list.AccountDetails))
+	}
+	var want []string
+	for _, a := range list.AccountDetails {
+		if code := f.run("claude-profile", "colour", a.Email, "--show"); code != exitOK {
+			t.Fatalf("--show %s: exit %d: %s", a.Email, code, f.errb)
+		}
+		want = append(want, f.out.String())
+	}
+	text := strings.Join(want, "\n")
+	if !strings.Contains(text, "me@example.com: colour from config.json\n  name   green\n") || !strings.Contains(text, "no colour set") {
+		t.Fatalf("the accounts one by one: %q", text)
+	}
+	for _, args := range [][]string{{"--show"}, nil, {"--"}, {"--show", "--"}} {
+		if code := f.run("claude-profile", append([]string{"colour"}, args...)...); code != exitOK || f.out.String() != text || f.errb.Len() != 0 {
+			t.Errorf("colour %v: %d\n%q\nwant\n%q\n%s", args, code, f.out, text, f.errb)
+		}
+	}
+	for _, args := range [][]string{{"--show", "--json"}, {"--json", "--show"}} {
+		if code := f.run("claude-profile", append([]string{"colour"}, args...)...); code != exitOK {
+			t.Fatalf("colour %v: exit %d: %s", args, code, f.errb)
+		}
+		var got []accountOut
+		if err := json.Unmarshal(f.out.Bytes(), &got); err != nil || !slices.Equal(got, list.AccountDetails) {
+			t.Errorf("colour %v: %+v, %v; list --json has %+v", args, got, err, list.AccountDetails)
+		}
+	}
+	if f.configText() != before {
+		t.Errorf("config.json was changed")
+	}
+
+	// No accounts at all: said, and an empty list.
+	e := newFixture(t)
+	if code := e.run("claude-profile", "colour", "--show"); code != exitOK || e.out.Len() != 0 || !strings.Contains(e.errb.String(), "There are no accounts") {
+		t.Errorf("no accounts: %d %q %q", code, e.out, e.errb)
+	}
+	if code := e.run("claude-profile", "colour", "--show", "--json"); code != exitOK || strings.TrimSpace(e.out.String()) != "[]" {
+		t.Errorf("no accounts, --json: %d %q", code, e.out)
 	}
 }
 

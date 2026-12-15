@@ -26,9 +26,40 @@ type listOutput struct {
 }
 
 type accountOut struct {
-	Email       string        `json:"email"`
-	Color       colour.Colour `json:"color"`
-	ColorSource string        `json:"color_source"`
+	Email string        `json:"email"`
+	Color colour.Colour `json:"color"`
+	// ColorName is the colour's name when it is one of colour.Named,
+	// else "".
+	ColorName   string `json:"color_name"`
+	ColorSource string `json:"color_source"`
+}
+
+// accountOf is an account as list --json and colour --show --json have it.
+func (w *world) accountOf(email string) accountOut {
+	c, src := w.cfg.ColourFor(email)
+	return accountOut{Email: email, Color: c, ColorName: colour.NameOf(c), ColorSource: src}
+}
+
+// accountEmails is every account: the ones profiles are logged into, as
+// the profiles spell them, then the others of config.json's accounts;
+// sorted without case.
+func (w *world) accountEmails() []string {
+	out := []string{}
+	seen := map[string]bool{}
+	add := func(a string) {
+		if k := strings.ToLower(a); a != "" && !seen[k] {
+			seen[k] = true
+			out = append(out, a)
+		}
+	}
+	for _, p := range w.profiles {
+		add(p.Account)
+	}
+	for _, a := range w.cfg.AccountEmails() {
+		add(a)
+	}
+	slices.SortFunc(out, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
+	return out
 }
 
 type profileOut struct {
@@ -117,25 +148,10 @@ func cmdList(args []string, d Deps) int {
 
 // buildList assembles list --json; procs are the running Chrome browsers.
 func buildList(w *world, procs []chromeproc.Process) listOutput {
-	out := listOutput{Accounts: []string{}, AccountDetails: []accountOut{}, Profiles: []profileOut{},
+	out := listOutput{Accounts: w.accountEmails(), AccountDetails: []accountOut{}, Profiles: []profileOut{},
 		Configs: []configOut{}, Chromes: []chromeOut{}}
-	seen := map[string]bool{}
-	add := func(a string) {
-		if k := strings.ToLower(a); a != "" && !seen[k] {
-			seen[k] = true
-			out.Accounts = append(out.Accounts, a)
-		}
-	}
-	for _, p := range w.profiles {
-		add(p.Account)
-	}
-	for _, a := range w.cfg.AccountEmails() {
-		add(a)
-	}
-	slices.SortFunc(out.Accounts, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
 	for _, a := range out.Accounts {
-		c, src := w.cfg.ColourFor(a)
-		out.AccountDetails = append(out.AccountDetails, accountOut{Email: a, Color: c, ColorSource: src})
+		out.AccountDetails = append(out.AccountDetails, w.accountOf(a))
 	}
 	for _, p := range w.profiles {
 		out.Profiles = append(out.Profiles, profileOut{Name: p.Name, Dir: p.Dir, Default: p.Default, Reserved: p.Reserved(), Account: p.Account,

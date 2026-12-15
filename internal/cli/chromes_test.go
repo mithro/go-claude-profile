@@ -100,13 +100,13 @@ func TestListJSONChromes(t *testing.T) {
 			t.Errorf("%s details = %+v, want the reserved colour as a fallback", d.Email, d)
 		}
 	}
-	// As other tools read it: the same keys as before, with the reserved
+	// As other tools read it: the keys they know, with the reserved
 	// values.
 	var rawDetails []map[string]any
 	if err := json.Unmarshal(raw["account_details"], &rawDetails); err != nil {
 		t.Fatal(err)
 	}
-	if want := (map[string]any{"email": "me@example.com", "color_source": "fallback",
+	if want := (map[string]any{"email": "me@example.com", "color_name": "", "color_source": "fallback",
 		"color": map[string]any{"light": "#767676", "dark": "#767676", "xterm": float64(243)}}); !reflect.DeepEqual(rawDetails[2], want) {
 		t.Errorf("account_details[2] = %v, want %v", rawDetails[2], want)
 	}

@@ -273,7 +273,7 @@ make build      # ./claude-profile and ./claude-chrome
 | `claude-profile restart <session-uuid \| session-name \| generated-title \| pid>` | As `suspend`, and the session starts again at once (`claude-suspend --restart`), picking up the installed Claude Code and the profile's current settings. Prints `restarted <session>`. |
 | `claude-profile limits <session-uuid \| session-name \| generated-title \| pid> [PROPERTY=VALUE…]` | A running session's own limits, live. Bare, it prints the five it can be given (`MemoryHigh`, `MemoryMax`, `MemorySwapMax`, `CPUQuota`, `TasksMax`) as in force on its scope, beside its profile's slice's. With pairs it sets them on its scope with `systemctl --user set-property --runtime` until the session ends (they are not kept: the next session starts with `session_limits` again), and prints `limits of <session>: K=V …`. A value is a size with `K`, `M`, `G` or `T` (`2g` is `2G`; a bare number is refused, as it would be bytes: `MemoryMax=5` would stop Claude at once), a whole percentage for `CPUQuota` (`150%` is one and a half CPUs), a whole number for `TasksMax`, or `infinity` (`max` is read as `infinity`); nothing with a space in it (`2 G`, `150 %`). Each has a floor: `MemoryHigh` and `MemoryMax` at least `64M`, `TasksMax` at least `16`, `CPUQuota` at least `1%`; `MemorySwapMax` may be `0` (no swap). A refusal names the form expected and the floor. The slices' own limits in `config.json` are read as before. A session with no scope of its own is refused, exit 1, with why: one started outside claude-profile, one started from inside another session (its scope is shared), and one that was started inside a scope by a process still in it (`its scope is <scope>, which it was started inside (by PID <pid> <name>); limits there would apply to that too`: a tmux server started from another Claude puts the sessions in its panes in that Claude's scope). Its own is a scope that none of the processes above it (its parent, the parent's parent, and so on) is in, whatever systemd named it; what it starts itself, and what it leaves running behind it, do not count; a pair that is not `PROPERTY=VALUE`, an unknown property or a value that does not parse is a usage error, exit 2. A value above the slice's is set, and has no effect beyond the slice's, which holds for all of the profile's sessions together. |
 | `claude-profile chrome PROFILE [CHROME]` | Show a profile's Chromes, or make CHROME its default (edits `config.json`). |
-| `claude-profile colour ACCOUNT [VALUE] [--light HEX] [--dark HEX] [--xterm N]`<br>`claude-profile colour ACCOUNT --next`<br>`claude-profile colour ACCOUNT --show [--json]`<br>`claude-profile colour ACCOUNT --clear` | Set, show or remove an account's colour (edits `config.json`). VALUE is one hex value or one xterm number, from which the other values are made, or a colour's name (`green`), which gives all three; `--next` gives the first named colour no other account has; with none, at a terminal, the colour is chosen from a list. `color` is the same command. See [Setting an account's colour](#setting-an-accounts-colour). |
+| `claude-profile colour ACCOUNT [VALUE] [--light HEX] [--dark HEX] [--xterm N]`<br>`claude-profile colour ACCOUNT --next`<br>`claude-profile colour [ACCOUNT] --show [--json]`<br>`claude-profile colour`<br>`claude-profile colour ACCOUNT --clear` | Set, show or remove an account's colour (edits `config.json`). VALUE is one hex value or one xterm number, from which the other values are made, or a colour's name (`green`), which gives all three; `--next` gives the first named colour no other account has; with none, at a terminal, the colour is chosen from a list. `color` is the same command. See [Setting an account's colour](#setting-an-accounts-colour). |
 | `claude-profile settings [--path] PROFILE` | Open the profile's `settings.json` in `$VISUAL` or `$EDITOR` (split into words as a shell would, so a path with a space may be quoted; no shell is run); `--path` prints where it is. |
 | `claude-profile list [--json]` | Accounts, profiles and their config directories, then the [configs](#configs) a profile can be made from (the two built in, then `config.json`'s), each with its base. Warns on stderr when limits set in `config.json` cannot take effect (the slice units are not set up, or `claude` is not claude-profile); the output and exit status are unchanged. |
 | `claude-profile which [--json] <session-uuid \| session-name \| pid>` | The profile, config directory and account that own a session or a running Claude. |
@@ -2566,6 +2566,7 @@ pictures of each in a terminal, see
 | `colour ACCOUNT --next` | Sets the first of the named colours that no other account has. | The same. |
 | `colour ACCOUNT` | Shows a list of colours to choose from. | Usage error (exit 2): give a colour, `--next`, `--show` or `--clear`. |
 | `colour ACCOUNT --show [--json]` | Prints the colour; changes nothing. | The same. |
+| `colour --show [--json]`, or `colour` alone | Prints every account's colour; changes nothing. | The same. |
 | `colour ACCOUNT --clear` | Removes the colour. | The same. |
 
 - **VALUE** is one of the three values, and the other two are made from
@@ -2653,12 +2654,22 @@ pictures of each in a terminal, see
     and values are still there to choose by.
 - **`--show`** prints the email, where the colour comes from, and the
   three values, and `--show --json` prints `{"email", "color": {"light",
-  "dark", "xterm"}, "color_source"}`, the account's entry in `list
-  --json`'s `account_details`, all keys always present. An account
+  "dark", "xterm"}, "color_name", "color_source"}`, the account's entry in
+  `list --json`'s `account_details`, all keys always present. An account
   without a colour is shown with the reserved one (`color_source` is
   `fallback`). The email is spelt as `list` spells it, whatever was
   typed: as a profile logged into the account has it, else as its entry
   in `accounts` does.
+  - **The colour's name** is shown when the colour is one of the fifteen
+    named ones in all three values: a line `name   green` before the
+    values, and `"color_name": "green"`. A colour that differs from the
+    named one in any value has no name: no line, and `"color_name": ""`.
+  - **Without ACCOUNT**, `--show` prints every account's colour, in the
+    order of their emails (the order of `list --json`'s `accounts`, not
+    of `list`'s headings), with an empty line between two; with `--json`,
+    a list of the entries (`[]` when there is no account). The command
+    with no argument at all (`claude-profile colour`) does the same.
+    Every other flag still needs its ACCOUNT, and `--json` its `--show`.
 - **`--clear`** removes the `color`. The account stays in `accounts`, as
   its email alone, and has the reserved colour again. Clearing an account
   that has no colour changes nothing (exit 0).
@@ -2881,8 +2892,11 @@ Edit the file by hand:
   "profiles", "configs", "chromes"}`, all always present.
   - `accounts` is a list of emails.
   - `account_details` has one
-    `{"email", "color": {"light", "dark", "xterm"}, "color_source"}` per
-    account, in the same order; `color_source` is `config` or `fallback`.
+    `{"email", "color": {"light", "dark", "xterm"}, "color_name",
+    "color_source"}` per account, in the same order; `color_source` is
+    `config` or `fallback`, and `color_name` is the colour's name when it
+    is one of the named colours (see "Setting an account's colour"), else
+    `""`.
     `fallback` means the account has no configured colour, and `color` is
     then the reserved colour (see "Colours and Chromes").
   - Each profile has `name`, `dir`, `default` (true for `~/.claude`,

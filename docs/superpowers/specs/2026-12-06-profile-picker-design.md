@@ -643,7 +643,7 @@ fixed text before and after each kind of data arrives.
 | the lists | `sessions [--profile P] [--state active\|running\|suspended\|past\|all] [--limit N] [--json]` |
 | the right pane, `p` | `show [--json] PROFILE` |
 | `c` | `chrome PROFILE [CHROME]` |
-| (none: see "Setting an account's colour") | `colour ACCOUNT [VALUE \| --show \| --clear]` |
+| (none: see "Setting an account's colour") | `colour [ACCOUNT] [VALUE \| --next \| --show \| --clear]` |
 | `s` | `settings [--path] PROFILE` |
 | Enter on a past session | `resume [--window here\|new] SESSION` (an ID, a name or a generated title) |
 | Enter on a running or suspended one | `goto SESSION\|PID` (SESSION as for `resume`) |
@@ -793,7 +793,8 @@ Decided in the building, not by the owner:
 
 - **`--show`** prints the colour, since no value now means "choose";
   `--json` goes with it and prints the `account_details` entry of `list
-  --json` (`{"email", "color", "color_source"}`), so there is one shape.
+  --json` (`{"email", "color", "color_name", "color_source"}`), so there
+  is one shape.
 - **Without VALUE, the flags edit.** `colour ACCOUNT --dark HEX` changes
   that one value of the colour the account has. For an account without a
   colour the rest is made from `--light`, else `--xterm`; `--dark` alone
@@ -888,6 +889,32 @@ Decided in the building, not by the owner:
   profiles, configs and "+ new", not accounts, and the action would be a
   further mode of `Model` with its own pane; it is left until someone
   wants it. `colour ACCOUNT` at a terminal is the list.
+
+Owner decisions (15 and 16 December 2026):
+
+- **VALUE may be a name**: one of the fifteen colours of Chrome's theme
+  picker (`colour.Named`, in the picker's order), which gives all three
+  values. A name is read in any case, with or without its dash, and a
+  two-word name by its first word alone.
+- **`--next`** sets the first named colour of which no other account has
+  a value. Each named colour has a flag that says whether `--next` gives
+  it: five that look too much like another in a terminal are given only
+  by name.
+- **`--show` names the colour**: a `name` line before the values, and
+  `color_name` in the JSON, when the colour is a named one in all three
+  values; otherwise no line and `""`.
+- **ACCOUNT is optional for `--show`**: without it, every account's
+  colour, in the order of `list --json`'s `accounts`; with `--json`, a
+  list of the entries. Every other flag needs its ACCOUNT.
+
+Decided in the building of those, not by the owner:
+
+- The names are not the colours of the list `colour ACCOUNT` shows, which
+  is unchanged and uses some of the same names for other values.
+- `colour` with no argument at all shows every account, as `colour
+  --show` does; it was a usage error.
+- Setting or clearing a colour prints what it did before, without the
+  name.
 
 ### migrate's picker
 
