@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	colourpkg "github.com/mithro/go-claude-profile/internal/colour"
 	"github.com/mithro/go-claude-profile/internal/completion"
 	"github.com/mithro/go-claude-profile/internal/profile"
 	"github.com/mithro/go-claude-profile/internal/resume"
@@ -171,9 +172,9 @@ func profileTable() completion.Cmd {
 	claude := claudeTable()
 	window := wordsFlag([]string{"here", "new"}, "--window")
 	colour := completion.Cmd{Name: "colour",
-		Flags: []completion.Flag{boolFlag("--show"), boolFlag("--clear"), boolFlag("--json"),
+		Flags: []completion.Flag{boolFlag("--show"), boolFlag("--clear"), boolFlag("--json"), boolFlag("--next"),
 			valueFlag(N, "--light"), valueFlag(N, "--dark"), valueFlag(N, "--xterm")},
-		Args: argsOf(A, N)}
+		Args: []completion.Arg{{Kind: A}, {Kind: completion.Words, Words: colourpkg.Names()}}}
 	color := colour
 	color.Name, color.Hidden = "color", true
 	limits := make([]string, len(limitProps()))

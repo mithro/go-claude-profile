@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -80,6 +81,15 @@ func TestColourSetsFromOneValue(t *testing.T) {
 		"after --":           {[]string{"colour", "--", "me@example.com", "93"}, xt93},
 		"flags, then --":     {[]string{"colour", "--dark", "aabbcc", "me@example.com", "--", "93"}, colour.Colour{Light: "#8700ff", Dark: "#aabbcc", Xterm: 93}},
 		"a made dark, given": {[]string{"colour", "me@example.com", "5e5e5e", "--dark", "8a8a8a"}, colour.Colour{Light: "#5e5e5e", Dark: "#8a8a8a", Xterm: 59}},
+		// A name gives all three values: none is made from another.
+		"a name":               {[]string{"colour", "me@example.com", "green"}, colour.Colour{Light: "#23501b", Dark: "#a0d490", Xterm: 70}},
+		"a name, its case":     {[]string{"colour", "me@example.com", " Green "}, colour.Colour{Light: "#23501b", Dark: "#a0d490", Xterm: 70}},
+		"a name of two words":  {[]string{"colour", "me@example.com", "Steel Blue"}, colour.Colour{Light: "#3b475e", Dark: "#bac7e3", Xterm: 110}},
+		"its first word":       {[]string{"colour", "me@example.com", "Steel"}, colour.Colour{Light: "#3b475e", Dark: "#bac7e3", Xterm: 110}},
+		"a name with a dash":   {[]string{"colour", "me@example.com", "steel-blue"}, colour.Colour{Light: "#3b475e", Dark: "#bac7e3", Xterm: 110}},
+		"gray":                 {[]string{"colour", "me@example.com", "gray"}, colour.Colour{Light: "#474747", Dark: "#a8c7fa", Xterm: 250}},
+		"a name, one replaced": {[]string{"colour", "me@example.com", "green", "--xterm", "34"}, colour.Colour{Light: "#23501b", Dark: "#a0d490", Xterm: 34}},
+		"a name after --":      {[]string{"colour", "--", "me@example.com", "violet"}, colour.Colour{Light: "#513a7a", Dark: "#d4bbff", Xterm: 141}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := colourFixture(t)
@@ -107,6 +117,83 @@ func TestColourSetsFromOneValue(t *testing.T) {
 			text := f.configText()
 			if got, _ := f.colourOf("other@example.com"); got.Xterm != 208 || !strings.Contains(text, `"link_dir": "/x"`) || !strings.Contains(text, `"email": "Other@example.com"`) || !f.commentFirst() {
 				t.Errorf("config.json:\n%s", text)
+			}
+		})
+	}
+}
+
+func TestColourNext(t *testing.T) {
+	blue := colour.Colour{Light: "#0842a0", Dark: "#a8c7fa", Xterm: 33}
+	teal := colour.Colour{Light: "#005049", Dark: "#74d7cb", Xterm: 43}
+	t.Run("the first of them", func(t *testing.T) {
+		f := colourFixture(t)
+		if code := f.run("claude-profile", "colour", "me@example.com", "--next"); code != exitOK {
+			t.Fatalf("exit %d: %s", code, f.errb)
+		}
+		if got, _ := f.colourOf("me@example.com"); got != blue {
+			t.Errorf("config.json has %+v, want blue %+v", got, blue)
+		}
+		if want := "It is blue, the first of the named colours that no other account has.\n"; !strings.Contains(f.errb.String(), want) {
+			t.Errorf("stderr lacks %q: %s", want, f.errb)
+		}
+		// Again: blue is its own, so it is still the first not another's.
+		f.out.Reset()
+		if code := f.run("claude-profile", "colour", "--next", "me@example.com"); code != exitOK || !strings.Contains(f.out.String(), "it already has this colour; nothing was changed") {
+			t.Errorf("exit %d: %s%s", code, f.out, f.errb)
+		}
+	})
+	t.Run("past the ones other accounts have, and the ones that are not default", func(t *testing.T) {
+		f := colourFixture(t)
+		// Another account has blue's terminal colour, a third has slate:
+		// grey, navy and steel-blue, between them, are never given.
+		f.config(`{"accounts": ["me@example.com",
+  {"email": "a@example.com", "color": {"light": "#111111", "dark": "#222222", "xterm": 33}},
+  {"email": "b@example.com", "color": {"light": "#39494c", "dark": "#b8cacd", "xterm": 109}}]}`)
+		if code := f.run("claude-profile", "colour", "me@example.com", "--next"); code != exitOK {
+			t.Fatalf("exit %d: %s", code, f.errb)
+		}
+		if got, _ := f.colourOf("me@example.com"); got != teal {
+			t.Errorf("config.json has %+v, want teal %+v", got, teal)
+		}
+		if strings.Contains(f.errb.String(), "warning") {
+			t.Errorf("stderr: %s", f.errb)
+		}
+	})
+	t.Run("none left", func(t *testing.T) {
+		f := colourFixture(t)
+		var accounts []string
+		for i, n := range colour.Named {
+			if n.Default {
+				accounts = append(accounts, fmt.Sprintf(`{"email": "a%d@example.com", "color": {"light": "%s", "dark": "%s", "xterm": %d}}`, i, n.Light, n.Dark, n.Xterm))
+			}
+		}
+		before := `{"accounts": ["me@example.com", ` + strings.Join(accounts, ", ") + `]}`
+		f.config(before)
+		if code := f.run("claude-profile", "colour", "me@example.com", "--next"); code != exitFail {
+			t.Fatalf("exit %d: %s", code, f.errb)
+		}
+		if want := "other accounts have every colour that --next gives: give one (claude-profile colour me@example.com VALUE)"; !strings.Contains(f.errb.String(), want) {
+			t.Errorf("stderr lacks %q: %s", want, f.errb)
+		}
+		if f.configText() != before {
+			t.Errorf("config.json was changed:\n%s", f.configText())
+		}
+	})
+	for name, args := range map[string][]string{
+		"with a VALUE": {"me@example.com", "green", "--next"},
+		"with --light": {"me@example.com", "--next", "--light", "101010"},
+		"with --xterm": {"me@example.com", "--next", "--xterm", "99"},
+		"with --show":  {"me@example.com", "--next", "--show"},
+		"with --clear": {"other@example.com", "--next", "--clear"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := colourFixture(t)
+			before := f.configText()
+			if code := f.run("claude-profile", append([]string{"colour"}, args...)...); code != exitUsage {
+				t.Fatalf("exit %d: %s", code, f.errb)
+			}
+			if !strings.Contains(f.errb.String(), "--next stands alone") || f.configText() != before {
+				t.Errorf("stderr: %s\nconfig.json:\n%s", f.errb, f.configText())
 			}
 		})
 	}
@@ -231,22 +318,24 @@ func TestColourRefusals(t *testing.T) {
 		args []string
 		want string
 	}{
-		"a name":              {[]string{"me@example.com", "red"}, `VALUE: "red" is not a colour`},
-		"three hex digits":    {[]string{"me@example.com", "#fff"}, "is not a colour"},
-		"five digits":         {[]string{"me@example.com", "12345"}, "is not a colour"},
-		"seven hex digits":    {[]string{"me@example.com", "d75f001"}, "is not a colour"},
-		"xterm 256":           {[]string{"me@example.com", "256"}, `"256" is not an xterm-256 colour number, 16 to 255`},
-		"xterm 999":           {[]string{"me@example.com", "999"}, "is not an xterm-256 colour number"},
-		"xterm 7":             {[]string{"me@example.com", "7"}, "7 is one of the terminal's own 16 colours"},
-		"xterm 0":             {[]string{"me@example.com", "0"}, "0 is one of the terminal's own 16 colours"},
-		"the reserved xterm":  {[]string{"me@example.com", "243"}, "xterm 243 and light #767676 are reserved for accounts without a configured colour: an account shown in it would look like one that has no colour"},
-		"the reserved hex":    {[]string{"me@example.com", "767676"}, "xterm 243 and light #767676 are reserved for accounts without a configured colour"},
-		"the reserved hex, #": {[]string{"me@example.com", "#767676", "--xterm", "244"}, "light #767676 is reserved"},
-		"reserved --xterm":    {[]string{"me@example.com", "d75f00", "--xterm", "243"}, "xterm 243 is reserved"},
-		"reserved --dark":     {[]string{"me@example.com", "d75f00", "--dark", "#767676"}, "dark #767676 is reserved"},
-		"reserved --light":    {[]string{"other@example.com", "--light", "767676"}, "light #767676 is reserved"},
-		"nearest is reserved": {[]string{"me@example.com", "777777"}, "the xterm-256 colour nearest to #777777 is 243, which is reserved"},
-		"--light of it too":   {[]string{"me@example.com", "--light", "777777"}, "nearest to #777777 is 243"},
+		"a name that is none":  {[]string{"me@example.com", "red"}, `VALUE: "red" is not a colour`},
+		"the names are listed": {[]string{"me@example.com", "red"}, "or a name (blue, grey, navy, steel-blue, slate, teal, green, sage, citron, orange, brown, rose, mauve, pink, violet)"},
+		"a name is no --light": {[]string{"me@example.com", "--light", "green"}, `--light`},
+		"three hex digits":     {[]string{"me@example.com", "#fff"}, "is not a colour"},
+		"five digits":          {[]string{"me@example.com", "12345"}, "is not a colour"},
+		"seven hex digits":     {[]string{"me@example.com", "d75f001"}, "is not a colour"},
+		"xterm 256":            {[]string{"me@example.com", "256"}, `"256" is not an xterm-256 colour number, 16 to 255`},
+		"xterm 999":            {[]string{"me@example.com", "999"}, "is not an xterm-256 colour number"},
+		"xterm 7":              {[]string{"me@example.com", "7"}, "7 is one of the terminal's own 16 colours"},
+		"xterm 0":              {[]string{"me@example.com", "0"}, "0 is one of the terminal's own 16 colours"},
+		"the reserved xterm":   {[]string{"me@example.com", "243"}, "xterm 243 and light #767676 are reserved for accounts without a configured colour: an account shown in it would look like one that has no colour"},
+		"the reserved hex":     {[]string{"me@example.com", "767676"}, "xterm 243 and light #767676 are reserved for accounts without a configured colour"},
+		"the reserved hex, #":  {[]string{"me@example.com", "#767676", "--xterm", "244"}, "light #767676 is reserved"},
+		"reserved --xterm":     {[]string{"me@example.com", "d75f00", "--xterm", "243"}, "xterm 243 is reserved"},
+		"reserved --dark":      {[]string{"me@example.com", "d75f00", "--dark", "#767676"}, "dark #767676 is reserved"},
+		"reserved --light":     {[]string{"other@example.com", "--light", "767676"}, "light #767676 is reserved"},
+		"nearest is reserved":  {[]string{"me@example.com", "777777"}, "the xterm-256 colour nearest to #777777 is 243, which is reserved"},
+		"--light of it too":    {[]string{"me@example.com", "--light", "777777"}, "nearest to #777777 is 243"},
 		// A light or dark that is not the reserved value and looks like it.
 		"near grey, its own xterm": {[]string{"me@example.com", "777777", "--xterm", "100"},
 			"light #777777 looks like #767676, the colour reserved for accounts without one: an account shown in it would look like one that has no colour. Choose another colour\n"},
@@ -288,7 +377,7 @@ func TestColourRefusals(t *testing.T) {
 		"an unknown flag":         {[]string{"me@example.com", "--hex", "d75f00"}, "flag provided but not defined: -hex"},
 		// No terminal here (go test's stdin is none): the list cannot
 		// be shown, so a colour must be given.
-		"nothing, and no terminal": {[]string{"me@example.com"}, "give a colour (VALUE, or --light, --dark, --xterm), --show or --clear: the list of colours to choose from needs a terminal, and stdin is not a terminal"},
+		"nothing, and no terminal": {[]string{"me@example.com"}, "give a colour (VALUE, --next, or --light, --dark, --xterm), --show or --clear: the list of colours to choose from needs a terminal, and stdin is not a terminal"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := colourFixture(t)
@@ -321,7 +410,7 @@ func TestColourWithoutAValueNeedsThePickersTerminal(t *testing.T) {
 		tc.set(f)
 		before := f.configText()
 		if code := f.run("claude-profile", "colour", "me@example.com"); code != exitUsage || !strings.Contains(f.errb.String(), "needs a terminal, and "+tc.want) ||
-			!strings.Contains(f.errb.String(), "usage: claude-profile colour ACCOUNT [VALUE | --show | --clear]") {
+			!strings.Contains(f.errb.String(), "usage: claude-profile colour ACCOUNT [VALUE | --next | --show | --clear]") {
 			t.Errorf("%s: exit %d: %s", name, code, f.errb)
 		}
 		if f.configText() != before {
@@ -422,7 +511,7 @@ func TestColourWithAConfigThatDoesNotLoad(t *testing.T) {
 
 func TestColourHelp(t *testing.T) {
 	f := colourFixture(t)
-	if code := f.run("claude-profile", "help"); code != exitOK || !strings.Contains(f.out.String(), "\n  colour     show, set or clear an account's colour: colour ACCOUNT [VALUE | --show | --clear]\n") {
+	if code := f.run("claude-profile", "help"); code != exitOK || !strings.Contains(f.out.String(), "\n  colour     show, set or clear an account's colour: colour ACCOUNT [VALUE | --next | --show | --clear]\n") {
 		t.Errorf("help: %d\n%s", code, f.out)
 	}
 	// The second spelling works and is not listed.
