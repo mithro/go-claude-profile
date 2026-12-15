@@ -2555,7 +2555,9 @@ claude-profile does not read the variable.
 
 `claude-profile colour ACCOUNT …` (`color` is the same command) writes the
 `color` of one entry of `accounts`. ACCOUNT is the account's email, in any
-case.
+case. For values that match the colours of Chrome's own theme picker, with
+pictures of each in a terminal, see
+[Chrome's theme colours as account colours](docs/chrome-theme-colours.md).
 
 | Command | At a terminal | Elsewhere |
 |---|---|---|
