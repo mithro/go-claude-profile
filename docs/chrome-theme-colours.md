@@ -39,7 +39,10 @@ Chrome's picker ("Customize Chrome", "Pick a theme color"), in dark mode:
   position in the picker says which swatch is meant.
 - **Frame** and **Accent** were read from the picture of the picker above:
   the top half and the bottom-left quarter of each circle. They are the
-  colours of Chrome in dark mode.
+  colours of the swatch, not of the window Chrome then draws: in dark mode
+  Chrome's own frame is far darker and greyer than the swatch. Seen on 15
+  December 2026: the Blue swatch (`#0842a0`) gave a frame of `#1f2020`, a
+  plain dark grey, and the Green swatch (`#23501b`) one of `#162312`.
 - **Terminal** was chosen by eye, to look like the swatch and to read on a
   dark background. It is not the nearest xterm colour to the frame: for the
   dark frames that is a colour too dark to read (22 for Green, for example).
@@ -76,9 +79,22 @@ The ten together, as the terminal shows them:
 | Violet | `claude-profile colour ACCOUNT --light '#513a7a' --dark '#d4bbff' --xterm 141` |
 
 The account's `claude-chrome` Chromes take the new colour when they are next
-started. Then, in the everyday Chrome, open the profile used for that
-account, open a new tab, choose "Customize Chrome" and pick the swatch at
-the position the table gives.
+started: their frame is `light` itself, as the theme extension sets it.
+
+The everyday Chrome can be given the colour in two ways:
+
+- **Chrome's picker.** In the profile used for the account, open
+  `chrome://settings/manageProfile` and pick the swatch at the position the
+  table gives. In dark mode this gives only a faint tint of the colour (see
+  Frame above), so the profile does not look like the account's
+  `claude-chrome` Chromes.
+- **The account's theme extension**, for the same frame as its
+  `claude-chrome` Chromes. In the profile, open `chrome://extensions`, turn
+  on "Developer mode", choose "Load unpacked" and select
+  `~/.local/share/claude-chrome/themes/<account>/` (the account's address
+  with dashes, such as `claude-example-com`). `claude-chrome` writes that
+  directory when it starts one of the account's Chromes, so start one after
+  changing the colour.
 
 ## How the pictures were made
 
