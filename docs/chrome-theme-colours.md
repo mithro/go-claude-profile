@@ -20,7 +20,7 @@ Chrome's picker ("Customize Chrome", "Pick a theme color"), in dark mode:
 | Colour, and where it is in the picker | Swatch | Chrome's window with it picked (dark mode) | Terminal colour, in kitty through tmux | Use it? |
 |---|---|---|---|---|
 | Blue<br>row 1, 1st | <img src="images/chrome-theme-colours/chrome-blue.png" width="56" alt="Blue swatch"> | <img src="images/chrome-theme-colours/window-blue.png" width="180" alt="Chrome's window with Blue picked"> | <img src="images/chrome-theme-colours/term-blue.png" width="394" alt="xterm 33 in kitty through tmux"> | Use |
-| Grey<br>row 1, 2nd | <img src="images/chrome-theme-colours/chrome-grey.png" width="56" alt="Grey swatch"> | not captured | <img src="images/chrome-theme-colours/term-grey.png" width="394" alt="xterm 250 in kitty through tmux"> | Skip |
+| Grey<br>row 1, 2nd | <img src="images/chrome-theme-colours/chrome-grey.png" width="56" alt="Grey swatch"> | <img src="images/chrome-theme-colours/window-grey.png" width="180" alt="Chrome's window with Grey picked"> | <img src="images/chrome-theme-colours/term-grey.png" width="394" alt="xterm 250 in kitty through tmux"> | Skip |
 | Navy<br>row 1, 3rd | <img src="images/chrome-theme-colours/chrome-navy.png" width="56" alt="Navy swatch"> | <img src="images/chrome-theme-colours/window-navy.png" width="180" alt="Chrome's window with Navy picked"> | <img src="images/chrome-theme-colours/term-navy.png" width="394" alt="xterm 68 in kitty through tmux"> | Skip |
 | Steel blue<br>row 1, 4th | <img src="images/chrome-theme-colours/chrome-steel.png" width="56" alt="Steel blue swatch"> | <img src="images/chrome-theme-colours/window-steel.png" width="180" alt="Chrome's window with Steel blue picked"> | <img src="images/chrome-theme-colours/term-steel.png" width="394" alt="xterm 110 in kitty through tmux"> | Skip |
 | Slate<br>row 1, 5th | <img src="images/chrome-theme-colours/chrome-slate.png" width="56" alt="Slate swatch"> | <img src="images/chrome-theme-colours/window-slate.png" width="180" alt="Chrome's window with Slate picked"> | <img src="images/chrome-theme-colours/term-slate.png" width="394" alt="xterm 109 in kitty through tmux"> | Use |
@@ -40,7 +40,7 @@ The values:
 | Colour | Swatch top | Swatch accent | Window frame | Window toolbar | Terminal (xterm) |
 |---|---|---|---|---|---|
 | Blue | `#0842a0` | `#a8c7fa` | `#1f2020` | `#3d3e3d` | 33 (`#0087ff`) |
-| Grey | `#474747` | `#a8c7fa` | not captured | not captured | 250 (`#bcbcbc`) |
+| Grey | `#474747` | `#a8c7fa` | `#1f2020` | `#3c3c3c` | 250 (`#bcbcbc`) |
 | Navy | `#1f467e` | `#aac7ff` | `#172030` | `#333c4d` | 68 (`#5f87d7`) |
 | Steel blue | `#3b475e` | `#bac7e3` | `#1c2027` | `#383b43` | 110 (`#87afd7`) |
 | Slate | `#39494c` | `#b8cacd` | `#182123` | `#343d3f` | 109 (`#87afaf`) |
@@ -65,7 +65,7 @@ The values:
   read from it.
   The window is far darker and greyer than the swatch: every frame is close
   to black with a tint of the colour, and Blue, Chrome's default, has no
-  tint at all. Grey was not captured.
+  tint at all: its window is the same as Grey's.
 - **Terminal** was chosen by eye, to look like the swatch and to read on a
   dark background. It is not the nearest xterm colour to the frame: for the
   dark frames that is a colour too dark to read (22 for Green, for example).
