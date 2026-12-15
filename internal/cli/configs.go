@@ -321,12 +321,16 @@ func applyConfig(d Deps, w *world, dir configs.Dir, e *configs.Expected, dryRun 
 	sharedStore := sharedPluginStore(dir)
 	failed := map[string]bool{}
 	for _, p := range e.Plugins {
-		if p.Source == "" && p.Why != "" && !installed[p.ID] {
+		// One whose marketplace the profile already knows is installed
+		// from it, though no source for it is known.
+		switch {
+		case installed[p.ID]:
+			continue
+		case p.Source == "" && p.Why != "" && !known[p.Marketplace]:
 			res.changes++
 			res.failures = append(res.failures, "plugin "+p.ID+": not installed: "+p.Why)
 			continue
-		}
-		if p.Source == "" || installed[p.ID] {
+		case p.Source == "" && !known[p.Marketplace]:
 			continue
 		}
 		if sharedStore != "" {
