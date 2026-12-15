@@ -700,7 +700,7 @@ func TestInventorySkillsThroughASharedDirectory(t *testing.T) {
 
 // A plugin switched on and not installed is ✗ where doctor fails it (its
 // marketplace's source is known, so apply can install it), and ! where
-// doctor does not (no source; or no config). Off and not installed is no
+// doctor does not (synced from the account; or no config). Off and not installed is no
 // mark at all.
 func TestInventoryPluginsNotInstalled(t *testing.T) {
 	f := newFixture(t)

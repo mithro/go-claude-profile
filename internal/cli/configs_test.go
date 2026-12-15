@@ -615,6 +615,73 @@ func TestDoctorConfigsDecidesTheExitStatus(t *testing.T) {
 	}
 }
 
+// A plugin the config switches on whose marketplace has no source the
+// config knows: new and apply fail on it, saying how to mend it, and
+// doctor and inventory report it, without sending the reader to apply.
+func TestPluginApplyCannotInstall(t *testing.T) {
+	f, c, _ := configsFixture(t)
+	f.config(`{"configs": {"c": {"from": "default", "plugins": ["lone@nowhere"]}}}`)
+	why := "plugin lone@nowhere: not installed: no source is known for its marketplace nowhere, so apply cannot install it; list nowhere under extraKnownMarketplaces in the config's settings"
+	if code := f.run("claude-profile", "new", "--config", "c", "work"); code != exitFail || !strings.Contains(f.errb.String(), why) {
+		t.Fatalf("new: exit %d\n%s", code, f.errb)
+	}
+	for _, call := range c.calls {
+		if strings.Contains(call, "nowhere") {
+			t.Errorf("claude was asked: %s", call)
+		}
+	}
+	if code := f.run("claude-profile", "apply", "--dry-run", "work"); code != exitFail || strings.Contains(f.out.String(), "nothing to do") ||
+		!strings.Contains(f.errb.String(), "cannot be done: "+why) {
+		t.Errorf("apply --dry-run: exit %d\n%s%s", code, f.out, f.errb)
+	}
+	if code := f.run("claude-profile", "apply", "work"); code != exitFail || strings.Contains(f.out.String(), "nothing to do") ||
+		!strings.Contains(f.errb.String(), "FAILED: "+why) {
+		t.Errorf("apply: exit %d\n%s%s", code, f.out, f.errb)
+	}
+	got := f.doctorLines()
+	for _, want := range []string{
+		"FAIL  profile work config (c): 1 difference, which apply cannot mend: see below\n",
+		"      plugin lone@nowhere: switched on, and not installed: no source is known for its marketplace nowhere",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("doctor lacks %q:\n%s", want, got)
+		}
+	}
+	// With one apply can mend as well, apply is named for that one.
+	work := filepath.Join(f.home, ".claude-work")
+	f.write(filepath.Join(work, "CLAUDE.md"), "changed\n", 0o644)
+	if got := f.doctorLines(); !strings.Contains(got, "FAIL  profile work config (c): 2 differences; to mend, run claude-profile apply work (claude-profile apply --dry-run work shows what it would do), which cannot mend 1 of them: see below\n") {
+		t.Errorf("doctor, with a difference apply can mend too:\n%s", got)
+	}
+	if code := f.run("claude-profile", "inventory", "--json", "work"); code != exitOK {
+		t.Fatalf("inventory: exit %d\n%s", code, f.errb)
+	}
+	var inv struct {
+		Profiles []struct {
+			Plugins []struct{ ID, Config string }
+		}
+	}
+	if err := json.Unmarshal(f.out.Bytes(), &inv); err != nil || len(inv.Profiles) != 1 {
+		t.Fatalf("inventory --json: %v\n%s", err, f.out)
+	}
+	found := false
+	for _, p := range inv.Profiles[0].Plugins {
+		if p.ID == "lone@nowhere" {
+			found = true
+			if p.Config != "missing" {
+				t.Errorf("inventory --json: lone@nowhere is %q, want missing", p.Config)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("inventory --json has no lone@nowhere:\n%s", f.out)
+	}
+	f.run("claude-profile", "inventory", "work")
+	if got := cells(t, f.out.String(), "work"); got["lone"]["work"] != "✗ not installed" {
+		t.Errorf("inventory: lone is %q, want ✗ not installed\n%s", got["lone"]["work"], f.out)
+	}
+}
+
 func TestDoctorConfigThatCannotBeChecked(t *testing.T) {
 	f, _, _ := configsFixture(t)
 	f.profile("work", "w@example.com")

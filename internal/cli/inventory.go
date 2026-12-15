@@ -222,7 +222,7 @@ func verdict(d configs.Difference) (config, mark string) {
 // extra (the config does not give it), or differs.
 func diffConfig(d configs.Difference) string {
 	switch d.Kind {
-	case configs.KindPlugin, configs.KindFirstRun, configs.KindTrust:
+	case configs.KindPlugin, configs.KindPluginUnreachable, configs.KindFirstRun, configs.KindTrust:
 		return cfgMissing
 	case configs.KindExtraPlugin, configs.KindExtraMCP:
 		return cfgExtra
@@ -351,7 +351,7 @@ func pluginsAgainst(inv inventory.Inventory, e *configs.Expected, v *verdicts) [
 		switch {
 		case found:
 			o.Config, o.mark = verdict(d)
-			if d.Kind == configs.KindPlugin {
+			if d.Kind == configs.KindPlugin || d.Kind == configs.KindPluginUnreachable {
 				o.note = "not installed"
 			}
 		case !has:
@@ -378,7 +378,7 @@ func isPluginDiff(d configs.Difference) bool {
 	switch d.Kind {
 	case configs.KindSettings:
 		return d.Key == "enabledPlugins" && d.Entry != ""
-	case configs.KindPlugin, configs.KindExtraPlugin:
+	case configs.KindPlugin, configs.KindPluginUnreachable, configs.KindExtraPlugin:
 		return true
 	}
 	return false
