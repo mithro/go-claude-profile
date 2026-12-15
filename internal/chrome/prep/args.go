@@ -50,14 +50,17 @@ const PipeSwitch = "--remote-debugging-pipe"
 // HomeChanged compares the home a running Chrome was started with (its
 // https argument, as ChromeArgs' caller appends it) with home, the one
 // config.json names now. old is the one it was started with, "" for none.
+// Chrome rewrites its command line into one string with spaces between the
+// arguments, so, as in WrongSetup, each argument is split at its spaces.
 func HomeChanged(running []string, home string) (old string, changed bool) {
 	for _, a := range running {
-		if strings.HasPrefix(a, "https://") {
-			old = a
-			break
+		for _, w := range strings.Fields(a) {
+			if strings.HasPrefix(w, "https://") {
+				return w, w != home
+			}
 		}
 	}
-	return old, old != home
+	return "", home != ""
 }
 
 // WrongSetup says why a running Chrome with these arguments cannot be

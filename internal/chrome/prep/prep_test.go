@@ -677,6 +677,11 @@ func TestHomeChanged(t *testing.T) {
 		if old != tc.old || changed != tc.changed {
 			t.Errorf("%+v: %q %v", tc, old, changed)
 		}
+		// As /proc shows a running Chrome: one string, spaces between.
+		old, changed = HomeChanged([]string{strings.Join(args(tc.running), " ")}, tc.now)
+		if old != tc.old || changed != tc.changed {
+			t.Errorf("%+v, in one string: %q %v", tc, old, changed)
+		}
 	}
 }
 
