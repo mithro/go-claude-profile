@@ -17,7 +17,7 @@ Chrome's picker ("Customize Chrome", "Pick a theme color"), in dark mode:
 
 ## The colours
 
-| Colour, and where it is in the picker | Swatch | Chrome's window with it picked (dark mode) | Terminal colour, in kitty through tmux | Use it? |
+| Colour | Swatch | Chrome | Terminal | Use? |
 |---|---|---|---|---|
 | Blue<br>row 1, 1st | <img src="images/chrome-theme-colours/chrome-blue.png" width="56" alt="Blue swatch"> | <img src="images/chrome-theme-colours/window-blue.png" width="180" alt="Chrome's window with Blue picked"> | <img src="images/chrome-theme-colours/term-blue.png" width="394" alt="xterm 33 in kitty through tmux"> | Use |
 | Grey<br>row 1, 2nd | <img src="images/chrome-theme-colours/chrome-grey.png" width="56" alt="Grey swatch"> | <img src="images/chrome-theme-colours/window-grey.png" width="180" alt="Chrome's window with Grey picked"> | <img src="images/chrome-theme-colours/term-grey.png" width="394" alt="xterm 250 in kitty through tmux"> | Skip |
@@ -37,7 +37,7 @@ Chrome's picker ("Customize Chrome", "Pick a theme color"), in dark mode:
 
 The values:
 
-| Colour | Swatch top | Swatch accent | Window frame | Window toolbar | Terminal (xterm) |
+| Colour | Top | Accent | Frame | Toolbar | xterm |
 |---|---|---|---|---|---|
 | Blue | `#0842a0` | `#a8c7fa` | `#1f2020` | `#3d3e3d` | 33 (`#0087ff`) |
 | Grey | `#474747` | `#a8c7fa` | `#1f2020` | `#3c3c3c` | 250 (`#bcbcbc`) |
@@ -55,21 +55,24 @@ The values:
 | Pink | `#693364` | `#f6b0ea` | `#2b1a28` | `#493545` | 213 (`#ff87ff`) |
 | Violet | `#513a7a` | `#d4bbff` | `#231c2f` | `#3f384c` | 141 (`#af87ff`) |
 
-- **Colour** is a description. The names are not Chrome's own labels: the
+- **Colour** is a description, with the swatch's place in the picker under
+  it. The names are not Chrome's own labels: the
   position in the picker says which swatch is meant.
-- **Swatch top** and **Swatch accent** were read from the picture of the picker above:
+- **Top** and **Accent** are the swatch's colours, read from the picture of the picker above:
   the top half and the bottom-left quarter of each circle.
-- **Chrome's window with it picked** is the right-hand end of the tab strip
-  and toolbar of a Chrome with that swatch picked, in dark mode. **Window
-  frame** (the tab strip) and **Window toolbar** (and the active tab) were
+- **Chrome** is the right-hand end of the tab strip and toolbar of a Chrome
+  with that swatch picked, in dark mode. **Frame** (the tab strip) and
+  **Toolbar** (and the active tab) were
   read from it.
   The window is far darker and greyer than the swatch: every frame is close
   to black with a tint of the colour, and Blue, Chrome's default, has no
   tint at all: its window is the same as Grey's.
-- **Terminal** was chosen by eye, to look like the swatch and to read on a
-  dark background. It is not the nearest xterm colour to the frame: for the
-  dark frames that is a colour too dark to read (22 for Green, for example).
-- **Use it?** Ten of the fifteen are told apart at a glance in a terminal.
+- **Terminal** is the terminal colour in kitty, through tmux; **xterm** is
+  its number. It was chosen by eye, to look like the swatch and to read on a
+  dark background. It is not the nearest xterm colour to the swatch's
+  top: for the dark ones that is a colour too dark to read (22 for Green,
+  for example).
+- **Use?** Ten of the fifteen are told apart at a glance in a terminal.
   Five look too much like a neighbour there and are best left unused:
   - Navy and Steel blue look like Blue;
   - Grey looks like Slate, and like the grey of an account without a colour
@@ -109,7 +112,7 @@ The everyday Chrome can be given the colour in two ways:
 - **Chrome's picker.** In the profile used for the account, open
   `chrome://settings/manageProfile` and pick the swatch at the position the
   table gives. In dark mode this gives only a faint tint of the colour (see
-  the window column above), so the profile does not look like the account's
+  the Chrome column above), so the profile does not look like the account's
   `claude-chrome` Chromes.
 - **The account's theme extension**, for the same frame as its
   `claude-chrome` Chromes. In the profile, open `chrome://extensions`, turn
