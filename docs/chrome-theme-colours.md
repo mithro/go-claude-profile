@@ -11,9 +11,9 @@ that an account can have the same colour in three places:
   `light` and `dark`;
 - the terminal (the status line, the picker, `list`), coloured with `xterm`.
 
-Chrome's picker ("Customize Chrome", "Pick a theme color"), in dark mode:
-
-![Chrome's theme colour picker, 15 colours in three rows](images/chrome-theme-colours/picker.png)
+Chrome's picker is "Pick a theme color" at `chrome://settings/manageProfile`:
+15 swatches in three rows of six, six and three. Everything here is Chrome
+in dark mode.
 
 ## The colours
 
@@ -58,7 +58,7 @@ The values:
 - **Colour** is a description, with the swatch's place in the picker under
   it. The names are not Chrome's own labels: the
   position in the picker says which swatch is meant.
-- **Top** and **Accent** are the swatch's colours, read from the picture of the picker above:
+- **Top** and **Accent** are the swatch's colours, read from a screenshot of the picker:
   the top half and the bottom-left quarter of each circle.
 - **Chrome** is the right-hand end of the tab strip and toolbar of a Chrome
   with that swatch picked, in dark mode. **Frame** (the tab strip) and
@@ -80,16 +80,14 @@ The values:
   - Sage looks like Slate;
   - Mauve looks like Brown.
 
-The ten together, as the terminal shows them:
+The ten together, in kitty through tmux, each with its xterm number:
 
-| | | | | |
-|---|---|---|---|---|
-| Blue `33` | Slate `109` | Teal `43` | Green `70` | Citron `178` |
-| Orange `208` | Brown `137` | Rose `204` | Pink `213` | Violet `141` |
+<img src="images/chrome-theme-colours/terminal-ten.png" width="673" alt="The ten colours to use, each drawn in its own colour in a terminal: Blue 33, Slate 109, Teal 43, Green 70, Citron 178, Orange 208, Brown 137, Rose 204, Pink 213, Violet 141">
 
 ## Giving an account one of them
 
-`light` is the frame, `dark` is the accent, `xterm` is the terminal colour:
+`light` is the swatch's top, `dark` is its accent, `xterm` is the terminal
+colour (Top, Accent and xterm in the table of values above):
 
 | Colour | Command |
 |---|---|
@@ -124,7 +122,7 @@ The everyday Chrome can be given the colour in two ways:
 
 ## How the pictures were made
 
-- The swatches are cut from the picture of the picker.
+- The swatches are cut from screenshots of the picker.
 - Each terminal picture is a screenshot of kitty running tmux
   (`default-terminal tmux-256color`), on a nested X display, with a kitty
   background of `#252b35`, cut down to its three lines of text (tmux's
@@ -133,4 +131,4 @@ The everyday Chrome can be given the colour in two ways:
   `ESC[48;5;Nm`.
 - Taken on 15 December 2026 with Chrome's picker as it was then. Chrome has
   changed these colours between versions: when the picker no longer matches
-  the picture above, the values here are out of date.
+  the swatches in the table, the values here are out of date.
