@@ -304,6 +304,12 @@ func (e *Expected) plugins(known string) error {
 		return err
 	}
 	added := maps.Clone(listed)
+	// Where a marketplace's source is listed: a built-in config has no
+	// settings of its own, only its base's.
+	where := "the config's settings"
+	if e.Config == config.ConfigDefault || e.Config == config.ConfigClean {
+		where = filepath.Join(known, "settings.json")
+	}
 	for _, id := range slices.Sorted(maps.Keys(enabled)) {
 		if on, _ := enabled[id].(bool); !on {
 			continue
@@ -328,10 +334,9 @@ func (e *Expected) plugins(known string) error {
 		case p.Source != "":
 		case market == SyncedMarketplace:
 			e.Notes = append(e.Notes, fmt.Sprintf("plugin %s: no source is known for the marketplace %s, so it cannot be installed from here", id, market))
-		case source == nil:
-			p.Why = fmt.Sprintf("no source is known for its marketplace %s, so apply cannot install it; list %s under extraKnownMarketplaces in the config's settings", market, market)
 		default:
-			p.Why = fmt.Sprintf("apply cannot add its marketplace %s, whose source %s; add %s to the profile with claude plugin marketplace add, then install the plugin", market, sourceKind(source), market)
+			_, isListed := listed[market]
+			p.Why = whyNoSource(market, source, isListed, where)
 		}
 		e.Plugins = append(e.Plugins, p)
 	}
@@ -341,14 +346,23 @@ func (e *Expected) plugins(known string) error {
 	return nil
 }
 
-// sourceKind says, for a sentence, what a source sourceArg gives "" for
-// is.
-func sourceKind(source any) string {
-	s, _ := source.(map[string]any)
-	if kind, _ := s["source"].(string); s["ref"] == nil && s["path"] == nil {
-		return fmt.Sprintf("is of the kind %q", kind)
+// whyNoSource says why apply cannot add the marketplace market, whose
+// source sourceArg gives "" for, and what mends it. listed is set when
+// the settings' extraKnownMarketplaces has an entry for it; where is
+// where an entry goes.
+func whyNoSource(market string, source any, listed bool, where string) string {
+	s, isObject := source.(map[string]any)
+	kind, _ := s["source"].(string)
+	byHand := fmt.Sprintf("; add %s to the profile with claude plugin marketplace add, then install the plugin", market)
+	switch {
+	case isObject && (s["ref"] != nil || s["path"] != nil && kind != "directory" && kind != "file"):
+		return fmt.Sprintf("apply cannot add its marketplace %s, whose source names a branch, a tag or a subdirectory", market) + byHand
+	case isObject && kind != "" && !slices.Contains([]string{"github", "git", "url", "directory", "file"}, kind):
+		return fmt.Sprintf("apply cannot add its marketplace %s, whose source is of the kind %q", market, kind) + byHand
+	case listed:
+		return fmt.Sprintf("its marketplace %s is under extraKnownMarketplaces with no source apply can use; give it one (a GitHub repository, a git URL, a URL or a path) in %s", market, where)
 	}
-	return "names a branch, a tag or a subdirectory"
+	return fmt.Sprintf("no source is known for its marketplace %s, so apply cannot install it; list %s under extraKnownMarketplaces in %s", market, market, where)
 }
 
 // sourceArg is a marketplace's source as `claude plugin marketplace add`
@@ -735,10 +749,16 @@ func Diff(e *Expected, dir Dir) ([]Difference, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A marketplace the profile already knows needs no source: apply
+	// installs from it.
+	knows, err := Marketplaces(dir.Path)
+	if err != nil {
+		return nil, err
+	}
 	for _, p := range e.Plugins {
 		switch {
 		case installed[p.ID]:
-		case p.Source != "":
+		case p.Source != "" || p.Why != "" && knows[p.Marketplace]:
 			out = append(out, Difference{Kind: KindPlugin, Key: p.ID, What: "switched on, and not installed"})
 		case p.Why != "":
 			out = append(out, Difference{Kind: KindPluginUnreachable, Key: p.ID, What: "switched on, and not installed: " + p.Why})

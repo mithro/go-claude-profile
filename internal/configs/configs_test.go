@@ -684,7 +684,7 @@ func TestResolveMarketplaceSourceKinds(t *testing.T) {
 		{ID: "a@url", Marketplace: "url", Source: "https://example.com/marketplace.json"},
 		{ID: "b@file", Marketplace: "file", Source: "/srv/marketplace.json"},
 		{ID: "c@npm", Marketplace: "npm", Why: `apply cannot add its marketplace npm, whose source is of the kind "npm"; add npm to the profile with claude plugin marketplace add, then install the plugin`},
-		{ID: "d@bare", Marketplace: "bare", Why: "no source is known for its marketplace bare, so apply cannot install it; list bare under extraKnownMarketplaces in the config's settings"},
+		{ID: "d@bare", Marketplace: "bare", Why: "its marketplace bare is under extraKnownMarketplaces with no source apply can use; give it one (a GitHub repository, a git URL, a URL or a path) in " + filepath.Join(home, ".claude", "settings.json")},
 	}
 	if !reflect.DeepEqual(e.Plugins, want) {
 		t.Errorf("Plugins = %+v, want %+v", e.Plugins, want)
@@ -692,6 +692,49 @@ func TestResolveMarketplaceSourceKinds(t *testing.T) {
 	// They are differences, not notes (TestDiffPluginsApplyCannotInstall).
 	if len(e.Notes) != 0 {
 		t.Errorf("Notes = %q, want none", e.Notes)
+	}
+}
+
+// What mends a plugin apply cannot install depends on its marketplace's
+// entry, and, for a built-in config, which has no settings of its own, is
+// done in its base's settings.json.
+func TestPluginWhy(t *testing.T) {
+	home := newHome(t)
+	write(t, filepath.Join(home, ".claude", "settings.json"), `{
+		"enabledPlugins": {"a@none": true, "b@str": true, "c@norepo": true, "d@pin": true, "e@sub": true},
+		"extraKnownMarketplaces": {
+			"str":    {"source": "o/r"},
+			"norepo": {"source": {"source": "github"}},
+			"pin":    {"source": {"source": "git", "url": "https://example.com/m.git", "ref": "dev"}},
+			"sub":    {"source": {"source": "github", "repo": "o/r", "path": "sub"}}
+		}}`)
+	cfg := loadConfig(t, home, `{"configs": {"mine": {"from": "default"}}}`)
+	base := filepath.Join(home, ".claude", "settings.json")
+	noSource := func(market, where string) string {
+		return "its marketplace " + market + " is under extraKnownMarketplaces with no source apply can use; give it one (a GitHub repository, a git URL, a URL or a path) in " + where
+	}
+	pinned := func(market string) string {
+		return "apply cannot add its marketplace " + market + ", whose source names a branch, a tag or a subdirectory; add " + market + " to the profile with claude plugin marketplace add, then install the plugin"
+	}
+	for config, where := range map[string]string{"default": base, "mine": "the config's settings"} {
+		e, err := Resolve(cfg, home, noProfiles, config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]string{}
+		for _, p := range e.Plugins {
+			got[p.ID] = p.Why
+		}
+		want := map[string]string{
+			"a@none":   "no source is known for its marketplace none, so apply cannot install it; list none under extraKnownMarketplaces in " + where,
+			"b@str":    noSource("str", where),
+			"c@norepo": noSource("norepo", where),
+			"d@pin":    pinned("pin"),
+			"e@sub":    pinned("sub"),
+		}
+		if !maps.Equal(got, want) {
+			t.Errorf("%s: Why\n got %q\nwant %q", config, got, want)
+		}
 	}
 }
 
@@ -1339,6 +1382,15 @@ func TestDiffPluginsApplyCannotInstall(t *testing.T) {
 			t.Errorf("%s: Mismatch %v, Name %q", d.Key, d.Mismatch(), d.Name())
 		}
 	}
+	// A marketplace the profile knows already is one apply installs from.
+	write(t, filepath.Join(profile, "plugins", "known_marketplaces.json"), `{"nowhere": {"source": {"source": "github", "repo": "o/n"}}}`)
+	diffs, err = Diff(e, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, diffs,
+		Difference{Kind: KindPlugin, Key: "lone@nowhere", What: "switched on, and not installed"},
+		Difference{Kind: KindPluginUnreachable, Key: "pinned@pin", What: "switched on, and not installed: " + pin})
 	// Installed by hand, they match.
 	write(t, filepath.Join(profile, "plugins", "installed_plugins.json"), `{"version": 2, "plugins": {`+installed+`, "lone@nowhere": [{}], "pinned@pin": [{}]}}`)
 	diffs, err = Diff(e, dir)
