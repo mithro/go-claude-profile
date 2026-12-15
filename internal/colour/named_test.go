@@ -96,9 +96,14 @@ func TestNameOf(t *testing.T) {
 	// that has a name of Named with other values: none is a named colour.
 	other := green
 	other.Xterm = 34
-	for _, c := range []Colour{other, Reserved, Palette[0].Colour, {}} {
+	for _, c := range []Colour{other, Reserved, {}} {
 		if got := NameOf(c); got != "" {
 			t.Errorf("NameOf(%+v) = %q, want none", c, got)
+		}
+	}
+	for _, p := range Palette {
+		if got := NameOf(p.Colour); got != "" {
+			t.Errorf("%s of the list is named %q", p.Name, got)
 		}
 	}
 }

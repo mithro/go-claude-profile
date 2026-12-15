@@ -27,7 +27,8 @@ const colourUsage = "usage: " + toolName + " colour [ACCOUNT] [VALUE | --next | 
 const colourHelp = "usage: " + toolName + " colour ACCOUNT [VALUE] [--light HEX] [--dark HEX]\n" +
 	"                             [--xterm N]\n" +
 	"       " + toolName + " colour ACCOUNT --next\n" +
-	"       " + toolName + " colour [ACCOUNT] [--show] [--json]\n" +
+	"       " + toolName + " colour [ACCOUNT] --show [--json]\n" +
+	"       " + toolName + " colour\n" +
 	"       " + toolName + " colour ACCOUNT --clear\n" + `
 Sets the colour of an account (its email): the colour of its heading in the
 picker and in list, of the status line, and of its Chromes' theme. It is
@@ -69,8 +70,8 @@ backgrounds) and xterm (an xterm-256 number, 16 to 255, for terminals).
                 account without one, the colour reserved for such accounts.
                 A colour that is one of the named ones, in all three
                 values, is shown with its name. Without ACCOUNT: every
-                account's colour, as list orders the accounts; so does the
-                command with no argument at all.
+                account's colour, in the order of their emails; so does
+                the command with no argument at all.
   --json        with --show: {"email", "color": {"light", "dark", "xterm"},
                 "color_name": the name or "", "color_source": "config" or
                 "fallback"}; without ACCOUNT, a list of them
@@ -136,14 +137,14 @@ func cmdColour(args []string, d Deps) int {
 	// with nothing at all.
 	all := len(pos) == 0 && (*show || len(given) == 0)
 	switch {
+	case *asJSON && !*show:
+		return fail(d, usage.Errorf("--json goes with --show"))
 	case len(pos) > 2 || len(pos) == 0 && !all:
 		return fail(d, usage.Errorf("an account (its email) and at most one colour are expected\n%s", strings.TrimSuffix(colourUsage, "\n")))
 	case *show && *clear, (*show || *clear) && (len(pos) == 2 || parts):
 		return fail(d, usage.Errorf("--show and --clear each stand alone: neither takes a colour, nor the other\n%s", strings.TrimSuffix(colourUsage, "\n")))
 	case *next && (*show || *clear || len(pos) == 2 || parts):
 		return fail(d, usage.Errorf("--next stands alone: it chooses the colour, so it takes no VALUE, --light, --dark or --xterm, and neither --show nor --clear\n%s", strings.TrimSuffix(colourUsage, "\n")))
-	case *asJSON && !*show:
-		return fail(d, usage.Errorf("--json goes with --show"))
 	}
 	w, err := load(d)
 	if err != nil {
