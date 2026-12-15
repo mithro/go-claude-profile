@@ -214,6 +214,7 @@ gone: a Chrome that cannot be reused is refused, never routed around.
 | review fix: under a `CLAUDE_CHROMES` list that names another account's purpose Chrome, start and check reach the account's own by the listed name, its own name and no name; `--hosts`/`--home` are refused there | launcher `TestOwnPurposeChromeUnderList`, `TestOwnPurposeRefusals/a session with a list…` |
 | review fix: a Chrome another session added after config.json was read is seen under the start lock; an existing user-data-dir is not taken over | launcher `TestOwnPurposeChromeAddedMeanwhile`, `TestOwnPurposeRefusals/a directory that is there already…` |
 | review fix: doctor fails an account Chrome listed by another account's profile and only notes a purpose Chrome; an empty `--purpose`, `--hosts` or `--home` is a usage error | cli `TestDoctorConfig`; chromecli `TestLauncherUsage` |
+| (new) a home changed in config.json while the Chrome runs is reported by start and status, and the Chrome is kept; the home it was started with is found in the command line as Chrome rewrites it (one string, spaces between the arguments) | launcher `TestHomeChangedWhileRunning`; prep `TestHomeChanged` (both forms of command line; a home with a space, an upper-case scheme or a URL inside it; switches after it) |
 | (new) what adding refuses: outside CLAUDE_CHROMES, bad hosts or home, a taken name; check adds nothing | launcher `TestOwnPurposeRefusals`; chromecli `TestLauncherUsage` |
 
 ## test_guard_browser.py → guard `guard_test.go`
