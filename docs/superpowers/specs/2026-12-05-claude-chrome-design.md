@@ -264,8 +264,10 @@ is (`base/nix/xdg_util.cc`, `GetXDGDirectory`).
 
 - `accounts` stays a list of strings, because existing readers depend on it.
 - A new `account_details` list holds
-  `{email, color: {light, dark, xterm}, color_source: "config" | "fallback"}`
+  `{email, color: {light, dark, xterm}, color_name, color_source: "config" | "fallback"}`
   for every account; with `fallback`, `color` is the reserved colour.
+  `color_name` is the colour's name when it is one of the named colours
+  of `colour` in all three values, else `""`.
 - Each profile gains `chromes`.
 - A new top-level `chromes` lists each Chrome with:
   - kind;
