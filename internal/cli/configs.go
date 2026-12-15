@@ -330,7 +330,8 @@ func applyConfig(d Deps, w *world, dir configs.Dir, e *configs.Expected, dryRun 
 			res.changes++
 			res.failures = append(res.failures, "plugin "+p.ID+": not installed: "+p.Why)
 			continue
-		case p.Source == "" && !known[p.Marketplace]:
+		case p.Source == "" && (p.Why == "" || !known[p.Marketplace]):
+			// A synced plugin (no Why) is never installed from here.
 			continue
 		}
 		if sharedStore != "" {

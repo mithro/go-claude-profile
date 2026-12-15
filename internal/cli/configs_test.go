@@ -655,13 +655,20 @@ func TestPluginApplyCannotInstall(t *testing.T) {
 	}
 	// Once the profile knows the marketplace (added by hand), apply
 	// installs the plugin from it.
-	f.write(filepath.Join(work, "plugins", "known_marketplaces.json"), `{"nowhere": {"source": {"source": "github", "repo": "o/n"}}}`, 0o644)
+	f.write(filepath.Join(work, "plugins", "known_marketplaces.json"), `{"nowhere": {"source": {"source": "github", "repo": "o/n"}}, "synced": {}}`, 0o644)
 	c.markets["o/n"] = "nowhere"
 	if got := f.doctorLines(); !strings.Contains(got, "FAIL  profile work config (c): 2 differences; to mend, run claude-profile apply work (claude-profile apply --dry-run work shows what it would do)\n") {
 		t.Errorf("doctor, with the marketplace known to the profile:\n%s", got)
 	}
 	if code := f.run("claude-profile", "apply", "work"); code != exitOK || !strings.Contains(f.out.String()+f.errb.String(), "plugin lone@nowhere: installed") {
 		t.Errorf("apply, with the marketplace known to the profile: exit %d\n%s%s", code, f.out, f.errb)
+	}
+	// A synced plugin is not installed, even where the profile has an
+	// entry named synced.
+	for _, call := range c.calls {
+		if strings.Contains(call, "@synced") {
+			t.Errorf("claude was asked: %s", call)
+		}
 	}
 	f.write(filepath.Join(work, "plugins", "known_marketplaces.json"), `{}`, 0o644)
 	f.write(filepath.Join(work, "plugins", "installed_plugins.json"), `{"version": 2, "plugins": {}}`, 0o644)
