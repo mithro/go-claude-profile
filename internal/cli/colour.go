@@ -16,16 +16,17 @@ import (
 )
 
 func init() {
-	register(command{"colour", "show, set or clear an account's colour: colour ACCOUNT [VALUE | --show | --clear]", cmdColour})
+	register(command{"colour", "show, set or clear an account's colour: colour ACCOUNT [VALUE | --next | --show | --clear]", cmdColour})
 	// The config key's spelling works too; help lists the one above.
 	register(command{"color", "", cmdColour})
 }
 
 // colourUsage is the one line a usage error ends with.
-const colourUsage = "usage: " + toolName + " colour ACCOUNT [VALUE | --show | --clear] (" + toolName + " colour --help says more)\n"
+const colourUsage = "usage: " + toolName + " colour ACCOUNT [VALUE | --next | --show | --clear] (" + toolName + " colour --help says more)\n"
 
 const colourHelp = "usage: " + toolName + " colour ACCOUNT [VALUE] [--light HEX] [--dark HEX]\n" +
 	"                             [--xterm N]\n" +
+	"       " + toolName + " colour ACCOUNT --next\n" +
 	"       " + toolName + " colour ACCOUNT --show [--json]\n" +
 	"       " + toolName + " colour ACCOUNT --clear\n" + `
 Sets the colour of an account (its email): the colour of its heading in the
@@ -43,6 +44,13 @@ backgrounds) and xterm (an xterm-256 number, 16 to 255, for terminals).
                   that looks nearest to it;
                   an xterm number, 16 to 255: light is that colour's own
                   value, and dark is it made a little lighter.
+                or a name, which gives all three: a colour of Chrome's theme
+                picker, with the terminal colour that looks like it:
+                  blue, grey, navy, steel-blue, slate, teal, green, sage,
+                  citron, orange, brown, rose, mauve, pink, violet
+                (in any case; steel-blue also as steel, "steel blue" or
+                steelblue, grey also as gray). These are not the colours of
+                the list below, where some of the names are used too.
   --light HEX   use this value for light, whatever VALUE would give
   --dark HEX    the same for dark
   --xterm N     the same for xterm
@@ -53,6 +61,10 @@ backgrounds) and xterm (an xterm-256 number, 16 to 255, for terminals).
   (nothing)     at a terminal: choose from a list of colours that no other
                 account has (arrow keys, Enter; q leaves without changing
                 anything, with exit status 1). Elsewhere it is an error.
+  --next        give the account the first of the named colours that no
+                other account has, in the order above and without grey, navy,
+                steel-blue, sage and mauve, which look too much like another
+                of them in a terminal. It takes no VALUE.
   --show        print the account's colour and change nothing; for an
                 account without one, the colour reserved for such accounts
   --json        with --show: {"email", "color": {"light", "dark", "xterm"},
@@ -90,6 +102,7 @@ func cmdColour(args []string, d Deps) int {
 	show := fs.Bool("show", false, "")
 	asJSON := fs.Bool("json", false, "")
 	clear := fs.Bool("clear", false, "")
+	next := fs.Bool("next", false, "")
 	// The flags may come before, between and after ACCOUNT and VALUE.
 	var pos []string
 	for rest := flags; ; {
@@ -119,6 +132,8 @@ func cmdColour(args []string, d Deps) int {
 		return fail(d, usage.Errorf("an account (its email) and at most one colour are expected\n%s", strings.TrimSuffix(colourUsage, "\n")))
 	case *show && *clear, (*show || *clear) && (len(pos) == 2 || parts):
 		return fail(d, usage.Errorf("--show and --clear each stand alone: neither takes a colour, nor the other\n%s", strings.TrimSuffix(colourUsage, "\n")))
+	case *next && (*show || *clear || len(pos) == 2 || parts):
+		return fail(d, usage.Errorf("--next stands alone: it chooses the colour, so it takes no VALUE, --light, --dark or --xterm, and neither --show nor --clear\n%s", strings.TrimSuffix(colourUsage, "\n")))
 	case *asJSON && !*show:
 		return fail(d, usage.Errorf("--json goes with --show"))
 	}
@@ -161,10 +176,17 @@ func cmdColour(args []string, d Deps) int {
 	}
 
 	var c colour.Colour
-	if value == "" && !parts {
+	nextName := ""
+	if *next {
+		n, ok := colour.NextDefault(func(c colour.Colour) bool { return w.colourOfAnother(acct, c) })
+		if !ok {
+			return fail(d, fmt.Errorf("other accounts have every colour that --next gives: give one (%s colour %s VALUE)", toolName, acct.email))
+		}
+		c, nextName = n.Colour, n.Name
+	} else if value == "" && !parts {
 		tty, why := pickerTerminal(d)
 		if tty == nil {
-			return fail(d, usage.Errorf("give a colour (VALUE, or --light, --dark, --xterm), --show or --clear: the list of colours to choose from needs a terminal, and %s\n%s",
+			return fail(d, usage.Errorf("give a colour (VALUE, --next, or --light, --dark, --xterm), --show or --clear: the list of colours to choose from needs a terminal, and %s\n%s",
 				why, strings.TrimSuffix(colourUsage, "\n")))
 		}
 		defer tty.Close()
@@ -209,6 +231,9 @@ func cmdColour(args []string, d Deps) int {
 		return fail(d, err)
 	}
 	printColour(d, acct.email, "colour set", c)
+	if nextName != "" {
+		fmt.Fprintf(d.Stderr, "It is %s, the first of the named colours that no other account has.\n", nextName)
+	}
 	fmt.Fprintf(d.Stderr, "Written to %s.\n", w.tilde(path))
 	switch {
 	case !acct.known():
@@ -299,10 +324,10 @@ func xtermValue(what, s string) (int, error) {
 	return n, nil
 }
 
-// notAColour is the error for a VALUE that is neither a hex colour nor a
-// number.
+// notAColour is the error for a VALUE that is not a hex colour, a number
+// or a colour's name.
 func notAColour(what, s string) error {
-	return usage.Errorf("%s: %q is not a colour: give a hex value (six hex digits, as d75f00 or '#d75f00' in quotes: an unquoted # starts a comment in a shell) or an xterm-256 number, 16 to 255", what, s)
+	return usage.Errorf("%s: %q is not a colour: give a hex value (six hex digits, as d75f00 or '#d75f00' in quotes: an unquoted # starts a comment in a shell), an xterm-256 number, 16 to 255, or a name (%s)", what, s, strings.Join(colour.Names(), ", "))
 }
 
 // colourTerminator is where in args the -- is that ends the flags, -1 when
@@ -333,7 +358,12 @@ func colourTerminator(args []string) int {
 func buildColour(value, light, dark, xterm string, given map[string]bool, current *colour.Colour) (colour.Colour, error) {
 	var c colour.Colour
 	var err error
+	named := false
 	from := func(what, s string) (colour.Colour, error) {
+		if c, ok := colour.ByName(s); ok {
+			named = true
+			return c, nil
+		}
 		if xtermValueRE.MatchString(s) {
 			n, err := xtermValue(what, s)
 			if err != nil {
@@ -374,7 +404,8 @@ func buildColour(value, light, dark, xterm string, given map[string]bool, curren
 		if c, err = from("VALUE", value); err != nil {
 			return c, err
 		}
-		if !xtermValueRE.MatchString(value) {
+		// A name gives its own xterm number: it is not made from light.
+		if !named && !xtermValueRE.MatchString(value) {
 			derivedXterm = c.Light
 		}
 	case current != nil:
@@ -457,6 +488,17 @@ func sameColour(a, b colour.Colour) string {
 	return ""
 }
 
+// colourOfAnother reports whether an account other than acct has a colour
+// that shares a value with c: the two would look alike somewhere.
+func (w *world) colourOfAnother(acct colourAccount, c colour.Colour) bool {
+	for _, a := range w.cfg.Accounts {
+		if a.Color != nil && !strings.EqualFold(a.Email, acct.email) && sameColour(*a.Color, c) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // colourChoices is the list to choose acct's colour from: colour.Palette
 // without the colours other accounts have. current is where in it the
 // account's own colour is (-1: nowhere), and note says how many were left
@@ -466,11 +508,9 @@ func (w *world) colourChoices(acct colourAccount) (choices []tui.ColourChoice, c
 	taken := 0
 palette:
 	for _, p := range colour.Palette {
-		for _, a := range w.cfg.Accounts {
-			if a.Color != nil && !strings.EqualFold(a.Email, acct.email) && sameColour(*a.Color, p.Colour) != "" {
-				taken++
-				continue palette
-			}
+		if w.colourOfAnother(acct, p.Colour) {
+			taken++
+			continue palette
 		}
 		if acct.current != nil && *acct.current == p.Colour {
 			current = len(choices)
