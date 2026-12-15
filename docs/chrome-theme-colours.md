@@ -39,21 +39,21 @@ The values:
 
 | Colour | Top | Accent | Frame | Toolbar | xterm |
 |---|---|---|---|---|---|
-| Blue | `#0842a0` | `#a8c7fa` | `#1f2020` | `#3d3e3d` | 33 (`#0087ff`) |
-| Grey | `#474747` | `#a8c7fa` | `#1f2020` | `#3c3c3c` | 250 (`#bcbcbc`) |
-| Navy | `#1f467e` | `#aac7ff` | `#172030` | `#333c4d` | 68 (`#5f87d7`) |
-| Steel blue | `#3b475e` | `#bac7e3` | `#1c2027` | `#383b43` | 110 (`#87afd7`) |
-| Slate | `#39494c` | `#b8cacd` | `#182123` | `#343d3f` | 109 (`#87afaf`) |
-| Teal | `#005049` | `#74d7cb` | `#092421` | `#27403c` | 43 (`#00d7af`) |
-| Green | `#23501b` | `#a0d490` | `#162312` | `#313f2c` | 70 (`#5faf00`) |
-| Sage | `#3f4a3c` | `#becab8` | `#1b211a` | `#373d35` | 151 (`#afd7af`) |
-| Citron | `#544600` | `#dec663` | `#251f07` | `#423b20` | 178 (`#d7af00`) |
-| Orange | `#713704` | `#ffb787` | `#2f1b0c` | `#4f3625` | 208 (`#ff8700`) |
-| Brown | `#574236` | `#dec1b1` | `#281d16` | `#463931` | 137 (`#af875f`) |
-| Rose | `#753041` | `#ffb1c0` | `#30191e` | `#4f3439` | 204 (`#ff5f87`) |
-| Mauve | `#574145` | `#ddbfc3` | `#281c1f` | `#46383a` | 181 (`#d7afaf`) |
-| Pink | `#693364` | `#f6b0ea` | `#2b1a28` | `#493545` | 213 (`#ff87ff`) |
-| Violet | `#513a7a` | `#d4bbff` | `#231c2f` | `#3f384c` | 141 (`#af87ff`) |
+| Blue | `#0842a0` | `#a8c7fa` | `#1f2020` | `#3d3e3d` | ` 33` (`#0087ff`) |
+| Grey | `#474747` | `#a8c7fa` | `#1f2020` | `#3c3c3c` | `250` (`#bcbcbc`) |
+| Navy | `#1f467e` | `#aac7ff` | `#172030` | `#333c4d` | ` 68` (`#5f87d7`) |
+| Steel blue | `#3b475e` | `#bac7e3` | `#1c2027` | `#383b43` | `110` (`#87afd7`) |
+| Slate | `#39494c` | `#b8cacd` | `#182123` | `#343d3f` | `109` (`#87afaf`) |
+| Teal | `#005049` | `#74d7cb` | `#092421` | `#27403c` | ` 43` (`#00d7af`) |
+| Green | `#23501b` | `#a0d490` | `#162312` | `#313f2c` | ` 70` (`#5faf00`) |
+| Sage | `#3f4a3c` | `#becab8` | `#1b211a` | `#373d35` | `151` (`#afd7af`) |
+| Citron | `#544600` | `#dec663` | `#251f07` | `#423b20` | `178` (`#d7af00`) |
+| Orange | `#713704` | `#ffb787` | `#2f1b0c` | `#4f3625` | `208` (`#ff8700`) |
+| Brown | `#574236` | `#dec1b1` | `#281d16` | `#463931` | `137` (`#af875f`) |
+| Rose | `#753041` | `#ffb1c0` | `#30191e` | `#4f3439` | `204` (`#ff5f87`) |
+| Mauve | `#574145` | `#ddbfc3` | `#281c1f` | `#46383a` | `181` (`#d7afaf`) |
+| Pink | `#693364` | `#f6b0ea` | `#2b1a28` | `#493545` | `213` (`#ff87ff`) |
+| Violet | `#513a7a` | `#d4bbff` | `#231c2f` | `#3f384c` | `141` (`#af87ff`) |
 
 - **Colour** is a description, with the swatch's place in the picker under
   it. The names are not Chrome's own labels: the
@@ -84,8 +84,8 @@ The ten together, as the terminal shows them:
 
 | | | | | |
 |---|---|---|---|---|
-| Blue 33 | Slate 109 | Teal 43 | Green 70 | Citron 178 |
-| Orange 208 | Brown 137 | Rose 204 | Pink 213 | Violet 141 |
+| Blue `33` | Slate `109` | Teal `43` | Green `70` | Citron `178` |
+| Orange `208` | Brown `137` | Rose `204` | Pink `213` | Violet `141` |
 
 ## Giving an account one of them
 
