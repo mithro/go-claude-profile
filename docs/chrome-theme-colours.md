@@ -72,8 +72,9 @@ The values:
   dark background. It is not the nearest xterm colour to the swatch's
   top: for the dark ones that is a colour too dark to read (22 for Green,
   for example).
-- **Use?** Ten of the fifteen are told apart at a glance in a terminal.
-  Five look too much like a neighbour there and are best left unused:
+- **Use?** Ten of the fifteen are told apart at a glance in a terminal:
+  those are the ones `claude-profile colour ACCOUNT --next` gives. Five
+  look too much like a neighbour there and are given only by name:
   - Navy and Steel blue look like Blue;
   - Grey looks like Slate, and like the grey of an account without a colour
     (xterm 243);
@@ -86,21 +87,32 @@ The ten together, in kitty through tmux, each with its xterm number:
 
 ## Giving an account one of them
 
-`light` is the swatch's top, `dark` is its accent, `xterm` is the terminal
-colour (Top, Accent and xterm in the table of values above):
+Each colour has a name that `claude-profile colour` takes. It sets all three
+values: `light` is the swatch's top, `dark` is its accent, `xterm` is the
+terminal colour (Top, Accent and xterm in the table of values above).
 
-| Colour | Command |
-|---|---|
-| Blue | `claude-profile colour ACCOUNT --light '#0842a0' --dark '#a8c7fa' --xterm 33` |
-| Slate | `claude-profile colour ACCOUNT --light '#39494c' --dark '#b8cacd' --xterm 109` |
-| Teal | `claude-profile colour ACCOUNT --light '#005049' --dark '#74d7cb' --xterm 43` |
-| Green | `claude-profile colour ACCOUNT --light '#23501b' --dark '#a0d490' --xterm 70` |
-| Citron | `claude-profile colour ACCOUNT --light '#544600' --dark '#dec663' --xterm 178` |
-| Orange | `claude-profile colour ACCOUNT --light '#713704' --dark '#ffb787' --xterm 208` |
-| Brown | `claude-profile colour ACCOUNT --light '#574236' --dark '#dec1b1' --xterm 137` |
-| Rose | `claude-profile colour ACCOUNT --light '#753041' --dark '#ffb1c0' --xterm 204` |
-| Pink | `claude-profile colour ACCOUNT --light '#693364' --dark '#f6b0ea' --xterm 213` |
-| Violet | `claude-profile colour ACCOUNT --light '#513a7a' --dark '#d4bbff' --xterm 141` |
+| Colour | Command | Given by `--next`? |
+|---|---|---|
+| Blue | `claude-profile colour ACCOUNT blue` | yes |
+| Grey | `claude-profile colour ACCOUNT grey` | no |
+| Navy | `claude-profile colour ACCOUNT navy` | no |
+| Steel blue | `claude-profile colour ACCOUNT steel-blue` | no |
+| Slate | `claude-profile colour ACCOUNT slate` | yes |
+| Teal | `claude-profile colour ACCOUNT teal` | yes |
+| Green | `claude-profile colour ACCOUNT green` | yes |
+| Sage | `claude-profile colour ACCOUNT sage` | no |
+| Citron | `claude-profile colour ACCOUNT citron` | yes |
+| Orange | `claude-profile colour ACCOUNT orange` | yes |
+| Brown | `claude-profile colour ACCOUNT brown` | yes |
+| Rose | `claude-profile colour ACCOUNT rose` | yes |
+| Mauve | `claude-profile colour ACCOUNT mauve` | no |
+| Pink | `claude-profile colour ACCOUNT pink` | yes |
+| Violet | `claude-profile colour ACCOUNT violet` | yes |
+
+`claude-profile colour ACCOUNT --next` gives the account the first of these,
+in this order, that no other account has. It gives only the ten marked Use;
+the other five can be given by name. See
+[Setting an account's colour](../README.md#setting-an-accounts-colour).
 
 The account's `claude-chrome` Chromes take the new colour when they are next
 started: their frame is `light` itself, as the theme extension sets it.
