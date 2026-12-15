@@ -184,10 +184,24 @@ built-in, even if a profile is named `clean`.
 2. `claude plugin install <name>@<marketplace> --scope user`, with
    `CLAUDE_CONFIG_DIR` set to the profile.
 
-A plugin whose marketplace has no known source (for example `@synced`,
-which follows the account) is skipped with a note and is not a
-mismatch. A failed install is printed and the rest carry on; the command
-then exits 1 and `doctor` reports the plugin as missing.
+A `@synced` plugin, which follows the account, has no source: it is
+skipped with a note and is not a mismatch. Any other plugin whose
+marketplace has no source `marketplace add` can be given (none in the
+settings' `extraKnownMarketplaces` or the base's
+`known_marketplaces.json`, or one of another kind, or with a `ref` or
+a `path`) is not installed either, and is a failure that says why and
+what mends it (`Plugin.Why`): the entry goes in the config's
+`settings`, or, for a built-in config, which has none, in its base's
+`settings.json`. A marketplace the profile itself already knows (its
+own `known_marketplaces.json`) needs no source: `apply` installs from
+it, and `doctor` sends the reader to `apply` for it. `doctor`
+reports such a plugin as missing. Found in
+an audit on 14 December 2026 (issue #113): a shared `settings.json`
+turned a plugin on everywhere, and only the machines where its
+marketplace had once been added by hand had its source, so the others
+silently went without. A failed install is printed and the rest carry
+on; the command then exits 1 and `doctor` reports the plugin as
+missing.
 
 Copying the base's `plugins/` directory was rejected: its index files
 hold absolute paths into the base.
@@ -659,8 +673,12 @@ For each profile with a recorded config, one check `profile NAME config
 - links: missing, pointing elsewhere, or dangling; and a symlink in
   `skills/`, `agents/`, `commands/` or `output-styles/` that is not
   expected.
-- plugins: enabled in the expected settings and installable, but not
-  installed.
+- plugins: enabled in the expected settings and not installed, except
+  a `@synced` one. One whose marketplace `apply` cannot add
+  (`KindPluginUnreachable`) says why and what mends it, and the check's
+  first line does not send the reader to `apply` for it: `1 difference,
+  which apply cannot mend: see below`, or, beside differences `apply`
+  can mend, `…, which cannot mend 1 of them: see below`.
 - MCP servers: missing or different. Extra servers are a `note`; for an
   exact config they fail, and so does a plugin installed at user scope
   that the config does not switch on (see [Exact configs](#exact-configs)).
@@ -738,9 +756,8 @@ stands against the profile's config.
   on (a skill directory of the profile's own included, with `config`
   `extra`: `doctor` counts only links); `-` for a plugin installed and
   off, or a connector denied or off; `!` for a plugin on and not
-  installed (no config, or no source the config knows, as for a synced
-  plugin: `doctor` counts `not installed` only where `apply` could
-  install it); empty for a plugin off and not installed.
+  installed where `doctor` does not count it (no config, or a synced
+  plugin); empty for a plugin off and not installed.
 - **It reads files only.** It runs no `claude` and changes nothing. The
   config is resolved as `doctor` does, then `ForProfile` with no
   connectors reported (as `doctor` does for a profile with no config):

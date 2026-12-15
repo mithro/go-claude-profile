@@ -321,7 +321,17 @@ func applyConfig(d Deps, w *world, dir configs.Dir, e *configs.Expected, dryRun 
 	sharedStore := sharedPluginStore(dir)
 	failed := map[string]bool{}
 	for _, p := range e.Plugins {
-		if p.Source == "" || installed[p.ID] {
+		// One whose marketplace the profile already knows is installed
+		// from it, though no source for it is known.
+		switch {
+		case installed[p.ID]:
+			continue
+		case p.Source == "" && p.Why != "" && !known[p.Marketplace]:
+			res.changes++
+			res.failures = append(res.failures, "plugin "+p.ID+": not installed: "+p.Why)
+			continue
+		case p.Source == "" && (p.Why == "" || !known[p.Marketplace]):
+			// A synced plugin (no Why) is never installed from here.
 			continue
 		}
 		if sharedStore != "" {
@@ -711,15 +721,29 @@ func doctorConfigs(d Deps, w *world, mode string) (failed bool) {
 				extra = append(extra, diff)
 			}
 		}
-		if len(wrong) == 0 {
+		// apply mends every difference but a plugin it cannot install,
+		// whose line says what does.
+		cannot := 0
+		for _, diff := range wrong {
+			if diff.Kind == configs.KindPluginUnreachable {
+				cannot++
+			}
+		}
+		switch {
+		case len(wrong) == 0:
 			fmt.Fprintf(d.Stdout, "ok    %s\n", check)
-		} else {
+		case cannot == len(wrong):
+			bad("%s, which apply cannot mend: see below", countOf(len(wrong), "difference"))
+		case cannot > 0:
+			bad("%s; to mend, run %s apply %s (%s apply --dry-run %s shows what it would do), which cannot mend %d of them: see below",
+				countOf(len(wrong), "difference"), toolName, name, toolName, name, cannot)
+		default:
 			bad("%s; to mend, run %s apply %s (%s apply --dry-run %s shows what it would do)",
 				countOf(len(wrong), "difference"), toolName, name, toolName, name)
-			for _, diff := range wrong {
-				fmt.Fprintf(d.Stdout, "      %s\n", term.Printable(diff.Name()+": "+diff.What))
-				printDiff(d.Stdout, "        ", diff.Have, diff.Want, shortDiff)
-			}
+		}
+		for _, diff := range wrong {
+			fmt.Fprintf(d.Stdout, "      %s\n", term.Printable(diff.Name()+": "+diff.What))
+			printDiff(d.Stdout, "        ", diff.Have, diff.Want, shortDiff)
 		}
 		for _, diff := range extra {
 			fmt.Fprintf(d.Stdout, "note  profile %s: %s\n", name, term.Printable(diff.Name()+" is "+diff.What))

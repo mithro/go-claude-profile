@@ -1561,9 +1561,16 @@ asks Claude Code itself to add the MCP servers (`claude mcp add-json`,
 the definition on stdin: it can hold a token), the marketplaces and the
 plugins (`claude plugin marketplace add`, `claude plugin install`).
 A marketplace's source comes from `extraKnownMarketplaces`, else from
-the base's `plugins/known_marketplaces.json`; a plugin with neither (one
-synced from the account, or a marketplace pinned to a branch or a
-subdirectory) is left out, with a note. A step that fails is
+the base's `plugins/known_marketplaces.json`. A plugin synced from the
+account (`NAME@synced`) is left out, with a note. Any other plugin
+whose marketplace has neither, or has a source `claude plugin
+marketplace add` cannot be given (one pinned to a branch or a
+subdirectory, or of another kind), is not installed either: that is a
+failed step, which says what mends it (list the marketplace under
+`extraKnownMarketplaces` in the config's `settings`, or for the
+built-in `default` in `~/.claude/settings.json`; or add it to the
+profile by hand: a marketplace the profile knows is installed from),
+and `doctor` reports the plugin. A step that fails is
 printed and the rest carry on; `new` then exits 1 and names the `apply`
 command that retries. The config is recorded as `profiles.<name>.config`.
 **The login.** Before it starts, `new` names the account to sign in
@@ -1669,6 +1676,15 @@ profile that is not logged in is only said to be so (`apply` refuses
 it). `apply --config NAME` gives it one; where the profile matches, that
 changes nothing but `config.json`. A note never fails `doctor`, and
 `--configs=skip` leaves these out too.
+
+A plugin switched on whose marketplace `apply` cannot add (see
+[What `new` does](#configs)) is not sent to `apply`: its line says
+what mends it.
+
+```
+FAIL  profile work config (code): 1 difference, which apply cannot mend: see below
+      plugin tool@market: switched on, and not installed: no source is known for its marketplace market, so apply cannot install it; list market under extraKnownMarketplaces in the config's settings
+```
 
 **`apply` mends.** It replaces `settings.json` and `CLAUDE.md` (the old
 file is kept beside it as `<name>.before-apply`), corrects links, removes
@@ -1998,7 +2014,7 @@ one about `deniedMcpServers` every connector it is about.
 | `✗` | `doctor` reports a difference: the config gives it and the profile lacks it, has it set otherwise (a plugin switched off, or on where the config has it off or does not mention it), defines it otherwise, links it elsewhere, or has not installed it; a connector that is on and that the config does not allow, or that the profile's `deniedMcpServers` denies and its config's does not (or the other way round); or, under an [exact config](#exact-configs), an extra plugin or MCP server. |
 | `+ stdio` | The config does not give it, and `doctor` only notes it: an MCP server under a config that is not exact, or a plugin from the plugin directory under an exact one. |
 | `- 1.0.0` | Installed (a plugin) or known (a connector, denied or off) and switched off, and `doctor` finds nothing wrong. |
-| `! not installed` | Switched on and not installed, where `doctor` does not count it: the profile has no config, or the plugin's marketplace has no source the config knows (a plugin synced from the account). |
+| `! not installed` | Switched on and not installed, where `doctor` does not count it: the profile has no config, or the plugin is synced from the account (`NAME@synced`). |
 | empty | It neither has it nor is given it, or it is off and not installed. A row with no mark in any column is left out (`--json` still lists the thing). |
 
 After the mark: a plugin's installed version (or `not installed`), an
