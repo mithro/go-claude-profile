@@ -57,9 +57,19 @@ type Plugin struct {
 	Source string
 	// Why says why apply cannot install a plugin with no Source, and what
 	// mends it; "" for one synced from the account, which Claude Code
-	// syncs itself.
+	// syncs itself, and for one from the plugin directory.
 	Why string
+	// Directory is set for a plugin from Claude Code's plugin directory
+	// (PluginDirectoryMarketplace) with no source listed: it needs none,
+	// since Claude Code resolves that marketplace itself.
+	Directory bool
 }
+
+// PluginDirectoryMarketplace is the marketplace of Claude Code's plugin
+// directory: `claude plugin install NAME@anthropic-plugin-directory` works
+// with no marketplace added (checked with Claude Code 2.1.346 on 15
+// December 2026, in an empty config directory).
+const PluginDirectoryMarketplace = "anthropic-plugin-directory"
 
 // Expected is what a profile made from a config holds.
 type Expected struct {
@@ -332,6 +342,8 @@ func (e *Expected) plugins(known string) error {
 		}
 		switch p.Source = sourceArg(source); {
 		case p.Source != "":
+		case market == PluginDirectoryMarketplace && source == nil:
+			p.Directory = true
 		case market == SyncedMarketplace:
 			e.Notes = append(e.Notes, fmt.Sprintf("plugin %s: no source is known for the marketplace %s, so it cannot be installed from here", id, market))
 		default:
@@ -758,7 +770,7 @@ func Diff(e *Expected, dir Dir) ([]Difference, error) {
 	for _, p := range e.Plugins {
 		switch {
 		case installed[p.ID]:
-		case p.Source != "" || p.Why != "" && knows[p.Marketplace]:
+		case p.Source != "" || p.Directory || p.Why != "" && knows[p.Marketplace]:
 			out = append(out, Difference{Kind: KindPlugin, Key: p.ID, What: "switched on, and not installed"})
 		case p.Why != "":
 			out = append(out, Difference{Kind: KindPluginUnreachable, Key: p.ID, What: "switched on, and not installed: " + p.Why})

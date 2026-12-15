@@ -184,7 +184,14 @@ built-in, even if a profile is named `clean`.
 2. `claude plugin install <name>@<marketplace> --scope user`, with
    `CLAUDE_CONFIG_DIR` set to the profile.
 
-A `@synced` plugin, which follows the account, has no source: it is
+A plugin from Claude Code's plugin directory
+(`@anthropic-plugin-directory`, `configs.PluginDirectoryMarketplace`)
+needs no marketplace added: `claude plugin install` resolves it itself
+(checked with Claude Code 2.1.346 on 15 December 2026, in an empty
+config directory), so it is installed with no source unless one is known for
+it (the settings' `extraKnownMarketplaces` or the base's
+`known_marketplaces.json`), and it is an ordinary difference until it is. A
+`@synced` plugin, which follows the account, has no source: it is
 skipped with a note and is not a mismatch. Any other plugin whose
 marketplace has no source `marketplace add` can be given (none in the
 settings' `extraKnownMarketplaces` or the base's

@@ -695,6 +695,36 @@ func TestResolveMarketplaceSourceKinds(t *testing.T) {
 	}
 }
 
+// A plugin from Claude Code's plugin directory needs no marketplace:
+// Claude Code resolves it itself, so apply installs it as it is, and it is
+// an ordinary difference until then.
+func TestPluginFromThePluginDirectory(t *testing.T) {
+	home := newHome(t)
+	write(t, filepath.Join(home, ".claude", "settings.json"), `{"enabledPlugins": {"g@anthropic-plugin-directory": true}}`)
+	e, err := Resolve(loadConfig(t, home, `{}`), home, noProfiles, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []Plugin{{ID: "g@anthropic-plugin-directory", Marketplace: "anthropic-plugin-directory", Directory: true}}; !reflect.DeepEqual(e.Plugins, want) {
+		t.Errorf("Plugins = %+v, want %+v", e.Plugins, want)
+	}
+	if len(e.Notes) != 0 {
+		t.Errorf("Notes = %q, want none", e.Notes)
+	}
+	profile := filepath.Join(home, ".claude-work")
+	mkdir(t, profile)
+	if _, err := ApplyFiles(e, profile, false); err != nil {
+		t.Fatal(err)
+	}
+	dir := Dir{Path: profile, GlobalJSON: filepath.Join(profile, ".claude.json")}
+	write(t, dir.GlobalJSON, `{}`)
+	diffs, err := Diff(e, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, diffs, Difference{Kind: KindPlugin, Key: "g@anthropic-plugin-directory", What: "switched on, and not installed"})
+}
+
 // What mends a plugin apply cannot install depends on its marketplace's
 // entry, and, for a built-in config, which has no settings of its own, is
 // done in its base's settings.json.

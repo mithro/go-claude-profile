@@ -1561,8 +1561,11 @@ asks Claude Code itself to add the MCP servers (`claude mcp add-json`,
 the definition on stdin: it can hold a token), the marketplaces and the
 plugins (`claude plugin marketplace add`, `claude plugin install`).
 A marketplace's source comes from `extraKnownMarketplaces`, else from
-the base's `plugins/known_marketplaces.json`. A plugin synced from the
-account (`NAME@synced`) is left out, with a note. Any other plugin
+the base's `plugins/known_marketplaces.json`. A plugin from Claude
+Code's plugin directory (`NAME@anthropic-plugin-directory`) needs
+neither: it is installed as it is, since Claude Code finds that
+marketplace itself. A plugin synced from the account (`NAME@synced`) is
+left out, with a note. Any other plugin
 whose marketplace has neither, or has a source `claude plugin
 marketplace add` cannot be given (one pinned to a branch or a
 subdirectory, or of another kind), is not installed either: that is a
