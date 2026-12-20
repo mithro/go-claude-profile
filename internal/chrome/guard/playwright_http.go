@@ -50,12 +50,13 @@ func (p Proc) Session() (Session, bool) {
 }
 
 // scopeDirs lists the directories whose MCP servers this session may have
-// in place of the user's own: the one the call was made in and the one
-// Claude Code runs in. ok is false when the user's own servers cannot be
-// trusted to be the session's: Claude Code is not found, a directory is
-// not known, or the command line names MCP servers itself.
+// in place of the user's own: the one the session started in, the one the
+// call was made in and the one Claude Code runs in. ok is false when the
+// user's own servers cannot be known to be the session's: Claude Code is
+// not found, a directory is not known, or the command line names MCP
+// servers itself.
 func (p *Playwright) scopeDirs(cwd string) (dirs []string, ok bool) {
-	if p.Session == nil || !filepath.IsAbs(cwd) {
+	if p.Session == nil || !filepath.IsAbs(cwd) || !filepath.IsAbs(p.ProjectDir) {
 		return nil, false
 	}
 	s, ok := p.Session()
@@ -67,68 +68,127 @@ func (p *Playwright) scopeDirs(cwd string) (dirs []string, ok bool) {
 			return nil, false
 		}
 	}
-	return []string{cwd, s.Cwd}, true
+	return []string{p.ProjectDir, cwd, s.Cwd}, true
 }
+
+// Scope says whose the MCP server of a name is in a session.
+type Scope int
+
+const (
+	// ScopeUnknown: it cannot be told which server the session has.
+	ScopeUnknown Scope = iota
+	// ScopeUser: the user's own, from the mcpServers of .claude.json.
+	ScopeUser
+	// ScopeStarted: one that Claude Code starts stands in for the user's:
+	// it is a process below the session.
+	ScopeStarted
+)
 
 // proxyVars send HTTP requests somewhere else than where their URL says.
 var proxyVars = []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"}
 
+// toolServerName is an MCP server's name as Claude Code writes it in a
+// tool's name.
+func toolServerName(name string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '_' || r == '-' || (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
+			return r
+		}
+		return '_'
+	}, name)
+}
+
 // UserServerURLs maps the user's own MCP servers that Claude Code reaches
-// at a URL, and does not start, to that URL, for a session that works in
-// dirs. A server is left out when the session may have another of its name
-// in its place, which Claude Code prefers to the user's own: one for a
-// project directory in .claude.json, or one in a .mcp.json, of one of dirs
-// or a directory above it. None is returned when that cannot be told (a
-// .mcp.json that cannot be read), when the file managed exists, and when
-// the environment sends HTTP requests through a proxy.
-func UserServerURLs(env map[string]string, dirs []string, managed string) (map[string]string, error) {
+// at a URL, and does not start, to that URL.
+func UserServerURLs(env map[string]string) (map[string]string, error) {
 	cfg, err := readClaudeJSON(env)
 	if err != nil {
 		return nil, err
 	}
 	out := map[string]string{}
+	for name, s := range cfg.MCPServers {
+		if s.URL != "" && s.Command == "" {
+			out[name] = s.URL
+		}
+	}
+	return out, nil
+}
+
+// ServerScope says whose the MCP server called name is, for a session that
+// works in dirs. Claude Code prefers a server for a project directory in
+// .claude.json, and one in a .mcp.json, to the user's own of the same
+// name; dirs and the directories above them are searched for both. A
+// server for another project directory makes it unknown: how Claude Code
+// names a session's project (a linked worktree, a symlink) is not relied
+// on. It is unknown as well when a file cannot be read, when the file
+// managed exists (the user's own servers are then not used), and when the
+// environment sends HTTP requests through a proxy.
+func ServerScope(env map[string]string, dirs []string, managed, name string) Scope {
+	cfg, err := readClaudeJSON(env)
+	if err != nil || len(dirs) == 0 {
+		return ScopeUnknown
+	}
 	if _, err := os.Lstat(managed); !errors.Is(err, fs.ErrNotExist) {
-		return out, nil
+		return ScopeUnknown
 	}
 	for _, v := range proxyVars {
 		if env[v] != "" {
-			return out, nil
+			return ScopeUnknown
 		}
 	}
-	shadowed := map[string]bool{}
+	want := toolServerName(name)
+	// found is set by a server of that name that stands in for the user's.
+	started, found := true, false
+	see := func(servers map[string]userServer) {
+		for n, s := range servers {
+			if toolServerName(n) == want {
+				found = true
+				started = started && s.Command != "" && s.URL == ""
+			}
+		}
+	}
+	above := map[string]bool{}
 	for _, dir := range dirs {
 		if !filepath.IsAbs(dir) {
-			return out, nil
+			return ScopeUnknown
 		}
 		for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
-			for name := range cfg.Projects[d].MCPServers {
-				shadowed[name] = true
-			}
+			above[d] = true
 			data, err := os.ReadFile(filepath.Join(d, ".mcp.json"))
 			if err == nil {
 				var f struct {
-					MCPServers map[string]json.RawMessage `json:"mcpServers"`
+					MCPServers map[string]userServer `json:"mcpServers"`
 				}
 				if json.Unmarshal(data, &f) != nil {
-					return out, nil
+					return ScopeUnknown
 				}
-				for name := range f.MCPServers {
-					shadowed[name] = true
-				}
+				see(f.MCPServers)
 			} else if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
-				return out, nil
+				return ScopeUnknown
 			}
 			if d == filepath.Dir(d) {
 				break
 			}
 		}
 	}
-	for name, s := range cfg.MCPServers {
-		if s.URL != "" && s.Command == "" && !shadowed[name] {
-			out[name] = s.URL
+	for key, project := range cfg.Projects {
+		if above[filepath.Clean(key)] {
+			see(project.MCPServers)
+			continue
+		}
+		for n := range project.MCPServers {
+			if toolServerName(n) == want {
+				return ScopeUnknown
+			}
 		}
 	}
-	return out, nil
+	switch {
+	case !found:
+		return ScopeUser
+	case started:
+		return ScopeStarted
+	}
+	return ScopeUnknown
 }
 
 // maxProxyHops is how many systemd-socket-proxyd are followed from the
@@ -158,6 +218,26 @@ func loopbackHostPort(host, port string) (int, bool) {
 		return 0, false
 	}
 	return n, true
+}
+
+// decideUserURL decides a call to the server called name, which is one of
+// the user's own at a URL. done is false when a server that Claude Code
+// starts stands in for it in this session: the servers below the session
+// are then judged. When it cannot be told which server the session has,
+// the call may go to the URL or to one of those, so it asks.
+func (p *Playwright) decideUserURL(name, raw, cwd string) (d Decision, done bool) {
+	scope := ScopeUnknown
+	if dirs, ok := p.scopeDirs(cwd); ok && p.Scope != nil {
+		scope = p.Scope(dirs, name)
+	}
+	switch scope {
+	case ScopeUser:
+		return p.decideURL(name, raw), true
+	case ScopeStarted:
+		return Decision{}, false
+	}
+	return Decision{Permission: "ask", Reason: fmt.Sprintf(
+		"Playwright would open a browser on your desktop, or might (which server %s is in this session could not be told). Allow it?", name)}, true
 }
 
 // decideURL judges a call to the user's own server NAME at URL: allowed

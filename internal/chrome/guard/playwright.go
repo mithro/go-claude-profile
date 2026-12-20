@@ -35,12 +35,17 @@ type Playwright struct {
 	// XServer is the command line of the X server of a local display.
 	XServer func(display string) string
 	// UserServerURLs maps the user's own MCP servers that are reached at a
-	// URL to it, for a session that works in dirs: without those that
-	// another server of the same name stands in for there. nil: none.
-	UserServerURLs func(dirs []string) (map[string]string, error)
+	// URL to it. nil: none.
+	UserServerURLs func() (map[string]string, error)
+	// Scope says whose the server of that name is, for a session that
+	// works in dirs. nil: never known.
+	Scope func(dirs []string, name string) Scope
 	// Session is this session's Claude Code; ok is false when it is not
 	// found. nil: never found.
 	Session func() (s Session, ok bool)
+	// ProjectDir is the directory the session started in, as Claude Code
+	// gives it to a hook (CLAUDE_PROJECT_DIR).
+	ProjectDir string
 	// Listeners lists the Playwright servers that answer on a loopback
 	// port; ok is false when that cannot be established. nil: never.
 	Listeners func(port int) (servers []Server, ok bool)
@@ -87,15 +92,21 @@ func (p *Playwright) Decide(tool, cwd string) (Decision, error) {
 	if err != nil {
 		return Decision{}, err
 	}
-	if dirs, ok := p.scopeDirs(cwd); ok && p.UserServerURLs != nil {
-		urls, err := p.UserServerURLs(dirs)
+	if p.UserServerURLs != nil {
+		urls, err := p.UserServerURLs()
 		if err != nil {
 			return Decision{}, err
 		}
-		// The call goes to that URL and to no server below this session:
-		// those are not looked at for it.
-		if u, ok := urls[m[1]]; ok {
-			return p.decideURL(m[1], u), nil
+		for name, u := range urls {
+			if toolServerName(name) != m[1] {
+				continue
+			}
+			// The call may go to that URL, and then to no server below
+			// this session: those are judged only when one of them is
+			// known to stand in for the user's.
+			if d, done := p.decideUserURL(name, u, cwd); done {
+				return d, nil
+			}
 		}
 	}
 	var mine []Server
@@ -288,7 +299,7 @@ type userServer struct {
 type claudeJSON struct {
 	MCPServers map[string]userServer `json:"mcpServers"`
 	Projects   map[string]struct {
-		MCPServers map[string]json.RawMessage `json:"mcpServers"`
+		MCPServers map[string]userServer `json:"mcpServers"`
 	} `json:"projects"`
 }
 
@@ -340,10 +351,12 @@ func RealPlaywright(procRoot string, ppid int, env map[string]string) *Playwrigh
 		Servers:        func() []Server { return p.Servers(0) },
 		UserServerArgs: func() (map[string][]string, error) { return UserServerArgs(env) },
 		XServer:        p.XServer,
-		UserServerURLs: func(dirs []string) (map[string]string, error) {
-			return UserServerURLs(env, dirs, ManagedMCP)
+		UserServerURLs: func() (map[string]string, error) { return UserServerURLs(env) },
+		Scope: func(dirs []string, name string) Scope {
+			return ServerScope(env, dirs, ManagedMCP, name)
 		},
-		Session:   p.Session,
-		Listeners: p.Listeners,
+		Session:    p.Session,
+		ProjectDir: env["CLAUDE_PROJECT_DIR"],
+		Listeners:  p.Listeners,
 	}
 }

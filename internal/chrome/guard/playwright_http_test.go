@@ -26,7 +26,9 @@ const work = "/work"
 // on port 26271, and a Claude Code that runs in work.
 func urlPW(url string, ok bool, listening ...Server) *pw {
 	w := newPW()
-	w.p.UserServerURLs = func([]string) (map[string]string, error) { return map[string]string{"playwright": url}, nil }
+	w.p.UserServerURLs = func() (map[string]string, error) { return map[string]string{"playwright": url}, nil }
+	w.p.Scope = func([]string, string) Scope { return ScopeUser }
+	w.p.ProjectDir = work
 	w.p.Session = func() (Session, bool) { return Session{Args: []string{"claude", "--resume", "x"}, Cwd: work}, true }
 	w.p.Listeners = func(port int) ([]Server, bool) {
 		if port != 26271 {
@@ -139,10 +141,10 @@ func TestLoopbackPort(t *testing.T) {
 	}
 }
 
-// The user's own server is not the session's when the session may have
-// another of its name, or when which servers it has cannot be told: the
-// call is then judged by the servers below the session, as before.
-func TestSharedServerNotTheSessionsFallsBackToItsChildren(t *testing.T) {
+// When it cannot be told which server of the name the session has, the
+// call may go to the user's URL or to a server below the session: it asks,
+// whatever either of them looks like.
+func TestSharedServerNotKnownToBeTheSessionsAsks(t *testing.T) {
 	headless := Server{Args: sharedArgs, Env: map[string]string{}}
 	session := func(args ...string) func() (Session, bool) {
 		return func() (Session, bool) { return Session{Args: append([]string{"claude"}, args...), Cwd: work}, true }
@@ -157,34 +159,70 @@ func TestSharedServerNotTheSessionsFallsBackToItsChildren(t *testing.T) {
 			w.p.Session = func() (Session, bool) { return Session{Args: []string{"claude"}}, true }
 			return work
 		},
-		"the call's directory not known":  func(w *pw) string { return "" },
-		"the call's directory not a path": func(w *pw) string { return "work" },
-		"--mcp-config":                    func(w *pw) string { w.p.Session = session("--mcp-config", "x.json"); return work },
-		"--mcp-config=":                   func(w *pw) string { w.p.Session = session("--mcp-config=x.json"); return work },
-		"--strict-mcp-config":             func(w *pw) string { w.p.Session = session("--strict-mcp-config"); return work },
-		"another server of the name in the session's directories": func(w *pw) string {
-			w.p.UserServerURLs = func(dirs []string) (map[string]string, error) {
-				if !slices.Equal(dirs, []string{"/call", work}) {
-					t.Errorf("asked about %v", dirs)
-				}
-				return map[string]string{}, nil
-			}
-			return "/call"
-		},
+		"the call's directory not known":       func(w *pw) string { return "" },
+		"the call's directory not a path":      func(w *pw) string { return "work" },
+		"the session's directory not known":    func(w *pw) string { w.p.ProjectDir = ""; return work },
+		"the session's directory not a path":   func(w *pw) string { w.p.ProjectDir = "work"; return work },
+		"--mcp-config":                         func(w *pw) string { w.p.Session = session("--mcp-config", "x.json"); return work },
+		"--mcp-config=":                        func(w *pw) string { w.p.Session = session("--mcp-config=x.json"); return work },
+		"--strict-mcp-config":                  func(w *pw) string { w.p.Session = session("--strict-mcp-config"); return work },
+		"nothing to tell whose the server is":  func(w *pw) string { w.p.Scope = nil; return work },
+		"whose the server is cannot be told":   func(w *pw) string { w.p.Scope = func([]string, string) Scope { return ScopeUnknown }; return work },
+		"an answer that is none of the scopes": func(w *pw) string { w.p.Scope = func([]string, string) Scope { return Scope(99) }; return work },
 	} {
 		w := urlPW("http://127.0.0.1:26271/mcp", true, headless)
+		// A server below the session that would pass on its own.
+		w.server([]string{"--headless"}, true, "DISPLAY", ":99")
 		cwd := change(w)
-		// Nothing below the session: not found, so it asks.
 		d, err := w.p.Decide(shared+"browser_navigate", cwd)
-		if err != nil || d.Permission != "ask" || !strings.Contains(d.Reason, "its server was not found") {
+		if err != nil || d.Permission != "ask" || !strings.Contains(d.Reason, "could not be told") {
 			t.Errorf("%s: %+v %v", name, d, err)
 		}
-		// The server that Claude Code started for the name, on the desktop.
-		w.server(nil, false, "DISPLAY", ":0")
-		d, err = w.p.Decide(shared+"browser_navigate", cwd)
-		if err != nil || d.Permission != "ask" || !strings.Contains(d.Reason, "DISPLAY=:0") {
-			t.Errorf("%s, with a server on the desktop: %+v %v", name, d, err)
+	}
+}
+
+// A server that Claude Code starts stands in for the user's: the call goes
+// to a process below the session, which is judged as before, and the
+// user's headless server at the URL says nothing about it.
+func TestSharedServerReplacedByAStartedOneIsJudgedByTheSessionsChildren(t *testing.T) {
+	w := urlPW("http://127.0.0.1:26271/mcp", true, Server{Args: sharedArgs, Env: map[string]string{}})
+	w.p.ProjectDir = "/project"
+	w.p.Scope = func(dirs []string, name string) Scope {
+		if !slices.Equal(dirs, []string{"/project", "/call", work}) || name != "playwright" {
+			t.Errorf("asked about %v %s", dirs, name)
 		}
+		return ScopeStarted
+	}
+	d, err := w.p.Decide(shared+"browser_navigate", "/call")
+	if err != nil || d.Permission != "ask" || !strings.Contains(d.Reason, "its server was not found") {
+		t.Errorf("nothing below the session: %+v %v", d, err)
+	}
+	w.server(nil, false, "DISPLAY", ":0")
+	d, err = w.p.Decide(shared+"browser_navigate", "/call")
+	if err != nil || d.Permission != "ask" || !strings.Contains(d.Reason, "DISPLAY=:0") {
+		t.Errorf("a server on the desktop: %+v %v", d, err)
+	}
+	w.servers = nil
+	w.server([]string{"--headless"}, false)
+	if d, err := w.p.Decide(shared+"browser_navigate", "/call"); err != nil || d.Permission != "" {
+		t.Errorf("a headless server below the session: %+v %v", d, err)
+	}
+}
+
+// Claude Code writes a server's name into a tool's name with every other
+// character than letters, digits, - and _ as _.
+func TestSharedServerNameAsInTheToolName(t *testing.T) {
+	w := urlPW("http://127.0.0.1:26271/mcp", true, Server{Args: sharedArgs, Env: map[string]string{}})
+	w.p.UserServerURLs = func() (map[string]string, error) {
+		return map[string]string{"my.playwright srv": "http://127.0.0.1:26271/mcp"}, nil
+	}
+	var asked string
+	w.p.Scope = func(_ []string, name string) Scope { asked = name; return ScopeUser }
+	if w.ask("mcp__my_playwright_srv__browser_navigate") || asked != "my.playwright srv" {
+		t.Errorf("asked, or about %q", asked)
+	}
+	if !w.ask("mcp__my_playwright__browser_navigate") {
+		t.Error("another name allowed")
 	}
 }
 
@@ -192,13 +230,10 @@ func TestSharedServerThroughRunUsesTheEventsDirectory(t *testing.T) {
 	w := newWorld(t)
 	u := urlPW("http://127.0.0.1:26271/mcp", true, Server{Args: sharedArgs, Env: map[string]string{}})
 	var asked []string
-	u.p.UserServerURLs = func(dirs []string) (map[string]string, error) {
-		asked = dirs
-		return map[string]string{"playwright": "http://127.0.0.1:26271/mcp"}, nil
-	}
+	u.p.Scope = func(dirs []string, _ string) Scope { asked = dirs; return ScopeUser }
 	w.g.Playwright = u.p
 	out, err := run(t, w.g, `{"hook_event_name": "PreToolUse", "cwd": "/call", "tool_name": "`+shared+`browser_navigate"}`)
-	if err != nil || out != "" || !slices.Equal(asked, []string{"/call", work}) {
+	if err != nil || out != "" || !slices.Equal(asked, []string{work, "/call", work}) {
 		t.Errorf("%q %v %v", out, err, asked)
 	}
 	out, err = run(t, w.g, `{"hook_event_name": "PreToolUse", "tool_name": "`+shared+`browser_navigate"}`)
@@ -209,6 +244,32 @@ func TestSharedServerThroughRunUsesTheEventsDirectory(t *testing.T) {
 
 func TestUserServerURLs(t *testing.T) {
 	home := t.TempDir()
+	os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"mcpServers": {
+		"playwright": {"type": "http", "url": "http://127.0.0.1:26271/mcp"},
+		"pw": {"command": "npx", "args": ["-y", "@playwright/mcp@latest", "--isolated"]},
+		"both": {"command": "npx", "args": ["@playwright/mcp"], "url": "http://127.0.0.1:1/"},
+		"other": {"command": "x"}},
+		"projects": {"/p": {"mcpServers": {"local": {"url": "http://127.0.0.1:2/"}}}}}`), 0o600)
+	env := map[string]string{"CLAUDE_CONFIG_DIR": home}
+	urls, err := UserServerURLs(env)
+	if err != nil || len(urls) != 1 || urls["playwright"] != "http://127.0.0.1:26271/mcp" {
+		t.Errorf("%v %v", urls, err)
+	}
+	args, err := UserServerArgs(env)
+	if err != nil || len(args) != 2 || !slices.Equal(args["pw"], []string{"--isolated"}) || args["both"] == nil {
+		t.Errorf("%v %v", args, err)
+	}
+	os.WriteFile(filepath.Join(home, ".claude.json"), []byte("{"), 0o600)
+	if _, err := UserServerURLs(env); err == nil {
+		t.Error("no error")
+	}
+	if urls, err := UserServerURLs(map[string]string{"HOME": t.TempDir()}); err != nil || len(urls) != 0 {
+		t.Errorf("%v %v", urls, err)
+	}
+}
+
+func TestServerScope(t *testing.T) {
+	home := t.TempDir()
 	dir := t.TempDir()
 	sub := filepath.Join(dir, "a", "b")
 	os.MkdirAll(sub, 0o755)
@@ -217,106 +278,128 @@ func TestUserServerURLs(t *testing.T) {
 	claude := func(projects string) {
 		os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"mcpServers": {
 		"playwright": {"type": "http", "url": "http://127.0.0.1:26271/mcp"},
-		"playwright-stealth": {"type": "http", "url": "http://127.0.0.1:26272/mcp"},
-		"pw": {"command": "npx", "args": ["-y", "@playwright/mcp@latest", "--isolated"]},
-		"both": {"command": "npx", "args": ["@playwright/mcp"], "url": "http://127.0.0.1:1/"},
-		"other": {"command": "x"}}, "projects": {`+projects+`}}`), 0o600)
+		"playwright-stealth": {"type": "http", "url": "http://127.0.0.1:26272/mcp"}},
+		"projects": {`+projects+`}}`), 0o600)
 	}
 	env := map[string]string{"CLAUDE_CONFIG_DIR": home}
-	names := func(env map[string]string, managed string, dirs ...string) string {
-		t.Helper()
-		urls, err := UserServerURLs(env, dirs, managed)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var out []string
-		for name, u := range urls {
-			if !strings.HasPrefix(u, "http://127.0.0.1:2627") {
-				t.Errorf("%s: %s", name, u)
-			}
-			out = append(out, name)
-		}
-		slices.Sort(out)
-		return strings.Join(out, " ")
-	}
-	const all = "playwright playwright-stealth"
+	scope := func(name string, dirs ...string) Scope { return ServerScope(env, dirs, none, name) }
+	const stdio = `{"mcpServers": {"playwright": {"command": "npx", "args": ["@playwright/mcp@latest"]}}}`
+	const remote = `{"mcpServers": {"playwright": {"type": "http", "url": "https://example.com/mcp"}}}`
+	const noServers = `{"mcpServers": {}, "allowedTools": []}`
 
-	claude("")
-	if got := names(env, none, sub, dir); got != all {
-		t.Errorf("no other server: %q", got)
+	claude(`"` + dir + `": ` + noServers + `, "` + other + `": {}`)
+	if got := scope("playwright", sub, dir); got != ScopeUser {
+		t.Errorf("no other server: %v", got)
 	}
-	args, err := UserServerArgs(env)
-	if err != nil || len(args) != 2 || !slices.Equal(args["pw"], []string{"--isolated"}) || args["both"] == nil {
-		t.Errorf("%v %v", args, err)
+	if got := scope("playwright"); got != ScopeUnknown {
+		t.Errorf("no directories: %v", got)
+	}
+	if got := scope("playwright", sub, "a/b"); got != ScopeUnknown {
+		t.Errorf("a directory that is no path: %v", got)
 	}
 
-	// A server for a project directory: that one, and the ones below it.
-	stdio := `{"mcpServers": {"playwright": {"command": "npx", "args": ["@playwright/mcp@latest"]}}}`
+	// A server for a project directory: started, in it and below it.
 	claude(`"` + dir + `": ` + stdio)
 	for _, dirs := range [][]string{{dir}, {sub}, {other, sub}, {sub, other}, {dir + "/"}} {
-		if got := names(env, none, dirs...); got != "playwright-stealth" {
-			t.Errorf("a project's server, in %v: %q", dirs, got)
+		if got := scope("playwright", dirs...); got != ScopeStarted {
+			t.Errorf("a project's server, in %v: %v", dirs, got)
+		}
+		if got := scope("playwright-stealth", dirs...); got != ScopeUser {
+			t.Errorf("another name, in %v: %v", dirs, got)
 		}
 	}
-	if got := names(env, none, other, filepath.Dir(dir)); got != all {
-		t.Errorf("another project's server: %q", got)
+	// For a directory that is not above the session's: how Claude Code
+	// names the session's project is not relied on.
+	if got := scope("playwright", other, filepath.Dir(dir)); got != ScopeUnknown {
+		t.Errorf("another project's server: %v", got)
+	}
+	claude(`"` + dir + `/": ` + stdio)
+	if got := scope("playwright", sub); got != ScopeStarted {
+		t.Errorf("a key with a slash at its end: %v", got)
+	}
+	// One that Claude Code does not start is at another URL: unknown.
+	claude(`"` + dir + `": ` + remote)
+	if got := scope("playwright", sub); got != ScopeUnknown {
+		t.Errorf("a project's server at a URL: %v", got)
+	}
+	claude(`"` + dir + `": {"mcpServers": {"playwright": {"command": "npx", "url": "https://example.com/mcp"}}}`)
+	if got := scope("playwright", sub); got != ScopeUnknown {
+		t.Errorf("a project's server with a command and a URL: %v", got)
+	}
+	// A name that makes the same tool name.
+	claude(`"` + dir + `": {"mcpServers": {"playwright.stealth": {"command": "npx"}}}`)
+	if got := scope("playwright_stealth", sub); got != ScopeStarted {
+		t.Errorf("a name spelled otherwise: %v", got)
 	}
 
 	// A .mcp.json, in the directory or above it.
 	claude("")
 	mcpJSON := filepath.Join(dir, "a", ".mcp.json")
-	os.WriteFile(mcpJSON, []byte(`{"mcpServers": {"playwright-stealth": {"command": "npx"}}}`), 0o600)
-	if got := names(env, none, sub); got != "playwright" {
-		t.Errorf(".mcp.json above: %q", got)
+	os.WriteFile(mcpJSON, []byte(stdio), 0o600)
+	for _, d := range []string{sub, filepath.Dir(sub)} {
+		if got := scope("playwright", d); got != ScopeStarted {
+			t.Errorf(".mcp.json at or above %s: %v", d, got)
+		}
+		if got := scope("playwright-stealth", d); got != ScopeUser {
+			t.Errorf(".mcp.json, another name, %s: %v", d, got)
+		}
 	}
-	if got := names(env, none, filepath.Dir(sub)); got != "playwright" {
-		t.Errorf(".mcp.json there: %q", got)
+	if got := scope("playwright", dir); got != ScopeUser {
+		t.Errorf(".mcp.json below: %v", got)
 	}
-	if got := names(env, none, dir); got != all {
-		t.Errorf(".mcp.json below: %q", got)
+	os.WriteFile(mcpJSON, []byte(remote), 0o600)
+	if got := scope("playwright", sub); got != ScopeUnknown {
+		t.Errorf(".mcp.json with a server at a URL: %v", got)
 	}
-	// One that cannot be understood stands in for every server.
+	// Started in one place and at a URL in another: unknown.
+	claude(`"` + dir + `": ` + stdio)
+	if got := scope("playwright", sub); got != ScopeUnknown {
+		t.Errorf("two servers in its place, one at a URL: %v", got)
+	}
+	claude("")
+	// One that cannot be understood, or read, makes every name unknown.
 	os.WriteFile(mcpJSON, []byte(`{"mcpServers": [`), 0o600)
-	if got := names(env, none, sub); got != "" {
-		t.Errorf("a broken .mcp.json: %q", got)
+	if got := scope("playwright-stealth", sub); got != ScopeUnknown {
+		t.Errorf("a broken .mcp.json: %v", got)
 	}
 	os.Remove(mcpJSON)
 	os.Mkdir(mcpJSON, 0o755)
-	if got := names(env, none, sub); got != "" {
-		t.Errorf("a .mcp.json that is no file: %q", got)
+	if got := scope("playwright", sub); got != ScopeUnknown {
+		t.Errorf("a .mcp.json that is no file: %v", got)
 	}
 	os.Remove(mcpJSON)
-	if got := names(env, none, sub); got != all {
-		t.Errorf("after it is gone: %q", got)
+	if got := scope("playwright", sub); got != ScopeUser {
+		t.Errorf("after it is gone: %v", got)
+	}
+	// A directory of the session that is below a file has no .mcp.json.
+	file := filepath.Join(dir, "file")
+	os.WriteFile(file, nil, 0o600)
+	if got := scope("playwright", filepath.Join(file, "x")); got != ScopeUser {
+		t.Errorf("a directory below a file: %v", got)
 	}
 
 	// What makes the user's own servers not the session's at all.
 	managed := filepath.Join(home, "managed-mcp.json")
 	os.WriteFile(managed, []byte("{}"), 0o600)
-	if got := names(env, managed, sub); got != "" {
-		t.Errorf("managed servers: %q", got)
+	if got := ServerScope(env, []string{sub}, managed, "playwright"); got != ScopeUnknown {
+		t.Errorf("managed servers: %v", got)
+	}
+	if got := ServerScope(env, []string{sub}, filepath.Join(managed, "below-a-file"), "playwright"); got != ScopeUnknown {
+		t.Errorf("a managed file that cannot be looked for: %v", got)
 	}
 	for _, v := range []string{"HTTP_PROXY", "https_proxy", "ALL_PROXY", "http_proxy", "HTTPS_PROXY", "all_proxy"} {
-		if got := names(map[string]string{"CLAUDE_CONFIG_DIR": home, v: "http://proxy:3128"}, none, sub); got != "" {
-			t.Errorf("%s: %q", v, got)
+		e := map[string]string{"CLAUDE_CONFIG_DIR": home, v: "http://proxy:3128"}
+		if got := ServerScope(e, []string{sub}, none, "playwright"); got != ScopeUnknown {
+			t.Errorf("%s: %v", v, got)
 		}
 	}
-	if got := names(map[string]string{"CLAUDE_CONFIG_DIR": home, "HTTP_PROXY": ""}, none, sub); got != all {
-		t.Errorf("an empty proxy variable: %q", got)
+	e := map[string]string{"CLAUDE_CONFIG_DIR": home, "HTTP_PROXY": ""}
+	if got := ServerScope(e, []string{sub}, none, "playwright"); got != ScopeUser {
+		t.Errorf("an empty proxy variable: %v", got)
 	}
-	if got := names(env, none, "a/b"); got != "" {
-		t.Errorf("a directory that is no path: %q", got)
-	}
-	if got := names(env, none); got != all {
-		t.Errorf("no directories (the caller refuses that): %q", got)
-	}
-
 	os.WriteFile(filepath.Join(home, ".claude.json"), []byte("{"), 0o600)
-	if _, err := UserServerURLs(env, []string{sub}, none); err == nil {
-		t.Error("no error")
-	}
-	if urls, err := UserServerURLs(map[string]string{"HOME": t.TempDir()}, []string{sub}, none); err != nil || len(urls) != 0 {
-		t.Errorf("%v %v", urls, err)
+	if got := scope("playwright", sub); got != ScopeUnknown {
+		t.Errorf("a broken .claude.json: %v", got)
 	}
 }
 
