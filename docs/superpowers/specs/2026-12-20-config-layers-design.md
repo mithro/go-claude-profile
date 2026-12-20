@@ -37,8 +37,8 @@ That has three costs, all seen in December 2026:
 - A config can name any key of `settings.json`, any `env` value, and the
   keys of `.claude.json` that are configuration (the user-scope MCP
   servers among them).
-- Configuration is layered, and a later layer overrides or extends an
-  earlier one by a rule that fits what the key means.
+- Configuration is layered (a profile lists its files in order), and a
+  later layer overrides or extends an earlier one by a rule that fits what the key means.
 - `doctor` reports every managed key of every profile that differs from
   the configuration, and says which layer the expected value comes from.
 - `apply` sets the managed keys back and changes nothing else.
@@ -83,8 +83,8 @@ These make the work a failure even if the rest is right:
   commands (`claude mcp add-json`, `claude mcp remove`), as today.
 - A setting takes effect in a session only when Claude Code reads it,
   which for most keys is at start. `apply` does not restart sessions.
-- Committed tiers are public in rcfiles: no secret may be needed there.
-  Anything with a token belongs in the local tier.
+- Committed files are public in rcfiles: no secret may be needed there.
+  Anything with a token belongs in a `.local.json` file.
 
 ## Approaches
 
@@ -105,141 +105,128 @@ more than is needed and more for `doctor` to explain.
 not say where a value came from, and an import would have nowhere to
 write.
 
-**Chosen (the owner's, between A and B):** three fixed tiers, as with
-`~/.ssh/config` and `~/.ssh/config_extra`: a **common** tier and a
-**host** tier that rcfiles installs, and a **local** tier that is never
-committed. Inside a tier, A's model: configs that chain through `from`,
-and a per-profile override. `config.json` does not hold settings: it
-refers to files that look like the ones Claude Code itself uses, and the
-work is merging those files and comparing the result with the files a
-profile really has (the owner's).
+**Chosen (the owner's, B made plain):** a profile's entry lists the
+settings files to load, in order. The files look like the ones Claude
+Code itself uses; claude-profile merges them and compares the result
+with the files the profile really has. Some of the listed files are
+links into rcfiles (shared, or for this host), some are real files that
+are never committed, as with `~/.ssh/config` and `~/.ssh/config_extra`.
+There are no fixed tiers and no `from` chain: the list is the whole
+story, so a profile can leave the usual base out or load another
+profile's files.
 
 ## Design
 
 ### Where configuration lives
 
-```
-~/.config/claude-profile/
-  common/                -> rcfiles (the same on every host)
-  host/                  -> rcfiles, this host's directory
-  local/                 a real directory, never committed
-```
-
-Each tier has the same shape, and every part is optional:
+Everything is under `~/.config/claude-profile/`:
 
 ```
-<tier>/
-  config.json                      claude-profile's own keys, and the references
-  configs/<config>/settings.json   looks like a Claude Code settings.json
-  configs/<config>/claude.json     looks like a .claude.json (managed keys only)
-  configs/<config>/CLAUDE.md
-  profiles/<profile>/settings.json that profile's own overrides
-  profiles/<profile>/claude.json
+config.base.json     -> rcfiles, the same on every host
+config.host.json     -> rcfiles, this host's file
+config.local.json    a real file, never committed
+configs/<config>/settings.base.json   -> rcfiles
+configs/<config>/settings.host.json   -> rcfiles, this host's
+configs/<config>/settings.local.json  real file
+configs/<config>/claude.base.json     (and .host, .local) .claude.json keys
+configs/<config>/CLAUDE.md
+profiles/<profile>/settings.base.json (and .host, .local)
+profiles/<profile>/claude.base.json   (and .host, .local)
 ```
 
-A config's entry in a tier's `config.json` refers to its files by path,
-relative to that tier's directory:
+The names are a convention that rcfiles and `import` follow.
+claude-profile reads only the files a list names.
+
+### The lists (the owner's)
+
+A profile's entry says which files to load, in order:
 
 ```json
-"configs": {
-  "base": {
-    "from": "clean",
-    "settings": "configs/base/settings.json",
-    "global": "configs/base/claude.json",
-    "claude_md": "configs/base/CLAUDE.md"
-  }
-},
 "profiles": {
   "evampire": {
-    "config": "wafer-space",
-    "settings": "profiles/evampire/settings.json"
+    "settings_files": [
+      "configs/base/settings.base.json",
+      "configs/base/settings.host.json",
+      "configs/base/settings.local.json",
+      "profiles/evampire/settings.base.json",
+      "profiles/evampire/settings.host.json",
+      "profiles/evampire/settings.local.json"
+    ]
   }
 }
 ```
 
-`settings`, `global` and `claude_md` are each a path or absent; an
-object where a path is expected (today's inline `settings`) is an error
-that names `config convert`. A path that does not exist is a `doctor`
-failure. The directory names above are where `import` and
-`config convert` put new files, not something the reader assumes: a file
-that no `config.json` refers to is not a layer. [Author's call: explicit
-paths, not directories found by name, from "the config references
-files".]
+- Each file is a plain Claude Code `settings.json` holding only the keys
+  to manage. They are merged in list order, a later file over an
+  earlier one, by the merge rules below. Each file is one layer.
+- A path is relative to `~/.config/claude-profile/`; `~` and absolute
+  paths are allowed.
+- A listed file that does not exist is skipped: most of the time the
+  `.host` and `.local` files are not there. A listed file that is a
+  symbolic link to nothing is an error (a `doctor` failure, and `apply`
+  refuses the profile), as is one that does not parse.
+- Nothing is loaded that the list does not name. A profile that should
+  not have the usual base leaves those lines out; one that should match
+  another profile lists that profile's files.
 
-`config.json` keeps what is claude-profile's own and has no Claude Code
-counterpart: `accounts`, `session_limits`, `display`, `chromes`,
-`tmp_dir`, `link_dir`, `claude_path`, `ignore_profiles`,
-`extra_profiles`, `profiles.<name>` (`account`, `config`,
-`slice_limits`, `session_limits`, `chromes`) and `configs.<name>`
-(`from`, `account`, `exact`, `claude_ai`, `trusted_folders`, `plugins`,
-`links`), plus the three file references above on a config and on a
-profile.
+[Author's calls from here to the end of this section.]
 
-The three `config.json` files are merged common, then host, then local,
-by the same kind of rule as settings: maps (`profiles`, `configs`,
-`chromes`) by entry and then by key, lists that are sets (`accounts`,
-`ignore_profiles`, a profile's `chromes`) by union, everything else
-replaced.
+`global_files` is the same kind of list for the managed keys of
+`.claude.json` (the user-scope MCP servers among them), with files named
+`claude.base.json`, `claude.host.json`, `claude.local.json`.
 
-Commands that record something (`new` and `apply` recording a profile's
-config, `colour`, `chrome`, the picker) write to `local/config.json`
-only. Nothing writes to `common` or `host` except `import` when told to
-(below): they are rcfiles' files.
+`claude_md` names one file, not a list: `CLAUDE.md` is not merged.
 
-### Layers and their order
+**A config gives the default lists.** `configs.<name>` may carry
+`settings_files`, `global_files` and `claude_md`, in which the text
+`<profilename>` stands for the profile's name. A profile with
+`"config": "<name>"` and no list of its own gets the config's, with its
+name filled in, so the six lines are written once per config and not
+once per profile. A list on the profile's entry replaces the config's
+list whole.
 
-A config names its base with `from`: another config, or `clean` (nothing
-but what its own layers give). `from` no longer accepts a profile's name
-or a directory, and the built-in `default` config is removed: no live
-profile is ever a base. A chain ends at a config with `from: "clean"`;
-a cycle is an error naming the configs in it.
+**`from` is removed**, and with it the built-in `default` config: no
+live profile is ever a base. A config's other keys (`account`, `exact`,
+`claude_ai`, `trusted_folders`, `plugins`, `links`) are its own and are
+not inherited from another config.
 
-For profile P whose config C has the chain `base` -> ... -> `C`, the
-layers are merged in this order, later over earlier:
+**`config.json` is split the same way**: `config.base.json`,
+`config.host.json`, `config.local.json`, merged in that order (maps such
+as `profiles`, `configs` and `chromes` by entry and then by key; lists
+that are sets, such as `accounts`, `ignore_profiles`, `plugins` and
+`trusted_folders`, by union; `settings_files` and `global_files`
+replaced whole, since their order matters; everything else replaced).
+Missing is fine, a broken link is an error. It keeps claude-profile's
+own keys: `accounts`, `session_limits`, `display`, `chromes`, `tmp_dir`,
+`link_dir`, `claude_path`, `ignore_profiles`, `extra_profiles`,
+`default_config`, `profiles.<name>` and `configs.<name>`. Commands that
+record something (`new`, `apply` recording a profile's config, `colour`,
+`chrome`, the picker) write to `config.local.json` only.
 
-1. common: `configs/base`, ..., `configs/C`, then `profiles/P`
-2. host: the same
-3. local: the same
+A profile with no lists, of its own or from a config, is unmanaged, as
+now: `doctor` notes it and compares nothing.
 
-So a host always wins over common, and local over both, whatever the
-depth in the chain ("the host config overrides or extends any setting in
-the common one"). A config or profile that a tier's `config.json` gives
-no file for contributes nothing there.
-
-A profile with no config recorded is unmanaged, as now: `doctor` notes
-it and compares nothing.
-
-### What a base used to give, and what a config inherits
+### What a base used to give
 
 [Author's calls, from the builder check.] With no live base, everything
-a base gave is declared in a layer:
+a base gave is declared:
 
-- **`CLAUDE.md`**: the `claude_md` file of the last layer that names
-  one, in the layer order above; a profile's entry may name one too. No
-  layer names one: the profile's `CLAUDE.md` is unmanaged and left as it
-  is.
+- **`CLAUDE.md`**: the `claude_md` file. None named: the profile's
+  `CLAUDE.md` is unmanaged and left as it is.
 - **Links** for `skills/`, `agents/`, `commands/`, `output-styles/`: the
-  `links` of `config.json`, nothing implied. A link the configuration no
+  `links` of the config, nothing implied. A link the configuration no
   longer gives is left where it is (see "No memory of earlier applies").
-- **Marketplace sources**: `extraKnownMarketplaces` in a layer's
-  `settings.json`, the only source there is now.
+- **Marketplace sources**: `extraKnownMarketplaces` in a settings file,
+  the only source there is now.
+- **MCP servers**: `mcpServers` in a `global_files` file.
 
-`config convert` snapshots all three from `~/.claude` into the new
-`base` config: its `CLAUDE.md` (as a `links` entry when it is a link,
-else a copy), one `links` entry per entry of the four directories, and
-the sources of `plugins/known_marketplaces.json` as
-`extraKnownMarketplaces`.
-
-A config's own keys in `config.json` follow the `from` chain and the
-tiers by the same rules: `plugins` and `trusted_folders` are sets,
-`links` is by entry (`null` drops one), `exact` and `claude_ai` are
-replaced by the later layer that names them. `account` is not
-inherited: it is what `new` logs in with for that one config.
+`config convert` snapshots all of these from `~/.claude` into the new
+`base` config.
 
 **`new` with no config named** uses, in order: the config named after
-the profile, the one named after its account, then `default_config`, a
-new top-level key of `config.json` (the common tier sets it to `base`).
-None of them: an error listing the configs. `clean` stays built in.
+the profile, the one named after its account, then `default_config`
+(`config.base.json` sets it to `base`). None of them: an error listing
+the configs. `clean` stays built in: no lists, nothing managed.
 
 ### What "managed" means
 
@@ -301,13 +288,13 @@ imports nothing and says so, naming `apply` as the way to put it back.
 
 ### What of `.claude.json`
 
-`claude.json` in a layer names top-level keys of the profile's
+A `global_files` file names top-level keys of the profile's
 `.claude.json`. Allowed:
 
 - `mcpServers`: the user-scope servers, by entry. Applied with
   `claude mcp add-json` and `claude mcp remove`; a server that differs
   is removed and added again, as today. With this, the servers are
-  declared in a layer and no longer copied from a base's
+  declared in a file and no longer copied from a base's
   `.claude.json`.
 - Any other top-level key whose value is a string, number or boolean
   (`theme`, `editorMode`, `autoUpdates`, `remoteDialogSeen`, ...), by
@@ -321,11 +308,11 @@ stay as they are (derived, not declared).
 
 ### Commands
 
-- **`doctor`**: for each profile with a config, one failure per managed
-  key that differs, as now, plus where the expected value comes from
-  (`host configs/base`). Values under `env` and MCP definitions are named
-  and not shown. A layer file that does not parse, an unknown config in
-  `from`, a cycle, or a refused `claude.json` key is a failure of its
+- **`doctor`**: for each profile with lists, one failure per managed
+  key that differs, as now, plus the file the expected value comes from
+  (`configs/base/settings.host.json`). Values under `env` and MCP definitions are named
+  and not shown. A listed file that is a broken link or does not parse,
+  an unknown config, or a refused `.claude.json` key is a failure of its
   own.
 - **`apply [--dry-run] PROFILE`**: reads the profile's `settings.json`,
   sets the managed keys to their expected values, writes it back with
@@ -333,50 +320,56 @@ stay as they are (derived, not declared).
   old file as `settings.json.before-apply`. Then the `.claude.json`
   keys, MCP servers, links, plugins, `CLAUDE.md` and trusted folders as
   today. `~/.claude` is no longer refused.
-- **`import PROFILE KEY... [--tier local|host|common] [--config NAME]`**:
-  copies the profile's current value of each KEY into a layer: by
-  default the profile's own override in the local tier; with `--config`
-  into that config's layer; with `--tier` into another tier. KEY is a
-  path with the file it is in: `settings:model`,
+- **`import PROFILE KEY... [--file PATH]`**: copies the profile's
+  current value of each KEY into one of the files in the profile's
+  list: by default the last one (by convention
+  `profiles/<profile>/settings.local.json`, created if missing); with
+  `--file`, the listed file named. A file not in the list is refused.
+  KEY is a path with the file it is in: `settings:model`,
   `settings:modelSettings.claude-opus-5-5.autoCompactWindow`,
   `settings:env.CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS`,
   `global:mcpServers.playwright`. `import --drift PROFILE` imports every
   key `doctor` reports as different for that profile. It prints the file
   it wrote and the keys, never a value under `env` or an MCP definition.
-  Writing to `common` or `host` writes through the link into the rcfiles
+  Writing to a file that is a link writes through it into the rcfiles
   checkout; committing there is the owner's step.
 - **`show --expected PROFILE`**: the merged managed settings as one
   `settings.json`-shaped document (and `--expected-global` for the
   other), with `env` values and MCP definitions replaced by a
   placeholder. This is the answer to "what does claude-profile want
   this profile to have".
-- **`config convert`**: reads today's `~/.config/claude-profile/config.json`
-  and writes the tiered form: every config's `settings` becomes a
-  `configs/<name>/settings.json` with a reference to it, all into
-  `local/`, to be moved into rcfiles by hand. A config with `from: "default"` is given a new
-  config `base` as its base, made from what `~/.claude` has at that
-  moment (its `settings.json` and its user-scope MCP servers), which is
-  the one time a live profile is read as a source. The old file is
-  renamed, not removed.
+- **`config convert`**: reads today's `config.json` and writes the new
+  form, all as real files (`config.local.json`, and each config's
+  `settings` as `configs/<name>/settings.local.json` with the default
+  lists), to be moved into rcfiles by hand. A new config `base` is made
+  from what `~/.claude` has at that moment (its `settings.json`, its
+  user-scope MCP servers and the rest of "What a base used to give"),
+  and every converted config's lists start with `base`'s files where it
+  had `from: "default"`. This is the one time a live profile is read as
+  a source. The old file is renamed, not removed.
 
 ### rcfiles and dot-claude
 
-- rcfiles gains `claude-profile/common/` and
-  `claude-profile/hosts/<hostname>/`, and `setup.sh` links them to
-  `~/.config/claude-profile/common` and `host`. `hostname` is
-  `hostname -f` without `.mithis.com`.
+- rcfiles gains a `claude-profile/` tree with the same relative paths
+  as `~/.config/claude-profile/` (`config.base.json`,
+  `configs/base/settings.base.json`, ...), and
+  `claude-profile/hosts/<hostname>/` holding that host's
+  `config.host.json` and `*.host.json` files. `setup.sh` links each file
+  to its place. `hostname` is `hostname -f` without `.mithis.com`. A
+  file later removed from rcfiles leaves a broken link, which `doctor`
+  reports.
 - The shared Playwright servers (`http://127.0.0.1:26271/mcp`,
-  `:26272/mcp`) are declared once, in
-  `common/configs/base/claude.json`. A host without the headed server
-  (big-storage has no display) declares `playwright-stealth` absent in
-  its host tier, so profiles that already have it lose it.
+  `:26272/mcp`) are declared once, in `configs/base/claude.base.json`.
+  A host without the headed server (big-storage has no display)
+  declares `playwright-stealth` absent for itself, so profiles that
+  already have it lose it.
 - `setup.sh` loses `claude_mcp_http`, `claude_plugin_disable`,
   `claude_config_dirs` and `claude_in`; `claude-profile-config.py` is
   removed. After installing, `setup.sh` runs `claude-profile doctor`
   and prints its failures; it does not run `apply`.
 - dot-claude stops linking `~/.claude/settings.json` to its checkout:
   `~/.claude` gets a real file, managed like every profile's. Its
-  `settings.json` content becomes `common/configs/base/settings.json`
+  `settings.json` content becomes `configs/base/settings.base.json`
   in rcfiles (or stays in dot-claude and is linked from there: the
   builder's choice, one place only).
 
@@ -384,10 +377,10 @@ stay as they are (derived, not declared).
 
 Three stages, each usable on its own:
 
-1. **go-claude-profile**: tiers, chains, merge rules, managed-keys-only
-   `doctor` and `apply`, `claude.json` layers, `import`,
+1. **go-claude-profile**: the file lists, merge rules, managed-keys-only
+   `doctor` and `apply`, `global_files`, `import`,
    `show --expected`, `config convert`; a release.
-2. **rcfiles and dot-claude**: the tier directories, the `setup.sh`
+2. **rcfiles and dot-claude**: the `claude-profile/` tree, the `setup.sh`
    changes, the declared MCP servers.
 3. **The fleet** (x1c-work, big-storage, ten64.welland, desktop.buddy,
    the Amazon instance): upgrade, convert, give every profile a config
@@ -401,8 +394,8 @@ Three stages, each usable on its own:
 
 - How a layer says "this key must be absent" and "take this member out
   of a set an earlier layer gave", given that layer files must stay
-  plain `settings.json`. A small `remove` list in the tier's
-  `config.json` beside the config or profile entry is the suggestion.
+  plain `settings.json`. A small `remove` list on the config or profile
+  entry in `config.*.json` is the suggestion.
   This is needed, not optional: with no record of earlier applies it is
   the only way to clear a leftover on every host.
 - The exact text of `doctor`'s lines and of `import`'s output.
