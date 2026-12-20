@@ -19,11 +19,15 @@ const shared = "mcp__playwright__"
 
 var sharedArgs = []string{"--headless", "--isolated", "--host", "127.0.0.1", "--port", "26371"}
 
-// urlPW is newPW with the user's server "playwright" at URL and what
-// listens on port 26271.
+// work is the directory the test sessions run in.
+const work = "/work"
+
+// urlPW is newPW with the user's server "playwright" at URL, what listens
+// on port 26271, and a Claude Code that runs in work.
 func urlPW(url string, ok bool, listening ...Server) *pw {
 	w := newPW()
-	w.p.UserServerURLs = func() (map[string]string, error) { return map[string]string{"playwright": url}, nil }
+	w.p.UserServerURLs = func([]string) (map[string]string, error) { return map[string]string{"playwright": url}, nil }
+	w.p.Session = func() (Session, bool) { return Session{Args: []string{"claude", "--resume", "x"}, Cwd: work}, true }
 	w.p.Listeners = func(port int) ([]Server, bool) {
 		if port != 26271 {
 			return nil, false
@@ -64,7 +68,7 @@ func TestSharedServerOnAVirtualDisplayAllowed(t *testing.T) {
 func TestSharedServerOnTheDesktopAsks(t *testing.T) {
 	for _, env := range []map[string]string{{"DISPLAY": ":0"}, {}, {"DISPLAY": ":97", "WAYLAND_DISPLAY": "wayland-0"}} {
 		w := urlPW("http://127.0.0.1:26271/mcp", true, Server{Args: stealth, Env: env})
-		d, _ := w.p.Decide(shared + "browser_navigate")
+		d, _ := w.p.Decide(shared+"browser_navigate", work)
 		if d.Permission != "ask" || !strings.Contains(d.Reason, "DISPLAY=") {
 			t.Errorf("%v: %+v", env, d)
 		}
@@ -103,7 +107,7 @@ func TestSharedServerNotEstablishedAsks(t *testing.T) {
 		"not a URL":            urlPW("://", true, headless),
 		"127.0.0.1 as a label": urlPW("http://127.0.0.1.example.com:26271/mcp", true, headless),
 	} {
-		d, err := w.p.Decide(shared + "browser_navigate")
+		d, err := w.p.Decide(shared+"browser_navigate", work)
 		if err != nil || d.Permission != "ask" || !strings.Contains(d.Reason, "desktop") {
 			t.Errorf("%s: %+v %v", name, d, err)
 		}
@@ -135,27 +139,183 @@ func TestLoopbackPort(t *testing.T) {
 	}
 }
 
+// The user's own server is not the session's when the session may have
+// another of its name, or when which servers it has cannot be told: the
+// call is then judged by the servers below the session, as before.
+func TestSharedServerNotTheSessionsFallsBackToItsChildren(t *testing.T) {
+	headless := Server{Args: sharedArgs, Env: map[string]string{}}
+	session := func(args ...string) func() (Session, bool) {
+		return func() (Session, bool) { return Session{Args: append([]string{"claude"}, args...), Cwd: work}, true }
+	}
+	for name, change := range map[string]func(w *pw) string{
+		"Claude Code not found": func(w *pw) string {
+			w.p.Session = func() (Session, bool) { return Session{}, false }
+			return work
+		},
+		"nothing to find Claude Code with": func(w *pw) string { w.p.Session = nil; return work },
+		"Claude Code's directory not known": func(w *pw) string {
+			w.p.Session = func() (Session, bool) { return Session{Args: []string{"claude"}}, true }
+			return work
+		},
+		"the call's directory not known":  func(w *pw) string { return "" },
+		"the call's directory not a path": func(w *pw) string { return "work" },
+		"--mcp-config":                    func(w *pw) string { w.p.Session = session("--mcp-config", "x.json"); return work },
+		"--mcp-config=":                   func(w *pw) string { w.p.Session = session("--mcp-config=x.json"); return work },
+		"--strict-mcp-config":             func(w *pw) string { w.p.Session = session("--strict-mcp-config"); return work },
+		"another server of the name in the session's directories": func(w *pw) string {
+			w.p.UserServerURLs = func(dirs []string) (map[string]string, error) {
+				if !slices.Equal(dirs, []string{"/call", work}) {
+					t.Errorf("asked about %v", dirs)
+				}
+				return map[string]string{}, nil
+			}
+			return "/call"
+		},
+	} {
+		w := urlPW("http://127.0.0.1:26271/mcp", true, headless)
+		cwd := change(w)
+		// Nothing below the session: not found, so it asks.
+		d, err := w.p.Decide(shared+"browser_navigate", cwd)
+		if err != nil || d.Permission != "ask" || !strings.Contains(d.Reason, "its server was not found") {
+			t.Errorf("%s: %+v %v", name, d, err)
+		}
+		// The server that Claude Code started for the name, on the desktop.
+		w.server(nil, false, "DISPLAY", ":0")
+		d, err = w.p.Decide(shared+"browser_navigate", cwd)
+		if err != nil || d.Permission != "ask" || !strings.Contains(d.Reason, "DISPLAY=:0") {
+			t.Errorf("%s, with a server on the desktop: %+v %v", name, d, err)
+		}
+	}
+}
+
+func TestSharedServerThroughRunUsesTheEventsDirectory(t *testing.T) {
+	w := newWorld(t)
+	u := urlPW("http://127.0.0.1:26271/mcp", true, Server{Args: sharedArgs, Env: map[string]string{}})
+	var asked []string
+	u.p.UserServerURLs = func(dirs []string) (map[string]string, error) {
+		asked = dirs
+		return map[string]string{"playwright": "http://127.0.0.1:26271/mcp"}, nil
+	}
+	w.g.Playwright = u.p
+	out, err := run(t, w.g, `{"hook_event_name": "PreToolUse", "cwd": "/call", "tool_name": "`+shared+`browser_navigate"}`)
+	if err != nil || out != "" || !slices.Equal(asked, []string{"/call", work}) {
+		t.Errorf("%q %v %v", out, err, asked)
+	}
+	out, err = run(t, w.g, `{"hook_event_name": "PreToolUse", "tool_name": "`+shared+`browser_navigate"}`)
+	if err != nil || !strings.Contains(out, `"permissionDecision":"ask"`) {
+		t.Errorf("without a directory: %q %v", out, err)
+	}
+}
+
 func TestUserServerURLs(t *testing.T) {
 	home := t.TempDir()
-	os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"mcpServers": {
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "a", "b")
+	os.MkdirAll(sub, 0o755)
+	other := t.TempDir()
+	none := filepath.Join(home, "no-such-file")
+	claude := func(projects string) {
+		os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"mcpServers": {
 		"playwright": {"type": "http", "url": "http://127.0.0.1:26271/mcp"},
+		"playwright-stealth": {"type": "http", "url": "http://127.0.0.1:26272/mcp"},
 		"pw": {"command": "npx", "args": ["-y", "@playwright/mcp@latest", "--isolated"]},
 		"both": {"command": "npx", "args": ["@playwright/mcp"], "url": "http://127.0.0.1:1/"},
-		"other": {"command": "x"}}}`), 0o600)
+		"other": {"command": "x"}}, "projects": {`+projects+`}}`), 0o600)
+	}
 	env := map[string]string{"CLAUDE_CONFIG_DIR": home}
-	urls, err := UserServerURLs(env)
-	if err != nil || len(urls) != 1 || urls["playwright"] != "http://127.0.0.1:26271/mcp" {
-		t.Errorf("%v %v", urls, err)
+	names := func(env map[string]string, managed string, dirs ...string) string {
+		t.Helper()
+		urls, err := UserServerURLs(env, dirs, managed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for name, u := range urls {
+			if !strings.HasPrefix(u, "http://127.0.0.1:2627") {
+				t.Errorf("%s: %s", name, u)
+			}
+			out = append(out, name)
+		}
+		slices.Sort(out)
+		return strings.Join(out, " ")
+	}
+	const all = "playwright playwright-stealth"
+
+	claude("")
+	if got := names(env, none, sub, dir); got != all {
+		t.Errorf("no other server: %q", got)
 	}
 	args, err := UserServerArgs(env)
 	if err != nil || len(args) != 2 || !slices.Equal(args["pw"], []string{"--isolated"}) || args["both"] == nil {
 		t.Errorf("%v %v", args, err)
 	}
+
+	// A server for a project directory: that one, and the ones below it.
+	stdio := `{"mcpServers": {"playwright": {"command": "npx", "args": ["@playwright/mcp@latest"]}}}`
+	claude(`"` + dir + `": ` + stdio)
+	for _, dirs := range [][]string{{dir}, {sub}, {other, sub}, {sub, other}, {dir + "/"}} {
+		if got := names(env, none, dirs...); got != "playwright-stealth" {
+			t.Errorf("a project's server, in %v: %q", dirs, got)
+		}
+	}
+	if got := names(env, none, other, filepath.Dir(dir)); got != all {
+		t.Errorf("another project's server: %q", got)
+	}
+
+	// A .mcp.json, in the directory or above it.
+	claude("")
+	mcpJSON := filepath.Join(dir, "a", ".mcp.json")
+	os.WriteFile(mcpJSON, []byte(`{"mcpServers": {"playwright-stealth": {"command": "npx"}}}`), 0o600)
+	if got := names(env, none, sub); got != "playwright" {
+		t.Errorf(".mcp.json above: %q", got)
+	}
+	if got := names(env, none, filepath.Dir(sub)); got != "playwright" {
+		t.Errorf(".mcp.json there: %q", got)
+	}
+	if got := names(env, none, dir); got != all {
+		t.Errorf(".mcp.json below: %q", got)
+	}
+	// One that cannot be understood stands in for every server.
+	os.WriteFile(mcpJSON, []byte(`{"mcpServers": [`), 0o600)
+	if got := names(env, none, sub); got != "" {
+		t.Errorf("a broken .mcp.json: %q", got)
+	}
+	os.Remove(mcpJSON)
+	os.Mkdir(mcpJSON, 0o755)
+	if got := names(env, none, sub); got != "" {
+		t.Errorf("a .mcp.json that is no file: %q", got)
+	}
+	os.Remove(mcpJSON)
+	if got := names(env, none, sub); got != all {
+		t.Errorf("after it is gone: %q", got)
+	}
+
+	// What makes the user's own servers not the session's at all.
+	managed := filepath.Join(home, "managed-mcp.json")
+	os.WriteFile(managed, []byte("{}"), 0o600)
+	if got := names(env, managed, sub); got != "" {
+		t.Errorf("managed servers: %q", got)
+	}
+	for _, v := range []string{"HTTP_PROXY", "https_proxy", "ALL_PROXY", "http_proxy", "HTTPS_PROXY", "all_proxy"} {
+		if got := names(map[string]string{"CLAUDE_CONFIG_DIR": home, v: "http://proxy:3128"}, none, sub); got != "" {
+			t.Errorf("%s: %q", v, got)
+		}
+	}
+	if got := names(map[string]string{"CLAUDE_CONFIG_DIR": home, "HTTP_PROXY": ""}, none, sub); got != all {
+		t.Errorf("an empty proxy variable: %q", got)
+	}
+	if got := names(env, none, "a/b"); got != "" {
+		t.Errorf("a directory that is no path: %q", got)
+	}
+	if got := names(env, none); got != all {
+		t.Errorf("no directories (the caller refuses that): %q", got)
+	}
+
 	os.WriteFile(filepath.Join(home, ".claude.json"), []byte("{"), 0o600)
-	if _, err := UserServerURLs(env); err == nil {
+	if _, err := UserServerURLs(env, []string{sub}, none); err == nil {
 		t.Error("no error")
 	}
-	if urls, err := UserServerURLs(map[string]string{"HOME": t.TempDir()}); err != nil || len(urls) != 0 {
+	if urls, err := UserServerURLs(map[string]string{"HOME": t.TempDir()}, []string{sub}, none); err != nil || len(urls) != 0 {
 		t.Errorf("%v %v", urls, err)
 	}
 }
@@ -169,10 +329,26 @@ type fakeProc struct {
 	tcp6 []string
 }
 
+// netns is the network namespace of the fake /proc's reader and of its
+// processes.
+const netns = "net:[4026531840]"
+
 func newFakeProc(t *testing.T) *fakeProc {
 	f := &fakeProc{t: t, root: t.TempDir()}
 	os.MkdirAll(filepath.Join(f.root, "net"), 0o755)
+	os.MkdirAll(filepath.Join(f.root, "self", "ns"), 0o755)
+	os.Symlink(netns, filepath.Join(f.root, "self", "ns", "net"))
 	return f
+}
+
+// namespace puts the process in the network namespace ns; "": it cannot
+// be read.
+func (f *fakeProc) namespace(pid int, ns string) {
+	link := filepath.Join(f.root, strconv.Itoa(pid), "ns", "net")
+	os.Remove(link)
+	if ns != "" {
+		os.Symlink(ns, link)
+	}
 }
 
 // listen adds a socket in state st (0A: listening) on addr, in the form of
@@ -194,9 +370,12 @@ func (f *fakeProc) listen(addr string, port, inode int, st string) {
 // and the sockets with these inodes open.
 func (f *fakeProc) process(pid int, argv []string, env []string, inodes ...int) {
 	dir := filepath.Join(f.root, strconv.Itoa(pid))
+	os.RemoveAll(dir)
 	if err := os.MkdirAll(filepath.Join(dir, "fd"), 0o755); err != nil {
 		f.t.Fatal(err)
 	}
+	os.Mkdir(filepath.Join(dir, "ns"), 0o755)
+	f.namespace(pid, netns)
 	os.WriteFile(filepath.Join(dir, "cmdline"), []byte(strings.Join(argv, "\x00")+"\x00"), 0o644)
 	os.WriteFile(filepath.Join(dir, "environ"), []byte(strings.Join(env, "\x00")+"\x00"), 0o644)
 	os.Symlink("/dev/null", filepath.Join(dir, "fd", "0"))
@@ -245,10 +424,7 @@ func TestListenersThroughTheSocketProxy(t *testing.T) {
 func TestListenersFromRealPlaywrightDecision(t *testing.T) {
 	f := socketActivated(t)
 	p := Proc{Root: f.root}
-	w := newPW()
-	w.p.UserServerURLs = func() (map[string]string, error) {
-		return map[string]string{"playwright": "http://127.0.0.1:26271/mcp"}, nil
-	}
+	w := urlPW("http://127.0.0.1:26271/mcp", false)
 	w.p.Listeners = p.Listeners
 	if w.ask(shared + "browser_navigate") {
 		t.Error("asked")
@@ -291,6 +467,40 @@ func TestListenersNotEstablished(t *testing.T) {
 		},
 		"a playwright-mcp that is not the program": func(f *fakeProc) {
 			f.process(30, []string{"node", "x.js", "playwright-mcp", "--headless"}, nil, 200)
+		},
+		"a holder without a command line, beside the proxy": func(f *fakeProc) {
+			f.process(50, nil, nil, 100)
+			os.WriteFile(filepath.Join(f.root, "50", "cmdline"), nil, 0o644)
+		},
+		"a second proxy that leads nowhere, beside the first": func(f *fakeProc) {
+			f.process(50, []string{"systemd-socket-proxyd", "127.0.0.1:9"}, nil, 100)
+		},
+		"another systemd program holds the socket too": func(f *fakeProc) {
+			f.process(50, []string{"/usr/bin/systemd-socket-activate", "-l", "26271", "x"}, nil, 100)
+		},
+		"a second socket that only the manager holds": func(f *fakeProc) {
+			f.listen(lo4, 26271, 400, "0A")
+			f.process(10, manager, nil, 100, 400)
+		},
+		"a second socket of a program that calls itself systemd": func(f *fakeProc) {
+			f.listen(lo4, 26271, 400, "0A")
+			f.process(50, []string{"systemd"}, nil, 400)
+		},
+		"a socket of the server's that only the manager holds": func(f *fakeProc) {
+			f.listen(lo4, 26371, 600, "0A")
+			f.process(10, manager, nil, 100, 600)
+		},
+		"a listening socket without an inode": func(f *fakeProc) {
+			f.listen(lo4, 26271, 0, "0A")
+		},
+		"the proxy is in another network namespace": func(f *fakeProc) {
+			f.namespace(20, "net:[4026532999]")
+		},
+		"the proxy's network namespace cannot be read": func(f *fakeProc) {
+			f.namespace(20, "")
+		},
+		"this process's network namespace cannot be read": func(f *fakeProc) {
+			os.Remove(filepath.Join(f.root, "self", "ns", "net"))
 		},
 	} {
 		f := socketActivated(t)
@@ -336,6 +546,77 @@ func TestListenersOnIPv6AndEveryAddress(t *testing.T) {
 		if got, ok := (Proc{Root: f.root}).Listeners(26371); !ok || len(got) != 1 {
 			t.Errorf("%s: %+v %v", addr, got, ok)
 		}
+	}
+}
+
+// What does not listen on the port is not looked at, whoever holds it.
+func TestListenersIgnoreSocketsThatDoNotListen(t *testing.T) {
+	f := socketActivated(t)
+	f.listen(lo4, 26271, 700, "01")
+	f.listen(lo4, 26271, 701, "01")
+	f.process(50, []string{"curl", "http://127.0.0.1:26271/mcp"}, nil, 700)
+	f.listen(lo4, 26371, 702, "06")
+	if got, ok := (Proc{Root: f.root}).Listeners(26271); !ok || len(got) != 1 {
+		t.Errorf("%+v %v", got, ok)
+	}
+}
+
+func TestListenersProxyOptions(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		ok   bool
+	}{
+		{[]string{"127.0.0.1:26371"}, true},
+		{[]string{"--exit-idle-time=30min", "127.0.0.1:26371"}, true},
+		{[]string{"--exit-idle-time", "30min", "127.0.0.1:26371"}, true},
+		{[]string{"-c", "5", "localhost:26371"}, true},
+		{[]string{"--connections-max", "5", "[::1]:26371", "--exit-idle-time", "1h"}, true},
+		{[]string{"--connections-max=5", "127.0.0.1:26371"}, true},
+		{[]string{"--exit-idle-time", "127.0.0.1:26371"}, false},
+		{[]string{"-c", "5"}, false},
+		{[]string{"--unknown", "5", "127.0.0.1:26371"}, false},
+		{[]string{"127.0.0.1:26371", "extra"}, false},
+		{[]string{"26371"}, false},
+		{[]string{"127.0.0.1:0"}, false},
+		{nil, false},
+	} {
+		f := socketActivated(t)
+		f.process(20, append([]string{"/usr/lib/systemd/systemd-socket-proxyd"}, tc.args...), nil, 100)
+		if got, ok := (Proc{Root: f.root}).Listeners(26271); ok != tc.ok || (ok && len(got) != 1) {
+			t.Errorf("%v: %+v %v", tc.args, got, ok)
+		}
+	}
+}
+
+// stat writes the part of /proc/<pid>/stat that names the parent.
+func (f *fakeProc) stat(pid, ppid int) {
+	os.WriteFile(filepath.Join(f.root, strconv.Itoa(pid), "stat"),
+		[]byte(fmt.Sprintf("%d (a b) c) S %d 1 1 0\n", pid, ppid)), 0o644)
+}
+
+func TestSessionFromProc(t *testing.T) {
+	f := newFakeProc(t)
+	f.process(5, []string{"/home/u/.local/bin/claude", "--resume", "x"}, nil)
+	f.process(6, []string{"sh", "-c", "guard.sh"}, nil)
+	f.process(7, []string{"bash"}, nil)
+	f.stat(5, 7)
+	f.stat(6, 5)
+	f.stat(7, 1)
+	os.Symlink("/work/project", filepath.Join(f.root, "5", "cwd"))
+	s, ok := Proc{Root: f.root, PPID: 6}.Session()
+	if !ok || s.Cwd != "/work/project" || !slices.Equal(s.Args, []string{"/home/u/.local/bin/claude", "--resume", "x"}) {
+		t.Errorf("%+v %v", s, ok)
+	}
+	if s, ok := (Proc{Root: f.root, PPID: 7}).Session(); ok {
+		t.Errorf("no Claude Code above the shell: %+v", s)
+	}
+	os.Remove(filepath.Join(f.root, "5", "cwd"))
+	if s, ok := (Proc{Root: f.root, PPID: 6}).Session(); ok {
+		t.Errorf("its directory cannot be read: %+v", s)
+	}
+	os.Symlink("work", filepath.Join(f.root, "5", "cwd"))
+	if s, ok := (Proc{Root: f.root, PPID: 6}).Session(); ok {
+		t.Errorf("its directory is no path: %+v", s)
 	}
 }
 
@@ -395,10 +676,7 @@ func TestRealListener(t *testing.T) {
 	if !ok || len(got) != 1 || !slices.Equal(got[0].Args, mcpArgs) || got[0].Env["DISPLAY"] != ":77" {
 		t.Fatalf("%+v %v", got, ok)
 	}
-	w := newPW()
-	w.p.UserServerURLs = func() (map[string]string, error) {
-		return map[string]string{"playwright": fmt.Sprintf("http://127.0.0.1:%d/mcp", port)}, nil
-	}
+	w := urlPW(fmt.Sprintf("http://127.0.0.1:%d/mcp", port), false)
 	w.p.Listeners = p.Listeners
 	if w.ask(shared + "browser_navigate") {
 		t.Error("asked about a headless server")

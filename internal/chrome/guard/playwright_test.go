@@ -46,7 +46,7 @@ func (w *pw) server(args []string, opened bool, env ...string) {
 }
 
 func (w *pw) ask(tool string) bool {
-	d, err := w.p.Decide(tool)
+	d, err := w.p.Decide(tool, work)
 	if err != nil {
 		panic(err)
 	}

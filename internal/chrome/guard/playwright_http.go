@@ -1,14 +1,19 @@
 package guard
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/mithro/go-claude-profile/internal/chromeproc"
 )
@@ -17,6 +22,114 @@ import (
 // shared one that the user registered with a URL (`"type": "http"`), such
 // as a socket-activated systemd user service. It is no child of Claude
 // Code, so it is found through the port it listens on.
+
+// ManagedMCP is where an administrator sets the MCP servers of every user
+// of the machine. With it, the user's own are not what a session gets.
+const ManagedMCP = "/etc/claude-code/managed-mcp.json"
+
+// Session is a session's Claude Code: its command line, and the directory
+// it runs in.
+type Session struct {
+	Args []string
+	Cwd  string
+}
+
+// Session reads this session's Claude Code; ok is false when it is not
+// found or its directory cannot be read.
+func (p Proc) Session() (Session, bool) {
+	pid := p.ClaudePID(p.tree())
+	if pid == 0 {
+		return Session{}, false
+	}
+	a := argv(p.read(pid, "cmdline"))
+	cwd, err := os.Readlink(filepath.Join(p.Root, strconv.Itoa(pid), "cwd"))
+	if len(a) == 0 || err != nil || !filepath.IsAbs(cwd) {
+		return Session{}, false
+	}
+	return Session{Args: a, Cwd: cwd}, true
+}
+
+// scopeDirs lists the directories whose MCP servers this session may have
+// in place of the user's own: the one the call was made in and the one
+// Claude Code runs in. ok is false when the user's own servers cannot be
+// trusted to be the session's: Claude Code is not found, a directory is
+// not known, or the command line names MCP servers itself.
+func (p *Playwright) scopeDirs(cwd string) (dirs []string, ok bool) {
+	if p.Session == nil || !filepath.IsAbs(cwd) {
+		return nil, false
+	}
+	s, ok := p.Session()
+	if !ok || !filepath.IsAbs(s.Cwd) {
+		return nil, false
+	}
+	for _, a := range s.Args {
+		if k, _, _ := strings.Cut(a, "="); k == "--mcp-config" || k == "--strict-mcp-config" {
+			return nil, false
+		}
+	}
+	return []string{cwd, s.Cwd}, true
+}
+
+// proxyVars send HTTP requests somewhere else than where their URL says.
+var proxyVars = []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"}
+
+// UserServerURLs maps the user's own MCP servers that Claude Code reaches
+// at a URL, and does not start, to that URL, for a session that works in
+// dirs. A server is left out when the session may have another of its name
+// in its place, which Claude Code prefers to the user's own: one for a
+// project directory in .claude.json, or one in a .mcp.json, of one of dirs
+// or a directory above it. None is returned when that cannot be told (a
+// .mcp.json that cannot be read), when the file managed exists, and when
+// the environment sends HTTP requests through a proxy.
+func UserServerURLs(env map[string]string, dirs []string, managed string) (map[string]string, error) {
+	cfg, err := readClaudeJSON(env)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	if _, err := os.Lstat(managed); !errors.Is(err, fs.ErrNotExist) {
+		return out, nil
+	}
+	for _, v := range proxyVars {
+		if env[v] != "" {
+			return out, nil
+		}
+	}
+	shadowed := map[string]bool{}
+	for _, dir := range dirs {
+		if !filepath.IsAbs(dir) {
+			return out, nil
+		}
+		for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
+			for name := range cfg.Projects[d].MCPServers {
+				shadowed[name] = true
+			}
+			data, err := os.ReadFile(filepath.Join(d, ".mcp.json"))
+			if err == nil {
+				var f struct {
+					MCPServers map[string]json.RawMessage `json:"mcpServers"`
+				}
+				if json.Unmarshal(data, &f) != nil {
+					return out, nil
+				}
+				for name := range f.MCPServers {
+					shadowed[name] = true
+				}
+			} else if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+				return out, nil
+			}
+			if d == filepath.Dir(d) {
+				break
+			}
+		}
+	}
+	for name, s := range cfg.MCPServers {
+		if s.URL != "" && s.Command == "" && !shadowed[name] {
+			out[name] = s.URL
+		}
+	}
+	return out, nil
+}
 
 // maxProxyHops is how many systemd-socket-proxyd are followed from the
 // URL's port to the server: one is the socket-activated set-up, the second
@@ -84,10 +197,12 @@ func (p *Playwright) decideURL(name, raw string) Decision {
 	return ask(strings.Join(where, ", "))
 }
 
-// listening maps the inode of each TCP socket that listens on port, on an
-// address that a connection to this machine's loopback reaches, to true.
-func (p Proc) listening(port int) map[string]bool {
-	out := map[string]bool{}
+// listening lists the inodes of the TCP sockets that listen on port, on
+// any address: one bound to another address than the loopback must be a
+// Playwright MCP server as well, which errs on the side of asking. ok is
+// false when a socket has no inode to find its holder by.
+func (p Proc) listening(port int) (inodes map[string]bool, ok bool) {
+	inodes = map[string]bool{}
 	for _, name := range []string{"net/tcp", "net/tcp6"} {
 		f, err := chromeproc.OpenForRead(filepath.Join(p.Root, name))
 		if err != nil {
@@ -108,47 +223,48 @@ func (p Proc) listening(port int) map[string]bool {
 			if n, err := strconv.ParseUint(f[1][i+1:], 16, 16); err != nil || int(n) != port {
 				continue
 			}
-			if f[9] != "0" {
-				out[f[9]] = true
+			if f[9] == "0" {
+				return nil, false
+			}
+			inodes[f[9]] = true
+		}
+	}
+	return inodes, true
+}
+
+// holders maps each process that holds one of the sockets open to the
+// sockets it holds. A process whose descriptors cannot be listed (another
+// user's) is not in it.
+func (p Proc) holders(inodes map[string]bool) map[int][]string {
+	out := map[int][]string{}
+	for _, pid := range chromeproc.PIDs(p.Root) {
+		files, ok := chromeproc.OpenFiles(filepath.Join(p.Root, strconv.Itoa(pid)))
+		if !ok {
+			continue
+		}
+		for _, f := range files {
+			if in, found := strings.CutPrefix(f, "socket:["); found && inodes[strings.TrimSuffix(in, "]")] {
+				out[pid] = append(out[pid], strings.TrimSuffix(in, "]"))
 			}
 		}
 	}
 	return out
 }
 
-// holders lists the processes that hold one of the sockets open. ok is
-// false when one of the sockets has no holder that can be read: a process
-// of another user has it, and what that process is cannot be told.
-func (p Proc) holders(inodes map[string]bool) (pids []int, ok bool) {
-	held := map[string]bool{}
-	all := chromeproc.PIDs(p.Root)
-	sort.Ints(all)
-	for _, pid := range all {
-		files, ok := chromeproc.OpenFiles(filepath.Join(p.Root, strconv.Itoa(pid)))
-		if !ok {
-			continue
-		}
-		holds := false
-		for _, f := range files {
-			if in, found := strings.CutPrefix(f, "socket:["); found && inodes[strings.TrimSuffix(in, "]")] {
-				held[strings.TrimSuffix(in, "]")] = true
-				holds = true
-			}
-		}
-		if holds {
-			pids = append(pids, pid)
-		}
-	}
-	return pids, len(held) == len(inodes)
-}
+// proxyValueOptions are the options of systemd-socket-proxyd whose value
+// may be the next argument.
+var proxyValueOptions = []string{"-c", "--connections-max", "--exit-idle-time"}
 
 // proxyTarget is the loopback port that a systemd-socket-proxyd command
 // line forwards to: its one argument that is no option.
 func proxyTarget(a []string) (int, bool) {
 	var targets []string
-	for _, arg := range a[1:] {
-		if !strings.HasPrefix(arg, "-") {
-			targets = append(targets, arg)
+	for i := 1; i < len(a); i++ {
+		switch {
+		case slices.Contains(proxyValueOptions, a[i]):
+			i++
+		case !strings.HasPrefix(a[i], "-"):
+			targets = append(targets, a[i])
 		}
 	}
 	if len(targets) != 1 {
@@ -161,37 +277,53 @@ func proxyTarget(a []string) (int, bool) {
 	return loopbackHostPort(host, port)
 }
 
+// sameNetwork reports whether the process is in this process's network
+// namespace: only then is its loopback the one whose sockets are read.
+func (p Proc) sameNetwork(pid int) bool {
+	mine, err := os.Readlink(filepath.Join(p.Root, "self", "ns", "net"))
+	if err != nil {
+		return false
+	}
+	its, err := os.Readlink(filepath.Join(p.Root, strconv.Itoa(pid), "ns", "net"))
+	return err == nil && its == mine
+}
+
 // Listeners lists the Playwright MCP servers that answer on a loopback
 // port. ok is false when that cannot be established: nothing listens
-// there, the process that does cannot be read (another user's), or a
-// process other than a Playwright MCP server, a systemd-socket-proxyd in
-// front of one, or the systemd that holds a unit's socket listens there.
+// there, or a socket that listens there is not held by a process that can
+// be read and is a Playwright MCP server or a systemd-socket-proxyd in
+// front of one. The systemd that keeps a unit's socket may hold it as
+// well, but not alone: what it would start is not known. A process that
+// cannot be read (another user's, root's) and shares a socket with one
+// that can is not seen.
 func (p Proc) Listeners(port int) (servers []Server, ok bool) {
 	return p.listeners(port, maxProxyHops)
 }
 
 func (p Proc) listeners(port, hops int) ([]Server, bool) {
-	inodes := p.listening(port)
-	if len(inodes) == 0 {
+	inodes, ok := p.listening(port)
+	if !ok || len(inodes) == 0 {
 		return nil, false
 	}
-	pids, ok := p.holders(inodes)
-	if !ok {
-		return nil, false
+	holders := p.holders(inodes)
+	pids := make([]int, 0, len(holders))
+	for pid := range holders {
+		pids = append(pids, pid)
 	}
+	sort.Ints(pids)
+	judged := map[string]bool{}
 	var out []Server
 	for _, pid := range pids {
 		a := argv(p.read(pid, "cmdline"))
 		if len(a) == 0 {
 			return nil, false
 		}
-		switch base := filepath.Base(a[0]); {
-		case base == "systemd":
-			// The manager keeps the socket of a socket-activated unit;
-			// what it starts holds the socket too, and is judged.
-		case base == "systemd-socket-proxyd":
+		switch filepath.Base(a[0]) {
+		case "systemd":
+			continue
+		case "systemd-socket-proxyd":
 			target, ok := proxyTarget(a)
-			if !ok || hops == 0 || target == port {
+			if !ok || hops == 0 || target == port || !p.sameNetwork(pid) {
 				return nil, false
 			}
 			behind, ok := p.listeners(target, hops-1)
@@ -206,8 +338,14 @@ func (p Proc) listeners(port, hops int) ([]Server, bool) {
 			}
 			out = append(out, s)
 		}
+		for _, in := range holders[pid] {
+			judged[in] = true
+		}
 	}
-	return out, len(out) > 0
+	if len(out) == 0 || len(judged) != len(inodes) {
+		return nil, false
+	}
+	return out, true
 }
 
 // server reads the Playwright MCP server with the command line a; ok is
