@@ -3659,14 +3659,32 @@ serves. Which server a call goes to depends on how it is registered:
   Code. One of those that has a browser open already was confirmed before,
   and is not asked about again.
 - **One of your own that Claude Code reaches at a URL** (`"type": "http"`
-  in `.claude.json`: a server shared by every session, such as a
-  socket-activated systemd user service) is looked for through the port in
-  that URL. The URL must name this machine (`127.0.0.1`, `localhost`,
-  `[::1]`) and a port, and what listens there must be a `playwright-mcp`,
-  alone or behind up to two `systemd-socket-proxyd`. The servers below the
-  session are not looked at for such a call. Anything else asks: another
-  machine, a port nothing listens on, a socket-activated server that is not
-  started yet, a listener of another user, or a second program on the port.
+  in the `mcpServers` of `.claude.json`: a server shared by every session,
+  such as a socket-activated systemd user service) is looked for through
+  the port in that URL, and the servers below the session are not looked at
+  for such a call. For that, all of this must hold; otherwise the call is
+  judged as in the first case, which asks unless a server below the session
+  is off the desktop:
+  - No other server of that name can be the session's instead. Claude Code
+    prefers one for a project directory in `.claude.json` and one in a
+    `.mcp.json` to your own, so neither may name it, in the directory of
+    the call, the one Claude Code runs in, or any directory above them.
+    Claude Code was not started with `--mcp-config` or
+    `--strict-mcp-config`, `/etc/claude-code/managed-mcp.json` does not
+    exist, and no `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY` is set.
+  - The URL is `http` or `https` on this machine's loopback (`127.0.0.1`
+    or another `127.x` address, `localhost`, `[::1]`) with a port.
+  - Every socket that listens on that port is held by a `playwright-mcp`,
+    or by a `systemd-socket-proxyd` in this network namespace that
+    forwards to such a loopback port (at most two in a row). The systemd
+    that keeps a unit's socket may hold it too, but not alone.
+
+  So these ask: another machine, a port nothing listens on, a listener of
+  another user, a second program on the port, and a socket-activated
+  server whose proxy is not running: before the first connection, and
+  again after the proxy's `--exit-idle-time`, until a session reconnects.
+  A browser that the shared server has open already does not count as
+  confirmed: another session may have opened it.
 
 The entries:
 
