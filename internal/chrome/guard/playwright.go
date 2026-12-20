@@ -34,6 +34,21 @@ type Playwright struct {
 	UserServerArgs func() (map[string][]string, error)
 	// XServer is the command line of the X server of a local display.
 	XServer func(display string) string
+	// UserServerURLs maps the user's own MCP servers that are reached at a
+	// URL to it. nil: none.
+	UserServerURLs func() (map[string]string, error)
+	// Scope says whose the server of that name is, for a session that
+	// works in dirs. nil: never known.
+	Scope func(dirs []string, name string) Scope
+	// Session is this session's Claude Code; ok is false when it is not
+	// found. nil: never found.
+	Session func() (s Session, ok bool)
+	// ProjectDir is the directory the session started in, as Claude Code
+	// gives it to a hook (CLAUDE_PROJECT_DIR).
+	ProjectDir string
+	// Listeners lists the Playwright servers that answer on a loopback
+	// port; ok is false when that cannot be established. nil: never.
+	Listeners func(port int) (servers []Server, ok bool)
 }
 
 var virtualX = []string{"Xephyr", "Xvfb", "Xvnc", "Xtigervnc"}
@@ -68,7 +83,7 @@ func (p *Playwright) offDesktop(s Server) bool {
 
 // Decide asks the user before a Playwright call that could open a browser
 // on their desktop.
-func (p *Playwright) Decide(tool string) (Decision, error) {
+func (p *Playwright) Decide(tool, cwd string) (Decision, error) {
 	m := toolRE.FindStringSubmatch(tool)
 	if m == nil || m[2] == "browser_close" {
 		return Decision{}, nil
@@ -76,6 +91,23 @@ func (p *Playwright) Decide(tool string) (Decision, error) {
 	configured, err := p.UserServerArgs()
 	if err != nil {
 		return Decision{}, err
+	}
+	if p.UserServerURLs != nil {
+		urls, err := p.UserServerURLs()
+		if err != nil {
+			return Decision{}, err
+		}
+		for name, u := range urls {
+			if toolServerName(name) != m[1] {
+				continue
+			}
+			// The call may go to that URL, and then to no server below
+			// this session: those are judged only when one of them is
+			// known to stand in for the user's.
+			if d, done := p.decideUserURL(name, u, cwd); done {
+				return d, nil
+			}
+		}
 	}
 	var mine []Server
 	for _, s := range p.Servers() {
@@ -233,24 +265,12 @@ func (p Proc) Servers(root int) []Server {
 	}
 	sort.Ints(pids)
 	for _, pid := range pids {
-		a := argv(p.read(pid, "cmdline"))
-		at := -1
-		for i := 0; i < len(a) && i < 2; i++ {
-			if filepath.Base(a[i]) == "playwright-mcp" {
-				at = i
-				break
-			}
-		}
-		if at < 0 || pid == root || root == 0 || !under(pid, root, tree) {
+		s, ok := p.server(pid, argv(p.read(pid, "cmdline")))
+		if !ok || pid == root || root == 0 || !under(pid, root, tree) {
 			continue
 		}
-		env := map[string]string{}
-		for _, kv := range argv(p.read(pid, "environ")) {
-			if k, v, ok := strings.Cut(kv, "="); ok && (k == "DISPLAY" || k == "WAYLAND_DISPLAY" || k == "XDG_SESSION_TYPE") {
-				env[k] = v
-			}
-		}
-		out = append(out, Server{Args: append([]string{}, a[at+1:]...), Env: env, Opened: parents[pid]})
+		s.Opened = parents[pid]
+		out = append(out, s)
 	}
 	return out
 }
@@ -267,30 +287,52 @@ func (p Proc) XServer(display string) string {
 	return ""
 }
 
-// UserServerArgs reads the user's own MCP servers from .claude.json in
-// CLAUDE_CONFIG_DIR, else the home directory.
-func UserServerArgs(env map[string]string) (map[string][]string, error) {
+// userServer is one of the user's own MCP servers in .claude.json.
+type userServer struct {
+	Command string   `json:"command"`
+	Args    []string `json:"args"`
+	URL     string   `json:"url"`
+}
+
+// claudeJSON is the part of .claude.json that names MCP servers: the
+// user's own for every project, and those for one project directory.
+type claudeJSON struct {
+	MCPServers map[string]userServer `json:"mcpServers"`
+	Projects   map[string]struct {
+		MCPServers map[string]userServer `json:"mcpServers"`
+	} `json:"projects"`
+}
+
+// readClaudeJSON reads .claude.json in CLAUDE_CONFIG_DIR, else the home
+// directory; a missing file is an empty one.
+func readClaudeJSON(env map[string]string) (claudeJSON, error) {
 	dir := env["CLAUDE_CONFIG_DIR"]
 	if dir == "" {
 		dir = env["HOME"]
 	}
-	out := map[string][]string{}
+	var cfg claudeJSON
 	path := filepath.Join(dir, ".claude.json")
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return out, nil
+		return cfg, nil
 	}
+	if err != nil {
+		return cfg, err
+	}
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return cfg, fmt.Errorf("%s: %w", path, err)
+	}
+	return cfg, nil
+}
+
+// UserServerArgs maps the user's own MCP servers that Claude Code starts
+// as a Playwright MCP server to their arguments after the package.
+func UserServerArgs(env map[string]string) (map[string][]string, error) {
+	cfg, err := readClaudeJSON(env)
 	if err != nil {
 		return nil, err
 	}
-	var cfg struct {
-		MCPServers map[string]struct {
-			Args []string `json:"args"`
-		} `json:"mcpServers"`
-	}
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
+	out := map[string][]string{}
 	for name, s := range cfg.MCPServers {
 		for i, a := range s.Args {
 			if strings.Contains(a, "@playwright/mcp") {
@@ -309,5 +351,12 @@ func RealPlaywright(procRoot string, ppid int, env map[string]string) *Playwrigh
 		Servers:        func() []Server { return p.Servers(0) },
 		UserServerArgs: func() (map[string][]string, error) { return UserServerArgs(env) },
 		XServer:        p.XServer,
+		UserServerURLs: func() (map[string]string, error) { return UserServerURLs(env) },
+		Scope: func(dirs []string, name string) Scope {
+			return ServerScope(env, dirs, ManagedMCP, name)
+		},
+		Session:    p.Session,
+		ProjectDir: env["CLAUDE_PROJECT_DIR"],
+		Listeners:  p.Listeners,
 	}
 }

@@ -3647,7 +3647,57 @@ are allowed only with a Chrome that `start` granted to the session, after
 the session selected it, and while that Chrome still runs (checked from its
 state file and /proc only); Playwright asks the user before it could open a
 browser on their desktop. It fails closed: on a bug it exits 1 with the
-error on stderr, so the entries need `onFailure: block`:
+error on stderr, so the entries need `onFailure: block`.
+
+A Playwright call is let through without a question only when its MCP
+server is found and is known to keep its browser off the desktop: it runs
+with `--headless`, or on a display that Xvfb, Xephyr, Xvnc or Xtigervnc
+serves. Which server a call goes to depends on how it is registered:
+
+- **A server that Claude Code starts** (a plugin's, or one of your own with
+  a `command`) is looked for among the processes below the session's Claude
+  Code. One of those that has a browser open already was confirmed before,
+  and is not asked about again.
+- **One of your own that Claude Code reaches at a URL** (`"type": "http"`
+  in the `mcpServers` of `.claude.json`: a server shared by every session,
+  such as a socket-activated systemd user service) is looked for through
+  the port in that URL, and the servers below the session are not looked at
+  for such a call. That needs all of this:
+  - The server is known to be the session's. Claude Code prefers a server
+    of the same name for a project directory in `.claude.json`, and one in
+    a `.mcp.json`, to your own. So the guard searches three directories and
+    every directory above them: the one the session started in
+    (`CLAUDE_PROJECT_DIR`, which Claude Code gives a hook), the one the
+    call was made in and the one Claude Code runs in.
+    - No server of that name there: your own is the session's.
+    - One that Claude Code starts (it has a `command` and no `url`): the
+      call goes to a process below the session, and is judged as in the
+      first case. Your own at the URL must pass as well, since the other
+      may not be in use (a `.mcp.json` server waits for your approval).
+    - Anything else asks, because the call may go either way: such a
+      server that is itself at a URL, one of that name for any other
+      project directory (how Claude Code names a session's project is not
+      relied on), two of your own servers whose names make the same tool
+      name, a `.mcp.json` that cannot be read, a directory that is
+      not known, Claude Code not found above the hook, `--mcp-config` or
+      `--strict-mcp-config` on its command line, an existing
+      `/etc/claude-code/managed-mcp.json`, and `HTTP_PROXY`, `HTTPS_PROXY`
+      or `ALL_PROXY` (in either case) in the environment.
+  - The URL is `http` or `https` on this machine's loopback (`127.0.0.1`
+    or another `127.x` address, `localhost`, `[::1]`) with a port.
+  - Every socket that listens on that port is held by a `playwright-mcp`,
+    or by a `systemd-socket-proxyd` in this network namespace that
+    forwards to such a loopback port (at most two in a row). The systemd
+    that keeps a unit's socket may hold it too, but not alone.
+
+  So these ask as well: another machine, a port nothing listens on, a
+  listener of another user, a second program on the port, and a
+  socket-activated server whose proxy is not running: before the first
+  connection, and again after the proxy's `--exit-idle-time`, until a
+  session reconnects. A browser that the shared server has open already
+  does not count as confirmed: another session may have opened it.
+
+The entries:
 
 ```json
 {

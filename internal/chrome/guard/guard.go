@@ -32,6 +32,7 @@ type Event struct {
 	HookEventName string          `json:"hook_event_name"`
 	SessionID     *string         `json:"session_id"`
 	ToolName      string          `json:"tool_name"`
+	Cwd           string          `json:"cwd"`
 	ToolInput     json.RawMessage `json:"tool_input"`
 	ToolResponse  json.RawMessage `json:"tool_response"`
 }
@@ -143,7 +144,7 @@ func (g *Guard) Handle(ev Event) (Decision, error) {
 	}
 	if !strings.HasPrefix(ev.ToolName, Prefix) {
 		if ev.HookEventName == "PreToolUse" && g.Playwright != nil {
-			return g.Playwright.Decide(ev.ToolName)
+			return g.Playwright.Decide(ev.ToolName, ev.Cwd)
 		}
 		return Decision{}, nil
 	}
