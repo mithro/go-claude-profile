@@ -3647,7 +3647,28 @@ are allowed only with a Chrome that `start` granted to the session, after
 the session selected it, and while that Chrome still runs (checked from its
 state file and /proc only); Playwright asks the user before it could open a
 browser on their desktop. It fails closed: on a bug it exits 1 with the
-error on stderr, so the entries need `onFailure: block`:
+error on stderr, so the entries need `onFailure: block`.
+
+A Playwright call is let through without a question only when its MCP
+server is found and is known to keep its browser off the desktop: it runs
+with `--headless`, or on a display that Xvfb, Xephyr, Xvnc or Xtigervnc
+serves. Which server a call goes to depends on how it is registered:
+
+- **A server that Claude Code starts** (a plugin's, or one of your own with
+  a `command`) is looked for among the processes below the session's Claude
+  Code. One of those that has a browser open already was confirmed before,
+  and is not asked about again.
+- **One of your own that Claude Code reaches at a URL** (`"type": "http"`
+  in `.claude.json`: a server shared by every session, such as a
+  socket-activated systemd user service) is looked for through the port in
+  that URL. The URL must name this machine (`127.0.0.1`, `localhost`,
+  `[::1]`) and a port, and what listens there must be a `playwright-mcp`,
+  alone or behind up to two `systemd-socket-proxyd`. The servers below the
+  session are not looked at for such a call. Anything else asks: another
+  machine, a port nothing listens on, a socket-activated server that is not
+  started yet, a listener of another user, or a second program on the port.
+
+The entries:
 
 ```json
 {
