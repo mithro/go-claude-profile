@@ -122,7 +122,8 @@ func UserServerURLs(env map[string]string) (map[string]string, error) {
 // names a session's project (a linked worktree, a symlink) is not relied
 // on. It is unknown as well when a file cannot be read, when the file
 // managed exists (the user's own servers are then not used), and when the
-// environment sends HTTP requests through a proxy.
+// environment sends HTTP requests through a proxy, and when the user has
+// two servers of their own whose names make the same tool name.
 func ServerScope(env map[string]string, dirs []string, managed, name string) Scope {
 	cfg, err := readClaudeJSON(env)
 	if err != nil || len(dirs) == 0 {
@@ -137,6 +138,17 @@ func ServerScope(env map[string]string, dirs []string, managed, name string) Sco
 		}
 	}
 	want := toolServerName(name)
+	// Two of the user's own with one tool name: which of them a call goes
+	// to is Claude Code's choice.
+	own := 0
+	for n := range cfg.MCPServers {
+		if toolServerName(n) == want {
+			own++
+		}
+	}
+	if own != 1 {
+		return ScopeUnknown
+	}
 	// found is set by a server of that name that stands in for the user's.
 	started, found := true, false
 	see := func(servers map[string]userServer) {
@@ -222,9 +234,11 @@ func loopbackHostPort(host, port string) (int, bool) {
 
 // decideUserURL decides a call to the server called name, which is one of
 // the user's own at a URL. done is false when a server that Claude Code
-// starts stands in for it in this session: the servers below the session
-// are then judged. When it cannot be told which server the session has,
-// the call may go to the URL or to one of those, so it asks.
+// starts stands in for it in this session, and the one at the URL would
+// pass: the servers below the session are then judged as well, since the
+// stand-in may not be in use (a .mcp.json server waits for approval).
+// When it cannot be told which server the session has, the call may go to
+// the URL or to one of those, so it asks.
 func (p *Playwright) decideUserURL(name, raw, cwd string) (d Decision, done bool) {
 	scope := ScopeUnknown
 	if dirs, ok := p.scopeDirs(cwd); ok && p.Scope != nil {
@@ -234,6 +248,9 @@ func (p *Playwright) decideUserURL(name, raw, cwd string) (d Decision, done bool
 	case ScopeUser:
 		return p.decideURL(name, raw), true
 	case ScopeStarted:
+		if d := p.decideURL(name, raw); d.Permission != "" {
+			return d, true
+		}
 		return Decision{}, false
 	}
 	return Decision{Permission: "ask", Reason: fmt.Sprintf(

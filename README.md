@@ -3670,12 +3670,15 @@ serves. Which server a call goes to depends on how it is registered:
     (`CLAUDE_PROJECT_DIR`, which Claude Code gives a hook), the one the
     call was made in and the one Claude Code runs in.
     - No server of that name there: your own is the session's.
-    - One that Claude Code starts (it has a `command`): the call goes to a
-      process below the session, and is judged as in the first case.
+    - One that Claude Code starts (it has a `command` and no `url`): the
+      call goes to a process below the session, and is judged as in the
+      first case. Your own at the URL must pass as well, since the other
+      may not be in use (a `.mcp.json` server waits for your approval).
     - Anything else asks, because the call may go either way: such a
       server that is itself at a URL, one of that name for any other
       project directory (how Claude Code names a session's project is not
-      relied on), a `.mcp.json` that cannot be read, a directory that is
+      relied on), two of your own servers whose names make the same tool
+      name, a `.mcp.json` that cannot be read, a directory that is
       not known, Claude Code not found above the hook, `--mcp-config` or
       `--strict-mcp-config` on its command line, an existing
       `/etc/claude-code/managed-mcp.json`, and `HTTP_PROXY`, `HTTPS_PROXY`

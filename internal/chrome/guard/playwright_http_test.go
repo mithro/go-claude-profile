@@ -207,6 +207,16 @@ func TestSharedServerReplacedByAStartedOneIsJudgedByTheSessionsChildren(t *testi
 	if d, err := w.p.Decide(shared+"browser_navigate", "/call"); err != nil || d.Permission != "" {
 		t.Errorf("a headless server below the session: %+v %v", d, err)
 	}
+	// The stand-in may not be in use, so the one at the URL must pass too.
+	w.p.Listeners = func(int) ([]Server, bool) { return []Server{{Env: map[string]string{"DISPLAY": ":0"}}}, true }
+	d, err = w.p.Decide(shared+"browser_navigate", "/call")
+	if err != nil || d.Permission != "ask" || !strings.Contains(d.Reason, "DISPLAY=:0") {
+		t.Errorf("the server at the URL is on the desktop: %+v %v", d, err)
+	}
+	w.p.Listeners = func(int) ([]Server, bool) { return nil, false }
+	if d, err := w.p.Decide(shared+"browser_navigate", "/call"); err != nil || d.Permission != "ask" {
+		t.Errorf("the server at the URL is not found: %+v %v", d, err)
+	}
 }
 
 // Claude Code writes a server's name into a tool's name with every other
@@ -278,7 +288,8 @@ func TestServerScope(t *testing.T) {
 	claude := func(projects string) {
 		os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"mcpServers": {
 		"playwright": {"type": "http", "url": "http://127.0.0.1:26271/mcp"},
-		"playwright-stealth": {"type": "http", "url": "http://127.0.0.1:26272/mcp"}},
+		"playwright-stealth": {"type": "http", "url": "http://127.0.0.1:26272/mcp"},
+		"playwright_stealth": {"type": "http", "url": "http://127.0.0.1:26273/mcp"}},
 		"projects": {`+projects+`}}`), 0o600)
 	}
 	env := map[string]string{"CLAUDE_CONFIG_DIR": home}
@@ -325,6 +336,20 @@ func TestServerScope(t *testing.T) {
 	claude(`"` + dir + `": {"mcpServers": {"playwright": {"command": "npx", "url": "https://example.com/mcp"}}}`)
 	if got := scope("playwright", sub); got != ScopeUnknown {
 		t.Errorf("a project's server with a command and a URL: %v", got)
+	}
+	for _, entry := range []string{`{}`, `null`, `{"type": "sse"}`} {
+		claude(`"` + dir + `": {"mcpServers": {"playwright": ` + entry + `}}`)
+		if got := scope("playwright", sub); got != ScopeUnknown {
+			t.Errorf("a project's server that is %s: %v", entry, got)
+		}
+	}
+	// Another project's server whose name only makes the same tool name.
+	claude(`"` + other + `": {"mcpServers": {"playwright.stealth": {"command": "npx"}}}`)
+	if got := scope("playwright_stealth", sub); got != ScopeUnknown {
+		t.Errorf("another project's server, spelled otherwise: %v", got)
+	}
+	if got := scope("playwright", sub); got != ScopeUser {
+		t.Errorf("another project's server of another name: %v", got)
 	}
 	// A name that makes the same tool name.
 	claude(`"` + dir + `": {"mcpServers": {"playwright.stealth": {"command": "npx"}}}`)
@@ -377,6 +402,21 @@ func TestServerScope(t *testing.T) {
 	if got := scope("playwright", filepath.Join(file, "x")); got != ScopeUser {
 		t.Errorf("a directory below a file: %v", got)
 	}
+
+	// Two of the user's own whose names make one tool name, and none.
+	os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"mcpServers": {
+		"my.playwright": {"type": "http", "url": "http://127.0.0.1:26271/mcp"},
+		"my_playwright": {"command": "npx", "args": ["@playwright/mcp@latest"]},
+		"playwright": {"type": "http", "url": "http://127.0.0.1:26271/mcp"}}}`), 0o600)
+	for _, name := range []string{"my.playwright", "my_playwright", "no-such-server"} {
+		if got := scope(name, sub); got != ScopeUnknown {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+	if got := scope("playwright", sub); got != ScopeUser {
+		t.Errorf("the one beside them: %v", got)
+	}
+	claude("")
 
 	// What makes the user's own servers not the session's at all.
 	managed := filepath.Join(home, "managed-mcp.json")
