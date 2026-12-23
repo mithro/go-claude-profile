@@ -117,15 +117,15 @@ func runMigrate(name string, args []string, d Deps) int {
 	}
 	// Either spelling of an address names the profile; it is known by its
 	// name on disk from here on.
-	for _, name := range []*string{to, from} {
-		if *name == "" {
+	for _, given := range []*string{to, from} {
+		if *given == "" {
 			continue
 		}
-		p, err := w.lookup(*name)
+		p, err := w.lookup(*given)
 		if err != nil {
 			return fail(d, err)
 		}
-		*name = p.Name
+		*given = p.Name
 	}
 	// A session may be moved or copied out of the profile reserved for
 	// Claude Desktop, never into it.

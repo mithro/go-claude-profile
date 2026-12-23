@@ -60,6 +60,9 @@ type Migrate struct {
 	// Set by the caller before the first View.
 	Profiles []MigrateProfile            // in the order to list them
 	Sessions map[string][]MigrateSession // by profile, newest first
+	// Command is the command that shows it: migrate, or move or copy,
+	// which are migrate with the mode given. "" is migrate.
+	Command string
 	// What the command line gave, and then what was chosen.
 	From, To   string
 	Move, Copy bool
@@ -426,7 +429,7 @@ func (m *Migrate) View() []string {
 	if m.W < minW || m.H < minH {
 		out := make([]string, 0, m.H)
 		out = append(out, term.Fit(fmt.Sprintf("The session picker needs %d×%d; this terminal is %d×%d.", minW, minH, m.W, m.H), m.W))
-		out = append(out, term.Fit("Enlarge it, or q and: claude-profile migrate --move|--copy --to PROFILE SESSION", m.W))
+		out = append(out, term.Fit("Enlarge it, or q and: "+m.commandLine()+" --to PROFILE SESSION", m.W))
 		for len(out) < m.H {
 			out = append(out, strings.Repeat(" ", m.W))
 		}
@@ -442,9 +445,26 @@ func (m *Migrate) View() []string {
 	return append(out, dim(border(m.W, m.down, "↓")), m.footer())
 }
 
+// command is the name of the command that shows the picker.
+func (m *Migrate) command() string {
+	if m.Command == "" {
+		return "migrate"
+	}
+	return m.Command
+}
+
+// commandLine is the start of the command line that names everything:
+// migrate needs its mode, move and copy are their mode.
+func (m *Migrate) commandLine() string {
+	if m.command() == "migrate" {
+		return "claude-profile migrate --move|--copy"
+	}
+	return "claude-profile " + m.command()
+}
+
 func (m *Migrate) header() string {
 	var l line
-	l.add(" claude-profile migrate", bold)
+	l.add(" claude-profile "+m.command(), bold)
 	if m.DryRun {
 		l.add("  dry run: nothing will be changed", fgStyle(m.Colour, yellow))
 	}

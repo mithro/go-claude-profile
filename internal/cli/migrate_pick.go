@@ -98,7 +98,7 @@ func pickMigration(d Deps, w *world, c migrateChoice) (migrateChoice, error) {
 		}
 	}
 	m := tui.NewMigrate(profiles, sessions, c.from, c.to, c.move, c.copy, c.dryRun)
-	m.Home, m.Colour = w.home, d.Env["NO_COLOR"] == ""
+	m.Home, m.Colour, m.Command = w.home, d.Env["NO_COLOR"] == "", c.name
 
 	// What each transcript says about its session is read while the picker
 	// is up, every profile at once and each newest first: a row costs the
