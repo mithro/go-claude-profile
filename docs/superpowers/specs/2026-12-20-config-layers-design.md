@@ -177,13 +177,25 @@ A profile's entry says which files to load, in order:
 
 `claude_md` names one file, not a list: `CLAUDE.md` is not merged.
 
-**A config gives the default lists.** `configs.<name>` may carry
-`settings_files`, `global_files` and `claude_md`, in which the text
-`<profilename>` stands for the profile's name. A profile with
-`"config": "<name>"` and no list of its own gets the config's, with its
-name filled in, so the six lines are written once per config and not
-once per profile. A list on the profile's entry replaces the config's
-list whole.
+**The default list is built in (the owner's).** A profile whose entry
+has no `settings_files` gets these six, with its own name and its
+config's name (`base` when it records none) filled in:
+
+```
+configs/<config>/settings.base.json
+configs/<config>/settings.host.json
+configs/<config>/settings.local.json
+profiles/<profile>/settings.base.json
+profiles/<profile>/settings.host.json
+profiles/<profile>/settings.local.json
+```
+
+`global_files` defaults the same way with `claude.*.json`, and
+`claude_md` to `configs/<config>/CLAUDE.md`. Nothing in `config.*.json`
+spells the default out, and a config carries no list. A list on the
+profile's entry replaces the default whole. Sharing between configs or
+profiles is done by listing, or by linking, the same file. [Author's
+call: the default uses the profile's config name and not always `base`.]
 
 **`from` is removed**, and with it the built-in `default` config: no
 live profile is ever a base. A config's other keys (`account`, `exact`,
@@ -203,8 +215,8 @@ own keys: `accounts`, `session_limits`, `display`, `chromes`, `tmp_dir`,
 record something (`new`, `apply` recording a profile's config, `colour`,
 `chrome`, the picker) write to `config.local.json` only.
 
-A profile with no lists, of its own or from a config, is unmanaged, as
-now: `doctor` notes it and compares nothing.
+A profile for which none of the listed files exists has nothing
+managed: `doctor` notes it and compares nothing.
 
 ### What a base used to give
 
