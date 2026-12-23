@@ -145,6 +145,21 @@ func TestSetupLeavesALinkUnderAToolsName(t *testing.T) {
 	}
 }
 
+// listNames reports whether the output of list has a row for the profile
+// name: a line whose first word is the name, or one with a path whose last
+// element is .claude-<name>. A directory above the home does not count: the
+// temporary directory of the tests may itself be under a ~/.claude-tmp.
+func listNames(out, name string) bool {
+	for _, line := range strings.Split(out, "\n") {
+		for i, field := range strings.Fields(line) {
+			if i == 0 && field == name || filepath.Base(field) == ".claude-"+name {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Every name that starts with profile is reserved, as tmp is: the program
 // is the tool under every name that starts claude-profile, so nothing is
 // called profile, profile-x or profiles. A directory ~/.claude-profile…
@@ -187,7 +202,7 @@ func TestProfileIsAReservedWord(t *testing.T) {
 					t.Errorf("%s: exit %d, execs %d, stderr %q; want exit %d and %q", name, code, len(f.execs), f.errb, tc.code, tc.want)
 				}
 			}
-			if code := f.run("claude-profile", "list"); code != exitOK || strings.Contains(f.out.String(), ".claude-"+word) {
+			if code := f.run("claude-profile", "list"); code != exitOK || listNames(f.out.String(), word) {
 				t.Errorf("list: exit %d:\n%s", code, f.out)
 			}
 			// The picker offers work alone: 1 is work, and there is no 2.
