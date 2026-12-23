@@ -10,7 +10,8 @@ files on disk instead of a RAM-backed `/tmp`.
 - `claude-profile run -- --resume <id>` finds which profile owns the session
   and launches it there.
 - `claude-profile migrate` moves or forks a session into another profile,
-  with its history.
+  with its history (`claude-profile move` and `claude-profile copy` for
+  short).
 - With nothing to go on, it shows a picker: the profiles, grouped by the
   account each is logged into and in that account's colour, with what is
   running, suspended and resumable in each. Bare `claude-profile` always
@@ -1439,8 +1440,9 @@ profile of it.
   note that says so, with its account. `chrome default` and `settings
   --path default` print what is set. The JSON of `list`, `which` and
   `show` says `"reserved": true`.
-- **The one change made in it:** `migrate --move --from default` takes a
-  session out, removing it from `~/.claude` once the copy is verified.
+- **The one change made in it:** `migrate --move --from default` (or
+  `move --from default`) takes a session out, removing it from `~/.claude`
+  once the copy is verified.
   That is how sessions leave it; `--copy` leaves it untouched.
 
 What is reserved is the directory, so other ways to it are closed too:
@@ -3081,7 +3083,8 @@ Edit the file by hand:
   `connections` and `connected`, `connections_error` (`""`, or why the
   connections could not be read: the two before it then say nothing),
   `sessions` and `active_sessions` (those not idle). See [A Remote Control server](#a-remote-control-server).
-- `claude-profile migrate --json …` prints one object: `action` (`move` or
+- `claude-profile migrate --json …` (and `move --json …`, `copy --json …`)
+  prints one object: `action` (`move` or
   `copy`), `dry_run`, `from` and `to` (profile names), `source_session_id`,
   `session_id` and `transcript` (both at the destination; `session_id`
   differs from the source's only for a copy), `paths`, a list of
