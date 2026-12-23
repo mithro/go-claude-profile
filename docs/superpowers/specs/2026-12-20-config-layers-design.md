@@ -192,7 +192,10 @@ profiles/<profile>/settings.local.json
 
 `global_files` defaults the same way with `claude.*.json`, and
 `claude_md` to `configs/<config>/CLAUDE.md`. Nothing in `config.*.json`
-spells the default out, and a config carries no list. A list on the
+spells the default out, and a config carries no list. The built-in
+default is the only place a name is filled in (the owner's): a list
+written in `config.*.json` holds the actual paths, with no placeholder.
+A list on the
 profile's entry replaces the default whole. Sharing between configs or
 profiles is done by listing, or by linking, the same file. [Author's
 call: the default uses the profile's config name and not always `base`.]
