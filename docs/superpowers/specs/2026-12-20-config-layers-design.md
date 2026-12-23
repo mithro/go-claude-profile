@@ -366,7 +366,9 @@ stay as they are (derived, not declared).
   `settings:modelSettings.claude-opus-5-5.autoCompactWindow`,
   `settings:env.CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS`,
   `global:mcpServers.playwright`. `import --drift PROFILE` imports every
-  key `doctor` reports as different for that profile. It prints the file
+  key `doctor` reports as different for that profile. With
+  `--for OTHER` the value goes into OTHER's files: that is how a value
+  is taken from `~/.claude`, which has no files of its own. It prints the file
   it wrote and the keys, never a value under `env` or an MCP definition.
   Writing to a file that is a link writes through it into the rcfiles
   checkout; committing there is the owner's step.
