@@ -44,8 +44,13 @@ That has three costs, all seen in December 2026:
 - `apply` sets the managed keys back and changes nothing else.
 - One command imports a key's current value from a profile into the
   configuration.
-- `~/.claude` is a profile like any other: checked, applied to, and a
-  place to import from. It is nobody's base.
+- `~/.claude` stays reserved for Claude Desktop (the owner's): it is
+  unmanaged, never checked and never changed. It is nobody's base. Its
+  values can be read, by `config convert` and by `import default`.
+- The Remote Control profile `rc` stays a profile with a config of its
+  own (the owner's: "specially managed and configured"): its default
+  list is `configs/rc/...`, so it gets nothing from `base` unless its
+  list or a link says so.
 - rcfiles installs the configuration as files; `setup.sh` no longer
   writes into any profile.
 
@@ -350,7 +355,8 @@ stay as they are (derived, not declared).
   every other key as it was (same key order where it can), keeping the
   old file as `settings.json.before-apply`. Then the `.claude.json`
   keys, MCP servers, links, plugins, `CLAUDE.md` and trusted folders as
-  today. `~/.claude` is no longer refused.
+  today. `apply default` stays refused, and `profiles.default` may still
+  record no config and no lists.
 - **`import PROFILE KEY... [--file PATH]`**: copies the profile's
   current value of each KEY into one of the files in the profile's
   list: by default the last one (by convention
@@ -398,10 +404,9 @@ stay as they are (derived, not declared).
   `claude_config_dirs` and `claude_in`; `claude-profile-config.py` is
   removed. After installing, `setup.sh` runs `claude-profile doctor`
   and prints its failures; it does not run `apply`.
-- dot-claude stops linking `~/.claude/settings.json` to its checkout:
-  `~/.claude` gets a real file, managed like every profile's. Its
-  `settings.json` content becomes `configs/base/settings.base.json`
-  in rcfiles (or stays in dot-claude and is linked from there: the
+- `~/.claude` is left to dot-claude exactly as today. What the other
+  profiles share becomes `configs/base/settings.base.json`, which is a
+  link to dot-claude's `settings.json` or a file in rcfiles (the
   builder's choice, one place only).
 
 ### Order of work
