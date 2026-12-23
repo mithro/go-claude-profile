@@ -15,7 +15,16 @@ moved outright, or forked so both profiles have their own copy.
 ```
 claude-profile migrate [--move | --copy] [--to PROFILE] [--from PROFILE]
                        [--allow-limited-retention] [--dry-run] [--json] [SESSION-UUID|SESSION-NAME]
+claude-profile move [--to PROFILE] [--from PROFILE] [--allow-limited-retention] [--dry-run] [--json] [SESSION-UUID|SESSION-NAME]
+claude-profile copy [--to PROFILE] [--from PROFILE] [--allow-limited-retention] [--dry-run] [--json] [SESSION-UUID|SESSION-NAME]
 ```
+
+- `move` is `migrate --move` and `copy` is `migrate --copy` (the owner's
+  decision, 23 December 2026): the same code, with the mode given by the
+  name. They take neither `--move` nor `--copy` (an unknown flag, exit 2),
+  and their usage errors, and the command line one suggests when the
+  picker cannot open, name them rather than `migrate`. With no session
+  named, the picker opens with the mode already answered.
 
 - With a session named, exactly one of `--move` and `--copy` and `--to` are
   required. There is no default, so the mode that deletes is never chosen by
