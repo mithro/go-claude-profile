@@ -22,10 +22,27 @@ import (
 	"github.com/mithro/go-claude-profile/internal/usage"
 )
 
-const migrateUsage = "migrate [--move | --copy] [--to PROFILE] [--from PROFILE] [--allow-limited-retention] [--dry-run] [--json] [SESSION-UUID|SESSION-NAME]"
+// migrateArgs is what migrate, move and copy take after their own name and
+// migrate's --move or --copy.
+const migrateArgs = "[--to PROFILE] [--from PROFILE] [--allow-limited-retention] [--dry-run] [--json] [SESSION-UUID|SESSION-NAME]"
 
 func init() {
 	register(command{"migrate", "move or fork a session to another profile: migrate [--move | --copy] [--to P] [--from P] [--allow-limited-retention] [UUID|NAME]", cmdMigrate})
+	register(command{"move", "move a session to another profile, where it keeps its ID: move [--to P] [--from P] [--allow-limited-retention] [UUID|NAME]", cmdMove})
+	register(command{"copy", "fork a session into another profile, where the copy has a new ID: copy [--to P] [--from P] [--allow-limited-retention] [UUID|NAME]", cmdCopy})
+}
+
+func cmdMigrate(args []string, d Deps) int { return runMigrate("migrate", args, d) }
+func cmdMove(args []string, d Deps) int    { return runMigrate("move", args, d) }
+func cmdCopy(args []string, d Deps) int    { return runMigrate("copy", args, d) }
+
+// migrateUsage is the usage of the command name: migrate, or move or copy,
+// which are migrate with its --move or --copy given and not taking either.
+func migrateUsage(name string) string {
+	if name == "migrate" {
+		return "migrate [--move | --copy] " + migrateArgs
+	}
+	return name + " " + migrateArgs
 }
 
 // verifyPlan is where a migration's copy is checked; tests put what can
@@ -59,11 +76,21 @@ type migrateResult struct {
 	Verified *migrate.Verified `json:"verified,omitempty"`
 }
 
-func cmdMigrate(args []string, d Deps) int {
-	fs := flag.NewFlagSet("migrate", flag.ContinueOnError)
+// runMigrate is migrate under its name: as move or copy, the action is
+// given, and --move and --copy are not flags.
+func runMigrate(name string, args []string, d Deps) int {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(d.Stderr)
-	move := fs.Bool("move", false, "move the session: it keeps its ID and leaves the source profile")
-	cp := fs.Bool("copy", false, "fork the session: the destination gets a copy with a new ID")
+	move, cp := new(bool), new(bool)
+	switch name {
+	case "move":
+		*move = true
+	case "copy":
+		*cp = true
+	default:
+		fs.BoolVar(move, "move", false, "move the session: it keeps its ID and leaves the source profile")
+		fs.BoolVar(cp, "copy", false, "fork the session: the destination gets a copy with a new ID")
+	}
 	to := fs.String("to", "", "the profile to migrate to")
 	from := fs.String("from", "", "the profile to migrate from, when several have the session")
 	allowLimited := fs.Bool("allow-limited-retention", false, "migrate to an organisation with limited retention, from which the session may not be able to come back")
@@ -78,11 +105,11 @@ func cmdMigrate(args []string, d Deps) int {
 	pick := fs.NArg() == 0
 	switch {
 	case fs.NArg() > 1:
-		return fail(d, usage.Errorf("usage: %s %s", toolName, migrateUsage))
+		return fail(d, usage.Errorf("usage: %s %s", toolName, migrateUsage(name)))
 	case *move && *cp, !pick && !*move && !*cp:
-		return fail(d, usage.Errorf("give --move or --copy (usage: %s %s)", toolName, migrateUsage))
+		return fail(d, usage.Errorf("give --move or --copy (usage: %s %s)", toolName, migrateUsage(name)))
 	case !pick && *to == "":
-		return fail(d, usage.Errorf("--to PROFILE is required (usage: %s %s)", toolName, migrateUsage))
+		return fail(d, usage.Errorf("--to PROFILE is required (usage: %s %s)", toolName, migrateUsage(name)))
 	}
 	w, err := load(d)
 	if err != nil {
@@ -107,7 +134,7 @@ func cmdMigrate(args []string, d Deps) int {
 	}
 	var hit resume.Hit
 	if pick {
-		choice, err := pickMigration(d, w, migrateChoice{from: *from, to: *to, move: *move, copy: *cp, dryRun: *dryRun, asJSON: *asJSON, allowLimited: *allowLimited})
+		choice, err := pickMigration(d, w, migrateChoice{name: name, from: *from, to: *to, move: *move, copy: *cp, dryRun: *dryRun, asJSON: *asJSON, allowLimited: *allowLimited})
 		if errors.Is(err, errPickerQuit) {
 			return exitFail // said by the status alone, as leaving the profile picker is
 		}

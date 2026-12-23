@@ -16,6 +16,9 @@ import (
 // migrateChoice is what a migration needs decided. The flags fill in what
 // they can; pickMigration's picker asks for the rest.
 type migrateChoice struct {
+	// name is the command run: migrate, or move or copy, which the command
+	// line an error suggests names in place of migrate --move or --copy.
+	name       string
 	from, to   string
 	move, copy bool
 	dryRun     bool
@@ -157,9 +160,13 @@ func migrateMustName(w *world, c migrateChoice, why string) error {
 	default:
 		with = append(with, "--move or --copy")
 	}
-	use := toolName + " migrate " + mode + " --to PROFILE"
+	cmd := toolName + " migrate " + mode
+	if c.name == "move" || c.name == "copy" {
+		cmd = toolName + " " + c.name
+	}
+	use := cmd + " --to PROFILE"
 	if c.to != "" {
-		use = toolName + " migrate " + mode + " --to " + c.to
+		use = cmd + " --to " + c.to
 	} else {
 		with = append(with, "--to PROFILE")
 	}

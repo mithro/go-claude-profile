@@ -186,14 +186,15 @@ func profileTable() completion.Cmd {
 		{Name: "chrome", Args: argsOf(P, H)},
 		colour, color,
 		{Name: "completion", Hidden: true, Subs: []completion.Cmd{{Name: "bash"}}},
+		{Name: "copy", FlagsFirst: true, Flags: migrateFlags(), Args: argsOf(S)},
 		{Name: "doctor", FlagsFirst: true, Flags: []completion.Flag{wordsFlag([]string{"fail", "warn", "skip"}, "--configs")}},
 		{Name: "goto", Args: argsOf(S)},
 		{Name: "help"},
 		{Name: "inventory", FlagsFirst: true, Flags: []completion.Flag{boolFlag("--json")}, Rest: restOf(P)},
 		{Name: "limits", Args: argsOf(S), Rest: &completion.Arg{Kind: completion.Words, Words: limits}},
 		{Name: "list", FlagsFirst: true, Flags: []completion.Flag{boolFlag("--json")}},
-		{Name: "migrate", FlagsFirst: true, Flags: []completion.Flag{boolFlag("--move"), boolFlag("--copy"), valueFlag(P, "--to"),
-			valueFlag(P, "--from"), boolFlag("--allow-limited-retention"), boolFlag("--dry-run"), boolFlag("--json")}, Args: argsOf(S)},
+		{Name: "migrate", FlagsFirst: true, Flags: append([]completion.Flag{boolFlag("--move"), boolFlag("--copy")}, migrateFlags()...), Args: argsOf(S)},
+		{Name: "move", FlagsFirst: true, Flags: migrateFlags(), Args: argsOf(S)},
 		{Name: "monitor", FlagsFirst: true, Flags: []completion.Flag{boolFlag("--once"), boolFlag("--json"), valueFlag(N, "--sample")}},
 		{Name: "new", Flags: []completion.Flag{valueFlag(A, "--account"), valueFlag(C, "--config")}, Args: argsOf(N)},
 		{Name: "plugins", Subs: []completion.Cmd{
@@ -246,4 +247,11 @@ func cmdCompletion(args []string, d Deps) int {
 	}
 	fmt.Fprint(d.Stdout, completionScript)
 	return exitOK
+}
+
+// migrateFlags are the flags migrate, move and copy all take: migrate also
+// takes --move and --copy.
+func migrateFlags() []completion.Flag {
+	return []completion.Flag{valueFlag(completion.Profile, "--to"), valueFlag(completion.Profile, "--from"), boolFlag("--allow-limited-retention"),
+		boolFlag("--dry-run"), boolFlag("--json")}
 }
