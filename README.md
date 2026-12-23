@@ -10,7 +10,8 @@ files on disk instead of a RAM-backed `/tmp`.
 - `claude-profile run -- --resume <id>` finds which profile owns the session
   and launches it there.
 - `claude-profile migrate` moves or forks a session into another profile,
-  with its history.
+  with its history (`claude-profile move` and `claude-profile copy` for
+  short).
 - With nothing to go on, it shows a picker: the profiles, grouped by the
   account each is logged into and in that account's colour, with what is
   running, suspended and resumable in each. Bare `claude-profile` always
@@ -278,6 +279,7 @@ make build      # ./claude-profile and ./claude-chrome
 | `claude-profile list [--json]` | Accounts, profiles and their config directories, then the [configs](#configs) a profile can be made from (the two built in, then `config.json`'s), each with its base. Warns on stderr when limits set in `config.json` cannot take effect (the slice units are not set up, or `claude` is not claude-profile); the output and exit status are unchanged. |
 | `claude-profile which [--json] <session-uuid \| session-name \| pid>` | The profile, config directory and account that own a session or a running Claude. |
 | `claude-profile migrate [--move \| --copy] [--to P] [--from P] [--allow-limited-retention] [--dry-run] [--json] [session-uuid \| session-name]` | Move a session to another profile (never into `~/.claude`), or fork it there; with no session, choose it and whatever else was not given in a full-screen picker, or, where that cannot open, a usage error (exit 2) that says what to give (see [Migrating a session](#migrating-a-session)). |
+| `claude-profile move [--to P] [--from P] [--allow-limited-retention] [--dry-run] [--json] [session-uuid \| session-name]`<br>`claude-profile copy [--to P] [--from P] [--allow-limited-retention] [--dry-run] [--json] [session-uuid \| session-name]` | `migrate --move` and `migrate --copy`, under shorter names. They take every other flag of `migrate`, and neither `--move` nor `--copy`. |
 | `claude-profile new [--account EMAIL] [--config NAME] NAME` | Create `~/.claude-NAME`, give it a config (the one named NAME when there is one, in `config.json` or the built-in `clean`, else the one named after its account, `--account` or `profiles.NAME.account`, else the built-in `default`, a copy of what `~/.claude` has, unless `--config` names another: see [Configs](#configs)) and run Claude's own login in it, for `--account`, else for the account `config.json` already gives the profile (`profiles.NAME.account`), else for the config's `account`. If the login ends in another account than that one (compared without case), `new` logs it out again (`claude auth logout`), records nothing, adds no MCP server or plugin and exits 1, naming both accounts and how to finish the profile: see [Configs](#configs). An `--account` that is not an email address, or a config that does not exist, is a usage error. |
 | `claude-profile apply [--config NAME] [--dry-run] PROFILE` | Bring a profile to its config, or to `--config NAME`, which is then recorded for it. `--dry-run` prints what would change, with the diffs, and changes nothing (exit 1 when there is something to do). A profile with no config recorded is given one only when it is logged in to the account it is for (exit 1 otherwise). See [Configs](#configs). |
 | `claude-profile plugins update [--dry-run] [-v] [PROFILE...]` | Update the plugins of the profiles named, or of every profile but `~/.claude`: refresh the marketplaces, compare each plugin's copy with the marketplace's, update one with a new version, and reinstall one whose files changed without a new version. One line per plugin changed; `-v` also lists the ones left as they are, and why. `--dry-run` compares with the marketplaces as last fetched, and fetches and changes nothing. Exit 1 when anything failed. See [Updating plugins](#updating-plugins). |
@@ -936,6 +938,13 @@ claude-profile migrate --copy --to work 0b1f…-…         # by session ID
 claude-profile run -- --resume ac-issues                # now launches in work
 ```
 
+`claude-profile move` is `migrate --move`, and `claude-profile copy` is
+`migrate --copy`: `claude-profile move --to work ac-issues` is the second
+line above. They take every other flag of `migrate`, and neither `--move`
+nor `--copy`; with no session named, the picker opens with the choice
+between copying and moving already made. Their errors name them: a
+`move` that cannot open its picker suggests `claude-profile move --to …`.
+
 With no session named, `migrate` shows a full-screen picker, one list
 after another: the profile to take a session from, which of its sessions,
 the profile to put it in, and whether to copy or move (the cursor starts
@@ -1431,8 +1440,9 @@ profile of it.
   note that says so, with its account. `chrome default` and `settings
   --path default` print what is set. The JSON of `list`, `which` and
   `show` says `"reserved": true`.
-- **The one change made in it:** `migrate --move --from default` takes a
-  session out, removing it from `~/.claude` once the copy is verified.
+- **The one change made in it:** `migrate --move --from default` (or
+  `move --from default`) takes a session out, removing it from `~/.claude`
+  once the copy is verified.
   That is how sessions leave it; `--copy` leaves it untouched.
 
 What is reserved is the directory, so other ways to it are closed too:
@@ -3073,7 +3083,8 @@ Edit the file by hand:
   `connections` and `connected`, `connections_error` (`""`, or why the
   connections could not be read: the two before it then say nothing),
   `sessions` and `active_sessions` (those not idle). See [A Remote Control server](#a-remote-control-server).
-- `claude-profile migrate --json …` prints one object: `action` (`move` or
+- `claude-profile migrate --json …` (and `move --json …`, `copy --json …`)
+  prints one object: `action` (`move` or
   `copy`), `dry_run`, `from` and `to` (profile names), `source_session_id`,
   `session_id` and `transcript` (both at the destination; `session_id`
   differs from the source's only for a copy), `paths`, a list of

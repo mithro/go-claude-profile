@@ -650,3 +650,16 @@ func TestMigrateAFocusReportIsNoKey(t *testing.T) {
 		t.Fatalf("no note to keep:\n%s", screenM(m))
 	}
 }
+
+// Shown by move or copy, the picker names that command, and a terminal
+// too small for it suggests that command's line.
+func TestMigrateNamesItsCommand(t *testing.T) {
+	m := migrateModel("", "", true, false, false)
+	m.Command = "move"
+	wantScreen(t, m, "header", " claude-profile move")
+	if strings.Contains(screenM(m), "claude-profile migrate") {
+		t.Errorf("move's picker says migrate:\n%s", screenM(m))
+	}
+	m.Update(MsgResize{60, 10})
+	wantScreen(t, m, "too small", "Enlarge it, or q and: claude-profile move --to PROFILE")
+}

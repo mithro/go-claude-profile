@@ -102,7 +102,7 @@ func TestCompleteBrokenConfig(t *testing.T) {
 	if code := f.run("claude-profile", "__complete", "--", "claude-profile", ""); code != 0 {
 		t.Fatalf("exit %d", code)
 	}
-	if got := f.out.String(); !strings.HasPrefix(got, "apply\nchrome\ncolour\ndoctor\n") || !strings.Contains(got, "\nwhich\n") {
+	if got := f.out.String(); !strings.HasPrefix(got, "apply\nchrome\ncolour\ncopy\ndoctor\n") || !strings.Contains(got, "\nwhich\n") {
 		t.Errorf("subcommands: %q", got)
 	}
 	f.run("claude-profile", "__complete", "--", "claude-profile", "show", "")

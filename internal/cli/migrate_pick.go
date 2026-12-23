@@ -16,6 +16,9 @@ import (
 // migrateChoice is what a migration needs decided. The flags fill in what
 // they can; pickMigration's picker asks for the rest.
 type migrateChoice struct {
+	// name is the command run: migrate, or move or copy, which the command
+	// line an error suggests names in place of migrate --move or --copy.
+	name       string
 	from, to   string
 	move, copy bool
 	dryRun     bool
@@ -95,7 +98,7 @@ func pickMigration(d Deps, w *world, c migrateChoice) (migrateChoice, error) {
 		}
 	}
 	m := tui.NewMigrate(profiles, sessions, c.from, c.to, c.move, c.copy, c.dryRun)
-	m.Home, m.Colour = w.home, d.Env["NO_COLOR"] == ""
+	m.Home, m.Colour, m.Command = w.home, d.Env["NO_COLOR"] == "", c.name
 
 	// What each transcript says about its session is read while the picker
 	// is up, every profile at once and each newest first: a row costs the
@@ -157,9 +160,13 @@ func migrateMustName(w *world, c migrateChoice, why string) error {
 	default:
 		with = append(with, "--move or --copy")
 	}
-	use := toolName + " migrate " + mode + " --to PROFILE"
+	cmd := toolName + " migrate " + mode
+	if c.name == "move" || c.name == "copy" {
+		cmd = toolName + " " + c.name
+	}
+	use := cmd + " --to PROFILE"
 	if c.to != "" {
-		use = toolName + " migrate " + mode + " --to " + c.to
+		use = cmd + " --to " + c.to
 	} else {
 		with = append(with, "--to PROFILE")
 	}
