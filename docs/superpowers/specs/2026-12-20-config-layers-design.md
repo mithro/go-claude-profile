@@ -251,10 +251,24 @@ configuration names it: with the merge rules below, naming
 `env.FOO` manages that one variable and leaves the profile's other
 variables alone, while naming `model` manages the whole value.
 
-A layer removes a key that an earlier layer gave, making it unmanaged
-again, with JSON `null` as its value in that position (as `settings`
-does today). To manage a key as *absent* from the profile, see "Left to
-the builder".
+**`null` means "must be absent" (the owner's).** A key whose merged
+value is JSON `null` is managed as not existing in the profile: `doctor`
+fails when the profile has it, and `apply` deletes it. So for any key
+the configuration can say one of three things:
+
+| The merged files say | `doctor` | `apply` |
+|---|---|---|
+| a value | fails if missing or different | sets it |
+| nothing | ignores the key | leaves it |
+| `null` | fails if present | removes it |
+
+`null` works at any depth a key can be named: `"model": null`,
+`"env": {"FOO": null}`, `"mcpServers": {"playwright-stealth": null}`. A
+later file may give a value again over an earlier `null`, and the other
+way round. There is no way for a later file to make a key *unmanaged*
+that an earlier file names: override the value, or leave that file out
+of the profile's list. (`null` no longer means "drop this key from the
+config", as it does in today's `settings`.)
 
 ### No memory of earlier applies
 
@@ -263,8 +277,8 @@ and the profile's files as they are now. claude-profile keeps no record
 of what it set before. So when the configuration stops naming a key,
 that key becomes unmanaged and keeps its last value: `apply` does not
 take out what an earlier `apply` put in, and `doctor` is silent about
-it. To get rid of such a leftover across the fleet, a layer declares it
-absent ("Left to the builder") or it is removed by hand. [Author's
+it. To get rid of such a leftover across the fleet, a file gives it as
+`null`, or it is removed by hand. [Author's
 call, following from the owner's "merge, then compare against the
 actual files in use" and "any key not in the configuration is
 unmanaged".]
@@ -278,7 +292,7 @@ whole value.
 | Rule | Meaning | Keys |
 |---|---|---|
 | replace | Later value is the whole value | Scalars and anything not listed: `model`, `outputStyle`, `effortLevel`, `autoCompactEnabled`, `idleCompaction`, `cleanupPeriodDays`, `permissions.defaultMode`, `statusLine` (one object: a status line is one thing), an MCP server's definition, each plugin's on/off value |
-| by entry | A map from a name to a thing: merged name by name; a later layer replaces, adds or (with `null`) drops one entry | `env`, `enabledPlugins`, `extraKnownMarketplaces`, `mcpServers` (in `claude.json`), `modelSettings` (by model, then by setting within the model), `sandbox` and `permissions` (by their own keys, each then by its own rule) |
+| by entry | A map from a name to a thing: merged name by name; a later layer replaces or adds one entry, or with `null` requires it absent | `env`, `enabledPlugins`, `extraKnownMarketplaces`, `mcpServers` (in `claude.json`), `modelSettings` (by model, then by setting within the model), `sandbox` and `permissions` (by their own keys, each then by its own rule) |
 | set | A list where order carries no meaning and a repeat is noise: union, first occurrence keeps its place | `permissions.allow`, `permissions.deny`, `permissions.ask`, `permissions.additionalDirectories`, `deniedMcpServers`, `allowedMcpServers`, `enabledMcpjsonServers`, `disabledMcpjsonServers` |
 | hooks | By event name; within an event the matcher groups are a set (two groups are the same when equal as JSON) | `hooks` |
 
@@ -286,8 +300,10 @@ A set, and the groups of a hook event, are managed as "contains at
 least": `doctor` fails when the profile lacks a member the configuration
 gives, and `apply` adds it; members the profile has beyond that are
 unmanaged. (This is what lets a session's own "always allow" answers
-live beside the managed permissions.) Taking a member out that an
-earlier layer gave is in "Left to the builder".
+live beside the managed permissions.) A list has no place for `null`,
+so a set cannot say "this member must be absent", and a later file
+cannot take out a member an earlier one gave; nothing today needs
+either. [Author's call.]
 
 The rule for a key is fixed in the table, not written in the layer
 files: a layer file stays a plain `settings.json`.
@@ -376,7 +392,7 @@ stay as they are (derived, not declared).
 - The shared Playwright servers (`http://127.0.0.1:26271/mcp`,
   `:26272/mcp`) are declared once, in `configs/base/claude.base.json`.
   A host without the headed server (big-storage has no display)
-  declares `playwright-stealth` absent for itself, so profiles that
+  gives `playwright-stealth` as `null` in its `claude.host.json`, so profiles that
   already have it lose it.
 - `setup.sh` loses `claude_mcp_http`, `claude_plugin_disable`,
   `claude_config_dirs` and `claude_in`; `claude-profile-config.py` is
@@ -407,12 +423,6 @@ Three stages, each usable on its own:
 
 ## Left to the builder
 
-- How a layer says "this key must be absent" and "take this member out
-  of a set an earlier layer gave", given that layer files must stay
-  plain `settings.json`. A small `remove` list on the config or profile
-  entry in `config.*.json` is the suggestion.
-  This is needed, not optional: with no record of earlier applies it is
-  the only way to clear a leftover on every host.
 - The exact text of `doctor`'s lines and of `import`'s output.
 - Whether `settings.json` key order is preserved exactly or
   re-serialised with managed keys in place.
