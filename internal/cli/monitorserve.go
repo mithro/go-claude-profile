@@ -1,12 +1,267 @@
 package cli
 
 import (
-	"errors"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"fmt"
+	"html/template"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
 
 	"github.com/mithro/go-claude-profile/internal/monitor"
+	"github.com/mithro/go-claude-profile/internal/monitor/page"
+	"github.com/mithro/go-claude-profile/internal/usage"
 )
 
-// monitorServe is monitor --serve.
+// monitorServer answers the monitor's page, and the part of it that a
+// reading changes, to whoever has the token. It answers GET only: the
+// page shows, and does nothing to a session.
+//
+// A reading is made when one is asked for and the last is a period old,
+// so a page nobody looks at costs nothing: the page asks only while it is
+// visible. The first is made without the transcripts and answered at
+// once; the full one is made behind it.
+type monitorServer struct {
+	token  string
+	period time.Duration
+	now    func() time.Time
+	// read makes a reading. It is never called twice at once: a
+	// monitor.Monitor keeps what one reading needs from the one before.
+	read func(noTranscripts bool) monitor.Snapshot
+	page func(snap monitor.Snapshot, full bool) page.Page
+	// spawn runs f in the background; nil is a goroutine. Tests run it
+	// when they choose.
+	spawn func(f func())
+
+	mu   sync.Mutex
+	have bool // there is a reading
+	snap monitor.Snapshot
+	full bool      // it was made with the transcripts
+	at   time.Time // when the last full one was made
+	busy bool      // a full one is being made
+}
+
+// monitorHeaders are on every answer, a refusal too: keep nothing, say
+// nothing of where a link was followed from (the address holds the
+// token), and load nothing but the page's own inline style and script
+// and its own table.
+var monitorHeaders = map[string]string{
+	"Cache-Control":           "no-store",
+	"Referrer-Policy":         "no-referrer",
+	"X-Content-Type-Options":  "nosniff",
+	"X-Frame-Options":         "DENY",
+	"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+}
+
+// loopbackHost reports whether hostport, with a port or without, names
+// this machine's loopback: localhost, an address in 127.0.0.0/8 or ::1.
+func loopbackHost(hostport string) bool {
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	} else {
+		host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// loopbackListen refuses an address to listen on that is not loopback
+// with a port: the page is for this machine, and for another through ssh.
+func loopbackListen(addr string) error {
+	if host, _, err := net.SplitHostPort(addr); err != nil || !loopbackHost(host) {
+		return usage.Errorf("--listen %q is not a loopback address with a port (127.0.0.1:PORT, [::1]:PORT or localhost:PORT; port 0 for a free one): "+
+			"the page is served to this machine only, and reached from another through ssh -L", addr)
+	}
+	return nil
+}
+
+// newToken is 128 random bits, as 32 hexadecimal digits.
+func newToken() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+func (s *monitorServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	for key, value := range monitorHeaders {
+		w.Header().Set(key, value)
+	}
+	// The order matters: who names another machine learns nothing, not
+	// even whether a path is the right one.
+	if !loopbackHost(r.Host) {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	rest, _ := strings.CutPrefix(r.URL.Path, "/")
+	first, rest, slash := strings.Cut(rest, "/")
+	if subtle.ConstantTimeCompare([]byte(first), []byte(s.token)) != 1 {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	render := page.Render
+	switch {
+	case !slash:
+		// Relative, so that it holds through a tunnel on another port.
+		w.Header().Set("Location", s.token+"/")
+		w.WriteHeader(http.StatusMovedPermanently)
+		return
+	case rest == "":
+	case rest == "table":
+		render = page.RenderTable
+	default:
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	snap, full := s.reading()
+	var b bytes.Buffer
+	if err := render(&b, s.page(snap, full)); err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Write(b.Bytes())
+}
+
+// reading is the reading to show now, and whether it has the
+// transcripts: a new one when the last is a period old and none is being
+// made, else the last.
+func (s *monitorServer) reading() (monitor.Snapshot, bool) {
+	s.mu.Lock()
+	switch {
+	case !s.have:
+		// Under the lock: it takes no time, and until it is made there
+		// is nothing to give anyone else.
+		s.snap, s.full, s.have, s.busy = s.read(true), false, true, true
+		spawn := s.spawn
+		if spawn == nil {
+			spawn = func(f func()) { go f() }
+		}
+		spawn(s.fill)
+	case !s.busy && s.now().Sub(s.at) >= s.period:
+		s.busy = true
+		s.mu.Unlock()
+		s.fill()
+		s.mu.Lock()
+	}
+	defer s.mu.Unlock()
+	return s.snap, s.full
+}
+
+// fill makes a full reading; busy was set by whoever calls it.
+func (s *monitorServer) fill() {
+	snap := s.read(false)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.snap, s.full, s.at, s.busy = snap, true, s.now(), false
+}
+
+// monitorServeContext is done when the server is to end: SIGINT or
+// SIGTERM. monitorServing is told the address once it is served. Tests
+// replace both.
+var (
+	monitorServeContext = func() (context.Context, context.CancelFunc) {
+		return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	}
+	monitorServing = func(url string) {}
+)
+
+// openPage sends a browser on to the served page. The browser is given
+// this file and not the address, whose token would be on its command
+// line for every user of the machine to read.
+var openPage = template.Must(template.New("open").Parse(`<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="refresh" content="0; url={{.}}">
+<title>claude-profile monitor</title>
+</head>
+<body>
+<p><a href="{{.}}" rel="noreferrer">claude-profile monitor</a></p>
+</body>
+</html>
+`))
+
+// monitorServe is monitor --serve: the page on a loopback address, behind
+// a token that is new each time, until SIGINT or SIGTERM.
 func monitorServe(d Deps, w *world, read func(noTranscripts bool) monitor.Snapshot, statePath, listen string, noOpen bool) int {
-	return fail(d, errors.New("monitor --serve is not built yet"))
+	if err := loopbackListen(listen); err != nil {
+		return fail(d, err)
+	}
+	token, err := newToken()
+	if err != nil {
+		return fail(d, err)
+	}
+	ln, err := net.Listen("tcp", listen)
+	if err != nil {
+		return fail(d, fmt.Errorf("cannot listen on %s: %w", listen, err))
+	}
+	period := monitorFast
+	handler := &monitorServer{token: token, period: period, now: time.Now, read: read,
+		page: func(snap monitor.Snapshot, full bool) page.Page {
+			// The columns as the screen was last left with them, which
+			// may be since the server started.
+			p := monitorPage(w, snap, shownColumns(loadMonitorColumns(statePath)), full)
+			p.Served, p.Period = true, period
+			return p
+		}}
+	// No error log: a line of it could hold a request's path.
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, ErrorLog: log.New(io.Discard, "", 0)}
+	failed := make(chan error, 1)
+	go func() { failed <- server.Serve(ln) }()
+	ctx, stop := monitorServeContext()
+	defer stop()
+	defer func() {
+		end, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		server.Shutdown(end)
+	}()
+	url := "http://" + ln.Addr().String() + "/" + token + "/"
+	// The one place the token is said.
+	fmt.Fprintln(d.Stdout, url)
+	if !noOpen {
+		open := filepath.Join(filepath.Dir(statePath), "monitor-open.html")
+		var b bytes.Buffer
+		err := openPage.Execute(&b, url)
+		if err == nil {
+			err = writePrivate(open, b.Bytes())
+		}
+		if err == nil {
+			defer os.Remove(open)
+			err = openInBrowser(d, open)
+		}
+		if err != nil {
+			fmt.Fprintf(d.Stderr, "%s: the page is served but was not opened (%v): open the address above in a browser\n", toolName, err)
+		}
+	}
+	monitorServing(url)
+	select {
+	case <-ctx.Done():
+	case err := <-failed:
+		return fail(d, err)
+	}
+	return exitOK
 }
