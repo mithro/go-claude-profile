@@ -864,6 +864,14 @@ func applySettings(e *Expected, path string, dryRun, keep bool) (*Change, error)
 	case lerr == nil:
 		what = "replaced"
 	}
+	// A value under env may be a token: a file with a managed one is its
+	// owner's only, and so is the old one kept beside it.
+	env, _ := e.Settings.Values[keyEnv].(map[string]any)
+	private := len(env) > 0
+	tighten := private && lerr == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&othersRead != 0
+	if tighten {
+		what += fmt.Sprintf("; its mode was %04o and is now 0600, as what is written there may hold a token", fi.Mode().Perm())
+	}
 	c := &Change{Path: "settings.json", What: what, Want: pretty(shownObject(out)),
 		Hidden: slices.ContainsFunc(mended, func(d layers.Drift) bool { return d.Secret })}
 	switch {
@@ -875,12 +883,11 @@ func applySettings(e *Expected, path string, dryRun, keep bool) (*Change, error)
 	if dryRun {
 		return c, nil
 	}
-	// A value under env may be a token: a new file with one is its owner's.
 	mode := fs.FileMode(newMode)
-	if env, _ := e.Settings.Values[keyEnv].(map[string]any); len(env) > 0 {
+	if private {
 		mode = 0o600
 	}
-	err = replaceIf(path, pretty(out), mode, keep && lerr == nil && !isLink, func() error {
+	err = replaceIf(path, pretty(out), mode, private, keep && lerr == nil && !isLink, func() error {
 		BeforeSettingsRename()
 		now, err := os.Stat(path)
 		switch {
@@ -890,6 +897,11 @@ func applySettings(e *Expected, path string, dryRun, keep bool) (*Change, error)
 			return err
 		case err != nil || serr != nil || !os.SameFile(was, now) || !now.ModTime().Equal(was.ModTime()) || now.Size() != was.Size():
 			return ErrChangedUnder
+		}
+		if tighten {
+			// The old file itself, which <path>.before-apply is a second
+			// name for.
+			return os.Chmod(path, 0o600)
 		}
 		return nil
 	})
@@ -904,7 +916,7 @@ func applySettings(e *Expected, path string, dryRun, keep bool) (*Change, error)
 // and a new one gets the mode fresh. A link at path would be replaced by the
 // file: give the path the link leads to.
 func WriteSettings(path string, values map[string]any, fresh fs.FileMode) error {
-	return replaceIf(path, pretty(values), fresh, false, func() error { return nil })
+	return replaceIf(path, pretty(values), fresh, false, false, func() error { return nil })
 }
 
 func orEmpty(m map[string]any) map[string]any {
@@ -917,16 +929,20 @@ func orEmpty(m map[string]any) map[string]any {
 // replace writes data to path through a temporary file beside it. With
 // keep, what was at path stays as <path>.before-apply.
 func replace(path string, data []byte, keep bool) error {
-	return replaceIf(path, data, newMode, keep, func() error { return nil })
+	return replaceIf(path, data, newMode, false, keep, func() error { return nil })
 }
 
 // newMode is the mode of a file made where there was none, as Claude Code
 // writes its own.
 const newMode = 0o644
 
+// othersRead are the bits of a mode that let anyone but the owner read.
+const othersRead = 0o044
+
 // replaceIf is replace, unless check, asked just before path changes,
-// gives an error. fresh is the mode of the file when there was none.
-func replaceIf(path string, data []byte, fresh fs.FileMode, keep bool, check func() error) error {
+// gives an error. fresh is the mode of the file when there was none. With
+// private, a file that others could read becomes its owner's only (0600).
+func replaceIf(path string, data []byte, fresh fs.FileMode, private, keep bool, check func() error) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
 	if err != nil {
 		return err
@@ -944,6 +960,9 @@ func replaceIf(path string, data []byte, fresh fs.FileMode, keep bool, check fun
 		mode = fi.Mode().Perm()
 	} else if fi, err := os.Stat(path); err == nil && fi.Mode().IsRegular() {
 		mode = fi.Mode().Perm() | 0o200
+	}
+	if private && mode&othersRead != 0 {
+		mode = 0o600
 	}
 	if err := tmp.Chmod(mode); err != nil {
 		tmp.Close()

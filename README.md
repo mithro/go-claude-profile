@@ -1936,9 +1936,10 @@ claude-profile apply work
 - **`settings.json`**: sets the managed keys and removes those given as
   `null`. Every other key keeps its value. When there is something to
   change the file is written anew, with its keys sorted, and the old one
-  is kept beside it as `settings.json.before-apply`. It keeps its mode. A
-  new one is for you alone to read (0600) when the files give a value
-  under `env`. A link is replaced by a copy.
+  is kept beside it as `settings.json.before-apply`. It keeps its mode,
+  unless the files give a value under `env`, which may be a token: the file
+  written is then for you alone to read (0600), and so is the old one. A
+  link is replaced by a copy.
 - **`CLAUDE.md`**, when it is managed: replaced, and the old one kept as
   `CLAUDE.md.before-apply`.
 - **Links** of the config that are missing or lead elsewhere. A link the

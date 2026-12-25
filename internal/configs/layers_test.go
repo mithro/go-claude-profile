@@ -568,3 +568,85 @@ func TestDiffDrifts(t *testing.T) {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}
 }
+
+// A settings.json that holds a managed env value is its owner's only, and so
+// is the old one kept beside it, whatever mode it had: either may hold a
+// token. Without one the mode is left as it is.
+func TestApplySettingsTightensTheMode(t *testing.T) {
+	const env, noEnv = `{"model": "opus", "env": {"A": "1"}}`, `{"model": "opus"}`
+	for name, tc := range map[string]struct {
+		files     string
+		had, want os.FileMode
+		note      string
+	}{
+		"group and others":   {env, 0o664, 0o600, "; its mode was 0664 and is now 0600, as what is written there may hold a token"},
+		"others":             {env, 0o604, 0o600, "; its mode was 0604 and is now 0600, as what is written there may hold a token"},
+		"the group":          {env, 0o640, 0o600, "; its mode was 0640 and is now 0600, as what is written there may hold a token"},
+		"its owner's only":   {env, 0o600, 0o600, ""},
+		"no env is managed":  {noEnv, 0o664, 0o664, ""},
+		"no entry of an env": {`{"model": "opus", "env": {}}`, 0o664, 0o664, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, dir := workProfile(t, map[string]string{
+				"config.local.json":               noPlugins["config.local.json"],
+				"configs/base/settings.base.json": tc.files,
+				"configs/base/settings.host.json": "",
+			}, `{"model": "x", "env": {"OWN": "y"}}`, "")
+			path := filepath.Join(dir.Path, "settings.json")
+			if err := os.Chmod(path, tc.had); err != nil {
+				t.Fatal(err)
+			}
+			mode := func(path string, want os.FileMode) {
+				t.Helper()
+				if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != want {
+					t.Errorf("%s: %v, %v; want mode %04o", filepath.Base(path), fi, err, want)
+				}
+			}
+			what := "replaced (the old one is settings.json.before-apply)" + tc.note
+			// A dry run says it, and leaves the mode.
+			if changes, err := ApplyFiles(e, dir.Path, true); err != nil || len(changes) != 1 || changes[0].What != what {
+				t.Errorf("dry run: %s, %v; want %q", showChanges(changes), err, what)
+			}
+			mode(path, tc.had)
+			if changes, err := ApplyFiles(e, dir.Path, false); err != nil || len(changes) != 1 || changes[0].What != what {
+				t.Errorf("ApplyFiles = %s, %v; want %q", showChanges(changes), err, what)
+			}
+			mode(path, tc.want)
+			mode(path+".before-apply", tc.want)
+		})
+	}
+}
+
+// The copy in place of a link is the profile's own: with a managed env value
+// it is its owner's only, and what the link led to keeps its mode.
+func TestApplySettingsTightensTheCopyOfALink(t *testing.T) {
+	e, dir := workProfile(t, noPlugins, "", "")
+	path, target := filepath.Join(dir.Path, "settings.json"), filepath.Join(filepath.Dir(dir.Path), "shared.json")
+	write(t, target, `{"mine": 1}`)
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApplyFiles(e, dir.Path, false); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]os.FileMode{path: 0o600, target: 0o644} {
+		if fi, err := os.Lstat(path); err != nil || fi.Mode().Perm() != want || !fi.Mode().IsRegular() {
+			t.Errorf("%s: %v, %v; want mode %04o", path, fi, err, want)
+		}
+	}
+}
+
+// A settings.json that something else wrote meanwhile is left as it is, its
+// mode too.
+func TestApplySettingsLeavesTheModeOfAFileChangedUnderIt(t *testing.T) {
+	e, dir := workProfile(t, noPlugins, `{"model": "x"}`, "")
+	path := filepath.Join(dir.Path, "settings.json")
+	BeforeSettingsRename = func() { write(t, path, `{"model": "another"}`) }
+	defer func() { BeforeSettingsRename = func() {} }()
+	if _, err := ApplyFiles(e, dir.Path, false); !errors.Is(err, ErrChangedUnder) {
+		t.Fatalf("err = %v", err)
+	}
+	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o644 {
+		t.Errorf("%v, %v", fi, err)
+	}
+}
