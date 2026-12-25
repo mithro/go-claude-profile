@@ -410,13 +410,16 @@ const (
 	// KindTrust is a folder the config has trusted and .claude.json does
 	// not.
 	KindTrust = "trust"
+	// KindGlobal is a top-level key of .claude.json other than mcpServers
+	// that is not as managed.
+	KindGlobal = "global"
 )
 
 // Difference is one way a profile differs from its config.
 type Difference struct {
 	Kind string
-	// Key is the settings key as layers.Key writes it, the link's path, the
-	// plugin's ID, the folder or the MCP server's name.
+	// Key is the settings or .claude.json key as layers.Key writes it, the
+	// link's path, the plugin's ID, the folder or the MCP server's name.
 	Key string
 	// What says what is wrong, in a few words.
 	What string
@@ -457,7 +460,7 @@ func (d Difference) Name() string {
 		return "plugin " + d.Key
 	case KindConnector, KindUnknownConnector:
 		return "claude.ai connector " + d.Key
-	case KindFirstRun:
+	case KindFirstRun, KindGlobal:
 		return ".claude.json " + d.Key
 	case KindTrust:
 		return "trusted folder " + d.Key

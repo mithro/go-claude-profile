@@ -1809,3 +1809,156 @@ func TestNewUsesDefaultConfig(t *testing.T) {
 		t.Errorf("config.local.json holds more: %v", local)
 	}
 }
+
+// A server the files give as null is removed, its definition kept first and
+// never printed, and doctor is then content.
+func TestApplyRemovesAServerThatMustBeAbsent(t *testing.T) {
+	f := newFixture(t)
+	c := &fakeClaude{f: f}
+	f.d.Run = c.run
+	f.nativeClaude("2.1.339")
+	f.config(`{"configs": {"base": {}}, "profiles": {"work": {"config": "base"}}}`)
+	f.layer("configs/base/claude.host.json", `{"mcpServers": {"playwright-stealth": null, "never-there": null}}`)
+	work := f.profile("work", "w@example.com")
+	global := filepath.Join(work, ".claude.json")
+	f.write(global, `{"oauthAccount": {"emailAddress": "w@example.com"}, "mcpServers": {"playwright-stealth": {"command": "x", "env": {"TOKEN": "s3cret"}}, "own": {"command": "y"}}}`, 0o600)
+	own := "\nnote  profile work: MCP server own is not in the config"
+	if got, want := f.doctorLines(), "FAIL  profile work config (base): 1 difference; to mend, run claude-profile apply work (claude-profile apply --dry-run work shows what it would do)\n"+
+		"      MCP server playwright-stealth: present, and must be absent (from configs/base/claude.host.json)"+own; got != want {
+		t.Errorf("doctor:\n%s\nwant:\n%s", got, want)
+	}
+	kept := filepath.Join(work, configs.MCPKeptFile)
+	before := f.tree(work)
+	if code := f.run("claude-profile", "apply", "--dry-run", "work"); code != exitFail || len(c.calls) != 0 || !maps.Equal(before, f.tree(work)) ||
+		!strings.Contains(f.errb.String(), "(would run: claude mcp remove --scope user playwright-stealth)") {
+		t.Errorf("dry run: exit %d, ran %q: %s", code, c.calls, f.errb)
+	}
+	code := f.run("claude-profile", "apply", "work")
+	if want := []string{"mcp remove --scope user playwright-stealth"}; code != exitOK || !slices.Equal(c.calls, want) {
+		t.Errorf("exit %d, claude was run as %q, want %q: %s", code, c.calls, want, f.errb)
+	}
+	if want := "MCP server playwright-stealth: removed, the config does not give it; its definition is kept in " + kept + " (claude mcp add-json --scope user playwright-stealth puts it back from there)"; !strings.Contains(f.errb.String(), want) {
+		t.Errorf("stderr lacks %q:\n%s", want, f.errb)
+	}
+	if strings.Contains(f.out.String()+f.errb.String(), "s3cret") {
+		t.Errorf("a definition was printed:\n%s%s", f.out, f.errb)
+	}
+	if got, _ := json.Marshal(readJSON(t, kept)); string(got) != `{"mcpServers":{"playwright-stealth":{"command":"x","env":{"TOKEN":"s3cret"}}}}` {
+		t.Errorf("kept: %s", got)
+	}
+	if got, want := f.doctorLines(), "ok    profile work config (base)"+own; got != want {
+		t.Errorf("doctor after apply:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// Nor is a server that must be absent removed through a link, or before its
+// definition is kept.
+func TestApplyDoesNotRemoveAServerItMayNot(t *testing.T) {
+	const text = `{"oauthAccount": {"emailAddress": "w@example.com"}, "theme": "light", "mcpServers": {"gone": {"command": "s3cret"}}}`
+	for linked, want := range map[string][]string{
+		".claude.json": {
+			"FAILED: .claude.json: theme set as configs/base/claude.base.json gives it: not done: ",
+			"FAILED: MCP server gone: not removed, ",
+			" is a link to a file other profiles use\n"},
+		configs.MCPKeptFile: {"FAILED: MCP server gone: not removed, its definition could not be kept first: "},
+	} {
+		f := newFixture(t)
+		c := &fakeClaude{f: f}
+		f.d.Run = c.run
+		f.nativeClaude("2.1.339")
+		f.config(`{"configs": {"base": {}}, "profiles": {"work": {"config": "base"}}}`)
+		f.layer("configs/base/claude.base.json", `{"theme": "dark", "mcpServers": {"gone": null}}`)
+		work := f.profile("work", "w@example.com")
+		f.write(filepath.Join(work, ".claude.json"), text, 0o600)
+		other := filepath.Join(f.home, "other.json")
+		f.write(other, text, 0o600)
+		os.Remove(filepath.Join(work, linked))
+		if err := os.Symlink(other, filepath.Join(work, linked)); err != nil {
+			t.Fatal(err)
+		}
+		if code := f.run("claude-profile", "apply", "work"); code != exitFail || len(c.calls) > 0 {
+			t.Errorf("%s: exit %d, claude was run as %q", linked, code, c.calls)
+		}
+		for _, want := range want {
+			if !strings.Contains(f.errb.String(), want) {
+				t.Errorf("%s: stderr lacks %q:\n%s", linked, want, f.errb)
+			}
+		}
+		if data, err := os.ReadFile(other); err != nil || string(data) != text || strings.Contains(f.errb.String(), "s3cret") {
+			t.Errorf("%s: %v, now %s, stderr:\n%s", linked, err, data, f.errb)
+		}
+	}
+}
+
+// A server the files give and the profile lacks is added, its definition on
+// stdin and never on the command line.
+func TestApplyAddsADeclaredServer(t *testing.T) {
+	f := newFixture(t)
+	c := &fakeClaude{f: f}
+	f.d.Run = c.run
+	f.nativeClaude("2.1.339")
+	f.config(`{"configs": {"base": {}}, "profiles": {"work": {"config": "base"}}}`)
+	const def = `{"headers":{"Authorization":"s3cret"},"type":"http","url":"http://127.0.0.1:26271/mcp"}`
+	f.layer("configs/base/claude.base.json", `{"mcpServers": {"playwright": `+def+`}}`)
+	f.profile("work", "w@example.com")
+	code := f.run("claude-profile", "apply", "work")
+	if want := []string{"mcp add-json --scope user playwright -"}; code != exitOK || !slices.Equal(c.calls, want) || !slices.Equal(c.stdins, []string{def}) {
+		t.Errorf("exit %d, claude was run as %q with %q on stdin: %s", code, c.calls, c.stdins, f.errb)
+	}
+	if strings.Contains(f.out.String()+f.errb.String(), "s3cret") {
+		t.Errorf("a definition was printed:\n%s%s", f.out, f.errb)
+	}
+	if got, want := f.doctorLines(), "ok    profile work config (base)"; got != want {
+		t.Errorf("doctor after apply:\n%s", got)
+	}
+}
+
+// doctor and inventory report the plain keys of .claude.json, and apply
+// mends them itself, without claude.
+func TestApplySetsPlainGlobalKeys(t *testing.T) {
+	f := newFixture(t)
+	c := &fakeClaude{f: f}
+	f.d.Run = c.run
+	f.nativeClaude("2.1.339")
+	f.config(`{"configs": {"base": {}}, "profiles": {"work": {"config": "base"}}}`)
+	f.layer("configs/base/claude.base.json", `{"theme": "dark", "autoUpdates": null, "editorMode": "vim"}`)
+	work := f.profile("work", "w@example.com")
+	global := filepath.Join(work, ".claude.json")
+	f.write(global, `{"oauthAccount": {"emailAddress": "w@example.com"}, "theme": "light", "autoUpdates": true, "n": 1.0}`, 0o600)
+	want := strings.Join([]string{
+		"FAIL  profile work config (base): 3 differences; to mend, run claude-profile apply work (claude-profile apply --dry-run work shows what it would do)",
+		"      .claude.json autoUpdates: present, and must be absent (from configs/base/claude.base.json)",
+		"        -true",
+		"      .claude.json editorMode: missing (from configs/base/claude.base.json)",
+		"        +\"vim\"",
+		"      .claude.json theme: differs (from configs/base/claude.base.json)",
+		"        -\"light\"",
+		"        +\"dark\"",
+	}, "\n")
+	if got := f.doctorLines(); got != want {
+		t.Errorf("doctor:\n%s\nwant:\n%s", got, want)
+	}
+	for key, want := range map[string]string{"autoUpdates": cfgExtra, "editorMode": cfgMissing, "theme": cfgDiffers} {
+		if got := diffConfig(configs.Difference{Kind: configs.KindGlobal, What: map[string]string{
+			"autoUpdates": "present, and must be absent", "editorMode": "missing", "theme": "differs"}[key]}); got != want {
+			t.Errorf("inventory says %s of %s, want %s", got, key, want)
+		}
+	}
+	if code := f.run("claude-profile", "apply", "work"); code != exitOK || len(c.calls) > 0 {
+		t.Errorf("exit %d, claude was run as %q: %s", code, c.calls, f.errb)
+	}
+	for _, want := range []string{
+		"  .claude.json: autoUpdates removed, which configs/base/claude.base.json gives as null\n",
+		"  .claude.json: theme set as configs/base/claude.base.json gives it\n",
+	} {
+		if !strings.Contains(f.errb.String(), want) {
+			t.Errorf("stderr lacks %q:\n%s", want, f.errb)
+		}
+	}
+	if data, err := os.ReadFile(global); err != nil || string(data) != `{"oauthAccount": {"emailAddress": "w@example.com"}, "theme": "dark", "n": 1.0,"editorMode": "vim"}` {
+		t.Errorf("%v: %s", err, data)
+	}
+	if got, want := f.doctorLines(), "ok    profile work config (base)"; got != want {
+		t.Errorf("doctor after apply:\n%s", got)
+	}
+}

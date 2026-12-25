@@ -226,7 +226,7 @@ func diffConfig(d configs.Difference) string {
 		return cfgMissing
 	case configs.KindExtraPlugin, configs.KindExtraMCP:
 		return cfgExtra
-	case configs.KindSettings, configs.KindMCP, configs.KindClaudeMD:
+	case configs.KindSettings, configs.KindGlobal, configs.KindMCP, configs.KindClaudeMD:
 		switch d.What {
 		case "missing":
 			return cfgMissing

@@ -179,10 +179,12 @@ type applied struct {
 }
 
 // applyConfig makes the profile in dir what e expects: the files and links
-// first, then the first run and the trusted folders in its .claude.json,
-// then the MCP servers, marketplaces and plugins through Claude Code's own
-// commands, removing the servers and plugins an exact config does not give. Each change is a line on d.Stderr. With dryRun nothing is
-// changed, and each file's diff is printed whole.
+// first, then the first run, the trusted folders and the plain keys in its
+// .claude.json, then the MCP servers, marketplaces and plugins through
+// Claude Code's own commands, removing the servers that must be absent, and
+// the servers and plugins an exact config does not give. Each change is a
+// line on d.Stderr. With dryRun nothing is changed, and each file's diff is
+// printed whole.
 func applyConfig(d Deps, w *world, dir configs.Dir, e *configs.Expected, dryRun bool) (applied, error) {
 	var res applied
 	say := func(format string, a ...any) {
@@ -222,8 +224,8 @@ func applyConfig(d Deps, w *world, dir configs.Dir, e *configs.Expected, dryRun 
 		}
 	}
 
-	// The two things Claude Code has no command for. The commands below
-	// rewrite .claude.json too, and keep what they find in it.
+	// What Claude Code has no command for. The commands below rewrite
+	// .claude.json too, and keep what they find in it.
 	marks, err := configs.ApplyGlobal(e, dir, dryRun)
 	for _, c := range marks {
 		res.changes++
@@ -282,7 +284,7 @@ func applyConfig(d Deps, w *world, dir configs.Dir, e *configs.Expected, dryRun 
 	shared := sharedFile != ""
 	for _, name := range slices.Sorted(maps.Keys(e.MCP)) {
 		if e.MCP[name] == nil {
-			continue // it must be absent: there is nothing to add
+			continue // it must be absent: removed below
 		}
 		got, ok := have[name]
 		if ok && configs.Equal(got, e.MCP[name]) {
@@ -303,35 +305,33 @@ func applyConfig(d Deps, w *world, dir configs.Dir, e *configs.Expected, dryRun 
 		}
 		run("MCP server "+name+": added", bytes.NewReader(def), name, "mcp", "add-json", "--scope", "user", name, "-")
 	}
-	// An exact config's extras go: the user-scope servers of .claude.json
-	// only. A claude.ai connector is not among them (claude_ai governs
-	// those), nor a project's server.
+	// The servers that must be absent go, and an exact config's extras: the
+	// user-scope servers of .claude.json only. A claude.ai connector is not
+	// among them (claude_ai governs those), nor a project's server.
 	// Each definition is kept first, in a 0600 file of the profile's, so
 	// that a server can be put back; it is never printed (it can hold a
 	// token). A dry run keeps nothing.
-	if e.Exact {
-		extra := map[string]any{}
-		for name, def := range have {
-			if _, given := e.MCP[name]; !given {
-				extra[name] = def
-			}
+	gone := map[string]any{}
+	for name, def := range have {
+		if want, given := e.MCP[name]; given && want == nil || !given && e.Exact {
+			gone[name] = def
 		}
-		kept, keepErr := filepath.Join(dir.Path, configs.MCPKeptFile), error(nil)
-		if len(extra) > 0 && !shared && !dryRun {
-			kept, keepErr = configs.KeepMCP(dir.Path, extra)
-		}
-		for _, name := range slices.Sorted(maps.Keys(extra)) {
-			switch {
-			case shared:
-				res.changes++
-				res.failures = append(res.failures, fmt.Sprintf("MCP server %s: not removed, %s is a link to a file other profiles use", name, sharedFile))
-			case keepErr != nil:
-				res.changes++
-				res.failures = append(res.failures, fmt.Sprintf("MCP server %s: not removed, its definition could not be kept first: %v", name, keepErr))
-			default:
-				run("MCP server "+name+": removed, the config does not give it; its definition is kept in "+kept+" (claude mcp add-json --scope user "+name+" puts it back from there)",
-					nil, name, "mcp", "remove", "--scope", "user", name)
-			}
+	}
+	kept, keepErr := filepath.Join(dir.Path, configs.MCPKeptFile), error(nil)
+	if len(gone) > 0 && !shared && !dryRun {
+		kept, keepErr = configs.KeepMCP(dir.Path, gone)
+	}
+	for _, name := range slices.Sorted(maps.Keys(gone)) {
+		switch {
+		case shared:
+			res.changes++
+			res.failures = append(res.failures, fmt.Sprintf("MCP server %s: not removed, %s is a link to a file other profiles use", name, sharedFile))
+		case keepErr != nil:
+			res.changes++
+			res.failures = append(res.failures, fmt.Sprintf("MCP server %s: not removed, its definition could not be kept first: %v", name, keepErr))
+		default:
+			run("MCP server "+name+": removed, the config does not give it; its definition is kept in "+kept+" (claude mcp add-json --scope user "+name+" puts it back from there)",
+				nil, name, "mcp", "remove", "--scope", "user", name)
 		}
 	}
 

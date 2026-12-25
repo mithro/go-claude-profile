@@ -501,3 +501,149 @@ func TestApplyGlobalGivesUpOnAFileThatKeepsChanging(t *testing.T) {
 		t.Error("written, or the lock is left")
 	}
 }
+
+// One top-level member changes, and no other byte: numbers stay as they
+// are written, and so do the layout and the final newline.
+func TestSetValueTouchesNothingElse(t *testing.T) {
+	const obj = "{\n  \"userID\": \"u\",\n  \"theme\": \"light\",\n  \"n\": 1.0\n}\n"
+	for _, tc := range []struct{ obj, key, value, want string }{
+		{obj, "theme", `"dark"`, "{\n  \"userID\": \"u\",\n  \"theme\": \"dark\",\n  \"n\": 1.0\n}\n"},
+		{obj, "autoUpdates", `false`, "{\n  \"userID\": \"u\",\n  \"theme\": \"light\",\n  \"n\": 1.0,\n  \"autoUpdates\": false\n}\n"},
+		{"{\n\t\"n\": 1.0\n}", "x", `1e2`, "{\n\t\"n\": 1.0,\n\t\"x\": 1e2\n}"},
+		{`{}`, "x", `1`, `{"x": 1}`},
+		{`{"x":null , "y":2}`, "x", `true`, `{"x":true , "y":2}`},
+		{`{"x":{"y":[1.0]},"y":2}`, "x", `"s"`, `{"x":"s","y":2}`},
+		// Only the top level counts, and a name may be written with escapes.
+		{`{"in":{"x":1},"\u0078":2}`, "x", `3`, `{"in":{"x":1},"\u0078":3}`},
+		// Of a key that is there twice, the last counts.
+		{`{"x":1,"x":2}`, "x", `3`, `{"x":1,"x":3}`},
+	} {
+		if got, err := setValue([]byte(tc.obj), tc.key, []byte(tc.value)); err != nil || string(got) != tc.want {
+			t.Errorf("%s: %s = %s: %v\ngot  %s\nwant %s", tc.obj, tc.key, tc.value, err, got, tc.want)
+		}
+	}
+	for _, tc := range []struct{ obj, key, want string }{
+		{obj, "theme", "{\n  \"userID\": \"u\",\n  \"n\": 1.0\n}\n"},
+		{obj, "userID", "{\n  \"theme\": \"light\",\n  \"n\": 1.0\n}\n"},
+		{obj, "n", "{\n  \"userID\": \"u\",\n  \"theme\": \"light\"\n}\n"},
+		{obj, "absent", obj},
+		{`{}`, "x", `{}`},
+		{`{"x":1}`, "x", `{}`},
+		{` { "x" : null } `, "x", ` { } `},
+		{`{"a":1.0 , "x":"}, \"x\"" , "b":1e-400}`, "x", `{"a":1.0 , "b":1e-400}`},
+		{`{"in":{"x":1},"\u0078":[1, {"x": 2}]}`, "x", `{"in":{"x":1}}`},
+		// Every one of a key that is there more than once goes: an earlier
+		// one would count again.
+		{`{"x":1,"a":1.0,"x":2,"x":3,"b":2}`, "x", `{"a":1.0,"b":2}`},
+		{`{"x":1,"x":2}`, "x", `{}`},
+	} {
+		if got, err := removeKey([]byte(tc.obj), tc.key); err != nil || string(got) != tc.want {
+			t.Errorf("%s without %s: %v\ngot  %s\nwant %s", tc.obj, tc.key, err, got, tc.want)
+		}
+	}
+	for _, bad := range []string{``, `[]`, `{"a":1`, `{"a":`, `{"x":1,`, `{"a" 1}`} {
+		if got, err := setValue([]byte(bad), "x", []byte("1")); err == nil {
+			t.Errorf("setValue of %q: %s", bad, got)
+		}
+		if got, err := removeKey([]byte(bad), "x"); err == nil {
+			t.Errorf("removeKey of %q: %s", bad, got)
+		}
+	}
+}
+
+// scalarFiles gives work's config a value for one key of .claude.json, and
+// says of another that it must be absent.
+func scalarFiles() map[string]string {
+	return map[string]string{
+		"config.local.json":             noPlugins["config.local.json"],
+		"configs/base/claude.base.json": `{"theme": "dark<é", "autoUpdates": null, "dotted.name": 2.50}`,
+	}
+}
+
+// A managed key of .claude.json is set, one that must be absent is removed,
+// and every other byte stays, the login's among them.
+func TestApplyGlobalScalars(t *testing.T) {
+	const (
+		login = "  \"oauthAccount\": {\"emailAddress\": \"w@example.com\",   \"n\": 1.0},\n"
+		was   = "{\n  \"theme\": \"light\",\n  \"autoUpdates\": true,\n" + login + "  \"last\": 0.10\n}\n"
+		want  = "{\n  \"theme\": \"dark<é\",\n" + login + "  \"last\": 0.10,\n  \"dotted.name\": 2.50\n}\n"
+		file  = "configs/base/claude.base.json"
+	)
+	e, dir := workProfile(t, scalarFiles(), "", was)
+	diffs := about(t, e, dir, KindGlobal, KindMCP)
+	expect(t, diffs,
+		Difference{Kind: KindGlobal, Key: "autoUpdates", What: "present, and must be absent", Source: file, Have: []byte("true\n")},
+		Difference{Kind: KindGlobal, Key: `dotted\.name`, What: "missing", Source: file, Want: []byte("2.50\n")},
+		Difference{Kind: KindGlobal, Key: "theme", What: "differs", Source: file, Have: []byte("\"light\"\n"), Want: []byte("\"dark<é\"\n")})
+	for _, d := range diffs {
+		if !d.Mismatch() || d.Name() != ".claude.json "+d.Key {
+			t.Errorf("%q, a mismatch: %v", d.Name(), d.Mismatch())
+		}
+	}
+	planned, err := ApplyGlobal(e, dir, true)
+	if err != nil || len(planned) != 3 || read(t, dir.GlobalJSON) != was {
+		t.Fatalf("dry run: %v %v", planned, err)
+	}
+	changes, err := ApplyGlobal(e, dir, false)
+	if err != nil || len(changes) != 3 {
+		t.Fatalf("%v %v", changes, err)
+	}
+	if got := read(t, dir.GlobalJSON); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	expect(t, about(t, e, dir, KindGlobal))
+	if again, err := ApplyGlobal(e, dir, false); err != nil || len(again) > 0 {
+		t.Errorf("again: %v %v", again, err)
+	}
+}
+
+// The MCP servers are not the scalar writer's, whatever is there for them.
+func TestApplyGlobalLeavesServersAlone(t *testing.T) {
+	for _, global := range []string{`{}`, `{"mcpServers": {"gone": {"command": "s3cret"}}}`, `{"mcpServers": 1}`} {
+		e, dir := workProfile(t, noPlugins, "", global)
+		expect(t, about(t, e, dir, KindGlobal))
+		if changes, err := ApplyGlobal(e, dir, false); err != nil || len(changes) > 0 || read(t, dir.GlobalJSON) != global {
+			t.Errorf("%s: %v %v", global, changes, err)
+		}
+	}
+}
+
+// What Claude Code writes between the reading and the rename is kept, and
+// the managed keys are set in it.
+func TestApplyGlobalScalarsSeeAnotherWrite(t *testing.T) {
+	e, dir := workProfile(t, scalarFiles(), "", `{"theme":"light","autoUpdates":true}`)
+	n := 0
+	beforeGlobalRename = func() {
+		if n++; n == 1 {
+			write(t, dir.GlobalJSON, `{"theirs":1.0,"autoUpdates":false}`)
+		}
+	}
+	defer func() { beforeGlobalRename = func() {} }()
+	if _, err := ApplyGlobal(e, dir, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, dir.GlobalJSON); n != 2 || got != `{"theirs":1.0,"dotted.name": 2.50,"theme": "dark<é"}` {
+		t.Errorf("%d: %s", n, got)
+	}
+}
+
+// A .claude.json that is a link is another profile's too: nothing is set or
+// removed in it.
+func TestApplyGlobalSharedFile(t *testing.T) {
+	const text = `{"theme": "light", "autoUpdates": true}`
+	e, dir := workProfile(t, scalarFiles(), "", "")
+	other := filepath.Join(filepath.Dir(dir.Path), "other.json")
+	write(t, other, text)
+	symlink(t, other, dir.GlobalJSON)
+	for _, dryRun := range []bool{true, false} {
+		if changes, err := ApplyGlobal(e, dir, dryRun); !errors.Is(err, ErrSharedFile) || len(changes) != 3 {
+			t.Errorf("dry run %v: %v %v", dryRun, changes, err)
+		}
+	}
+	if got := read(t, other); got != text {
+		t.Errorf("written through the link: %s", got)
+	}
+	if fi, err := os.Lstat(dir.GlobalJSON); err != nil || fi.Mode()&fs.ModeSymlink == 0 {
+		t.Errorf("the link was replaced: %v %v", fi, err)
+	}
+}
