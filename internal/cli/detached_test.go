@@ -11,10 +11,11 @@ import (
 
 // A program run detached is in a session of its own: a signal to
 // claude-profile's process group, a Ctrl-C at its terminal, is not one to
-// it.
+// it. The file it writes to is an argument of the script, not part of
+// its text: a temporary directory's path may hold a space.
 func TestRunDetachedHasItsOwnSession(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "sid")
-	err := OSDeps().RunDetached([]string{"/bin/sh", "-c", "read -r pid comm state ppid pgrp sid rest < /proc/self/stat; echo \"$pid $pgrp $sid\" > " + out}, os.Environ())
+	err := OSDeps().RunDetached([]string{"/bin/sh", "-c", "read -r pid comm state ppid pgrp sid rest < /proc/self/stat; echo \"$pid $pgrp $sid\" > \"$1\"", "sh", out}, os.Environ())
 	if err != nil {
 		t.Fatal(err)
 	}
