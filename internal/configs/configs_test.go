@@ -741,6 +741,18 @@ func TestDiffNewProfileMatchesEachConfig(t *testing.T) {
 	}
 }
 
+// An empty config and a profile directory holding nothing match.
+func TestDiffEmptyConfigEmptyProfile(t *testing.T) {
+	home := newHome(t)
+	e := resolve(t, loadConfig(t, home, `{}`), home, "new", "clean")
+	profile := filepath.Join(home, ".claude-new")
+	mkdir(t, profile)
+	diffs, err := Diff(e, Dir{Path: profile, GlobalJSON: filepath.Join(profile, ".claude.json")})
+	if err != nil || len(diffs) != 0 {
+		t.Errorf("Diff = %s, %v", show(diffs), err)
+	}
+}
+
 func TestDiffSettings(t *testing.T) {
 	t.Run("a key differs", func(t *testing.T) {
 		f := newFixture(t)
