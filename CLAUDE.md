@@ -294,6 +294,29 @@ in a session of its own, so that Ctrl-C at the server does not end a
 browser it started). A change that loosens one of these needs the spec
 changed first (`docs/superpowers/specs/2026-12-25-monitor-html-design.md`).
 
+`global-monitor` is the monitor of several machines, and adds a row kind
+and nothing to the layout: `monitor.MachineRows` puts `monitor.Rows` of
+each machine's reading under a `machine` row, every row's key carrying
+its machine, and the same three painters draw them. Another machine is
+read over a link (`internal/machines`): one `ssh` that runs
+`claude-profile global-monitor --report` there, started again when it
+ends (1 s, doubling to a minute). The reporter (`report` in
+`internal/cli/globalmonitor.go`) writes a hello, then a reading for each
+line that says `read`: the viewer sets the pace, and there is no timer
+on the remote side. A reading on the wire is `monitor.Report`:
+`Snapshot`'s JSON, whatever keys it has, and the fields that JSON leaves
+out (`json:"-"`) and `Rows` needs; a field added to `Session` or
+`Slice` that the rows are made from goes there too, or gets a JSON key,
+and `monitor --json` stays as it is. The protocol is an interface
+between versions (`monitor.ReportProtocol`): a reader passes over what
+it does not know. ssh is given an argument vector, the machine after
+`--` (`machines.SSHArgv`), never a shell's line, and `BatchMode` so that
+nothing is asked on the screen. The machines are `machines.json`'s, a
+file of its own because `config.json` takes no new key. A session of
+another machine is looked at only (`tui.Monitor.remote`). Tests run no
+ssh: `Deps.Pipe` is the seam, and the tests' one runs the real reporter
+over another fixture in the test process (`fakeSSH`).
+
 `remote` is beside the pipeline too, and is for timers: it looks after a
 Remote Control server (`claude remote-control`) that a systemd user unit
 runs in a profile. `internal/remote` reads `/proc` only (the server's own
@@ -381,7 +404,7 @@ asks a numbered question.
   refusal) updates it in the same branch.
 - `docs/superpowers/specs/` holds the design documents (`claude-profile`,
   `claude-chrome`, `claude-profile migrate`, the picker with the
-  session commands, configs, names and configs, and the monitor's HTML page); they are kept current as the design changes, not left
+  session commands, configs, names and configs, the monitor's HTML page, and global-monitor); they are kept current as the design changes, not left
   as history.
 - `docs/superpowers/plans/*-test-checklist.md` map each behaviour of
   claude-chrome (including each one inherited from the Python) to the test

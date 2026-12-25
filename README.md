@@ -266,6 +266,7 @@ make build      # ./claude-profile and ./claude-chrome
 | `claude-profile run [--profile P] [--window here \| new] [--] [claude args]` | Launch Claude; with `--window new`, in a new tmux window. When the picker is shown, `--window` is where it starts sessions until Tab says otherwise. |
 | `claude-profile sessions [--profile P] [--state S] [--limit N] [--json]` | The sessions of every profile (or one): running, suspended and past. `--state` is `active` (running and suspended, the default), `running`, `suspended`, `past` or `all`; `--limit` is how many past ones per profile (10; 0 for all). In the last column, `~` is before a title Claude Code generated: the session has no name of its own. |
 | `claude-profile monitor [--once \| --json \| --html [--output FILE] \| --serve [--listen ADDR]] [--no-open] [--sample DURATION]` | What every running session and Chrome uses, against its limits, with its Claude Code version, remote control, Chrome and tmux window: see [The monitor](#the-monitor). Bare, a screen that is read again every 5 s while its terminal has the focus and every 15 minutes while it has not; `--once` prints one reading as a table, `--json` as JSON and `--html` as a page it opens in the browser, with CPU rates measured over `--sample` (1 s; 0 for none); `--serve` serves that page on this machine, read again every 5 s while it is looked at: see [The monitor as a page](#the-monitor-as-a-page). |
+| `claude-profile global-monitor [MACHINE…] [--no-local] [--once \| --json \| --html [--output FILE] \| --serve [--listen ADDR]] [--no-open] [--sample DURATION] [--timeout DURATION]` | The monitor of several machines in one table, each under its heading, the others read over ssh: see [Several machines: global-monitor](#several-machines-global-monitor). The machines are the ones named, else those of `machines.json`; this machine comes first unless `--no-local`. Its forms are the monitor's. `global-monitor --report` is what it runs on each machine. |
 | `claude-profile show [--json \| --expected \| --expected-global] PROFILE` | One profile: its account, sessions, Chromes, remote control, settings file, plugins, skills, MCP servers, and its claude.ai connectors (`on` or `denied`) and synced plugins (see [claude.ai connectors and synced plugins](#claudeai-connectors-and-synced-plugins)). With `--expected`, the `settings.json` keys its settings files give, merged, as JSON, and with `--expected-global` the `.claude.json` keys (see [What a profile should have](#what-a-profile-should-have-show---expected)). |
 | `claude-profile inventory [--json] [PROFILE...]` | Every profile's plugins, MCP servers, claude.ai connectors and skills (or those of the profiles named), each against the profile's [config](#configs): one row per thing, one column per profile, a mark and the version in each cell; `✗` exactly where `doctor` reports a difference, and every other difference it reports under "Settings and files". It reads files only, and starts no `claude`. Exit 0 even when a profile differs from its config (`doctor` is the check that fails). See [What each profile has](#what-each-profile-has). |
 | `claude-profile resume [--window here \| new] <session-uuid \| session-name \| generated-title>` | Resume a session in the profile that owns it, from the directory it was started in. A session that is running is refused, with where it runs. A session that is suspended is resumed where it waits: Enter is sent to its `claude-resume` placeholder in its tmux pane (no claude-suspend needed, no Claude started), after checking the pane still runs the placeholder; it says `resumed NAME`, or on stderr why not (exit 1). A name is one given with `/rename` or `--name`; when no session has that name, it is tried against the titles Claude Code generated (see [below](#names-and-generated-titles)). |
@@ -980,6 +981,127 @@ compares the browser's clock with the server's, so a clock that differs
 between the two ends of a tunnel makes it neither look old nor new. `--output` makes the directories of its path that are not
 there (mode 0700). Stopping the server with Ctrl-C does not close a
 browser it started.
+
+#### Several machines: global-monitor
+
+`claude-profile global-monitor` is the monitor of several machines in one
+table: under a heading for each machine, exactly the rows `monitor` shows
+on that machine.
+
+```
+ claude-profile global-monitor       claude 2.1.358    2/ 3 machines    15 running,   3 busy   16:33:46   every 5s (viewed)
+         WHERE     NAME                           STATE        CPU   MEM/MAX  PEAK TASKS MODEL         OUT   CTX
+
+ x1c  (12 running, 2 busy, 38% CPU, 8.1G, claude 2.1.358)
+
+ work@example.com
+   work  (slice, 12 running)                                    38%    8.1G/-  9.6G   604
+     proj
+       ● 3:monitor monitor fixes                  busy         27% 1.2G/8.0G  2.4G    54 fable-5-2     81k  254k
+       …
+
+ big  (3 running, 1 busy, 96% CPU, 2.9G, claude 2.1.356, claude-profile 1.0.post9)
+
+ work@example.com
+   work  (slice, 3 running)                                     96%    2.9G/-  3.3G    98
+       …
+
+ old  (no answer since 16:02:11: ssh: connect to host old port 22: Connection refused; trying again)
+```
+
+```
+claude-profile global-monitor [MACHINE…] [--no-local]
+        [--once | --json | --html [--output FILE] | --serve [--listen ADDR]]
+        [--no-open] [--sample DURATION] [--timeout DURATION]
+```
+
+- **Which machines.** This machine comes first, read as `monitor` reads
+  it, under its host name (`--no-local` leaves it out). The others are
+  the `MACHINE`s named, each as you would name it to `ssh` (a host name,
+  or an alias of `~/.ssh/config`); with none named, those of
+  `~/.config/claude-profile/machines.json`; with none there either, this
+  machine alone. A machine that is this machine is not shown twice: an
+  entry named as this machine's host name, or `localhost`, gets no
+  connection, and one that turns out to be this machine when it answers
+  is dropped (a `machines.json` shared between machines can list them
+  all). With `--no-local` nothing is dropped.
+- **machines.json** is a file of its own, beside `config.json`, and is
+  only read:
+
+  ```json
+  {"machines": ["x1c-work",
+                {"name": "big", "ssh": "tim@big.example.net",
+                 "command": "/opt/bin/claude-profile global-monitor --report"}]}
+  ```
+
+  An entry is a name, or an object with `name` (what it is shown as) and,
+  where they differ, `ssh` (what ssh is given) and `command` (what is
+  run there; `claude-profile global-monitor --report` otherwise). An
+  unknown key, a name twice, and a name or `ssh` with a space in it or
+  starting with `-` are errors that name the file. A machine named on
+  the command line that the file has by `name` is reached as the file
+  says. It is not a key of `config.json` because an older claude-profile
+  refuses a config with a key it does not know, and these machines may
+  share one config and differ in version.
+- **How a machine is read.** One connection each, kept open:
+  `ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15
+  -o ServerAliveCountMax=3 -- MACHINE claude-profile global-monitor
+  --report`. So the machine needs a claude-profile that has
+  `global-monitor`, on the `PATH` of a non-interactive ssh (or name it
+  with `command`), and ssh must reach it without asking anything:
+  `BatchMode` makes a machine that would ask for a password fail and say
+  so, where a prompt would have been drawn over the screen. Everything
+  else about reaching it (user, port, key, jump host, a shared
+  connection) is `~/.ssh/config`'s. Nothing is installed or left running
+  there: the reporter ends when the connection does.
+- **When a connection ends** it is made again: after 1 s, then 2, 4, … to
+  a minute at most, and after 1 s again once a reading has come. The
+  machine's heading says since when there is no answer and why (the last
+  thing ssh, or claude-profile there, said). Its last reading stays
+  shown, dim, and is counted in nothing: where things were is worth more
+  than a blank, and the totals say what is known to be so now. A machine
+  that is connected and does not answer within 15 s is shown the same
+  way (`no reading since …`), and after a minute its connection is ended
+  and made again. No machine waits for another.
+- **Who sets the pace.** The viewer: the reporter on a machine makes a
+  reading when it is asked for one, and has no timer. The screen asks
+  every 5 s while its terminal has the focus and every 15 minutes while
+  it has not; the served page, when a visible tab fetches. A viewer that
+  is not looking, or has gone, costs the other machines nothing.
+- **The forms** are the monitor's. Bare, the screen: its keys, columns
+  and columns file are the monitor's, the title line adds how many
+  machines answer (`2/ 3 machines`), and its figures are those of the
+  machines that answer. `--once`, `--json` and `--html` print one
+  reading of every machine: they wait up to `--timeout` (10 s) for the
+  machines, and one that has not answered by then is shown as that (`no
+  answer within 10s`); one that cannot be reached is not waited for.
+  CPU rates are measured over `--sample` (1 s; 0 for none): a machine
+  is asked for a second reading that long after its first. `--html`
+  writes `global-monitor.html` in the state directory, and `--serve`
+  serves the page as `monitor --serve` does, with what keeps it to you
+  (see [The monitor as a page](#the-monitor-as-a-page)). The exit status
+  is 0 when a reading was shown, whatever the machines answered.
+- **Another machine's sessions are looked at only.** On a session of
+  this machine, Enter and the letters do what they do in the monitor. On
+  one of another machine they say `on <machine>: this screen only looks;
+  act on it there`, and do nothing.
+- **Versions.** A machine on another claude-profile than this one says
+  which in its heading. Readings are read as far as they go: what this
+  version does not know is passed over, and what that version does not
+  send shows as empty. One whose claude-profile has no `global-monitor`
+  says so in its heading (`claude-profile: unknown command …`).
+
+`claude-profile global-monitor --report` is the other end, and what the
+above runs: it writes a line of JSON that says hello
+(`{"claude_profile_report": 1, "version", "host"}`), then for each line
+of standard input that says `read`, a reading
+(`{"reading", "full", "colours"}`), until its input ends. The first
+`read` is answered twice, at once without what the transcripts say
+(`"full": false`) and then with it. `reading` has the keys of
+`monitor --json` (see [For other tools](#for-other-tools)) and seven
+more that the rows are made from: for a session `own_scope`, `counted`,
+`sharers`, `inside` and `inside_comm`, for a profile `reserved` and
+`own`. It takes no other flag.
 
 #### Sessions on an old Claude Code
 
@@ -3623,6 +3745,19 @@ So change them as you copy them over:
   `usage_from` (`""` when not running), the same usage keys as a session, `sessions` (how many
   running sessions may drive it) and `selected` (how many of them have
   selected it).
+- `claude-profile global-monitor --json` prints `{"taken_at",
+  "machines"}`, and each of `machines` has, always: `name`; `ssh` (what
+  ssh is given, `""` for this machine); `local`; `state` (`local`,
+  `connecting`, `connected` or `lost`); `since` (when that began, `null`
+  for this machine); `error` (why it is lost, or what there is to say
+  of it, `""` for nothing); `host` (its own name for itself); `version`
+  (its claude-profile's); `full` (its reading has what the transcripts
+  say); `old` (its reading is not current); `received_at` (when its
+  reading arrived here, by this machine's clock; `null` with none); and
+  `reading`, `null` for a machine that has not answered, else what
+  `monitor --json` prints for it without `sample_ms`, and with the seven
+  keys of `global-monitor --report`'s readings (see [Several machines:
+  global-monitor](#several-machines-global-monitor)).
 - `claude-profile sessions --json` prints `{"installed_version",
   "sessions"}`, both always present; `installed_version` is the
   installed Claude Code's version (see
