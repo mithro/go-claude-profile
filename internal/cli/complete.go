@@ -190,6 +190,8 @@ func profileTable() completion.Cmd {
 		{Name: "doctor", FlagsFirst: true, Flags: []completion.Flag{wordsFlag([]string{"fail", "warn", "skip"}, "--configs")}},
 		{Name: "goto", Args: argsOf(S)},
 		{Name: "help"},
+		{Name: "import", FlagsFirst: true, Flags: []completion.Flag{valueFlag(completion.File, "--file"), valueFlag(P, "--for"),
+			boolFlag("--drift")}, Args: argsOf(P)},
 		{Name: "inventory", FlagsFirst: true, Flags: []completion.Flag{boolFlag("--json")}, Rest: restOf(P)},
 		{Name: "limits", Args: argsOf(S), Rest: &completion.Arg{Kind: completion.Words, Words: limits}},
 		{Name: "list", FlagsFirst: true, Flags: []completion.Flag{boolFlag("--json")}},

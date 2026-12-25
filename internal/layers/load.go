@@ -32,17 +32,24 @@ type Layer struct {
 // ErrBrokenLink is in the error for a listed file that is a link to nothing.
 var ErrBrokenLink = errors.New("a link that leads nowhere")
 
+// Path is where the listed file called name is: relative to root unless
+// absolute or starting with ~/ (home).
+func Path(root, home, name string) string {
+	if rest, ok := strings.CutPrefix(name, "~/"); ok {
+		return filepath.Join(home, rest)
+	}
+	if !filepath.IsAbs(name) {
+		return filepath.Join(root, name)
+	}
+	return name
+}
+
 // Load reads the files of list, in order. A path is relative to root
 // unless absolute or starting with ~/ (home). Missing: skipped.
 func Load(root, home string, list []string) ([]Layer, error) {
 	var out []Layer
 	for _, name := range list {
-		path := name
-		if rest, ok := strings.CutPrefix(name, "~/"); ok {
-			path = filepath.Join(home, rest)
-		} else if !filepath.IsAbs(name) {
-			path = filepath.Join(root, name)
-		}
+		path := Path(root, home, name)
 		info, err := os.Lstat(path)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue

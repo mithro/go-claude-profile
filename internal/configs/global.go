@@ -174,7 +174,7 @@ func globalDiffs(e *Expected, global map[string]any) []Difference {
 	out := markDiffs(e, global)
 	for _, d := range globalDrifts(e, global) {
 		// No value of .claude.json is shown (layers.Secret).
-		out = append(out, Difference{Kind: KindGlobal, Key: layers.Key(d.Path), What: d.What, Source: d.Source})
+		out = append(out, Difference{Kind: KindGlobal, Key: layers.Key(d.Path), What: d.What, Source: d.Source, Drift: d.What, Path: d.Path})
 	}
 	return out
 }

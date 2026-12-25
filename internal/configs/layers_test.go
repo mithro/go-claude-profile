@@ -532,3 +532,39 @@ func TestNewSettingsMode(t *testing.T) {
 		})
 	}
 }
+
+// A difference of a managed key says which key it is, and what its drift is:
+// that is what import goes by.
+func TestDiffDrifts(t *testing.T) {
+	e, dir := workProfile(t, map[string]string{
+		"config.local.json":                 noPlugins["config.local.json"],
+		"profiles/work/settings.local.json": "",
+		"configs/base/settings.host.json":   "",
+		"configs/base/settings.base.json":   `{"model": "opus", "env": {"a.b": "1"}, "permissions": {"allow": ["A"]}, "theme": null}`,
+		"configs/base/claude.base.json":     `{"editorMode": "vim", "mcpServers": {"d.d": {"command": "x"}, "gone": null, "lost": {"command": "x"}}}`,
+	}, `{"model": "sonnet", "theme": "dark"}`,
+		`{"editorMode": "s", "mcpServers": {"d.d": {"command": "y"}, "gone": {}, "own": {}}}`)
+	diffs, err := Diff(e, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string][]string{}
+	for _, d := range diffs {
+		if d.Drift != "" {
+			got[d.Kind+" "+d.Drift] = append(got[d.Kind+" "+d.Drift], strings.Join(d.Path, "/"))
+		}
+	}
+	want := map[string][]string{
+		"settings " + layers.Differs: {"model"},
+		"settings " + layers.Missing: {"env/a.b"},
+		"settings " + layers.Lacks:   {"permissions/allow"},
+		"settings " + layers.Present: {"theme"},
+		"global " + layers.Differs:   {"editorMode"},
+		"mcp " + layers.Differs:      {"mcpServers/d.d"},
+		"mcp " + layers.Present:      {"mcpServers/gone"},
+		"mcp " + layers.Missing:      {"mcpServers/lost"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+}

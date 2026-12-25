@@ -427,6 +427,11 @@ type Difference struct {
 	// of the config's own keys which that is; "" when it is not from
 	// either.
 	Source string
+	// Drift is what the drift of a managed key is (layers.Missing and the
+	// others), and Path that key, for a difference of the settings, of a
+	// .claude.json key or of an MCP server; both are empty for any other.
+	Drift string
+	Path  []string
 	// Have and Want are the two texts to show a diff of; both empty when
 	// there is nothing to show.
 	Have, Want []byte
@@ -569,13 +574,13 @@ func Diff(e *Expected, dir Dir) ([]Difference, error) {
 			out = append(out, Difference{Kind: KindExtraMCP, Key: name, What: "not in the config", Exact: e.Exact})
 		case w == nil:
 			if hok {
-				out = append(out, Difference{Kind: KindMCP, Key: name, What: layers.Present, Source: source})
+				out = append(out, Difference{Kind: KindMCP, Key: name, What: layers.Present, Source: source, Drift: layers.Present, Path: []string{keyServers, name}})
 			}
 		case !hok:
-			out = append(out, Difference{Kind: KindMCP, Key: name, What: "missing", Source: source})
+			out = append(out, Difference{Kind: KindMCP, Key: name, What: "missing", Source: source, Drift: layers.Missing, Path: []string{keyServers, name}})
 		case !Equal(h, w):
 			// The definitions are not shown: one may hold a token.
-			out = append(out, Difference{Kind: KindMCP, Key: name, What: "differs from the config's", Source: source})
+			out = append(out, Difference{Kind: KindMCP, Key: name, What: "differs from the config's", Source: source, Drift: layers.Differs, Path: []string{keyServers, name}})
 		}
 	}
 	return out, nil
@@ -602,7 +607,7 @@ func settingsDiffs(e *Expected, path string) (out []Difference, whole bool, err 
 		out = append(out, Difference{Kind: KindSettings, Key: "(the file)", What: "a link to " + target + ", not a copy"})
 	}
 	for _, d := range layers.Diff(e.Settings, have) {
-		diff := Difference{Kind: KindSettings, Key: layers.Key(d.Path), What: d.What, Source: d.Source}
+		diff := Difference{Kind: KindSettings, Key: layers.Key(d.Path), What: d.What, Source: d.Source, Drift: d.What, Path: d.Path}
 		if !d.Secret {
 			diff.Have, diff.Want = pretty(d.Have), pretty(d.Want)
 		}
@@ -892,6 +897,14 @@ func applySettings(e *Expected, path string, dryRun, keep bool) (*Change, error)
 		return nil, err
 	}
 	return c, nil
+}
+
+// WriteSettings writes values as indented JSON to the settings file at path,
+// through a temporary file beside it. A file that is there keeps its mode,
+// and a new one gets the mode fresh. A link at path would be replaced by the
+// file: give the path the link leads to.
+func WriteSettings(path string, values map[string]any, fresh fs.FileMode) error {
+	return replaceIf(path, pretty(values), fresh, false, func() error { return nil })
 }
 
 func orEmpty(m map[string]any) map[string]any {
