@@ -118,6 +118,10 @@ func TestIsThisMachine(t *testing.T) {
 		{Entry{Name: "big", SSH: "big"}, "x1c", false},
 		{Entry{Name: "x1c2", SSH: "x1c2"}, "x1c", false},
 		{Entry{Name: "big", SSH: "big"}, "", false},
+		// What ssh is given decides, not what the machine is called here.
+		{Entry{Name: "x1c", SSH: "other.example.net"}, "x1c", false},
+		{Entry{Name: "dev", SSH: "dev.site-b"}, "dev.site-a", false},
+		{Entry{Name: "dev", SSH: "dev.site-a"}, "dev.site-a", true},
 	} {
 		if got := IsThisMachine(tc.e, tc.host); got != tc.want {
 			t.Errorf("%+v on %q: %v, want %v", tc.e, tc.host, got, tc.want)

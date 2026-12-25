@@ -164,28 +164,21 @@ func Pick(file []Entry, args []string) ([]Entry, error) {
 	return out, nil
 }
 
-// IsThisMachine reports whether e names the machine whose host name is
-// hostname: by it, with or without its domain and whatever the case, or
-// as localhost. One that ssh reaches by another name is told by its
-// hello (Link.Self).
+// IsThisMachine reports whether what ssh is given for e is the machine
+// whose host name is hostname: that name (sameHost), or localhost. What
+// the machine is called here does not decide: a name can be given to any
+// machine. One that ssh reaches by another name is told by its hello
+// (Link.Self).
 func IsThisMachine(e Entry, hostname string) bool {
-	short := func(s string) string {
-		if i := strings.LastIndexByte(s, '@'); i >= 0 {
-			s = s[i+1:]
-		}
-		s = strings.ToLower(s)
-		if s == "localhost" || s == "127.0.0.1" || s == "::1" {
-			return "localhost"
-		}
-		host, _, _ := strings.Cut(s, ".")
-		return host
+	host := e.SSH
+	if i := strings.LastIndexByte(host, '@'); i >= 0 {
+		host = host[i+1:]
 	}
-	for _, name := range []string{e.Name, e.SSH} {
-		if s := short(name); s == "localhost" || (hostname != "" && s == short(hostname)) {
-			return true
-		}
+	switch strings.ToLower(host) {
+	case "localhost", "127.0.0.1", "::1":
+		return true
 	}
-	return false
+	return sameHost(host, hostname)
 }
 
 // SSHArgv is the command that reaches e's reporter. BatchMode keeps ssh

@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"sync"
@@ -20,12 +22,39 @@ const (
 	// again.
 	OldAfter  = 15 * time.Second
 	DeadAfter = 60 * time.Second
+	// HelloAfter is how long a program has to say hello before it is
+	// ended and started again: one that connects and says nothing, or
+	// nothing that is a hello, is not waited on for ever.
+	HelloAfter = 30 * time.Second
 	// MaxBackoff is the longest wait before a link is started again: 1 s
 	// the first time, then twice as long each time.
 	MaxBackoff = 60 * time.Second
 	// maxSaid is how much of a line the other side said is repeated.
 	maxSaid = 200
 )
+
+// MaxLine is the longest line a reporter may write: a reading of every
+// session of a busy machine is a few megabytes, and a line that only
+// grows is not kept. One longer ends the link.
+var MaxLine = 64 << 20
+
+var errLong = errors.New("line too long")
+
+// readLine reads a line of at most max bytes, its newline with it; errLong
+// for a longer one, whose rest is left unread.
+func readLine(in *bufio.Reader, max int) ([]byte, error) {
+	var line []byte
+	for {
+		part, err := in.ReadSlice('\n')
+		line = append(line, part...)
+		if len(line) > max {
+			return nil, errLong
+		}
+		if err != bufio.ErrBufferFull {
+			return line, err
+		}
+	}
+}
 
 // closeWait is how long a program that was told to end is waited for. One
 // that will not end is left behind: a link that is closed comes back.
@@ -174,14 +203,22 @@ func said(line string) string {
 	return line
 }
 
-// sameHost reports whether two host names are one machine's: the same
-// first label, whatever the case.
+// sameHost reports whether two host names are one machine's, whatever the
+// case: the same whole name where both have a domain (dev.site-a is not
+// dev.site-b), else the same first label.
 func sameHost(a, b string) bool {
+	a, b = strings.ToLower(a), strings.ToLower(b)
+	if a == "" || b == "" {
+		return false
+	}
+	if strings.Contains(a, ".") && strings.Contains(b, ".") {
+		return a == b
+	}
 	short := func(s string) string {
-		s, _, _ = strings.Cut(strings.ToLower(s), ".")
+		s, _, _ = strings.Cut(s, ".")
 		return s
 	}
-	return a != "" && b != "" && short(a) == short(b)
+	return short(a) == short(b)
 }
 
 // serve is one run of the program: it returns why it ended, and whether a
@@ -197,11 +234,18 @@ func (l *Link) serve(proc *Proc) (why string, read bool) {
 	// Everything it says is read, to the end: a program that is not read
 	// cannot write, and one that cannot write may never end.
 	lines := make(chan []byte)
+	problem := make(chan string, 1)
 	go func() {
 		defer close(lines)
 		in := bufio.NewReader(proc.Stdout)
 		for {
-			line, err := in.ReadBytes('\n')
+			line, err := readLine(in, MaxLine)
+			if err == errLong {
+				// Said, and the rest passed over without being kept.
+				problem <- fmt.Sprintf("it wrote a line longer than %d bytes", MaxLine)
+				io.Copy(io.Discard, in)
+				return
+			}
 			if len(bytes.TrimSpace(line)) > 0 {
 				lines <- line
 			}
@@ -213,14 +257,18 @@ func (l *Link) serve(proc *Proc) (why string, read bool) {
 	// The last thing it said on standard error is why it ended.
 	lastErr := make(chan string, 1)
 	go func() {
-		last := ""
-		in := bufio.NewReader(proc.Stderr)
+		// A line's start is enough of it: a long one is not kept.
+		last, rest := "", false
+		in := bufio.NewReaderSize(proc.Stderr, 4096)
 		for {
-			line, err := in.ReadString('\n')
-			if s := said(line); s != "" {
-				last = s
+			part, err := in.ReadSlice('\n')
+			if !rest {
+				if s := said(string(part)); s != "" {
+					last = s
+				}
 			}
-			if err != nil {
+			rest = err == bufio.ErrBufferFull
+			if err != nil && !rest {
 				break
 			}
 		}
@@ -229,9 +277,19 @@ func (l *Link) serve(proc *Proc) (why string, read bool) {
 	reason, first, hello := "", "", false
 	var timer <-chan time.Time
 	old := false // the first wait for an answer is over
+	helloBy := l.o.After(HelloAfter)
 loop:
 	for {
 		select {
+		case why := <-problem:
+			reason = why
+			break loop
+		case <-helloBy:
+			helloBy = nil
+			if !hello {
+				reason = "its claude-profile cannot report: no hello for " + HelloAfter.String()
+				break loop
+			}
 		case line, ok := <-lines:
 			if !ok {
 				break loop
@@ -249,11 +307,10 @@ loop:
 				hello = true
 				if sameHost(h.Host, l.o.LocalHost) {
 					l.mu.Lock()
-					l.self = true
+					l.self, l.host = true, h.Host
 					l.mu.Unlock()
 					reason = "it is this machine"
-					proc.Kill()
-					continue
+					break loop
 				}
 				note := ""
 				if h.Protocol > monitor.ReportProtocol {
@@ -302,13 +359,11 @@ loop:
 				l.changed()
 				continue
 			}
-			timer = nil
-			if reason == "" {
-				reason = "no reading for " + DeadAfter.String()
-			}
-			proc.Kill()
+			// Out of the loop, where its end is waited for, but not for
+			// ever.
+			reason = "no reading for " + DeadAfter.String()
+			break loop
 		case <-l.closed:
-			proc.Kill()
 			break loop
 		}
 	}
@@ -385,8 +440,15 @@ func (l *Link) Machine() monitor.Machine {
 	defer l.mu.Unlock()
 	m := monitor.Machine{Name: l.e.Name, State: l.state, Since: l.since, Error: l.err, Host: l.host, Version: l.version,
 		Snap: l.snap, Received: l.received, Full: l.full, Colours: l.colours}
+	if l.self {
+		// It is this machine: said, and nothing of it shown.
+		return monitor.Machine{Name: l.e.Name, State: monitor.MachineSelf, Since: l.since, Host: l.host}
+	}
 	if l.snap != nil {
-		m.Old = l.state != monitor.MachineConnected || (!l.asked.IsZero() && l.o.Now().Sub(l.asked) >= OldAfter)
+		// Old: its link is not up; or a reading asked for has not come
+		// in time; or it is from before this connection, which has
+		// brought none yet.
+		m.Old = l.state != monitor.MachineConnected || (!l.asked.IsZero() && l.o.Now().Sub(l.asked) >= OldAfter) || l.received.Before(l.since)
 	}
 	return m
 }

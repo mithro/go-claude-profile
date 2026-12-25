@@ -79,6 +79,7 @@ type world struct {
 	starts  chan *remote
 	waits   chan time.Duration // the waits before starting again
 	deads   chan time.Duration // the waits for an answer
+	hellos  chan time.Duration // the waits for a hello
 	timers  []timer
 	changed chan struct{}
 	fail    error // what Start fails with
@@ -90,7 +91,7 @@ type timer struct {
 }
 
 func newWorld(t *testing.T) *world {
-	return &world{t: t, now: time.Date(2026, 12, 25, 16, 0, 0, 0, time.Local), starts: make(chan *remote, 16), waits: make(chan time.Duration, 64), deads: make(chan time.Duration, 64), changed: make(chan struct{}, 1024)}
+	return &world{t: t, now: time.Date(2026, 12, 25, 16, 0, 0, 0, time.Local), starts: make(chan *remote, 16), waits: make(chan time.Duration, 64), deads: make(chan time.Duration, 64), hellos: make(chan time.Duration, 64), changed: make(chan struct{}, 1024)}
 }
 
 func (w *world) options() Options {
@@ -126,6 +127,8 @@ func (w *world) options() Options {
 			// starting again has.
 			if d == OldAfter || d == DeadAfter-OldAfter {
 				w.deads <- d
+			} else if d == HelloAfter {
+				w.hellos <- d
 			} else {
 				w.waits <- d
 			}
@@ -590,5 +593,126 @@ func TestLinkCloseWhenTheProgramWillNotEnd(t *testing.T) {
 	case <-done:
 	case <-time.After(10 * time.Second):
 		t.Fatal("Close waits for ever for a program that will not end")
+	}
+}
+
+// A program that connects and never says hello is ended and started
+// again: it is not waited on for ever.
+func TestLinkNoHelloInTime(t *testing.T) {
+	w := newWorld(t)
+	l := NewLink(entry, w.options())
+	defer l.Close()
+	r := w.started()
+	select {
+	case d := <-w.hellos:
+		if d != HelloAfter {
+			t.Fatalf("it waits %v for a hello", d)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the link does not wait for a hello with an end")
+	}
+	r.say(t, "Welcome to big!")
+	w.pass(HelloAfter)
+	select {
+	case <-r.killed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a program that said no hello in time was not ended")
+	}
+	m := until(t, l, "lost", func(m monitor.Machine) bool { return m.State == monitor.MachineLost })
+	if m.Error != "its claude-profile cannot report: no hello for 30s" {
+		t.Errorf("lost: %q", m.Error)
+	}
+	// One that says hello in time is not ended when that time is up.
+	w.pass(w.wait())
+	r = w.started()
+	r.hello(t, "big")
+	until(t, l, "connected", func(m monitor.Machine) bool { return m.State == monitor.MachineConnected })
+	w.pass(HelloAfter)
+	time.Sleep(20 * time.Millisecond)
+	select {
+	case <-r.killed:
+		t.Error("a program that said hello was ended when the time for it was up")
+	default:
+	}
+}
+
+// A line has an end: one longer than a reading can be ends the link, and
+// is not kept in memory while it grows.
+func TestLinkLineTooLong(t *testing.T) {
+	old := MaxLine
+	MaxLine = 1 << 20
+	defer func() { MaxLine = old }()
+	w := newWorld(t)
+	l := NewLink(entry, w.options())
+	defer l.Close()
+	r := w.started()
+	r.hello(t, "big")
+	r.asked(t)
+	go func() {
+		chunk := strings.Repeat("x", 64<<10)
+		for i := 0; i < 64; i++ { // 4 MiB and no newline
+			if _, err := io.WriteString(r.out, chunk); err != nil {
+				return
+			}
+		}
+	}()
+	select {
+	case <-r.killed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("a program that wrote a line with no end was not ended")
+	}
+	m := until(t, l, "lost", func(m monitor.Machine) bool { return m.State == monitor.MachineLost })
+	if m.Error != "it wrote a line longer than 1048576 bytes" {
+		t.Errorf("lost: %q", m.Error)
+	}
+	// And a long line on standard error is cut, not kept.
+	w.pass(w.wait())
+	r = w.started()
+	go func() {
+		io.WriteString(r.errw, strings.Repeat("e", 1<<20)+"\nssh: the last words\n")
+		r.end("", errors.New("exit status 255"))
+	}()
+	until(t, l, "lost again", func(m monitor.Machine) bool { return m.Error == "ssh: the last words" })
+}
+
+// The reading from before a connection was lost is old until the new
+// connection has brought one: it is not shown as current meanwhile.
+func TestLinkReadingFromBeforeIsOld(t *testing.T) {
+	w := newWorld(t)
+	l := NewLink(entry, w.options())
+	defer l.Close()
+	r := w.started()
+	r.hello(t, "big")
+	r.asked(t)
+	r.say(t, reading("before", true))
+	until(t, l, "read", func(m monitor.Machine) bool { return m.Snap != nil && !m.Old })
+	r.end("", nil)
+	until(t, l, "lost", func(m monitor.Machine) bool { return m.State == monitor.MachineLost })
+	w.pass(w.wait())
+	r = w.started()
+	w.pass(time.Second)
+	r.hello(t, "big")
+	m := until(t, l, "connected again", func(m monitor.Machine) bool { return m.State == monitor.MachineConnected })
+	if !m.Old || m.Snap == nil {
+		t.Errorf("connected again, before its new reading: old %v", m.Old)
+	}
+	r.asked(t)
+	r.say(t, reading("after", true))
+	until(t, l, "read again", func(m monitor.Machine) bool { return m.Snap.Sessions[0].Label == "after" && !m.Old })
+}
+
+// Two machines are one only when their names say so: the same first
+// label where either has no domain, the same whole name where both have.
+func TestSameHost(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		want bool
+	}{
+		{"x1c", "x1c", true}, {"X1C", "x1c.example.net", true}, {"x1c.example.net", "x1c.example.net", true},
+		{"dev.site-a", "dev.site-b", false}, {"x1c.example.net", "x1c.example.org", false}, {"x1c", "x1c2", false}, {"", "", false}, {"x1c", "", false},
+	} {
+		if got := sameHost(tc.a, tc.b); got != tc.want {
+			t.Errorf("%q and %q: %v, want %v", tc.a, tc.b, got, tc.want)
+		}
 	}
 }
