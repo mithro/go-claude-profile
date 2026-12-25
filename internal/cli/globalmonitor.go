@@ -291,7 +291,7 @@ func (f *fleet) list(local *monitor.Machine) (ms []monitor.Machine, ssh []string
 	for _, e := range f.selves {
 		// One named as this machine is named is this machine's own row,
 		// above: a second of the same name would say nothing more.
-		if local != nil && e.Name == local.Name {
+		if f.local && e.Name == f.name() {
 			continue
 		}
 		ms, ssh = append(ms, monitor.Machine{Name: e.Name, State: monitor.MachineSelf}), append(ssh, e.SSH)
@@ -491,6 +491,20 @@ func globalMonitor(d Deps, g globalFlags) int {
 	entries, err := machines.Pick(file, g.machines)
 	if err != nil {
 		return fail(d, usage.Errorf("%v", err))
+	}
+	if !g.noLocal {
+		// A name is in the table once. An entry named as this machine's
+		// row is that row when ssh would reach this machine by it; one
+		// reached as another machine would be a second row of one name.
+		host := ""
+		if d.Hostname != nil {
+			host = d.Hostname()
+		}
+		for _, e := range entries {
+			if host != "" && e.Name == host && !machines.IsThisMachine(e, host) {
+				return fail(d, usage.Errorf("the machine %q (ssh %s) has this machine's name, under which this machine is shown: give it another name, or leave this machine out with --no-local", e.Name, e.SSH))
+			}
+		}
 	}
 	if g.noLocal && len(entries) == 0 {
 		return fail(d, usage.Errorf("--no-local leaves no machine to show: name one, or list them in %s", path))

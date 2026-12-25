@@ -457,3 +457,19 @@ func TestGlobalMonitorServe(t *testing.T) {
 		t.Errorf("the page is not a served page of the machines")
 	}
 }
+
+// A machine named as this machine's own row is, and reached as another
+// machine, would be a second row of one name: refused, with what to do.
+// Without this machine's row there is no clash.
+func TestGlobalMonitorNameOfThisMachine(t *testing.T) {
+	f := monitorWorld(t)
+	withSSH(t, f, map[string]any{"elsewhere.example.net": otherMachine(t, "elsewhere", "remote-one")})
+	f.write(filepath.Join(f.home, ".config", "claude-profile", "machines.json"), `{"machines": [{"name": "testhost", "ssh": "elsewhere.example.net"}]}`, 0o644)
+	if code := f.run("claude-profile", "global-monitor", "--once", "--sample", "0"); code != exitUsage ||
+		!strings.Contains(f.errb.String(), `the machine "testhost" (ssh elsewhere.example.net) has this machine's name`) || !strings.Contains(f.errb.String(), "--no-local") {
+		t.Errorf("exit %d, stderr %q", code, f.errb)
+	}
+	if code := f.run("claude-profile", "global-monitor", "--once", "--sample", "0", "--no-local"); code != exitOK || !strings.Contains(f.out.String(), " testhost  (1 running") || !strings.Contains(f.out.String(), "remote-one") {
+		t.Errorf("--no-local: exit %d, stderr %q\n%s", code, f.errb, f.out)
+	}
+}

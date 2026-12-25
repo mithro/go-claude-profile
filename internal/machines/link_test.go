@@ -443,21 +443,22 @@ func TestLinkToThisMachine(t *testing.T) {
 	l := NewLink(entry, o)
 	defer l.Close()
 	r := w.started()
+	// What was said of its connecting is not what is waited for below.
+	for len(w.changed) > 0 {
+		<-w.changed
+	}
 	r.hello(t, "X1C")
 	select {
 	case <-r.killed:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the link to this machine was not ended")
 	}
-	// Whoever shows it is told: it is no longer connecting.
-	told := false
-	for wait := time.After(5 * time.Second); !told; {
-		select {
-		case <-w.changed:
-			told = l.Self()
-		case <-wait:
-			t.Fatal("nobody was told that the machine is this machine")
-		}
+	// Whoever shows it is told: it is no longer connecting. Nothing else
+	// tells between the start and this hello.
+	select {
+	case <-w.changed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("nobody was told that the machine is this machine")
 	}
 	if m := l.Machine(); m.State != monitor.MachineSelf || m.Host != "X1C" {
 		t.Errorf("the machine: %+v", m)
