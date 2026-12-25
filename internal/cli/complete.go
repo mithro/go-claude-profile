@@ -28,7 +28,9 @@ func cmdComplete(args []string, d Deps) int {
 	if !ok {
 		return exitOK
 	}
-	printCandidates(d, completion.Complete(profileTable(), words, len(words)-1, newLiveSource(d, "")))
+	src := newLiveSource(d, "")
+	src.words = words
+	printCandidates(d, completion.Complete(profileTable(), words, len(words)-1, src))
 	return exitOK
 }
 
@@ -77,7 +79,8 @@ func printCandidates(d Deps, cands []string) {
 type liveSource struct {
 	d      Deps
 	only   string
-	named  bool // only is set (claude-XXX)
+	named  bool     // only is set (claude-XXX)
+	words  []string // the line, for what a name depends on (listedFiles)
 	loaded bool
 	w      *world
 }
@@ -129,8 +132,38 @@ func (s *liveSource) Names(k completion.Kind) []string {
 		return out
 	case completion.Chrome:
 		return w.cfg.ChromeNames()
+	case completion.ListedFile:
+		return listedFiles(w, s.words)
 	}
 	return nil
+}
+
+// listedFiles are the files import's --file takes, as the lists write them:
+// those of the profile of --for when that is on the line, else those of
+// every profile, as PROFILE itself is only typed after the flags.
+func listedFiles(w *world, words []string) []string {
+	ps := usableProfiles(w.profiles)
+	for i, word := range words[:max(0, len(words)-1)] {
+		name, isFor := strings.CutPrefix(word, "--for=")
+		if word == "--for" && i+2 < len(words) {
+			name, isFor = words[i+1], true
+		}
+		if !isFor {
+			continue
+		}
+		p, ok := profile.Find(ps, name)
+		if !ok {
+			return nil
+		}
+		ps = []profile.Profile{p}
+		break
+	}
+	var out []string
+	for _, p := range ps {
+		lists := w.cfg.ListsFor(p.Name, "")
+		out = append(append(out, lists.Settings...), lists.Global...)
+	}
+	return out
 }
 
 // Shorthands for the tables.
@@ -190,7 +223,7 @@ func profileTable() completion.Cmd {
 		{Name: "doctor", FlagsFirst: true, Flags: []completion.Flag{wordsFlag([]string{"fail", "warn", "skip"}, "--configs")}},
 		{Name: "goto", Args: argsOf(S)},
 		{Name: "help"},
-		{Name: "import", FlagsFirst: true, Flags: []completion.Flag{valueFlag(completion.File, "--file"), valueFlag(P, "--for"),
+		{Name: "import", FlagsFirst: true, Flags: []completion.Flag{valueFlag(completion.ListedFile, "--file"), valueFlag(P, "--for"),
 			boolFlag("--drift")}, Args: argsOf(P)},
 		{Name: "inventory", FlagsFirst: true, Flags: []completion.Flag{boolFlag("--json")}, Rest: restOf(P)},
 		{Name: "limits", Args: argsOf(S), Rest: &completion.Arg{Kind: completion.Words, Words: limits}},
