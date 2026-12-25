@@ -289,6 +289,11 @@ func (f *fleet) list(local *monitor.Machine) (ms []monitor.Machine, ssh []string
 	// One that is this machine is a row that says so, and nothing more:
 	// it is not read twice, and not left out without a word.
 	for _, e := range f.selves {
+		// One named as this machine is named is this machine's own row,
+		// above: a second of the same name would say nothing more.
+		if local != nil && e.Name == local.Name {
+			continue
+		}
 		ms, ssh = append(ms, monitor.Machine{Name: e.Name, State: monitor.MachineSelf}), append(ssh, e.SSH)
 	}
 	for i, l := range f.links {

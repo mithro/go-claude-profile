@@ -309,6 +309,8 @@ loop:
 					l.mu.Lock()
 					l.self, l.host = true, h.Host
 					l.mu.Unlock()
+					// Whoever shows it is told: it is no longer connecting.
+					l.changed()
 					reason = "it is this machine"
 					break loop
 				}
@@ -318,6 +320,10 @@ loop:
 				}
 				l.mu.Lock()
 				l.state, l.err, l.since, l.host, l.stdin = monitor.MachineConnected, note, l.o.Now(), h.Host, proc.Stdin
+				// What it has is from before this connection: this one's
+				// first reading takes its place, with the transcripts or
+				// without.
+				l.full = false
 				l.version = h.Version
 				if h.Version == l.o.Version {
 					l.version = ""

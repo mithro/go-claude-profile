@@ -449,6 +449,19 @@ func TestLinkToThisMachine(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the link to this machine was not ended")
 	}
+	// Whoever shows it is told: it is no longer connecting.
+	told := false
+	for wait := time.After(5 * time.Second); !told; {
+		select {
+		case <-w.changed:
+			told = l.Self()
+		case <-wait:
+			t.Fatal("nobody was told that the machine is this machine")
+		}
+	}
+	if m := l.Machine(); m.State != monitor.MachineSelf || m.Host != "X1C" {
+		t.Errorf("the machine: %+v", m)
+	}
 	deadline := time.Now().Add(5 * time.Second)
 	for !l.Self() {
 		if time.Now().After(deadline) {
@@ -697,6 +710,14 @@ func TestLinkReadingFromBeforeIsOld(t *testing.T) {
 		t.Errorf("connected again, before its new reading: old %v", m.Old)
 	}
 	r.asked(t)
+	// The new connection's first reading is one without the transcripts:
+	// it takes the old one's place all the same, which is not shown as
+	// current because something has come.
+	r.say(t, reading("quick", false))
+	m = until(t, l, "read again without transcripts", func(m monitor.Machine) bool { return !m.Old })
+	if m.Snap.Sessions[0].Label != "quick" || m.Full {
+		t.Errorf("after the new connection's first reading: label %q, full %v", m.Snap.Sessions[0].Label, m.Full)
+	}
 	r.say(t, reading("after", true))
 	until(t, l, "read again", func(m monitor.Machine) bool { return m.Snap.Sessions[0].Label == "after" && !m.Old })
 }

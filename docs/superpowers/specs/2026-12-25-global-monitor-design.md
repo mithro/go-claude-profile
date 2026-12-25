@@ -120,7 +120,8 @@ claude-profile global-monitor --report
   machine's when they are the same, or, where either has no domain,
   when their first labels are. Each such machine is a row that says so
   (`this machine: not read twice`), with the state `self`, and is
-  counted in nothing: it is not left out without a word, because two
+  counted in nothing (an entry named exactly as this machine's own row
+  is that row, and gets no second: a name is in the table once): it is not left out without a word, because two
   machines can have one name, and one taken for this machine by mistake
   must be seen. *(After the review: the first version compared first
   labels only, matched on `name` too, and showed nothing.)* With `--no-local` nothing is
@@ -247,7 +248,8 @@ One for each remote machine, each on its own: none waits for another.
   kept). Standard error is read a line's first 4 kB at a time. Ending
   a program is waited for 5 s; one that will not end is left behind.
 - After a link is made again, the reading from before it is old until
-  the new connection has brought one.
+  the new connection has brought one, and that one takes its place
+  whether or not it has what the transcripts say.
 - How old a machine's reading is, is counted from when it arrived here,
   by this machine's clock: its `taken_at` is another machine's clock,
   and is used only for what `monitor` uses it for there (how long a

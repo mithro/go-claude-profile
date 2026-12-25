@@ -278,7 +278,7 @@ func TestGlobalMonitorMachines(t *testing.T) {
 	out := run()
 	// What is this machine is said, so that one taken for it by mistake
 	// can be seen; it is read once.
-	for _, want := range []string{"remote-one", " testhost  (this machine: not read twice)", " localhost  (this machine: not read twice)",
+	for _, want := range []string{"remote-one", " localhost  (this machine: not read twice)",
 		" alias  (this machine, which says it is testhost.example.net: not read twice)", "2 machines"} {
 		if !strings.Contains(out+f.errb.String()+machinesTitleOf(t, f), want) {
 			t.Errorf("from machines.json, no %q:\n%s", want, out)
@@ -286,6 +286,29 @@ func TestGlobalMonitorMachines(t *testing.T) {
 	}
 	if strings.Count(out, " testhost  (1 running") != 1 || strings.Contains(out, "myself-again") || strings.Count(out, "running-one") != 1 {
 		t.Errorf("this machine is read twice:\n%s", out)
+	}
+	// The entry that is this machine by this machine's own name is this
+	// machine's row, and no second one of the same name.
+	if strings.Count(out, " testhost  (") != 1 {
+		t.Errorf("two rows named as this machine:\n%s", out)
+	}
+	if code := f.run("claude-profile", "global-monitor", "--json", "--sample", "0"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	var listed struct {
+		Machines []struct {
+			Name, State string
+		}
+	}
+	if err := json.Unmarshal(f.out.Bytes(), &listed); err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]int{}
+	for _, m := range listed.Machines {
+		names[m.Name]++
+	}
+	if len(listed.Machines) != 4 || names["testhost"] != 1 || names["localhost"] != 1 || names["alias"] != 1 || names["big"] != 1 {
+		t.Errorf("the machines of --json: %+v", listed.Machines)
 	}
 	ssh.mu.Lock()
 	if ssh.started["testhost"] != 0 || ssh.started["localhost"] != 0 || ssh.started["big"] == 0 {
