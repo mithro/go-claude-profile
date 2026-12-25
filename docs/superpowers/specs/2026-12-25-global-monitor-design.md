@@ -92,15 +92,17 @@ are to work for it.
 ### The commands
 
 ```
-claude-profile global-monitor [MACHINE…] [--no-local]
+claude-profile global-monitor [--no-local]
         [--once | --json | --html [--output FILE] | --serve [--listen ADDR]]
-        [--no-open] [--timeout DURATION]
+        [--no-open] [--sample DURATION] [--timeout DURATION] [MACHINE…]
 claude-profile global-monitor --report
 ```
 
 - `MACHINE` is what `ssh` is given: a host name or an alias of
   `~/.ssh/config`. One that starts with `-` is a usage error (it would
-  be an option to ssh). A name given twice is a usage error.
+  be an option to ssh). A name given twice is a usage error. The flags
+  come before the machines, as for every command here: what starts with
+  `-` after a machine is a usage error that says so, not a machine.
 - With no `MACHINE`, the machines are those of
   `~/.config/claude-profile/machines.json` (below). With none there
   either, only this machine is shown, which is `monitor` with one
@@ -108,13 +110,20 @@ claude-profile global-monitor --report
 - This machine is shown first, read in this process as `monitor` reads
   it, under its host name. `--no-local` leaves it out; with it and no
   machine at all, it is a usage error.
-- A machine that is this machine is not shown twice (a `machines.json`
+- A machine that is this machine is not read twice (a `machines.json`
   shared between machines lists the one it is read on). While this
-  machine is shown, an entry is this machine when its `name` or its
-  `ssh` is this machine's host name, with or without its domain, or
-  `localhost`: it gets no link. One that ssh reaches by another name is
-  found by its hello, whose `host` is this machine's: its link is
-  closed and it is left out from then on. With `--no-local` nothing is
+  machine is shown, an entry is this machine when what ssh is given for
+  it (`ssh`, not `name`: a name can be given to any machine) is this
+  machine's host name or `localhost`: it gets no link. One that ssh
+  reaches by another name is found by its hello, whose `host` is this
+  machine's: its link is closed for good. Two host names are one
+  machine's when they are the same, or, where either has no domain,
+  when their first labels are. Each such machine is a row that says so
+  (`this machine: not read twice`), with the state `self`, and is
+  counted in nothing: it is not left out without a word, because two
+  machines can have one name, and one taken for this machine by mistake
+  must be seen. *(After the review: the first version compared first
+  labels only, matched on `name` too, and showed nothing.)* With `--no-local` nothing is
   left out: `global-monitor --no-local localhost` reads this machine
   over ssh. *(Builder's call.)*
 - The modes are `monitor`'s, with its rules for `--output`, `--listen`
@@ -232,6 +241,13 @@ One for each remote machine, each on its own: none waits for another.
   `connected`; one not answered within 60 s ends the link (`lost`: `no
   reading for 1m0s`), and it is started again. Whoever shows the
   machine is told at both moments. *(Builder's call.)*
+- A program that has not said hello within 30 s is ended and started
+  again, and so is one that writes a line longer than 64 MiB (a reading
+  of a busy machine is a few megabytes; a line that only grows is not
+  kept). Standard error is read a line's first 4 kB at a time. Ending
+  a program is waited for 5 s; one that will not end is left behind.
+- After a link is made again, the reading from before it is old until
+  the new connection has brought one.
 - How old a machine's reading is, is counted from when it arrived here,
   by this machine's clock: its `taken_at` is another machine's clock,
   and is used only for what `monitor` uses it for there (how long a
@@ -292,8 +308,8 @@ the links, so a machine's reading shows one fetch later.
 
 `{"taken_at", "machines": [{"name", "ssh", "local", "state", "since",
 "error", "host", "version", "full", "old", "received_at", "reading"}]}`,
-every key always present: `state` is `local`, `connecting`, `connected`
-or `lost`; `old` is whether its reading is old (above), `received_at`
+every key always present: `state` is `local`, `connecting`, `connected`,
+`lost` or `self`; `old` is whether its reading is old (above), `received_at`
 when it arrived here (`null` with no reading);
 `error` is `""` when there is none; `reading` is `null` for a machine
 that has not answered, else the report's `reading` (so with the keys

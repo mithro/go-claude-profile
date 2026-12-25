@@ -266,7 +266,7 @@ make build      # ./claude-profile and ./claude-chrome
 | `claude-profile run [--profile P] [--window here \| new] [--] [claude args]` | Launch Claude; with `--window new`, in a new tmux window. When the picker is shown, `--window` is where it starts sessions until Tab says otherwise. |
 | `claude-profile sessions [--profile P] [--state S] [--limit N] [--json]` | The sessions of every profile (or one): running, suspended and past. `--state` is `active` (running and suspended, the default), `running`, `suspended`, `past` or `all`; `--limit` is how many past ones per profile (10; 0 for all). In the last column, `~` is before a title Claude Code generated: the session has no name of its own. |
 | `claude-profile monitor [--once \| --json \| --html [--output FILE] \| --serve [--listen ADDR]] [--no-open] [--sample DURATION]` | What every running session and Chrome uses, against its limits, with its Claude Code version, remote control, Chrome and tmux window: see [The monitor](#the-monitor). Bare, a screen that is read again every 5 s while its terminal has the focus and every 15 minutes while it has not; `--once` prints one reading as a table, `--json` as JSON and `--html` as a page it opens in the browser, with CPU rates measured over `--sample` (1 s; 0 for none); `--serve` serves that page on this machine, read again every 5 s while it is looked at: see [The monitor as a page](#the-monitor-as-a-page). |
-| `claude-profile global-monitor [MACHINE…] [--no-local] [--once \| --json \| --html [--output FILE] \| --serve [--listen ADDR]] [--no-open] [--sample DURATION] [--timeout DURATION]` | The monitor of several machines in one table, each under its heading, the others read over ssh: see [Several machines: global-monitor](#several-machines-global-monitor). The machines are the ones named, else those of `machines.json`; this machine comes first unless `--no-local`. Its forms are the monitor's. `global-monitor --report` is what it runs on each machine. |
+| `claude-profile global-monitor [--no-local] [--once \| --json \| --html [--output FILE] \| --serve [--listen ADDR]] [--no-open] [--sample DURATION] [--timeout DURATION] [MACHINE…]` | The monitor of several machines in one table, each under its heading, the others read over ssh: see [Several machines: global-monitor](#several-machines-global-monitor). The machines are the ones named, else those of `machines.json`; this machine comes first unless `--no-local`. Its forms are the monitor's. `global-monitor --report` is what it runs on each machine. |
 | `claude-profile show [--json \| --expected \| --expected-global] PROFILE` | One profile: its account, sessions, Chromes, remote control, settings file, plugins, skills, MCP servers, and its claude.ai connectors (`on` or `denied`) and synced plugins (see [claude.ai connectors and synced plugins](#claudeai-connectors-and-synced-plugins)). With `--expected`, the `settings.json` keys its settings files give, merged, as JSON, and with `--expected-global` the `.claude.json` keys (see [What a profile should have](#what-a-profile-should-have-show---expected)). |
 | `claude-profile inventory [--json] [PROFILE...]` | Every profile's plugins, MCP servers, claude.ai connectors and skills (or those of the profiles named), each against the profile's [config](#configs): one row per thing, one column per profile, a mark and the version in each cell; `✗` exactly where `doctor` reports a difference, and every other difference it reports under "Settings and files". It reads files only, and starts no `claude`. Exit 0 even when a profile differs from its config (`doctor` is the check that fails). See [What each profile has](#what-each-profile-has). |
 | `claude-profile resume [--window here \| new] <session-uuid \| session-name \| generated-title>` | Resume a session in the profile that owns it, from the directory it was started in. A session that is running is refused, with where it runs. A session that is suspended is resumed where it waits: Enter is sent to its `claude-resume` placeholder in its tmux pane (no claude-suspend needed, no Claude started), after checking the pane still runs the placeholder; it says `resumed NAME`, or on stderr why not (exit 1). A name is one given with `/rename` or `--name`; when no session has that name, it is tried against the titles Claude Code generated (see [below](#names-and-generated-titles)). |
@@ -1010,21 +1010,30 @@ on that machine.
 ```
 
 ```
-claude-profile global-monitor [MACHINE…] [--no-local]
+claude-profile global-monitor [--no-local]
         [--once | --json | --html [--output FILE] | --serve [--listen ADDR]]
-        [--no-open] [--sample DURATION] [--timeout DURATION]
+        [--no-open] [--sample DURATION] [--timeout DURATION] [MACHINE…]
 ```
+
+The flags come before the machines: what looks like a flag after a
+machine's name is a usage error that says so.
 
 - **Which machines.** This machine comes first, read as `monitor` reads
   it, under its host name (`--no-local` leaves it out). The others are
   the `MACHINE`s named, each as you would name it to `ssh` (a host name,
   or an alias of `~/.ssh/config`); with none named, those of
   `~/.config/claude-profile/machines.json`; with none there either, this
-  machine alone. A machine that is this machine is not shown twice: an
-  entry named as this machine's host name, or `localhost`, gets no
-  connection, and one that turns out to be this machine when it answers
-  is dropped (a `machines.json` shared between machines can list them
-  all). With `--no-local` nothing is dropped.
+  machine alone. A machine that is this machine is not read twice (a
+  `machines.json` shared between machines can list them all): an entry
+  that ssh would reach as this machine's host name, or as `localhost`,
+  gets no connection, and one that says it is this machine when it
+  answers has its connection closed. Each is a row that says so, `alias
+  (this machine, which says it is x1c.example.net: not read twice)`,
+  and is counted in nothing, so one taken for this machine by mistake
+  can be seen. Two names are one machine's when they are the same, or,
+  where either has no domain, when their first labels are (`x1c` and
+  `x1c.example.net`; `dev.site-a` and `dev.site-b` are two). With
+  `--no-local` nothing is taken for this machine.
 - **machines.json** is a file of its own, beside `config.json`, and is
   only read:
 
@@ -1062,7 +1071,10 @@ claude-profile global-monitor [MACHINE…] [--no-local]
   than a blank, and the totals say what is known to be so now. A machine
   that is connected and does not answer within 15 s is shown the same
   way (`no reading since …`), and after a minute its connection is ended
-  and made again. No machine waits for another.
+  and made again. So is one that has not said hello within 30 s, and
+  one that writes a line longer than 64 MiB. After a connection is made
+  again, the reading from before stays dim until a new one has come. No
+  machine waits for another.
 - **Who sets the pace.** The viewer: the reporter on a machine makes a
   reading when it is asked for one, and has no timer. The screen asks
   every 5 s while its terminal has the focus and every 15 minutes while
@@ -3748,7 +3760,8 @@ So change them as you copy them over:
 - `claude-profile global-monitor --json` prints `{"taken_at",
   "machines"}`, and each of `machines` has, always: `name`; `ssh` (what
   ssh is given, `""` for this machine); `local`; `state` (`local`,
-  `connecting`, `connected` or `lost`); `since` (when that began, `null`
+  `connecting`, `connected`, `lost`, or `self` for one that is this
+  machine and is not read twice); `since` (when that began, `null`
   for this machine); `error` (why it is lost, or what there is to say
   of it, `""` for nothing); `host` (its own name for itself); `version`
   (its claude-profile's); `full` (its reading has what the transcripts
