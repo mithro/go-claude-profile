@@ -439,6 +439,31 @@ func TestRemoteRefreshAppliesTheConfig(t *testing.T) {
 	}
 }
 
+// A profile with no config recorded is brought to the files it lists, as
+// doctor checks it; one with nothing managed is left as it is, and a file
+// that cannot be used fails the run.
+func TestRemoteRefreshWithNoConfigRecorded(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.346", "idle")
+	path := filepath.Join(w.dir, "settings.json")
+	if code := w.remote("refresh", "--unit", remoteUnit, "rc"); code != exitOK || strings.Contains(w.errb.String(), "config") {
+		t.Errorf("nothing managed: exit %d: %s", code, w.errb)
+	}
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Errorf("nothing managed: settings.json: %v", err)
+	}
+	w.layer("configs/base/settings.base.json", `{"model": "opus"}`)
+	if code := w.remote("refresh", "--unit", remoteUnit, "rc"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, w.errb)
+	}
+	if got := readJSON(t, path)["model"]; got != "opus" {
+		t.Errorf("model = %v", got)
+	}
+	w.layer("configs/base/settings.base.json", `{"model": `)
+	if code := w.remote("refresh", "--unit", remoteUnit, "rc"); code != exitFail || !strings.Contains(w.errb.String(), "configs/base/settings.base.json") {
+		t.Errorf("a broken file: exit %d: %s", code, w.errb)
+	}
+}
+
 // A restart that did not get the server connected is not made again at
 // once: the next ones are 20 minutes, 40 minutes, … apart, and the runs
 // in between fail, so that they are seen.
