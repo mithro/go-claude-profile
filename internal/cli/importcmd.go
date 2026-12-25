@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"flag"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/mithro/go-claude-profile/internal/config"
 	"github.com/mithro/go-claude-profile/internal/configs"
@@ -37,6 +39,7 @@ type importFile struct {
 	kind   layers.Kind
 	name   string         // as the list has it
 	path   string         // the one path there is of it (listedPath)
+	linked bool           // a link leads to it (throughLink)
 	values map[string]any // what it has, and once written has
 	keys   []imported
 }
@@ -364,8 +367,13 @@ func (w *world) entryFor(name string, list []string, file string) (string, error
 	if slices.Contains(list, file) {
 		return file, nil
 	}
-	path := w.listedPath(file)
-	if i := slices.IndexFunc(list, func(s string) bool { return w.listedPath(s) == path }); i >= 0 {
+	path, err := w.listedPath(file)
+	if err != nil {
+		return "", err
+	}
+	if i, err := w.indexOf(list, path); err != nil {
+		return "", err
+	} else if i >= 0 {
 		return list[i], nil
 	}
 	return "", usage.Errorf("%s is not one of %s's settings files (they are: %s)", file, name, strings.Join(list, ", "))
@@ -387,12 +395,17 @@ func (w *world) importFileFor(plan *importPlan, name string, lists config.Lists,
 	if i := slices.IndexFunc(plan.files, func(f *importFile) bool { return f.kind == kind }); i >= 0 {
 		return plan.files[i], nil
 	}
-	path := w.listedPath(entry)
+	path, err := w.listedPath(entry)
+	if err != nil {
+		return nil, err
+	}
 	other := layers.Global
 	if kind == layers.Global {
 		other = layers.Settings
 	}
-	if slices.ContainsFunc(listOf(lists, other), func(s string) bool { return w.listedPath(s) == path }) {
+	if i, err := w.indexOf(listOf(lists, other), path); err != nil {
+		return nil, err
+	} else if i >= 0 {
 		return nil, fmt.Errorf("%s is in both the settings files and the global files of profile %s, and one file cannot be both: import does not write there", entry, name)
 	}
 	if err := w.notAProfiles(entry, path); err != nil {
@@ -402,7 +415,11 @@ func (w *world) importFileFor(plan *importPlan, name string, lists config.Lists,
 	if err != nil {
 		return nil, err
 	}
-	f := &importFile{kind: kind, name: entry, path: path, values: values}
+	linked, err := w.throughLink(entry, path)
+	if err != nil {
+		return nil, err
+	}
+	f := &importFile{kind: kind, name: entry, path: path, linked: linked, values: values}
 	plan.files = append(plan.files, f)
 	return f, nil
 }
@@ -415,9 +432,26 @@ func listOf(lists config.Lists, kind layers.Kind) []string {
 }
 
 // listedPath is the one path of a listed file, under whatever name it is
-// listed: with every link followed, as far as it is there.
-func (w *world) listedPath(name string) string {
-	return profile.RealPath(layers.Path(w.cfg.Dir, w.home, name))
+// listed: with every link followed, whether or not anything is there.
+func (w *world) listedPath(name string) (string, error) {
+	path, err := configs.RealPath(layers.Path(w.cfg.Dir, w.home, name))
+	if err != nil {
+		return "", fmt.Errorf("%s cannot be followed: %w", name, err)
+	}
+	return path, nil
+}
+
+// indexOf is the place in list of the entry that is the file at path (a
+// listedPath), -1 for none.
+func (w *world) indexOf(list []string, path string) (int, error) {
+	for i, name := range list {
+		if have, err := w.listedPath(name); err != nil {
+			return -1, err
+		} else if have == path {
+			return i, nil
+		}
+	}
+	return -1, nil
 }
 
 // profileFiles are the files that Claude Code reads and writes itself in a
@@ -433,7 +467,10 @@ var profileFiles = []string{"settings.json", "settings.local.json", ".claude.jso
 // one of a profile's profileFiles leads to, there or not.
 func (w *world) notAProfiles(name, path string) error {
 	refused := fmt.Errorf("%s leads to %s, which is a profile's own: import does not write there", name, w.tilde(path))
-	home := profile.RealPath(w.home)
+	home, err := configs.RealPath(w.home)
+	if err != nil {
+		return err
+	}
 	if rest, ok := strings.CutPrefix(path, home+"/"); ok {
 		top, _, inside := strings.Cut(rest, "/")
 		if inside && (top == ".claude" || strings.HasPrefix(top, ".claude-")) || !inside && strings.HasPrefix(top, ".claude.json") {
@@ -453,38 +490,32 @@ func (w *world) notAProfiles(name, path string) error {
 	for _, dir := range w.cfg.ExtraProfiles {
 		dirs = append(dirs, dir)
 	}
-	own := []string{filepath.Join(home, ".claude.json")}
+	// is reports whether path is what a path of a profile's leads to, or with
+	// inside is in it. A loop of links leads nowhere.
+	is := func(of string, inside bool) (bool, error) {
+		real, err := configs.RealPath(of)
+		switch {
+		case errors.Is(err, syscall.ELOOP):
+			return false, nil
+		case err != nil:
+			return false, fmt.Errorf("%s cannot be followed, so there is no telling whether %s is a profile's own: %w", w.tilde(of), name, err)
+		}
+		return real == path || inside && strings.HasPrefix(path, real+"/"), nil
+	}
+	if found, err := is(filepath.Join(home, ".claude.json"), false); err != nil || found {
+		return cmp.Or(err, refused)
+	}
 	for _, dir := range dirs {
-		if strings.HasPrefix(path, linkTarget(dir)+"/") {
-			return refused
+		if found, err := is(dir, true); err != nil || found {
+			return cmp.Or(err, refused)
 		}
 		for _, file := range profileFiles {
-			own = append(own, filepath.Join(dir, file))
+			if found, err := is(dir+"/"+file, false); err != nil || found {
+				return cmp.Or(err, refused)
+			}
 		}
-	}
-	if slices.ContainsFunc(own, func(file string) bool { return linkTarget(file) == path }) {
-		return refused
 	}
 	return nil
-}
-
-// linkTarget is the path that the link at path leads to in the end, also when
-// nothing is there, which profile.RealPath does not follow a link to. It is
-// the real path of what is no link.
-func linkTarget(path string) string {
-	// As many links as the C library follows: more are a loop.
-	for range 40 {
-		path = filepath.Join(profile.RealPath(filepath.Dir(path)), filepath.Base(path))
-		target, err := os.Readlink(path)
-		if err != nil {
-			break
-		}
-		if !filepath.IsAbs(target) {
-			target = filepath.Join(filepath.Dir(path), target)
-		}
-		path = target
-	}
-	return path
 }
 
 // writeImport writes the file, and makes its directory if need be. When a
@@ -493,14 +524,15 @@ func linkTarget(path string) string {
 // is another place's (a checkout's, say), so its mode stays, and a warning
 // says where the value went.
 func (w *world) writeImport(d Deps, f *importFile) error {
-	if err := os.MkdirAll(filepath.Dir(f.path), 0o755); err != nil {
+	// By the name listed: a link to a directory that is not there is an
+	// error, and the directory is not made.
+	if err := os.MkdirAll(filepath.Dir(layers.Path(w.cfg.Dir, w.home, f.name)), 0o755); err != nil {
 		return err
 	}
 	if !slices.ContainsFunc(f.keys, func(k imported) bool { return layers.Secret(k.kind, k.path) }) {
 		return configs.WriteSettings(f.path, f.values, 0o644)
 	}
-	linked := w.throughLink(f)
-	if info, err := os.Stat(f.path); err == nil && !linked && info.Mode().Perm()&0o044 != 0 {
+	if info, err := os.Stat(f.path); err == nil && !f.linked && info.Mode().Perm()&0o044 != 0 {
 		if err := os.Chmod(f.path, 0o600); err != nil {
 			return err
 		}
@@ -509,21 +541,26 @@ func (w *world) writeImport(d Deps, f *importFile) error {
 	if err := configs.WriteSettings(f.path, f.values, 0o600); err != nil {
 		return err
 	}
-	if linked {
+	if f.linked {
 		warn(d, "%s is a link to %s: what was written may hold a token; check it before it is committed", f.name, f.path)
 	}
 	return nil
 }
 
-// throughLink reports whether a link leads to the file: it is one itself, or
-// a directory on the way to it is. A link on the way to the home folder does
-// not count, as all there is in it is reached through that.
-func (w *world) throughLink(f *importFile) bool {
-	plain := layers.Path(w.cfg.Dir, w.home, f.name)
+// throughLink reports whether a link leads to the listed file called name,
+// which is at path (a listedPath): it is one itself, or a directory on the way
+// to it is. A link on the way to the home folder does not count, as all there
+// is in it is reached through that.
+func (w *world) throughLink(name, path string) (bool, error) {
+	plain := layers.Path(w.cfg.Dir, w.home, name)
 	if rest, ok := strings.CutPrefix(plain, w.home+"/"); ok {
-		plain = filepath.Join(profile.RealPath(w.home), rest)
+		home, err := configs.RealPath(w.home)
+		if err != nil {
+			return false, err
+		}
+		plain = filepath.Join(home, rest)
 	}
-	return f.path != plain
+	return path != plain, nil
 }
 
 // warnOverridden warns of each value written to the file that e, what the

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -645,5 +646,60 @@ func TestApplyGlobalSharedFile(t *testing.T) {
 	}
 	if fi, err := os.Lstat(dir.GlobalJSON); err != nil || fi.Mode()&fs.ModeSymlink == 0 {
 		t.Errorf("the link was replaced: %v %v", fi, err)
+	}
+}
+
+// RealPath goes through a path as the kernel does: a .. is up from where a
+// link leads, and what is not there does not end it.
+func TestRealPath(t *testing.T) {
+	home := newHome(t) // with no link in it
+	mkdir(t, filepath.Join(home, "d", "sub"))
+	mkdir(t, filepath.Join(home, "e"))
+	write(t, filepath.Join(home, "d", "file"), "")
+	for link, target := range map[string]string{
+		"tofile":   "d/file",
+		"ls":       "d/sub",
+		"abs":      filepath.Join(home, "d", "sub"),
+		"gone":     "no/such",
+		"dl":       "missing",
+		"through":  "dl/a/../b",
+		"up":       "ls/../unreal",
+		"e/chain":  "../e/chain2",
+		"e/chain2": "../ls/../file",
+		"loop":     "loop2",
+		"loop2":    "./loop",
+	} {
+		if err := os.Symlink(target, filepath.Join(home, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for path, want := range map[string]string{
+		"d/file":           "d/file",
+		"d/./sub//":        "d/sub",
+		"d/sub/..":         "d",
+		"":                 "",
+		"tofile":           "d/file",
+		"ls/x":             "d/sub/x",
+		"ls/../file":       "d/file",
+		"abs/../x":         "d/x",
+		"gone":             "no/such",
+		"dl/x/y":           "missing/x/y",
+		"dl/../x":          "x",
+		"through/c":        "missing/b/c",
+		"up":               "d/unreal",
+		"e/chain":          "d/file",
+		"none/a/./b":       "none/a/b",
+		"none/a/../../d/x": "d/x",
+	} {
+		// Not filepath.Join, which would take the .. out.
+		got, err := RealPath(home + "/" + path)
+		if err != nil || got != filepath.Join(home, want) {
+			t.Errorf("RealPath of %s is %s (%v), want %s", path, got, err, want)
+		}
+	}
+	for _, path := range []string{"loop", "loop/x"} {
+		if got, err := RealPath(home + "/" + path); !errors.Is(err, syscall.ELOOP) {
+			t.Errorf("RealPath of %s is %s (%v), want a loop", path, got, err)
+		}
 	}
 }

@@ -384,8 +384,10 @@ func TestImportNotIntoAProfile(t *testing.T) {
 	bare := filepath.Join(f.home, ".claude-bare") // no profile: it has no files
 	checkout := filepath.Join(f.home, "checkout.json")
 	f.write(checkout, `{}`, 0o644)
+	f.write(filepath.Join(f.home, "d", "real.json"), `{}`, 0o644)
 	away := filepath.Join(f.home, "away") // the real directory of ~/.claude-linked
-	for _, dir := range []string{extra, bare, away, filepath.Join(f.home, ".claude-shared")} {
+	for _, dir := range []string{extra, bare, away, filepath.Join(f.home, "d", "sub"), filepath.Join(f.home, "d", "prof"),
+		filepath.Join(f.home, ".claude-shared"), filepath.Join(f.home, ".claude-up")} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -401,6 +403,14 @@ func TestImportNotIntoAProfile(t *testing.T) {
 		filepath.Join(f.home, ".claude-shared", "settings.local.json"): "../gone.json",
 		filepath.Join(f.home, ".claude-shared", ".credentials.json"):   filepath.Join(f.home, "hop.json"),
 		filepath.Join(f.home, "hop.json"):                              "homegone/gone2.json",
+		// Through a linked directory and up from where that leads.
+		filepath.Join(f.home, "ls"):                                "d/sub",
+		filepath.Join(f.home, "dl"):                                "missing",
+		filepath.Join(f.home, ".claude-ls"):                        "ls/../prof",
+		filepath.Join(f.home, ".claude-up", "settings.json"):       "../ls/../real.json",
+		filepath.Join(f.home, ".claude-up", "settings.local.json"): "../ls/../unreal.json",
+		filepath.Join(f.home, ".claude-up", ".credentials.json"):   "../dl/x.json",
+		filepath.Join(f.home, ".claude-up", ".claude.json"):        ".claude.json", // a loop leads nowhere
 	} {
 		if err := os.Symlink(target, link); err != nil {
 			t.Fatal(err)
@@ -416,6 +426,7 @@ func TestImportNotIntoAProfile(t *testing.T) {
 		"~/away/x.json", "~/gonedir/x.json", "~/.claude-linked/sub/x.json", "~/.claude.json.backup",
 		// What a profile's own file is a link to, there or not.
 		"~/checkout.json", "~/gone.json", "homelnk/gone.json", "~/homegone/gone2.json",
+		"~/d/real.json", "~/d/unreal.json", "~/missing/x.json", "~/dl/x.json", "~/d/prof/x.json", "~/d/prof/sub/x.json",
 	} {
 		for _, ignored := range []string{``, `"other"`} {
 			for kind, key := range map[string]string{"settings_files": "settings:model", "global_files": "global:theme"} {
@@ -428,14 +439,15 @@ func TestImportNotIntoAProfile(t *testing.T) {
 			}
 		}
 	}
-	// A directory that is a link to one that is not there cannot be made.
-	if err := os.Symlink(filepath.Join(f.home, ".claude-new"), f.layerPath("dangling")); err != nil {
+	// A directory that is a link to one that is not there is not made.
+	if err := os.Symlink(filepath.Join(f.home, "nowhere"), f.layerPath("dangling")); err != nil {
 		t.Fatal(err)
 	}
-	f.config(`{"profiles": {"work": {"settings_files": ["dangling/settings.json"]}}}`)
-	f.refusesImport(exitFail, []string{"work", "settings:model"}, "dangling/settings.json")
+	f.config(`{"profiles": {"work": {"settings_files": ["dangling/x.json"]}}}`)
+	f.refusesImport(exitFail, []string{"work", "settings:model"}, "dangling/x.json")
 	// Names that only look like a profile's are any file's.
-	for _, file := range []string{"~/.claudette/x.json", "~/elsewhere/extra2/x.json", "~/sub/.claude-new/x.json"} {
+	for _, file := range []string{"~/.claudette/x.json", "~/elsewhere/extra2/x.json", "~/sub/.claude-new/x.json",
+		"~/.claude-work/../ok/x.json", "~/real.json", "~/prof/x.json"} {
 		f.config(`{"extra_profiles": {"extra": "~/elsewhere/extra"}, "profiles": {"work": {"settings_files": ["` + file + `"]}}}`)
 		f.imports(exitOK, "work", "settings:model")
 		if got := readJSON(t, filepath.Join(f.home, file[2:])); !reflect.DeepEqual(got, map[string]any{"model": "sonnet"}) {

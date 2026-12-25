@@ -69,11 +69,11 @@ func (e *Expected) firstRun(globalJSON string) {
 // no telling where it leads.
 func (e *Expected) trusted(folders []string, home string) error {
 	homes := []string{home}
-	if real, err := realPath(home); err == nil {
+	if real, err := RealPath(home); err == nil {
 		homes = append(homes, real)
 	}
 	for _, folder := range folders {
-		real, err := realPath(folder)
+		real, err := RealPath(folder)
 		if err != nil {
 			return fmt.Errorf("config %s: trusted_folders: %s cannot be followed: %w", e.Config, folder, err)
 		}
@@ -90,14 +90,14 @@ func (e *Expected) trusted(folders []string, home string) error {
 	return nil
 }
 
-// maxLinks is how many links realPath follows, as many as the C library's
+// maxLinks is how many links RealPath follows, as many as the C library's
 // realpath allows: more are taken for a loop.
 const maxLinks = 40
 
-// realPath is the absolute path with every link in it followed, those that
+// RealPath is the absolute path with every link in it followed, those that
 // lead to something that is not there included. What is not there is kept
 // as it is written: it is what the path will be once it is made.
-func realPath(path string) (string, error) {
+func RealPath(path string) (string, error) {
 	at, links := "/", 0
 	for rest := strings.Split(path, "/"); len(rest) > 0; {
 		part := rest[0]
@@ -144,7 +144,7 @@ func TrustedAbove(e *Expected, dir Dir, path string) (string, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", err
 	}
-	at, err := realPath(path)
+	at, err := RealPath(path)
 	if err != nil {
 		return "", err
 	}
