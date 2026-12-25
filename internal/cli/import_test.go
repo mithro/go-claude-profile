@@ -734,11 +734,11 @@ func TestCompleteImportFile(t *testing.T) {
 	}
 }
 
-// An extra_profiles directory written with a link and a .. in it is two
-// places: claude-profile takes the .. out as text, and Claude Code, which
-// gets the directory as it is written, goes up from where the link leads.
-// Neither is written.
-func TestImportNotIntoAnExtraProfileUnderEitherReading(t *testing.T) {
+// An extra_profiles directory written with a link and a .. in it is one
+// place: the .. is taken out as text when the configuration is loaded, and
+// Claude Code gets the directory so. Nothing is written there; where the
+// kernel would go, up from where the link leads, is no profile's.
+func TestImportNotIntoAnExtraProfileWrittenWithALink(t *testing.T) {
 	f := importFixture(t, `{}`, `{"model": "sonnet"}`, `{}`)
 	for _, dir := range []string{"d/sub", "d/prof", "prof"} {
 		if err := os.MkdirAll(filepath.Join(f.home, dir), 0o755); err != nil {
@@ -746,21 +746,25 @@ func TestImportNotIntoAnExtraProfileUnderEitherReading(t *testing.T) {
 		}
 	}
 	for link, target := range map[string]string{
-		filepath.Join(f.home, "ls"):                               "d/sub",
-		filepath.Join(f.home, "prof", "settings.local.json"):      "../t1.json",
-		filepath.Join(f.home, "d", "prof", "settings.local.json"): filepath.Join(f.home, "t2.json"),
+		filepath.Join(f.home, "ls"):                          "d/sub",
+		filepath.Join(f.home, "prof", "settings.local.json"): "../t1.json",
 	} {
 		if err := os.Symlink(target, link); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, file := range []string{
-		"~/prof/settings.json", "~/prof/sub/x.json", "~/prof/.claude.json",
-		"~/d/prof/settings.json", "~/d/prof/sub/x.json", "~/d/prof/.credentials.json",
-		"~/t1.json", "~/t2.json",
-	} {
+	listing := func(file string) {
 		f.config(`{"extra_profiles": {"extra": "` + f.home + `/ls/../prof"}, "profiles": {"work": {"settings_files": ["` + file + `"]}}}`)
+	}
+	for _, file := range []string{"~/prof/settings.json", "~/prof/sub/x.json", "~/prof/.claude.json", "~/t1.json"} {
+		listing(file)
 		f.refusesImport(exitFail, []string{"work", "settings:model"}, file, "import does not write there")
+	}
+	listing("~/d/prof/shared.json")
+	f.imports(exitOK, "work", "settings:model")
+	f.run("claude-profile", "run", "--profile", "extra")
+	if len(f.execs) != 1 || envOf(f.execs[0].env)["CLAUDE_CONFIG_DIR"] != filepath.Join(f.home, "prof") {
+		t.Errorf("Claude Code is started with %+v, want CLAUDE_CONFIG_DIR=%s: %s", f.execs, filepath.Join(f.home, "prof"), f.errb)
 	}
 }
 
@@ -821,8 +825,9 @@ func TestImportWithAHomeOfTwoReadings(t *testing.T) {
 	f.mode(workLocal, 0o600)
 }
 
-// A HOME or an extra_profiles directory that is not a whole path is read
-// from the working directory, by the guard as by everything else.
+// A HOME that is not a whole path is read from the working directory, by the
+// guard as by everything else. An extra_profiles directory that is not one is
+// refused before anything is.
 func TestImportWithRelativePaths(t *testing.T) {
 	f := importFixture(t, `{}`, `{"model": "sonnet"}`, `{}`)
 	other := f.profile("other", "o@example.com")
@@ -832,7 +837,7 @@ func TestImportWithRelativePaths(t *testing.T) {
 	t.Chdir(f.home)
 	for _, file := range []string{"~/prof/settings.json", "~/prof/sub/x.json"} {
 		f.config(`{"extra_profiles": {"extra": "prof"}, "profiles": {"work": {"settings_files": ["` + file + `"]}}}`)
-		f.refusesImport(exitFail, []string{"work", "settings:model"}, file, "import does not write there")
+		f.refusesImport(exitUsage, []string{"work", "settings:model"}, `extra_profiles.extra: "prof" must be absolute`)
 	}
 	t.Chdir(f.root)
 	f.d.Env["HOME"] = "home"

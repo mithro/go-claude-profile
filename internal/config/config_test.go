@@ -760,3 +760,49 @@ func TestConfigTrustedFoldersRefused(t *testing.T) {
 		}
 	}
 }
+
+// An extra_profiles directory is a whole path. An empty one or a relative
+// one would be the directory a command happens to run in: the home folder,
+// whose .claude.json is Claude Desktop's, among them.
+func TestLoadRejectsAnExtraProfilesDirectory(t *testing.T) {
+	for value, want := range map[string]string{
+		`null`:       `extra_profiles.px: no directory is given`,
+		`""`:         `extra_profiles.px: no directory is given`,
+		`"."`:        `extra_profiles.px: "." must be absolute, or start with ~/`,
+		`"rel/dir"`:  `extra_profiles.px: "rel/dir" must be absolute, or start with ~/`,
+		`"~x/dir"`:   `extra_profiles.px: "~x/dir" must be absolute, or start with ~/`,
+		`" /x"`:      `extra_profiles.px: " /x" must be absolute, or start with ~/`,
+		`"/x\ny"`:    `extra_profiles.px: "/x\ny" has a control character`,
+		`"~/\u0000"`: `extra_profiles.px: "~/\x00" has a control character`,
+	} {
+		t.Run(value, func(t *testing.T) {
+			// By itself, and over an entry of an earlier file.
+			for _, base := range []string{`{}`, `{"extra_profiles": {"px": "~/px"}}`} {
+				path, home := configFiles(t, map[string]string{BaseFile: base, LocalFile: `{"extra_profiles": {"px": ` + value + `}}`})
+				if _, err := Load(path, home); err == nil || !strings.Contains(err.Error(), want) {
+					t.Errorf("over %s: err = %v, want it to contain %q", base, err, want)
+				}
+			}
+		})
+	}
+	// null for all of them is as if none were given.
+	if f := mustLoad(t, map[string]string{BaseFile: `{"extra_profiles": {"px": "~/px"}}`, LocalFile: `{"extra_profiles": null}`}); len(f.ExtraProfiles) != 0 {
+		t.Errorf("ExtraProfiles = %v", f.ExtraProfiles)
+	}
+}
+
+// The directory is stored in one form, so that everything reads it the same
+// way: a .. in it is taken out as text.
+func TestLoadCleansAnExtraProfilesDirectory(t *testing.T) {
+	for in, want := range map[string]string{
+		"~": "/home/u", "~/": "/home/u", "~/px/": "/home/u/px", "/a/link/../px": "/a/px", "/a//./px": "/a/px", "/a/px": "/a/px",
+	} {
+		f, err := Load(writeConfig(t, `{"extra_profiles": {"px": "`+in+`"}}`), "/home/u")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := f.ExtraProfiles["px"]; got != want {
+			t.Errorf("%s is stored as %q, want %q", in, got, want)
+		}
+	}
+}

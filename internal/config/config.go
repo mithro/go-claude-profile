@@ -119,7 +119,7 @@ type File struct {
 	TmpDir         string              `json:"tmp_dir"`
 	LinkDir        string              `json:"link_dir"`
 	IgnoreProfiles []string            `json:"ignore_profiles"`
-	ExtraProfiles  map[string]string   `json:"extra_profiles"`
+	ExtraProfiles  map[string]string   `json:"extra_profiles"` // once loaded, clean absolute paths
 	SessionLimits  Limits              `json:"session_limits"`
 	Profiles       map[string]Profile  `json:"profiles"`
 	Configs        map[string]Template `json:"configs"`
@@ -327,6 +327,25 @@ func (f *File) validate(home string) error {
 		if err := ValidProfileName(name); err != nil {
 			return fmt.Errorf("extra_profiles: %w", err)
 		}
+		if err := validateExtraDir("extra_profiles."+name, home, f.ExtraProfiles[name]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateExtraDir checks the directory of an extra_profiles entry. One that
+// is not a whole path would be another directory in each place a command is
+// run from, and from the home folder it could be the home folder itself,
+// whose .claude.json is Claude Desktop's.
+func validateExtraDir(where, home, dir string) error {
+	switch {
+	case dir == "": // null too: decoding makes no difference
+		return fmt.Errorf("%s: no directory is given (to take the entry away, leave it out of every file)", where)
+	case strings.ContainsFunc(dir, unicode.IsControl):
+		return fmt.Errorf("%s: %q has a control character", where, dir)
+	case !filepath.IsAbs(Expand(home, dir)):
+		return fmt.Errorf("%s: %q must be absolute, or start with ~/", where, dir)
 	}
 	return nil
 }
@@ -519,7 +538,9 @@ func (f *File) finish(home string) {
 	maps.Copy(merged, f.SessionLimits)
 	f.SessionLimits = merged
 	for k, v := range f.ExtraProfiles {
-		f.ExtraProfiles[k] = Expand(home, v)
+		// In one form, so that everything that reads it, Claude Code too,
+		// means the same directory: a .. after a link is taken out as text.
+		f.ExtraProfiles[k] = filepath.Clean(Expand(home, v))
 	}
 	// The lists stay as written: what reads them expands them.
 	for name, p := range f.Profiles {

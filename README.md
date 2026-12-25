@@ -2722,8 +2722,9 @@ over an earlier one:
 it its default again (`"session_limits": null`, `"tmp_dir": null`,
 `profiles.<name>.config`). It does not take away one entry whose name is
 yours: one limit in `session_limits`, one link, one extra profile, one
-config or one Chrome. A limit, a link or a Chrome given as `null` is an
-error, and a config is left with nothing in it.
+config or one Chrome. A limit, a link, an extra profile or a Chrome given as
+`null` is an error, and a config is left with nothing in it. To take such an
+entry away, an extra profile among them, leave it out of every file.
 
 What is wrong with one file's text or keys is an error that names that file; what is
 wrong with the three merged names the directory and the files:
@@ -2802,7 +2803,7 @@ the command wrote.
 | `tmp_dir` | Claude's temp directory (`CLAUDE_CODE_TMPDIR`, `TMPDIR`). Must be on disk, and `<tmp_dir>/claude-<uid>` at most 44 bytes. | `~/.claude-tmp` |
 | `link_dir` | Where `setup install` makes the `claude-XXX` launcher symlinks, one per profile and per config. Made if it is not there and there is a link to make. Put it on `PATH`. | `~/bin` |
 | `ignore_profiles` | Discovered profiles to hide. | none |
-| `extra_profiles` | Profiles outside `~/.claude-*`: name → directory. | none |
+| `extra_profiles` | Profiles outside `~/.claude-*`: name → directory, absolute or starting with `~/` (a relative or an empty one is an error). | none |
 | `session_limits` | Limits for every session's scope. | `MemoryHigh=6G`, `MemoryMax=8G`, `MemorySwapMax=2G`, `TasksMax=4096` |
 | `profiles.<name>.account` | The account this profile should be logged into; a mismatch is a warning (a launch) or a failure (`doctor`), and `new` refuses a login into another. | none |
 | `default_config` | The [config](#configs) a new profile starts with when there is none with its name or its account's address. | none (`new` needs `--config`) |

@@ -818,6 +818,37 @@ func TestAProfileInsideTheReservedDirectoryIsReserved(t *testing.T) {
 	}
 }
 
+// An extra_profiles entry with no whole path is no profile: run in the home
+// folder, one would be Claude Desktop's own files under another name.
+func TestAnExtraProfileWithNoWholePathIsRefused(t *testing.T) {
+	for _, dir := range []string{`null`, `""`, `"."`, `"far/.."`} {
+		t.Run(dir, func(t *testing.T) {
+			f, _ := reservedFixture(t)
+			f.layer("profiles/px/settings.base.json", `{"model": "opus"}`)
+			f.layer("profiles/px/claude.base.json", `{"theme": "dark", "mcpServers": {"srv": {"command": "srv"}}}`)
+			f.config(`{"extra_profiles": {"px": ` + dir + `}}`)
+			t.Chdir(f.home)
+			before := f.tree(f.home)
+			for _, args := range [][]string{{"apply", "px"}, {"list"}, {"run", "--profile", "px"}} {
+				if code := f.run("claude-profile", args...); code != exitUsage || !strings.Contains(f.errb.String(), "extra_profiles.px: ") {
+					t.Errorf("%q: exit %d, want %d and the entry's name: %s", args, code, exitUsage, f.errb)
+				}
+			}
+			if code := f.run("claude-profile", "doctor"); code != exitFail || !strings.Contains(f.out.String(), "extra_profiles.px: ") {
+				t.Errorf("doctor: exit %d:\n%s", code, f.out)
+			}
+			if len(f.runs) != 0 || len(f.execs) != 0 {
+				t.Errorf("ran %q, started %+v", f.runs, f.execs)
+			}
+			// Everything in the home folder: ~/.claude.json byte for byte,
+			// and no settings.json beside it.
+			if !maps.Equal(before, f.tree(f.home)) {
+				t.Error("something in the home folder changed")
+			}
+		})
+	}
+}
+
 // With no profile but the reserved one and no picker, the message says how
 // to make one.
 func TestOnlyTheReservedProfileAndNoTerminal(t *testing.T) {

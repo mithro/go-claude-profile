@@ -465,8 +465,7 @@ func (w *world) indexOf(list []string, path string) (int, error) {
 // profile's directory.
 var profileFiles = []string{"settings.json", "settings.local.json", ".claude.json", ".credentials.json"}
 
-// readings are the places that path, as HOME or the configuration has it, may
-// mean. With a .. after a link in it there are two: claude-profile takes the
+// readings are the places that path, as HOME has it, may mean. With a .. after a link in it there are two: claude-profile takes the
 // .. out as text (filepath.Join, filepath.Clean) before it asks for anything
 // in the directory, and the kernel, which is asked by Claude Code for the path
 // as it is written, goes up from where the link leads. One that is not a
@@ -499,8 +498,9 @@ func below(dir, path string) (rest string, ok bool) {
 // nothing does in ~/.claude. Every ~/.claude-<name> counts, one that is not
 // there yet too: a profile made later would own what is in it. So does the
 // directory that one of them is a link to, and what a link in the place of
-// one of a profile's profileFiles leads to, there or not. The home folder and
-// an extra_profiles directory count under each of their readings.
+// one of a profile's profileFiles leads to, there or not. The home folder
+// counts under each of its readings; an extra_profiles directory has one, as
+// the configuration keeps it clean and absolute.
 func (w *world) notAProfiles(name, path string) error {
 	refused := fmt.Errorf("%s leads to %s, which is a profile's own: import does not write there", name, w.tilde(path))
 	// leadsTo is where a path of a profile's leads; ok is false for a loop of
@@ -554,16 +554,10 @@ func (w *world) notAProfiles(name, path string) error {
 	}
 	for _, extra := range slices.Sorted(maps.Keys(w.cfg.ExtraProfiles)) {
 		dir := w.cfg.ExtraProfiles[extra]
-		written, err := readings(dir)
-		if err != nil {
-			return err
-		}
 		// One that the configuration directory is in refuses every file, so
 		// the entry is named.
 		refused := fmt.Errorf("%s leads to %s, which is a profile's own (extra_profiles has %q as %s): import does not write there", name, w.tilde(path), extra, w.tilde(dir))
-		for _, reading := range written {
-			dirs = append(dirs, profileDir{reading, false, refused})
-		}
+		dirs = append(dirs, profileDir{dir, false, refused})
 	}
 	for _, dir := range dirs {
 		// An entry of the home folder that is a file, or a link to one, is no
