@@ -45,13 +45,17 @@ func Path(root, home, name string) string {
 }
 
 // Load reads the files of list, in order. A path is relative to root
-// unless absolute or starting with ~/ (home). Missing: skipped.
+// unless absolute or starting with ~/ (home). Missing: skipped, unless it
+// is missing because a directory above it is a link to nothing.
 func Load(root, home string, list []string) ([]Layer, error) {
 	var out []Layer
 	for _, name := range list {
 		path := Path(root, home, name)
 		info, err := os.Lstat(path)
 		if errors.Is(err, fs.ErrNotExist) {
+			if link, err := brokenAbove(path); err != nil {
+				return nil, fmt.Errorf("%s: %s: %w: %w", name, link, ErrBrokenLink, err)
+			}
 			continue
 		}
 		if err != nil {
@@ -69,6 +73,29 @@ func Load(root, home string, list []string) ([]Layer, error) {
 		out = append(out, Layer{Name: name, Path: path, Values: values})
 	}
 	return out, nil
+}
+
+// brokenAbove is the directory above path, which is not there, that is a
+// link to nothing, with why it leads nowhere; "" and nil when the nearest
+// directory above path that is there in some way is not one. A directory
+// that is simply not there leaves the file missing.
+func brokenAbove(path string) (string, error) {
+	for dir := filepath.Dir(path); ; {
+		info, err := os.Lstat(dir)
+		if err == nil {
+			if info.Mode()&fs.ModeSymlink != 0 {
+				if _, err := os.Stat(dir); err != nil {
+					return dir, err
+				}
+			}
+			return "", nil
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", nil
+		}
+		dir = parent
+	}
 }
 
 // read reads a file that holds one JSON object and nothing after it, with

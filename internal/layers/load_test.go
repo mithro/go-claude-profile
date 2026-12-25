@@ -148,3 +148,41 @@ func TestPath(t *testing.T) {
 		}
 	}
 }
+
+// A file under a directory that is a link to nothing is not merely missing:
+// the link is broken, whichever directory above the file it is.
+func TestLoadUnderABrokenLinkIsAnError(t *testing.T) {
+	for _, name := range []string{"base/settings.base.json", "base/deeper/still/x.json"} {
+		root := t.TempDir()
+		link(t, filepath.Join(root, "nonexistent", "dir"), filepath.Join(root, "base"))
+		_, err := Load(root, t.TempDir(), []string{name})
+		if !errors.Is(err, ErrBrokenLink) || !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("Load of %s: err = %v, want ErrBrokenLink and its cause", name, err)
+			continue
+		}
+		if msg := err.Error(); !strings.Contains(msg, name) || !strings.Contains(msg, filepath.Join(root, "base")+":") {
+			t.Errorf("Load of %s: err = %v, want it to name the file and the link %s", name, err, filepath.Join(root, "base"))
+		}
+	}
+	// By an absolute path, outside the root, too.
+	other := t.TempDir()
+	link(t, "gone", filepath.Join(other, "l"))
+	abs := filepath.Join(other, "l", "x.json")
+	if _, err := Load(t.TempDir(), t.TempDir(), []string{abs}); !errors.Is(err, ErrBrokenLink) {
+		t.Errorf("Load of %s: err = %v, want ErrBrokenLink", abs, err)
+	}
+}
+
+// A directory that is not there, or a link to one that is, with no such
+// file in it: the file is missing, and skipped.
+func TestLoadUnderAMissingDirectoryIsSkipped(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "real"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link(t, "real", filepath.Join(root, "l"))
+	ls, err := Load(root, t.TempDir(), []string{"gone/x.json", "gone/deeper/x.json", "l/x.json", "l/gone/x.json", "/nonexistent-root-dir/a/b.json"})
+	if err != nil || len(ls) != 0 {
+		t.Errorf("Load = %+v, %v, want nothing and no error", ls, err)
+	}
+}

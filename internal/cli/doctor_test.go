@@ -434,6 +434,22 @@ func TestDoctorBrokenLink(t *testing.T) {
 	}
 }
 
+// A directory of listed files that is a link to nothing fails its profile
+// too: its files are not merely missing.
+func TestDoctorBrokenDirectoryLink(t *testing.T) {
+	f, _ := doctorFixture(t)
+	if err := os.MkdirAll(f.layerPath("configs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(f.home, "nonexistent", "dir"), f.layerPath("configs/base")); err != nil {
+		t.Fatal(err)
+	}
+	if code := f.run("claude-profile", "doctor"); code != exitFail {
+		t.Errorf("exit %d", code)
+	}
+	f.wantOut([]string{"FAIL  profile work config (base): configs/base/settings.base.json: " + f.layerPath("configs/base") + ": a link that leads nowhere"}, []string{"none of its settings files exists"})
+}
+
 // A profile with no config recorded, and no entry at all, has its files
 // all the same.
 func TestDoctorChecksAProfileWithNoConfig(t *testing.T) {
