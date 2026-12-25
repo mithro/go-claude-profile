@@ -13,6 +13,7 @@ const (
 	MachineConnecting = "connecting" // its link is being made
 	MachineConnected  = "connected"  // its reporter has said hello
 	MachineLost       = "lost"       // its link has ended, and will be made again
+	MachineSelf       = "self"       // it is this machine, and is not read twice
 )
 
 // Machine is one machine of global-monitor: how its link is, and its last
@@ -44,7 +45,7 @@ type Machine struct {
 func (m Machine) Local() bool { return m.State == MachineLocal }
 
 // Current reports whether m has a reading that says how it is now.
-func (m Machine) Current() bool { return m.Snap != nil && !m.Old }
+func (m Machine) Current() bool { return m.Snap != nil && !m.Old && m.State != MachineSelf }
 
 // heading is the machine's row: its name, and in brackets its figures or
 // why it has none.
@@ -55,6 +56,14 @@ func (m Machine) heading() string {
 		lost += ": " + m.Error
 	}
 	lost += "; trying again"
+	if m.State == MachineSelf {
+		// Said, and not left out without a word: a machine taken for
+		// this one by mistake (two of one name) can then be seen.
+		if m.Host != "" {
+			return m.Name + "  (this machine, which says it is " + m.Host + ": not read twice)"
+		}
+		return m.Name + "  (this machine: not read twice)"
+	}
 	if m.Snap == nil {
 		switch m.State {
 		case MachineLost:
@@ -108,7 +117,7 @@ func MachineRows(ms []Machine) []Row {
 	for _, m := range ms {
 		rows = append(rows, Row{Kind: "blank", Key: "blank:machine:" + m.Name, Machine: m.Name},
 			Row{Kind: "machine", Key: "machine:" + m.Name, Machine: m.Name, Name: m.heading(), Dim: m.Snap != nil && m.Old, Cells: map[string]cell{}})
-		if m.Snap == nil {
+		if m.Snap == nil || m.State == MachineSelf {
 			continue
 		}
 		for _, r := range Rows(*m.Snap) {
@@ -126,6 +135,9 @@ func MachineRows(ms []Machine) []Row {
 // how many machines there are, and how many of them those are.
 func MachineTotals(ms []Machine) (t Totals, machines, answering int) {
 	for _, m := range ms {
+		if m.State == MachineSelf {
+			continue // this machine, counted where it is read
+		}
 		machines++
 		if !m.Current() {
 			continue

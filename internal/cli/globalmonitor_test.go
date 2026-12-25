@@ -276,8 +276,16 @@ func TestGlobalMonitorMachines(t *testing.T) {
 	}
 	f.write(filepath.Join(f.home, ".config", "claude-profile", "machines.json"), `{"machines": ["testhost", "big", "localhost", "alias"]}`, 0o644)
 	out := run()
-	if !strings.Contains(out, "remote-one") || strings.Count(out, " testhost  (") != 1 || strings.Contains(out, "localhost") || strings.Contains(out, "alias") || strings.Contains(out, "myself-again") {
-		t.Errorf("from machines.json:\n%s", out)
+	// What is this machine is said, so that one taken for it by mistake
+	// can be seen; it is read once.
+	for _, want := range []string{"remote-one", " testhost  (this machine: not read twice)", " localhost  (this machine: not read twice)",
+		" alias  (this machine, which says it is testhost.example.net: not read twice)", "2 machines"} {
+		if !strings.Contains(out+f.errb.String()+machinesTitleOf(t, f), want) {
+			t.Errorf("from machines.json, no %q:\n%s", want, out)
+		}
+	}
+	if strings.Count(out, " testhost  (1 running") != 1 || strings.Contains(out, "myself-again") || strings.Count(out, "running-one") != 1 {
+		t.Errorf("this machine is read twice:\n%s", out)
 	}
 	ssh.mu.Lock()
 	if ssh.started["testhost"] != 0 || ssh.started["localhost"] != 0 || ssh.started["big"] == 0 {
@@ -294,6 +302,20 @@ func TestGlobalMonitorMachines(t *testing.T) {
 	}
 }
 
+// machinesTitleOf is the title of global-monitor --html's page with the
+// machines of machines.json: how many machines it counts.
+func machinesTitleOf(t *testing.T, f *fixture) string {
+	t.Helper()
+	out := f.out.String()
+	defer func() { f.out.Reset(); f.out.WriteString(out) }()
+	if code := f.run("claude-profile", "global-monitor", "--html", "--output", "-", "--sample", "0"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	_, title, _ := strings.Cut(f.out.String(), "<title>")
+	title, _, _ = strings.Cut(title, "</title>")
+	return title
+}
+
 func TestGlobalMonitorUsage(t *testing.T) {
 	f := monitorWorld(t)
 	withSSH(t, f, map[string]any{})
@@ -304,7 +326,9 @@ func TestGlobalMonitorUsage(t *testing.T) {
 		{[]string{"global-monitor", "--once", "--no-local"}, "--no-local leaves no machine"},
 		{[]string{"global-monitor", "--once", "a", "a"}, `"a" is given twice`},
 		{[]string{"global-monitor", "--once", "a b"}, "a space"},
-		{[]string{"global-monitor", "--once", "a", "--", "-oProxyCommand=x"}, "starts with -"},
+		{[]string{"global-monitor", "--once", "--", "-oProxyCommand=x"}, "flags go before the machines"},
+		{[]string{"global-monitor", "--once", "a", "--timeout", "2s"}, `"--timeout" comes after a machine: flags go before the machines`},
+		{[]string{"global-monitor", "a", "--once"}, "flags go before the machines"},
 		{[]string{"global-monitor", "--once", "--json"}, "give one"},
 		{[]string{"global-monitor", "--once", "--output", "x"}, "--output goes with --html"},
 		{[]string{"global-monitor", "--once", "--listen", "127.0.0.1:0"}, "--listen goes with --serve"},

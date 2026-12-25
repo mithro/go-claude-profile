@@ -22,8 +22,8 @@ import (
 )
 
 func init() {
-	register(command{"global-monitor", "the monitor of several machines in one table, each read over ssh: global-monitor [MACHINE…] [--no-local] " +
-		"[--once | --json | --html [--output FILE] | --serve [--listen ADDR]] [--no-open] [--sample DURATION] [--timeout DURATION]; " +
+	register(command{"global-monitor", "the monitor of several machines in one table, each read over ssh: global-monitor [--no-local] " +
+		"[--once | --json | --html [--output FILE] | --serve [--listen ADDR]] [--no-open] [--sample DURATION] [--timeout DURATION] [MACHINE…]; " +
 		"global-monitor --report is what it runs on each machine", cmdGlobalMonitor})
 }
 
@@ -223,6 +223,8 @@ type fleet struct {
 	local   bool
 	entries []machines.Entry
 	links   []*machines.Link
+	// selves are the entries that are this machine, which get no link.
+	selves []machines.Entry
 	// changed has something in it when a link has changed since it was
 	// last emptied.
 	changed chan struct{}
@@ -251,7 +253,8 @@ func newFleet(d Deps, entries []machines.Entry, local bool, onChange func()) *fl
 	}
 	for _, e := range entries {
 		if local && machines.IsThisMachine(e, f.host) {
-			continue // shown already, read here
+			f.selves = append(f.selves, e) // shown already, read here
+			continue
 		}
 		o := machines.Options{Start: start, Changed: notify, Version: Version}
 		if local {
@@ -277,16 +280,18 @@ func (f *fleet) localMachine(w *world, snap monitor.Snapshot, full bool) *monito
 }
 
 // list is every machine as it is now: local first, when there is one,
-// then the links', less those that turned out to be this machine. ssh
+// then the others', one that is this machine as a row that says so. ssh
 // goes with it: what ssh is given for each, "" for this machine.
 func (f *fleet) list(local *monitor.Machine) (ms []monitor.Machine, ssh []string) {
 	if local != nil {
 		ms, ssh = append(ms, *local), append(ssh, "")
 	}
+	// One that is this machine is a row that says so, and nothing more:
+	// it is not read twice, and not left out without a word.
+	for _, e := range f.selves {
+		ms, ssh = append(ms, monitor.Machine{Name: e.Name, State: monitor.MachineSelf}), append(ssh, e.SSH)
+	}
 	for i, l := range f.links {
-		if l.Self() {
-			continue
-		}
 		ms, ssh = append(ms, l.Machine()), append(ssh, f.entries[i].SSH)
 	}
 	return ms, ssh
@@ -470,6 +475,13 @@ func globalMonitor(d Deps, g globalFlags) int {
 	file, err := machines.Load(path)
 	if err != nil {
 		return fail(d, err)
+	}
+	for _, arg := range g.machines {
+		// Go's flags end at the first argument that is none: what looks
+		// like a flag after that would be taken for a machine.
+		if strings.HasPrefix(arg, "-") {
+			return fail(d, usage.Errorf("%q comes after a machine: flags go before the machines, and a machine's name cannot start with -", arg))
+		}
 	}
 	entries, err := machines.Pick(file, g.machines)
 	if err != nil {

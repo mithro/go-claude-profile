@@ -137,3 +137,25 @@ func TestMachineRowWidth(t *testing.T) {
 		}
 	}
 }
+
+// A machine that is this machine is said, not read twice, and is no
+// machine more in the figures: what was left out can be seen.
+func TestMachineThatIsThisMachine(t *testing.T) {
+	ms := []Machine{{Name: "here", State: MachineLocal, Snap: machineSnap(1), Full: true},
+		{Name: "alias", State: MachineSelf, Host: "here.example.net"}, {Name: "localhost", State: MachineSelf}}
+	var heads []string
+	for _, r := range MachineRows(ms) {
+		if r.Kind == "machine" {
+			heads = append(heads, r.Name)
+		} else if r.Machine != "here" && r.Kind != "blank" {
+			t.Errorf("a row of %s: %s %q", r.Machine, r.Kind, r.Name)
+		}
+	}
+	want := []string{"here  (1 running, 1 busy, 19% CPU, 512M, claude 2.1.358)", "alias  (this machine, which says it is here.example.net: not read twice)", "localhost  (this machine: not read twice)"}
+	if strings.Join(heads, "|") != strings.Join(want, "|") {
+		t.Errorf("the headings are\n%q, want\n%q", heads, want)
+	}
+	if _, machines, answering := MachineTotals(ms); machines != 1 || answering != 1 {
+		t.Errorf("%d machines, %d answering", machines, answering)
+	}
+}
