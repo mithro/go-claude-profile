@@ -520,7 +520,12 @@ func (w *world) notAProfiles(name, path string) error {
 		return err
 	}
 	// The directories of the profiles, as they are written.
-	var dirs []string
+	type profileDir struct {
+		path    string
+		entry   bool  // one that ReadDir found in the home folder as .claude-<name>
+		refused error // what is said of a file in it
+	}
+	var dirs []profileDir
 	for _, written := range homes {
 		home, err := configs.RealPath(written)
 		if err != nil {
@@ -535,7 +540,7 @@ func (w *world) notAProfiles(name, path string) error {
 		if at, ok, err := leadsTo(filepath.Join(home, ".claude.json")); err != nil || ok && at == path {
 			return cmp.Or(err, refused)
 		}
-		dirs = append(dirs, filepath.Join(home, ".claude"))
+		dirs = append(dirs, profileDir{filepath.Join(home, ".claude"), false, refused})
 		entries, err := os.ReadDir(home)
 		// Only claude-profile's reading of HOME need be there.
 		if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
@@ -543,33 +548,44 @@ func (w *world) notAProfiles(name, path string) error {
 		}
 		for _, e := range entries {
 			if strings.HasPrefix(e.Name(), ".claude-") {
-				dirs = append(dirs, filepath.Join(home, e.Name()))
+				dirs = append(dirs, profileDir{filepath.Join(home, e.Name()), true, refused})
 			}
 		}
 	}
 	for _, extra := range slices.Sorted(maps.Keys(w.cfg.ExtraProfiles)) {
-		written, err := readings(w.cfg.ExtraProfiles[extra])
+		dir := w.cfg.ExtraProfiles[extra]
+		written, err := readings(dir)
 		if err != nil {
 			return err
 		}
-		dirs = append(dirs, written...)
+		// One that the configuration directory is in refuses every file, so
+		// the entry is named.
+		refused := fmt.Errorf("%s leads to %s, which is a profile's own (extra_profiles has %q as %s): import does not write there", name, w.tilde(path), extra, w.tilde(dir))
+		for _, reading := range written {
+			dirs = append(dirs, profileDir{reading, false, refused})
+		}
 	}
 	for _, dir := range dirs {
-		// A file, or a link to one, is no directory, whatever its name.
-		if info, err := os.Stat(dir); err == nil && !info.IsDir() {
+		// An entry of the home folder that is a file, or a link to one, is no
+		// directory, whatever its name: it may be a listed file. A listed
+		// ~/.claude-<name> with nothing there is written for the same reason,
+		// as its name does not tell it from such a file; that is a known
+		// limit. ~/.claude and an extra_profiles directory are never a file's
+		// place.
+		if info, err := os.Stat(dir.path); dir.entry && err == nil && !info.IsDir() {
 			continue
 		}
-		// Only what is in the directory is the profile's: the place itself,
-		// when a link leads to it, may be any file's.
-		if at, ok, err := leadsTo(dir); err != nil {
+		// The place of the directory is refused with what is in it: a file
+		// made there would be in the way of the directory.
+		if at, ok, err := leadsTo(dir.path); err != nil {
 			return err
-		} else if _, in := below(at, path); ok && in {
-			return refused
+		} else if _, in := below(at, path); ok && (in || at == path) {
+			return dir.refused
 		}
 		for _, file := range profileFiles {
 			// Not filepath.Join, which would take a .. out of dir as text.
-			if at, ok, err := leadsTo(dir + "/" + file); err != nil || ok && at == path {
-				return cmp.Or(err, refused)
+			if at, ok, err := leadsTo(dir.path + "/" + file); err != nil || ok && at == path {
+				return cmp.Or(err, dir.refused)
 			}
 		}
 	}

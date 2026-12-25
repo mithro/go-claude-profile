@@ -844,3 +844,42 @@ func TestImportWithRelativePaths(t *testing.T) {
 	f.imports(exitOK, "work", "settings:model")
 	f.holds(workLocal, `{"model": "sonnet"}`)
 }
+
+// The place of a profile's directory is not written either: a file made
+// there would be in the directory's way.
+func TestImportNotInThePlaceOfAProfilesDirectory(t *testing.T) {
+	f := importFixture(t, `{}`, `{"model": "sonnet"}`, `{}`)
+	if err := os.MkdirAll(filepath.Join(f.home, "store"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(f.home, ".claude")); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ link, target, file string }{
+		{"", "", "~/.claude"},                     // nothing is there
+		{".claude", "store/c", "~/store/c"},       // a link to nothing
+		{".claude-l", "store/new", "~/store/new"}, // a link to nothing
+		{"", "", "~/prof"},                        // an extra_profiles directory that is not there
+	} {
+		if c.link != "" {
+			if err := os.Symlink(c.target, filepath.Join(f.home, c.link)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f.config(`{"extra_profiles": {"extra": "~/prof"}, "profiles": {"work": {"settings_files": ["` + c.file + `"]}}}`)
+		f.refusesImport(exitFail, []string{"work", "settings:model"}, c.file, "import does not write there")
+		if c.link != "" {
+			if err := os.Remove(filepath.Join(f.home, c.link)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+// An extra_profiles directory that the configuration directory is in stops
+// every import, and the refusal says which entry it is.
+func TestImportNamesTheExtraProfile(t *testing.T) {
+	f := importFixture(t, `{}`, `{"model": "sonnet"}`, `{}`)
+	f.config(`{"extra_profiles": {"wide": "~/.config"}, "profiles": {"work": {"config": "base"}}}`)
+	f.refusesImport(exitFail, []string{"work", "settings:model"}, workLocal, `extra_profiles has "wide" as ~/.config`, "import does not write there")
+}
