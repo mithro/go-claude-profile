@@ -41,7 +41,8 @@ th { color: var(--faint); border-bottom: 1px solid var(--line); }
 .c { text-align: center; }
 .mark { display: inline-block; width: 2ch; }
 .where { display: inline-block; width: calc(var(--where, 8ch) + 1ch); }
-tr.account td { padding-top: .9rem; font-weight: bold; }
+tr.account td { padding-top: .9rem; font-weight: bold; color: var(--light, inherit); }
+@media (prefers-color-scheme: dark) { tr.account td { color: var(--dark, inherit); } }
 tr.profile td { font-weight: bold; }
 tr.profile td.frozen, tr.chrome td.frozen { padding-left: 3ch; }
 tr.tmux td.frozen { padding-left: 5ch; }

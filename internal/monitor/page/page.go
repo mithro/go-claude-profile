@@ -37,9 +37,9 @@ type Page struct {
 	Outdated  int
 	Note      string
 	TakenAt   time.Time
-	// Colours are the accounts' colours, as #rrggbb; an account with none
-	// has a plain heading.
-	Colours map[string]string
+	// Colours are the accounts' colours; an account with none, or with
+	// one that is no colour, has a plain heading.
+	Colours map[string]Colour
 	// Full: the transcripts are read. A reading made without them says so.
 	Full bool
 	// Served: the page of monitor --serve, which fetches "table" again
@@ -47,6 +47,10 @@ type Page struct {
 	Served bool
 	Period time.Duration
 }
+
+// Colour is an account's colour, as #rrggbb, on a light background and on
+// a dark one.
+type Colour struct{ Light, Dark string }
 
 // classes are the SGR parameters the rows are coloured with (monitor.Seg,
 // internal/marks), as CSS classes.
@@ -191,8 +195,8 @@ func build(p Page) view {
 		switch r.Kind {
 		case "account", "note":
 			rv.Span = 1 + len(cols)
-			if c := p.Colours[r.Account]; r.Kind == "account" && colourRE.MatchString(c) {
-				rv.Style = template.CSS("color:" + strings.ToLower(c))
+			if c := p.Colours[r.Account]; r.Kind == "account" && colourRE.MatchString(c.Light) && colourRE.MatchString(c.Dark) {
+				rv.Style = template.CSS("--light:" + strings.ToLower(c.Light) + ";--dark:" + strings.ToLower(c.Dark))
 			}
 		case "session":
 			rv.Session, rv.Mark, rv.Where = true, mark, r.Where

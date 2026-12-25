@@ -49,7 +49,7 @@ func fixture() monitor.Snapshot {
 func pageOf(snap monitor.Snapshot) Page {
 	n, _ := snap.OldVersions()
 	return Page{Rows: monitor.Rows(snap), Order: monitor.ColumnIDs(), Title: snap.Title(), Totals: snap.Totals(), Installed: snap.Installed,
-		Outdated: n, Note: snap.RestartNote(), TakenAt: snap.TakenAt, Colours: map[string]string{"w@example.com": "#d75f00"}, Full: true}
+		Outdated: n, Note: snap.RestartNote(), TakenAt: snap.TakenAt, Colours: map[string]Colour{"w@example.com": {Light: "#d75f00", Dark: "#FFAF5F"}}, Full: true}
 }
 
 func render(t *testing.T, p Page) string {
@@ -242,13 +242,13 @@ func TestPageEmpty(t *testing.T) {
 // colour: what is not is left out, not put into a style.
 func TestAccountColour(t *testing.T) {
 	p := pageOf(fixture())
-	if out := render(t, p); !strings.Contains(out, "color:#d75f00") {
-		t.Error("the account's heading has not its colour")
+	if out := render(t, p); !strings.Contains(out, `style="--light:#d75f00;--dark:#ffaf5f"`) {
+		t.Error("the account's heading has not its colours")
 	}
 	for _, bad := range []string{"red;background:url(x)", "#12345", "#d75f00;x", ""} {
-		p.Colours = map[string]string{"w@example.com": bad}
+		p.Colours = map[string]Colour{"w@example.com": {Light: "#d75f00", Dark: bad}}
 		out := render(t, p)
-		if strings.Contains(out, "color:") && strings.Contains(out, `style="color`) {
+		if strings.Contains(out, "--light:#") {
 			t.Errorf("the colour %q is in a style", bad)
 		}
 		if bad != "" && strings.Contains(out, bad) {
