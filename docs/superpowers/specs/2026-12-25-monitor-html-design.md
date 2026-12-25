@@ -123,7 +123,9 @@ claude-profile monitor --serve [--listen ADDR] [--no-open]
     that names `ssh -L`. *(Builder's call: no way to listen on every
     interface in this version; adding one is a change to this document
     first.)*
-  - A port already in use is an error (exit 1) that says which.
+  - A port already in use is an error (exit 1) that says which. So is a
+    name that is loopback as written and resolves to an address that is
+    not: what is listened on is checked, not only what was asked for.
   - It needs no terminal, so it can run from a unit or under `nohup`.
 
 ### What keeps the served page private
@@ -148,10 +150,13 @@ nor a web page that makes the browser ask `127.0.0.1`. So:
 - The token is printed with the URL on standard output and nowhere else:
   not in a log line, not in an error, and **not on a command line**
   (`/proc/*/cmdline` is readable by every local user). So the browser is
-  not given the URL: `--serve` writes `monitor-open.html` in the state
-  directory, mode 0600 and renamed into place, a page that only sends the
+  not given the URL: `--serve` writes `monitor-open-<pid>.html` in the
+  state directory (named for the process, so two servers do not share
+  one), mode 0600 and renamed into place, a page that only sends the
   browser on to the URL (a refresh and a link), and `xdg-open` is given
-  that file. It is removed when the server ends. *(Builder's call, after
+  that file, in a session of its own: a browser it starts is not in the
+  server's process group, and the Ctrl-C that ends the server does not
+  end it. The file is removed when the server ends. *(Builder's call, after
   the builder check: the alternative, a one-use path, still puts a
   secret on a command line.)*
 - The token is new for each run, and that is firm. A server run from a
@@ -192,10 +197,13 @@ One HTML document, the same template for both modes.
 - All text goes through `html/template`'s escaping: a session's name and
   directory are whatever was typed.
 - The age: a few lines of inline script turn the reading's time into
-  "read 12 s ago", and mark the page stale (the table faint, a line
-  saying so) once the reading is older than three periods in the served
-  page, or five minutes in the one-shot page. Without script the absolute
-  time is still there.
+  "12 s ago", and mark the page stale (the table faint, a line
+  saying so) once the reading is older than five minutes in the one-shot
+  page, or once the served page has had no answer for three periods. The
+  served page counts from when it last had an answer, by the browser's
+  clock alone: through `ssh -L` the reading's time is another machine's,
+  and the two clocks may differ by more than a period. Without script the
+  absolute time is still there.
 
 ### The served page's updates
 

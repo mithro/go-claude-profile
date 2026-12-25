@@ -941,16 +941,21 @@ and account addresses.
   `[::1]:PORT` or `localhost:PORT` is a usage error. There is no way to
   listen on every interface.
 - The address has a token, 128 random bits, new each time the server
-  starts: `http://127.0.0.1:PORT/<token>/`. Without it every path
-  answers 404 and nothing else, so another user of the machine, who can
-  reach the port, reads nothing. Treat the address as a password. It is
-  printed on standard output and nowhere else: the browser is not
-  started with it (a command line can be read by every user), but with
-  `monitor-open.html`, a file of yours in the state directory (mode
-  0600, removed when the server ends) that leads to it.
-- A request whose `Host` is not loopback answers 403, which stops a web
-  page from reading it through your browser (DNS rebinding), and only
-  GET and HEAD are answered.
+  starts: `http://127.0.0.1:PORT/<token>/`. Without it nothing of the
+  page is answered (404 with no body), so another user of the machine,
+  who can reach the port, reads nothing. Treat the address as a
+  password: whoever has it and can reach the port reads the page. It is
+  printed on standard output and nowhere else by claude-profile: the
+  browser is not started with it (a command line can be read by every
+  user), but with `monitor-open-<pid>.html`, a file of yours in the
+  state directory (mode 0600, removed when the server ends) that leads
+  to it. The browser keeps the address in its history.
+- A request whose `Host` is not loopback answers 403, with or without
+  the token, which stops a web page from reading it through your
+  browser (DNS rebinding), and only GET and HEAD are answered (405
+  otherwise).
+- What is listened on is checked too: a name that resolves to an
+  address that is not loopback is an error, and nothing listens.
 
 From another machine, tunnel to it, and open the printed address with
 the local port in place of the remote one:
@@ -962,7 +967,16 @@ local$  ssh -L 8377:127.0.0.1:8377 remote
 ```
 
 A server run from a unit gets a fixed port the same way; its address,
-with the new token, is the first line of its output (the journal).
+with the new token, is the first line of its output. That is the
+journal, which members of the groups `adm` and `systemd-journal` can
+read as well as you: on a machine where that matters, send the unit's
+standard output to a file of your own (`StandardOutput=file:…`).
+
+The served page counts its age from when it last had an answer, so a
+clock that differs between the two ends of a tunnel does not make it
+look old. `--output` makes the directories of its path that are not
+there (mode 0700). Stopping the server with Ctrl-C does not close a
+browser it started.
 
 #### Sessions on an old Claude Code
 
