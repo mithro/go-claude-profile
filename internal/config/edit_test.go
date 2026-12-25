@@ -325,22 +325,17 @@ func TestEditWritesNothingWhenItsCheckRefuses(t *testing.T) {
 const configBefore = "{\n" + commentLine + `  "tmp_dir": "/x/tmp",
   "configs": {
     "work": {
-      "from": "default",
-      "settings": {
-        "model": "opus",
-        "ratio": 1.50,
-        "enabledPlugins": {
-          "a<b>@m": true
-        }
+      "exact": true,
+      "claude_ai": {
+        "connectors": ["a<b>"],
+        "synced_plugins": false
       },
       "plugins": ["code-review@claude-plugins-official", "x@y"],
       "links": {
         "skills/x": "~/s/x"
       }
     },
-    "bare": {
-      "from": "clean"
-    }
+    "bare": {}
   },
   "accounts": ["w@example.com"],
   "profiles": {
@@ -386,7 +381,7 @@ func TestSetProfileConfigKeepsTheFile(t *testing.T) {
 	}
 
 	// A profile config.json does not mention yet: added after the others.
-	if err := SetProfileConfig(path, home, "new", "default"); err != nil {
+	if err := SetProfileConfig(path, home, "new", "clean"); err != nil {
 		t.Fatal(err)
 	}
 	want = strings.Replace(want, `      "config": "bare",
@@ -396,11 +391,11 @@ func TestSetProfileConfigKeepsTheFile(t *testing.T) {
       "account": "o@example.com"
     },
     "new": {
-      "config": "default"
+      "config": "clean"
     }
   },`, 1)
 	if data, _ = os.ReadFile(path); string(data) != want {
-		t.Fatalf("after new -> default:\n%s\nwant:\n%s", data, want)
+		t.Fatalf("after new -> clean:\n%s\nwant:\n%s", data, want)
 	}
 
 	// A config that is there is replaced, where it is.
@@ -427,7 +422,7 @@ func TestSetProfileConfigKeepsTheFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the edited file does not load: %v", err)
 	}
-	for prof, want := range map[string]string{"zed": "work", "new": "default", "old": "clean"} {
+	for prof, want := range map[string]string{"zed": "work", "new": "clean", "old": "clean"} {
 		if got := f.Profiles[prof].Config; got != want {
 			t.Errorf("profiles.%s.config = %q, want %q", prof, got, want)
 		}
@@ -500,11 +495,11 @@ func TestSetProfileConfigWithoutAFile(t *testing.T) {
 
 func TestSetProfileConfigWithoutProfiles(t *testing.T) {
 	// A file with no profiles key: it is added at the end.
-	path, home := editConfig(t, "{\n  \"tmp_dir\": \"/x/tmp\",\n  \"configs\": {\n    \"work\": {\n      \"from\": \"clean\"\n    }\n  }\n}\n")
+	path, home := editConfig(t, "{\n  \"tmp_dir\": \"/x/tmp\",\n  \"configs\": {\n    \"work\": {}\n  }\n}\n")
 	if err := SetProfileConfig(path, home, "p", "work"); err != nil {
 		t.Fatal(err)
 	}
-	want := "{\n" + commentLine + "  \"tmp_dir\": \"/x/tmp\",\n  \"configs\": {\n    \"work\": {\n      \"from\": \"clean\"\n    }\n  },\n  \"profiles\": {\n    \"p\": {\n      \"config\": \"work\"\n    }\n  }\n}\n"
+	want := "{\n" + commentLine + "  \"tmp_dir\": \"/x/tmp\",\n  \"configs\": {\n    \"work\": {}\n  },\n  \"profiles\": {\n    \"p\": {\n      \"config\": \"work\"\n    }\n  }\n}\n"
 	if data, _ := os.ReadFile(path); string(data) != want {
 		t.Errorf("config.json:\n%s\nwant:\n%s", data, want)
 	}
@@ -512,10 +507,10 @@ func TestSetProfileConfigWithoutProfiles(t *testing.T) {
 	// An empty file's worth, and an empty profiles.
 	for _, body := range []string{`{}`, `{"profiles": {}}`, `{"profiles": {"p": {}}}`} {
 		path, home := editConfig(t, body)
-		if err := SetProfileConfig(path, home, "p", "default"); err != nil {
+		if err := SetProfileConfig(path, home, "p", "clean"); err != nil {
 			t.Fatalf("%s: %v", body, err)
 		}
-		want := "{\n" + commentLine + "  \"profiles\": {\n    \"p\": {\n      \"config\": \"default\"\n    }\n  }\n}\n"
+		want := "{\n" + commentLine + "  \"profiles\": {\n    \"p\": {\n      \"config\": \"clean\"\n    }\n  }\n}\n"
 		if data, _ := os.ReadFile(path); string(data) != want {
 			t.Errorf("%s became:\n%s\nwant:\n%s", body, data, want)
 		}
@@ -523,11 +518,11 @@ func TestSetProfileConfigWithoutProfiles(t *testing.T) {
 
 	// A key Load reads whatever its case is the one changed: no second
 	// profiles, no second config, beside it.
-	path, home = editConfig(t, `{"Profiles": {"p": {"Config": "clean"}}}`)
-	if err := SetProfileConfig(path, home, "p", "default"); err != nil {
+	path, home = editConfig(t, `{"Profiles": {"p": {"Config": "clean"}}, "configs": {"work": {}}}`)
+	if err := SetProfileConfig(path, home, "p", "work"); err != nil {
 		t.Fatal(err)
 	}
-	want = "{\n" + commentLine + "  \"Profiles\": {\n    \"p\": {\n      \"Config\": \"default\"\n    }\n  }\n}\n"
+	want = "{\n" + commentLine + "  \"Profiles\": {\n    \"p\": {\n      \"Config\": \"work\"\n    }\n  },\n  \"configs\": {\n    \"work\": {}\n  }\n}\n"
 	if data, _ := os.ReadFile(path); string(data) != want {
 		t.Errorf("config.json:\n%s\nwant:\n%s", data, want)
 	}
@@ -545,7 +540,7 @@ func TestSetProfileConfigRefusals(t *testing.T) {
 		}
 	}
 	err := SetProfileConfig(path, home, "zed", "nope")
-	if err == nil || !strings.Contains(err.Error(), `no config named "nope"`) || !strings.Contains(err.Error(), "(configs: default, clean, bare, work)") {
+	if err == nil || !strings.Contains(err.Error(), `no config named "nope"`) || !strings.Contains(err.Error(), "(configs: clean, bare, work)") {
 		t.Errorf("unknown config: %v", err)
 	}
 	unchanged("unknown config")
@@ -554,8 +549,8 @@ func TestSetProfileConfigRefusals(t *testing.T) {
 	}
 	unchanged("empty config")
 
-	// The default profile is what configs are made from: it has none.
-	if err := SetProfileConfig(path, home, "default", "work"); err == nil || !strings.Contains(err.Error(), "profiles.default.config") {
+	// The default profile is not managed: it has none.
+	if err := SetProfileConfig(path, home, "default", "work"); err == nil || !strings.Contains(err.Error(), "profiles.default: ~/.claude is Claude Desktop's") {
 		t.Errorf("the default profile: %v", err)
 	}
 	unchanged("the default profile")
@@ -567,7 +562,7 @@ func TestSetProfileConfigRefusals(t *testing.T) {
 	unchanged("an invalid profile name")
 
 	// A config that does not load is not touched.
-	const broken = `{"configs": {"work": {"from": "clean"}}, "typo_key": 1}`
+	const broken = `{"configs": {"work": {}}, "typo_key": 1}`
 	bad, home2 := editConfig(t, broken)
 	if err := SetProfileConfig(bad, home2, "p", "work"); err == nil {
 		t.Error("an invalid config was edited")
@@ -579,7 +574,7 @@ func TestSetProfileConfigRefusals(t *testing.T) {
 	// With no file, an unknown config makes none.
 	home3 := t.TempDir()
 	absent := filepath.Join(home3, ".config", "claude-profile", "config.local.json")
-	if err := SetProfileConfig(absent, home3, "p", "work"); err == nil || !strings.Contains(err.Error(), "(configs: default, clean)") {
+	if err := SetProfileConfig(absent, home3, "p", "work"); err == nil || !strings.Contains(err.Error(), "(configs: clean)") {
 		t.Errorf("unknown config, no file: %v", err)
 	}
 	if _, err := os.Stat(absent); err == nil {
@@ -780,7 +775,7 @@ func TestARefusedEditAddsNoComment(t *testing.T) {
 // RecordNewProfile writes the config and the account of a profile in one
 // change, and leaves an account the file already gives the profile.
 func TestRecordNewProfile(t *testing.T) {
-	path, home := editConfig(t, `{"configs": {"work": {"from": "clean", "account": "w@example.com"}}, "profiles": {"old": {"account": "o@example.com"}}}`)
+	path, home := editConfig(t, `{"configs": {"work": {"account": "w@example.com"}}, "profiles": {"old": {"account": "o@example.com"}}}`)
 	if err := RecordNewProfile(path, home, "work", "work", "w@example.com"); err != nil {
 		t.Fatal(err)
 	}
@@ -809,7 +804,7 @@ func TestRecordNewProfile(t *testing.T) {
 }
 
 func TestEditWritesOnlyTheLocalFile(t *testing.T) {
-	const base = `{"profiles": {"work": {"account": "w@example.com"}}, "configs": {"mine": {"from": "clean"}}}`
+	const base = `{"profiles": {"work": {"account": "w@example.com"}}, "configs": {"mine": {}}}`
 	path, home := configFiles(t, map[string]string{BaseFile: base})
 	if err := SetProfileConfig(path, home, "work", "mine"); err != nil {
 		t.Fatal(err)

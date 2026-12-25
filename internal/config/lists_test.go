@@ -1,0 +1,200 @@
+package config
+
+import (
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// six is the built-in list of a profile and a config, for the files that
+// start with stem ("settings" or "claude").
+func six(config, profile, stem string) []string {
+	return []string{
+		"configs/" + config + "/" + stem + ".base.json",
+		"configs/" + config + "/" + stem + ".host.json",
+		"configs/" + config + "/" + stem + ".local.json",
+		"profiles/" + profile + "/" + stem + ".base.json",
+		"profiles/" + profile + "/" + stem + ".host.json",
+		"profiles/" + profile + "/" + stem + ".local.json",
+	}
+}
+
+func checkLists(t *testing.T, got, want Lists) {
+	t.Helper()
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("lists:\n got %+v\nwant %+v", got, want)
+	}
+}
+
+func TestListsDefault(t *testing.T) {
+	f := mustLoad(t, map[string]string{LocalFile: `{"profiles": {"evampire": {"config": "wafer-space"}}, "configs": {"wafer-space": {}}}`})
+	checkLists(t, f.ListsFor("evampire", ""), Lists{
+		Config: "wafer-space",
+		Settings: []string{
+			"configs/wafer-space/settings.base.json",
+			"configs/wafer-space/settings.host.json",
+			"configs/wafer-space/settings.local.json",
+			"profiles/evampire/settings.base.json",
+			"profiles/evampire/settings.host.json",
+			"profiles/evampire/settings.local.json",
+		},
+		Global:   six("wafer-space", "evampire", "claude"),
+		ClaudeMD: "configs/wafer-space/CLAUDE.md",
+	})
+}
+
+func TestListsNoConfigRecorded(t *testing.T) {
+	f := mustLoad(t, nil)
+	checkLists(t, f.ListsFor("x", ""), Lists{
+		Settings: six("base", "x", "settings"),
+		Global:   six("base", "x", "claude"),
+		ClaudeMD: "configs/base/CLAUDE.md",
+	})
+	// With a config called base, its own keys apply too.
+	f = mustLoad(t, map[string]string{LocalFile: `{"configs": {"base": {}}}`})
+	if got := f.ListsFor("x", "").Config; got != DefaultConfigName {
+		t.Errorf("Config = %q, want %q", got, DefaultConfigName)
+	}
+}
+
+func TestListsGivenConfigWins(t *testing.T) {
+	f := mustLoad(t, map[string]string{LocalFile: `{"profiles": {"p": {"config": "a"}}, "configs": {"a": {}, "b": {}}}`})
+	checkLists(t, f.ListsFor("p", "b"), Lists{
+		Config:   "b",
+		Settings: six("b", "p", "settings"),
+		Global:   six("b", "p", "claude"),
+		ClaudeMD: "configs/b/CLAUDE.md",
+	})
+}
+
+// A config is named in its files' paths as the file spells it, and the
+// profile as it was asked for.
+func TestListsSpellings(t *testing.T) {
+	f := mustLoad(t, map[string]string{LocalFile: `{"profiles": {"me@example.org": {"config": "work-example-com"}},
+		"configs": {"work@example.com": {}}}`})
+	checkLists(t, f.ListsFor("me-example-org", ""), Lists{
+		Config:   "work@example.com",
+		Settings: six("work@example.com", "me-example-org", "settings"),
+		Global:   six("work@example.com", "me-example-org", "claude"),
+		ClaudeMD: "configs/work@example.com/CLAUDE.md",
+	})
+}
+
+func TestListsOwnListReplacesWhole(t *testing.T) {
+	f := mustLoad(t, map[string]string{LocalFile: `{"profiles": {"p": {"config": "a", "settings_files": ["shared/x.json"]}}, "configs": {"a": {}}}`})
+	checkLists(t, f.ListsFor("p", ""), Lists{
+		Config:   "a",
+		Settings: []string{"shared/x.json"},
+		Global:   six("a", "p", "claude"),
+		ClaudeMD: "configs/a/CLAUDE.md",
+	})
+	// The list is the caller's own.
+	f.ListsFor("p", "").Settings[0] = "changed"
+	if got := f.ListsFor("p", "").Settings[0]; got != "shared/x.json" {
+		t.Errorf("after a change to what ListsFor gave: %q", got)
+	}
+	// An empty list is a list: nothing is loaded. null is as no key.
+	f = mustLoad(t, map[string]string{LocalFile: `{"profiles": {"p": {"settings_files": [], "global_files": null}}}`})
+	if l := f.ListsFor("p", ""); len(l.Settings) != 0 || !slices.Equal(l.Global, six("base", "p", "claude")) {
+		t.Errorf("empty and null: %+v", l)
+	}
+}
+
+// A later file's list replaces an earlier one's: the order matters, so
+// they are not put together.
+func TestListsOfALaterFileReplace(t *testing.T) {
+	f := mustLoad(t, map[string]string{
+		BaseFile:  `{"default_config": "a", "configs": {"a": {}, "b": {}}, "profiles": {"p": {"settings_files": ["1", "2"], "global_files": ["3"], "claude_md": "4"}}}`,
+		LocalFile: `{"default_config": "b", "profiles": {"p": {"settings_files": ["5"], "global_files": ["6"], "claude_md": ""}}}`,
+	})
+	checkLists(t, f.ListsFor("p", ""), Lists{Settings: []string{"5"}, Global: []string{"6"}})
+	if f.DefaultConfig != "b" {
+		t.Errorf("default_config = %q", f.DefaultConfig)
+	}
+}
+
+func TestListsClean(t *testing.T) {
+	f := mustLoad(t, map[string]string{LocalFile: `{"profiles": {"p": {"config": "clean"}}}`})
+	checkLists(t, f.ListsFor("p", ""), Lists{Config: ConfigClean})
+	checkLists(t, f.ListsFor("other", "clean"), Lists{Config: ConfigClean})
+}
+
+func TestListsClaudeMD(t *testing.T) {
+	path, home := configFiles(t, map[string]string{LocalFile: `{"profiles": {
+		"none": {"claude_md": ""}, "tilde": {"claude_md": "~/x.md"}, "rel": {"claude_md": "shared/x.md"}}}`})
+	f, err := Load(path, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for profile, want := range map[string]string{"none": "", "tilde": filepath.Join(home, "x.md"), "rel": "shared/x.md", "unset": "configs/base/CLAUDE.md"} {
+		if got := f.ListsFor(profile, "").ClaudeMD; got != want {
+			t.Errorf("ClaudeMD of %s = %q, want %q", profile, got, want)
+		}
+	}
+}
+
+// A new profile starts from the config with its name, then the config
+// with its account's address (issue #68), then default_config.
+func TestStartingConfig(t *testing.T) {
+	f := mustLoad(t, map[string]string{LocalFile: `{"default_config": "base",
+		"configs": {"base": {}, "work": {}, "me@example.org": {}, "work@example.com": {}}}`})
+	for _, c := range []struct{ name, account, want string }{
+		{"work", "", "work"},
+		{"work", "me@example.org", "work"},           // the profile's own comes first
+		{"side", "me@example.org", "me@example.org"}, // then the account's
+		{"side", "work@example.com", "work@example.com"},
+		{"side", "", "base"},
+		{"side", "other@example.com", "base"}, // an account with no config
+		{"side", "Me@Example.org", "base"},    // named exactly, as profiles are
+		{"clean", "me@example.org", "clean"},  // the built-in one has the name
+		{"default", "", "base"},               // no config has that name
+		{"me@example.org", "me@example.org", "me@example.org"},
+	} {
+		if got := f.StartingConfig(c.name, c.account); got != c.want {
+			t.Errorf("StartingConfig(%q, %q) = %q, want %q", c.name, c.account, got, c.want)
+		}
+	}
+	// default_config may be clean, and is given as the file spells the config.
+	for set, want := range map[string]string{"clean": "clean", "me-example-org": "me@example.org"} {
+		f := mustLoad(t, map[string]string{LocalFile: `{"default_config": "` + set + `", "configs": {"me@example.org": {}}}`})
+		if got := f.StartingConfig("side", ""); got != want {
+			t.Errorf("default_config %q: StartingConfig = %q, want %q", set, got, want)
+		}
+	}
+	// None of them: no config can be chosen.
+	f = mustLoad(t, map[string]string{LocalFile: `{"configs": {"base": {}}}`})
+	if got := f.StartingConfig("x", "me@example.org"); got != "" {
+		t.Errorf("no default_config: %q", got)
+	}
+}
+
+func TestValidateLists(t *testing.T) {
+	const desktop = "profiles.default: ~/.claude is Claude Desktop's and is not managed"
+	for name, tc := range map[string]struct{ body, want string }{
+		"an empty entry":               {`{"profiles": {"p": {"settings_files": [""]}}}`, `profiles.p.settings_files: "" is not a path`},
+		"a newline in an entry":        {`{"profiles": {"p": {"global_files": ["a\nb"]}}}`, `profiles.p.global_files: "a\nb" is not a path`},
+		"a list not a list":            {`{"profiles": {"p": {"settings_files": "a"}}}`, "cannot unmarshal"},
+		"claude_md not a string":       {`{"profiles": {"p": {"claude_md": ["a"]}}}`, "cannot unmarshal"},
+		"default's config":             {`{"profiles": {"default": {"config": "clean"}}}`, desktop},
+		"default's settings_files":     {`{"profiles": {"default": {"settings_files": ["a"]}}}`, desktop},
+		"default's empty global_files": {`{"profiles": {"default": {"global_files": []}}}`, desktop},
+		"default's claude_md":          {`{"profiles": {"default": {"claude_md": ""}}}`, desktop},
+		"default_config unknown":       {`{"default_config": "nope", "configs": {"a": {}}}`, `default_config: no config named "nope" (configs: clean, a)`},
+		"default_config default":       {`{"default_config": "default"}`, `default_config: no config named "default"`},
+		"a profile's config default":   {`{"profiles": {"p": {"config": "default"}}}`, `profiles.p.config: no config named "default" (configs: clean)`},
+		"a config named default":       {`{"configs": {"default": {}}}`, `configs: "default" names ~/.claude and cannot be a config`},
+		"a config's from":              {`{"configs": {"a": {"from": "clean"}}}`, `unknown field "from"`},
+		"a config's settings":          {`{"configs": {"a": {"settings": {}}}}`, `unknown field "settings"`},
+		"a config's claude_md":         {`{"configs": {"a": {"claude_md": "~/x.md"}}}`, `unknown field "claude_md"`},
+		"a config's settings_files":    {`{"configs": {"a": {"settings_files": []}}}`, `unknown field "settings_files"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load(writeConfig(t, tc.body), "/home/u")
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
+			}
+		})
+	}
+}

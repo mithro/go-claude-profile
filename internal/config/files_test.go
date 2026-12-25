@@ -98,7 +98,7 @@ func TestLoadMergeRules(t *testing.T) {
 	f := mustLoad(t, map[string]string{
 		BaseFile: `{"Profiles": {"p": {"chromes": ["x", "y"], "slice_limits": {"MemoryMax": "1G"}}},
 			"chromes": {"x": {"account": "w@example.com"}, "y": {"account": "w@example.com"}},
-			"configs": {"c": {"from": "clean", "plugins": ["a@m", "b@m"], "trusted_folders": ["~/a"], "links": {"skills/a": "~/a"}}},
+			"configs": {"c": {"plugins": ["a@m", "b@m"], "trusted_folders": ["~/a"], "links": {"skills/a": "~/a"}}},
 			"extra_profiles": {"one": "~/one"}, "display": {"Mode": "vnc", "limits": {"MemoryMax": "1G"}}, "tmp_dir": "/base"}`,
 		HostFile: `{"profiles": {"p": {"slice_limits": {"TasksMax": "5"}}},
 			"configs": {"c": {"plugins": ["c@m", "a@m"], "trusted_folders": ["~/b"], "links": {"skills/b": "~/b"}}},
@@ -109,7 +109,6 @@ func TestLoadMergeRules(t *testing.T) {
 	for what, pair := range map[string][2]any{
 		"profiles.p.chromes":        {p.Chromes, []string{"y"}},
 		"profiles.p.slice_limits":   {p.SliceLimits, Limits{"MemoryMax": "1G", "TasksMax": "5"}},
-		"configs.c.from":            {c.From, "clean"},
 		"configs.c.plugins":         {c.Plugins, []string{"a@m", "b@m", "c@m"}},
 		"configs.c.trusted_folders": {len(c.TrustedFolders), 2},
 		"configs.c.links":           {len(c.Links), 2},
@@ -186,7 +185,7 @@ func TestLoadErrorOfTheWholeNamesEveryFile(t *testing.T) {
 	}{
 		"a mistake in base, host adds a config": {map[string]string{
 			BaseFile: `{"profiles": {"work": {"config": "nope"}}}`,
-			HostFile: `{"configs": {"mine": {"from": "clean"}}}`,
+			HostFile: `{"configs": {"mine": {}}}`,
 		}, "config.base.json and config.host.json together", `profiles.work.config: no config named "nope"`},
 		"all three": {map[string]string{BaseFile: `{}`, HostFile: `{"session_limits": {"Nope": "1"}}`, LocalFile: `{}`},
 			"config.base.json, config.host.json and config.local.json together", `"Nope" is not one of`},
@@ -220,13 +219,12 @@ func TestLoadErrorOfTheOnlyFileNamesIt(t *testing.T) {
 func TestLoadErrorIsTheSameEveryTime(t *testing.T) {
 	for name, body := range map[string]string{
 		"profiles":           `{"profiles": {"a": {"config": "nope"}, "b": {"config": "nope"}}}`,
-		"configs":            `{"configs": {"a": {}, "b": {}}}`,
-		"settings":           `{"configs": {"a": {"from": "clean", "settings": {"enabledPlugins": 1, "extraKnownMarketplaces": 2}}}}`,
-		"links":              `{"configs": {"a": {"from": "clean", "links": {"/a": "~/a", "/b": "~/b"}}}}`,
-		"a link inside":      `{"configs": {"a": {"from": "clean", "links": {"a": "~/a", "a/b": "~/b", "a/c": "~/c"}}}}`,
+		"configs":            `{"configs": {"a": {"account": "x"}, "b": {"account": "y"}}}`,
+		"links":              `{"configs": {"a": {"links": {"/a": "~/a", "/b": "~/b"}}}}`,
+		"a link inside":      `{"configs": {"a": {"links": {"a": "~/a", "a/b": "~/b", "a/c": "~/c"}}}}`,
 		"limits":             `{"session_limits": {"Nope": "1", "Neither": "2"}}`,
 		"extra_profiles":     `{"extra_profiles": {"A": "/a", "B": "/b"}}`,
-		"two spellings":      `{"profiles": {"a@b.c": {}, "a-b-c": {}}, "configs": {"a@b.c": {"from": "clean"}, "a-b-c": {"from": "clean"}}}`,
+		"two spellings":      `{"profiles": {"a@b.c": {}, "a-b-c": {}}, "configs": {"a@b.c": {}, "a-b-c": {}}}`,
 		"a key in two cases": `{"profiles": {"a": {"account": "x", "Account": "y"}, "b": {"config": "x", "Config": "y"}}}`,
 	} {
 		t.Run(name, func(t *testing.T) {

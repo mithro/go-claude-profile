@@ -74,7 +74,7 @@ func load(base, host, local, home string) (*File, error) {
 	for _, l := range read {
 		mergeObject(merged, l.Values, nil)
 	}
-	data, err := encode(merged)
+	data, err := json.Marshal(merged)
 	if err != nil {
 		return nil, err
 	}
@@ -107,16 +107,6 @@ func whole(dir string, read []layers.Layer) string {
 	}
 	last := len(names) - 1
 	return fmt.Sprintf("%s: %s and %s together", dir, strings.Join(names[:last], ", "), names[last])
-}
-
-// encode writes merged values as the text decode reads.
-func encode(values map[string]any) ([]byte, error) {
-	var b bytes.Buffer
-	enc := json.NewEncoder(&b)
-	// The settings of a config are kept as text.
-	enc.SetEscapeHTML(false)
-	err := enc.Encode(values)
-	return b.Bytes(), err
 }
 
 // decode reads data as the configuration file, refusing a key it does not

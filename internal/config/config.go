@@ -38,34 +38,30 @@ type Profile struct {
 	// Chromes are the Chromes the profile may use; the first is its default.
 	Chromes []string `json:"chromes"`
 	// Config names the config the profile was made from and is checked
-	// against: "default", "clean" or one of the file's configs. "" for none.
+	// against: "clean" or one of the file's configs. "" for none.
 	Config string `json:"config"`
+	// SettingsFiles and GlobalFiles are the files merged into what is
+	// managed of settings.json and of .claude.json, in order. A relative
+	// path is to the configuration's directory. nil for the built-in list
+	// (ListsFor).
+	SettingsFiles []string `json:"settings_files"`
+	GlobalFiles   []string `json:"global_files"`
+	// ClaudeMD is the file whose content becomes the profile's CLAUDE.md:
+	// "" for none, nil for the built-in one.
+	ClaudeMD *string `json:"claude_md"`
 }
 
-// The two configs that are built in: every config.json has them.
-const (
-	ConfigDefault = "default" // what the default profile (~/.claude) has
-	ConfigClean   = "clean"   // nothing but the status line
-)
+// ConfigClean is the config that is built in: every configuration has it.
+// It has no files.
+const ConfigClean = "clean" // nothing but the status line
 
-// Template is one config: what a new profile starts with and is checked
-// against, as a base and changes to it. It is an entry of "configs" in
-// config.json, or one of the two built in. The type is not called Config
-// so that it is not taken for the configuration file, which is File.
+// Template is one config: what a config gives its profiles beside the
+// files they list. It is an entry of "configs" in config.json, or the one
+// built in. The type is not called Config so that it is not taken for the
+// configuration file, which is File.
 type Template struct {
-	// From is the base: "clean", a profile's name ("default" is ~/.claude),
-	// or a directory (absolute, or starting with ~/).
-	From string `json:"from"`
-	// Settings are top-level settings.json keys laid over the base's. A
-	// value replaces the base's whole, except enabledPlugins and
-	// extraKnownMarketplaces, which are merged entry by entry; null
-	// removes the key.
-	Settings map[string]json.RawMessage `json:"settings"`
-	// Plugins are name@marketplace entries switched on after Settings.
+	// Plugins are name@marketplace entries switched on.
 	Plugins []string `json:"plugins"`
-	// ClaudeMD is a file whose content becomes the profile's CLAUDE.md,
-	// instead of the base's.
-	ClaudeMD string `json:"claude_md"`
 	// Links maps a path inside the profile to the path it links to.
 	Links map[string]string `json:"links"`
 	// Account is the address new logs a profile in with when it is given
@@ -102,11 +98,6 @@ type ClaudeAI struct {
 // name to make its MCP server's name.
 const ConnectorPrefix = "claude.ai "
 
-// FromDir reports whether From names a directory rather than a profile.
-func (s Template) FromDir() bool {
-	return strings.HasPrefix(s.From, "/") || s.From == "~" || strings.HasPrefix(s.From, "~/")
-}
-
 // managedComment is the "_comment" key, which only the top level has: the
 // note the writer puts first in the file (ManagedComment). Its text is
 // not kept, so a config is the same with it and without it.
@@ -134,6 +125,9 @@ type File struct {
 	Configs        map[string]Template `json:"configs"`
 	Chromes        map[string]Chrome   `json:"chromes"`
 	Display        Display             `json:"display"`
+	// DefaultConfig is the config a new profile starts with when none has
+	// its name or its account's address (StartingConfig). "" for none.
+	DefaultConfig string `json:"default_config"`
 
 	// sessionLimitsSet records that config.json set session_limits itself,
 	// before the defaults were merged in.
@@ -291,10 +285,13 @@ func (f *File) validate(home string) error {
 		if err := checkLimits("profiles."+name+".session_limits", p.SessionLimits); err != nil {
 			return err
 		}
+		if name == "default" && (p.Config != "" || p.SettingsFiles != nil || p.GlobalFiles != nil || p.ClaudeMD != nil) {
+			return errors.New("profiles.default: ~/.claude is Claude Desktop's and is not managed")
+		}
+		if err := validateLists("profiles."+name, p); err != nil {
+			return err
+		}
 		if p.Config != "" {
-			if name == "default" {
-				return fmt.Errorf("profiles.default.config: default is ~/.claude, which configs are made from; it cannot have one")
-			}
 			if _, ok := f.ConfigNamed(p.Config); !ok {
 				return fmt.Errorf("profiles.%s.config: no config named %q (configs: %s)", name, p.Config, strings.Join(f.ConfigNames(), ", "))
 			}
@@ -304,6 +301,11 @@ func (f *File) validate(home string) error {
 		s := f.Configs[name]
 		if err := validateTemplate(name, home, s); err != nil {
 			return err
+		}
+	}
+	if f.DefaultConfig != "" {
+		if _, ok := f.ConfigNamed(f.DefaultConfig); !ok {
+			return fmt.Errorf("default_config: no config named %q (configs: %s)", f.DefaultConfig, strings.Join(f.ConfigNames(), ", "))
 		}
 	}
 	for _, m := range []struct {
@@ -344,7 +346,12 @@ func ValidAddress(account string) bool {
 
 func validateTemplate(name, home string, s Template) error {
 	where := "configs." + name
-	if name == ConfigDefault || name == ConfigClean {
+	// "default" is refused so that an old command line, which meant what
+	// ~/.claude has, fails and does not find a new config.
+	if name == "default" {
+		return fmt.Errorf("configs: %q names ~/.claude and cannot be a config", name)
+	}
+	if name == ConfigClean {
 		return fmt.Errorf("configs: %q is built in and cannot be redefined", name)
 	}
 	// A config has a name a profile can have: the config named after a
@@ -358,27 +365,6 @@ func validateTemplate(name, home string, s Template) error {
 	if s.Account != "" && !ValidAddress(s.Account) {
 		return fmt.Errorf("%s.account: %q is not an email address", where, s.Account)
 	}
-	switch {
-	case s.From == "":
-		return fmt.Errorf("%s: from is required (clean, a profile's name, or a directory)", where)
-	case s.FromDir(), s.From == ConfigClean, s.From == "default":
-	default:
-		if err := ValidProfileName(s.From); err != nil {
-			return fmt.Errorf("%s.from: %q is not clean, a profile's name, or a directory (absolute, or starting with ~/)", where, s.From)
-		}
-	}
-	for _, key := range slices.Sorted(maps.Keys(s.Settings)) {
-		raw := s.Settings[key]
-		if key == "" {
-			return fmt.Errorf("%s.settings: an empty key", where)
-		}
-		if key == "enabledPlugins" || key == "extraKnownMarketplaces" {
-			var entries map[string]json.RawMessage
-			if json.Unmarshal(raw, &entries) != nil {
-				return fmt.Errorf("%s.settings.%s: must be an object", where, key)
-			}
-		}
-	}
 	for _, id := range s.Plugins {
 		if n, m, ok := strings.Cut(id, "@"); !ok || n == "" || m == "" || strings.HasPrefix(id, "-") || strings.ContainsFunc(id, notPlain) {
 			return fmt.Errorf("%s.plugins: %q is not NAME@MARKETPLACE", where, id)
@@ -389,9 +375,6 @@ func validateTemplate(name, home string, s Template) error {
 	}
 	if err := validateTrusted(where, home, s.TrustedFolders); err != nil {
 		return err
-	}
-	if s.ClaudeMD != "" && !filepath.IsAbs(s.ClaudeMD) && !strings.HasPrefix(s.ClaudeMD, "~/") {
-		return fmt.Errorf("%s.claude_md: %q must be absolute, or start with ~/", where, s.ClaudeMD)
 	}
 	links := slices.Sorted(maps.Keys(s.Links))
 	for _, link := range links {
@@ -437,13 +420,6 @@ func validateClaudeAI(where string, s Template) error {
 		}
 		seen[bare] = true
 	}
-	// The connectors' denials are added to the list the settings give.
-	if raw, ok := s.Settings["deniedMcpServers"]; ok && string(raw) != "null" {
-		var entries []json.RawMessage
-		if json.Unmarshal(raw, &entries) != nil {
-			return fmt.Errorf("%s.settings.deniedMcpServers: must be a list", where)
-		}
-	}
 	return nil
 }
 
@@ -475,14 +451,11 @@ func Holds(dir, path string) bool {
 	return dir == path || dir == "/" || strings.HasPrefix(path, dir+"/")
 }
 
-// ConfigNamed is the config with that name: one of the two built in, or one
-// of the file's.
+// ConfigNamed is the config with that name: the one built in, or one of
+// the file's.
 func (f *File) ConfigNamed(name string) (Template, bool) {
-	switch name {
-	case ConfigDefault:
-		return Template{From: "default"}, true
-	case ConfigClean:
-		return Template{From: ConfigClean}, true
+	if name == ConfigClean {
+		return Template{}, true
 	}
 	// Either spelling of an address (spelling.go).
 	key, ok, _ := Lookup(slices.Collect(maps.Keys(f.Configs)), name)
@@ -493,24 +466,25 @@ func (f *File) ConfigNamed(name string) (Template, bool) {
 }
 
 // StartingConfig is the config a new profile called name starts with when
-// none is chosen: the config with the profile's name (a built-in one too),
-// else the config with its account's address (account, "" for none: the
-// one it is to log in as), else default. Every place that picks a config
-// for a new profile on its own asks this: new without --config, the
-// picker's chooser, which starts on it, and the picker's row for an
-// account's own profile with no profile yet ("+ create").
+// none is chosen: the config with the profile's name (the built-in one
+// too), else the config with its account's address (account, "" for none:
+// the one it is to log in as), else default_config. "" when there is none
+// of them: no config can be chosen. Every place that picks a config for a
+// new profile on its own asks this: new without --config, the picker's
+// chooser, which starts on it, and the picker's row for an account's own
+// profile with no profile yet ("+ create").
 func (f *File) StartingConfig(name, account string) string {
-	for _, n := range []string{name, account} {
+	for _, n := range []string{name, account, f.DefaultConfig} {
 		if _, ok := f.ConfigNamed(n); ok && n != "" {
 			return f.ConfigKey(n) // as config.json spells it
 		}
 	}
-	return ConfigDefault
+	return ""
 }
 
-// ConfigNames lists the configs: default, clean, then the file's by name.
+// ConfigNames lists the configs: clean, then the file's by name.
 func (f *File) ConfigNames() []string {
-	return append([]string{ConfigDefault, ConfigClean}, slices.Sorted(maps.Keys(f.Configs))...)
+	return append([]string{ConfigClean}, slices.Sorted(maps.Keys(f.Configs))...)
 }
 
 func checkLimits(where string, l Limits) error {
@@ -547,11 +521,15 @@ func (f *File) finish(home string) {
 	for k, v := range f.ExtraProfiles {
 		f.ExtraProfiles[k] = Expand(home, v)
 	}
-	for name, s := range f.Configs {
-		if s.FromDir() {
-			s.From = Expand(home, s.From)
+	// The lists stay as written: what reads them expands them.
+	for name, p := range f.Profiles {
+		if p.ClaudeMD != nil {
+			path := Expand(home, *p.ClaudeMD)
+			p.ClaudeMD = &path
+			f.Profiles[name] = p
 		}
-		s.ClaudeMD = Expand(home, s.ClaudeMD)
+	}
+	for name, s := range f.Configs {
 		s.Links = maps.Clone(s.Links)
 		for k, v := range s.Links {
 			s.Links[k] = Expand(home, v)
