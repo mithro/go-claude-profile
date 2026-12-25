@@ -156,7 +156,10 @@ nor a web page that makes the browser ask `127.0.0.1`. So:
   browser on to the URL (a refresh and a link), and `xdg-open` is given
   that file, in a session of its own: a browser it starts is not in the
   server's process group, and the Ctrl-C that ends the server does not
-  end it. The file is removed when the server ends. *(Builder's call, after
+  end it. The file is removed when the server ends; a server that is
+  killed leaves it, so one that is about to write its own (not with
+  `--no-open`) first removes the regular files of that name whose pid
+  is no process in `/proc` (`Deps.ProcRoot`), and nothing else. *(Builder's call, after
   the builder check: the alternative, a one-use path, still puts a
   secret on a command line.)*
 - The token is new for each run, and that is firm. A server run from a

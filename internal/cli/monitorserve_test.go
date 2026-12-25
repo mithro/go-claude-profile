@@ -414,6 +414,50 @@ func TestMonitorServeOpensAFileNotTheURL(t *testing.T) {
 	}
 }
 
+// A server that was killed left its file: the next one to write its own
+// removes those whose process no longer runs, and nothing else.
+func TestMonitorServeRemovesDeadServersFiles(t *testing.T) {
+	f := monitorWorld(t)
+	dir := filepath.Join(f.home, ".local", "state", "claude-profile")
+	f.process(700, 1, "1", "claude-profile monitor --serve")
+	keep := []string{"monitor-open-700.html", "monitor-open-.html", "monitor-open-12x.html", "monitor-open-701.html.bak",
+		"xmonitor-open-701.html", "monitor-open--701.html", "monitor-open-+701.html", "monitor.html", "monitor.json"}
+	gone := []string{"monitor-open-701.html", "monitor-open-99999999.html"}
+	for _, name := range append(append([]string{}, keep...), gone...) {
+		f.write(filepath.Join(dir, name), "old\n", 0o600)
+	}
+	// A directory of that name is not a server's file.
+	if err := os.MkdirAll(filepath.Join(dir, "monitor-open-702.html", "inside"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if code := serving(t, f, func(string) {}); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	for _, name := range gone {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Errorf("%s, of a process that does not run, is still there: %v", name, err)
+		}
+	}
+	for _, name := range append(keep, "monitor-open-702.html/inside") {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Errorf("%s was removed: %v", name, err)
+		}
+	}
+}
+
+// With --no-open it writes no file of its own, and removes none.
+func TestMonitorServeNoOpenRemovesNothing(t *testing.T) {
+	f := monitorWorld(t)
+	old := filepath.Join(f.home, ".local", "state", "claude-profile", "monitor-open-701.html")
+	f.write(old, "old\n", 0o600)
+	if code := serving(t, f, func(string) {}, "--no-open"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	if _, err := os.Stat(old); err != nil {
+		t.Errorf("--no-open removed another server's file: %v", err)
+	}
+}
+
 func TestMonitorServeNoOpen(t *testing.T) {
 	f := monitorWorld(t)
 	if code := serving(t, f, func(string) {}, "--no-open"); code != exitOK {

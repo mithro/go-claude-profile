@@ -949,7 +949,8 @@ and account addresses.
   browser is not started with it (a command line can be read by every
   user), but with `monitor-open-<pid>.html`, a file of yours in the
   state directory (mode 0600, removed when the server ends) that leads
-  to it. The browser keeps the address in its history.
+  to it. A server that is killed leaves its file: the next one that
+  opens a browser removes the files of servers that no longer run. The browser keeps the address in its history.
 - A request whose `Host` is not loopback answers 403, with or without
   the token, which stops a web page from reading it through your
   browser (DNS rebinding), and only GET and HEAD are answered (405

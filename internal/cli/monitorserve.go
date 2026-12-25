@@ -224,6 +224,32 @@ var openPage = template.Must(template.New("open").Parse(`<!DOCTYPE html>
 </html>
 `))
 
+// removeDeadOpenPages removes the files that servers which were killed
+// left in dir: the regular files named monitor-open-<pid>.html whose
+// process does not run, by procRoot. One whose process runs stays (it
+// may be another server's), and so does one that cannot be told.
+func removeDeadOpenPages(dir, procRoot string) {
+	if procRoot == "" {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		pid, ok := strings.CutPrefix(e.Name(), "monitor-open-")
+		if ok {
+			pid, ok = strings.CutSuffix(pid, ".html")
+		}
+		if !ok || pid == "" || strings.Trim(pid, "0123456789") != "" || !e.Type().IsRegular() {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(procRoot, pid)); os.IsNotExist(err) {
+			os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
+}
+
 // monitorServe is monitor --serve: the page on a loopback address, behind
 // a token that is new each time, until SIGINT or SIGTERM.
 func monitorServe(d Deps, w *world, read func(noTranscripts bool) monitor.Snapshot, statePath, listen string, noOpen bool) int {
@@ -268,7 +294,10 @@ func monitorServe(d Deps, w *world, read func(noTranscripts bool) monitor.Snapsh
 	// The one place the token is said.
 	fmt.Fprintln(d.Stdout, url)
 	if !noOpen {
-		// Named for this process: two servers do not share one.
+		// Named for this process: two servers do not share one. Those
+		// of servers that were killed, and so never removed theirs,
+		// go first.
+		removeDeadOpenPages(filepath.Dir(statePath), d.ProcRoot)
 		open := filepath.Join(filepath.Dir(statePath), fmt.Sprintf("monitor-open-%d.html", os.Getpid()))
 		var b bytes.Buffer
 		err := openPage.Execute(&b, url)
