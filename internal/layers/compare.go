@@ -24,20 +24,11 @@ type Drift struct {
 	Secret     bool
 }
 
-// Secret reports whether a value at path may hold a token: anything
-// under env (Settings), and anything under mcpServers.<name> (Global).
-// env and mcpServers themselves hold all of those, so they are secret too.
+// Secret reports whether a value at path may hold a token: anything under
+// env (Settings), env itself included, and anything at all of .claude.json
+// (Global): that file is the account's, and any key of it can be named.
 func Secret(kind Kind, path []string) bool {
-	if len(path) == 0 {
-		return false
-	}
-	switch kind {
-	case Settings:
-		return path[0] == "env"
-	case Global:
-		return path[0] == "mcpServers"
-	}
-	return false
+	return kind == Global || kind == Settings && len(path) > 0 && path[0] == "env"
 }
 
 // Diff lists where have is not as m manages it, in key order. A nil have

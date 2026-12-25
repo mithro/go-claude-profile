@@ -1928,12 +1928,8 @@ func TestApplySetsPlainGlobalKeys(t *testing.T) {
 	want := strings.Join([]string{
 		"FAIL  profile work config (base): 3 differences; to mend, run claude-profile apply work (claude-profile apply --dry-run work shows what it would do)",
 		"      .claude.json autoUpdates: present, and must be absent (from configs/base/claude.base.json)",
-		"        -true",
 		"      .claude.json editorMode: missing (from configs/base/claude.base.json)",
-		"        +\"vim\"",
 		"      .claude.json theme: differs (from configs/base/claude.base.json)",
-		"        -\"light\"",
-		"        +\"dark\"",
 	}, "\n")
 	if got := f.doctorLines(); got != want {
 		t.Errorf("doctor:\n%s\nwant:\n%s", got, want)
@@ -1960,5 +1956,48 @@ func TestApplySetsPlainGlobalKeys(t *testing.T) {
 	}
 	if got, want := f.doctorLines(), "ok    profile work config (base)"; got != want {
 		t.Errorf("doctor after apply:\n%s", got)
+	}
+}
+
+// .claude.json is the account's, and a file may name a key of it that holds
+// a secret: no command shows the value the profile has, nor the one the
+// file gives.
+func TestNoValueOfGlobalKeysIsShown(t *testing.T) {
+	for managed, want := range map[string]struct{ what, has string }{
+		`null`:                {"present, and must be absent", ""},
+		`"sk-ant-s3cret-new"`: {"differs", "sk-ant-s3cret-new"},
+	} {
+		f := newFixture(t)
+		c := &fakeClaude{f: f}
+		f.d.Run = c.run
+		f.nativeClaude("2.1.339")
+		f.config(`{"configs": {"base": {}}, "profiles": {"work": {"config": "base"}}}`)
+		f.layer("configs/base/claude.local.json", `{"primaryApiKey": `+managed+`}`)
+		work := f.profile("work", "w@example.com")
+		global := filepath.Join(work, ".claude.json")
+		f.write(global, `{"oauthAccount": {"emailAddress": "w@example.com"}, "primaryApiKey": "sk-ant-s3cret-old"}`, 0o600)
+		for _, tc := range []struct {
+			args []string
+			says string
+		}{
+			{[]string{"doctor"}, ".claude.json primaryApiKey: " + want.what + " (from configs/base/claude.local.json)\n"},
+			{[]string{"inventory", "--json"}, `".claude.json primaryApiKey"`},
+			{[]string{"inventory"}, ".claude.json primaryApiKey"},
+			{[]string{"apply", "--dry-run", "work"}, ".claude.json: primaryApiKey "},
+			{[]string{"apply", "work"}, ".claude.json: primaryApiKey "},
+		} {
+			f.run("claude-profile", tc.args...)
+			all := f.out.String() + f.errb.String()
+			if strings.Contains(all, "s3cret") || !strings.Contains(all, tc.says) {
+				t.Errorf("%s: %v shows a value, or does not say %q:\n%s", managed, tc.args, tc.says, all)
+			}
+		}
+		// It is hidden, and set all the same.
+		if got, _ := readJSON(t, global)["primaryApiKey"].(string); got != want.has {
+			t.Errorf("%s: primaryApiKey is %q after apply", managed, got)
+		}
+		if got, want := f.doctorLines(), "ok    profile work config (base)"; got != want {
+			t.Errorf("%s: doctor after apply:\n%s", managed, got)
+		}
 	}
 }

@@ -572,9 +572,9 @@ func TestApplyGlobalScalars(t *testing.T) {
 	e, dir := workProfile(t, scalarFiles(), "", was)
 	diffs := about(t, e, dir, KindGlobal, KindMCP)
 	expect(t, diffs,
-		Difference{Kind: KindGlobal, Key: "autoUpdates", What: "present, and must be absent", Source: file, Have: []byte("true\n")},
-		Difference{Kind: KindGlobal, Key: `dotted\.name`, What: "missing", Source: file, Want: []byte("2.50\n")},
-		Difference{Kind: KindGlobal, Key: "theme", What: "differs", Source: file, Have: []byte("\"light\"\n"), Want: []byte("\"dark<é\"\n")})
+		Difference{Kind: KindGlobal, Key: "autoUpdates", What: "present, and must be absent", Source: file},
+		Difference{Kind: KindGlobal, Key: `dotted\.name`, What: "missing", Source: file},
+		Difference{Kind: KindGlobal, Key: "theme", What: "differs", Source: file})
 	for _, d := range diffs {
 		if !d.Mismatch() || d.Name() != ".claude.json "+d.Key {
 			t.Errorf("%q, a mismatch: %v", d.Name(), d.Mismatch())

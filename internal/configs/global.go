@@ -173,8 +173,8 @@ func globalDrifts(e *Expected, global map[string]any) []layers.Drift {
 func globalDiffs(e *Expected, global map[string]any) []Difference {
 	out := markDiffs(e, global)
 	for _, d := range globalDrifts(e, global) {
-		out = append(out, Difference{Kind: KindGlobal, Key: layers.Key(d.Path), What: d.What, Source: d.Source,
-			Have: pretty(d.Have), Want: pretty(d.Want)})
+		// No value of .claude.json is shown (layers.Secret).
+		out = append(out, Difference{Kind: KindGlobal, Key: layers.Key(d.Path), What: d.What, Source: d.Source})
 	}
 	return out
 }
@@ -301,10 +301,12 @@ func writeGlobal(e *Expected, path string, held func() bool) error {
 		}
 	}
 	for _, d := range globalDrifts(e, global) {
-		if d.What == layers.Present {
-			data, err = removeKey(data, d.Path[0])
+		// The drift does not hold the value: it is a secret one.
+		key := d.Path[0]
+		if want := e.Global.Values[key]; want == nil {
+			data, err = removeKey(data, key)
 		} else {
-			data, err = setValue(data, d.Path[0], compact(d.Want))
+			data, err = setValue(data, key, compact(want))
 		}
 		if err != nil {
 			return fmt.Errorf("%s: %w", path, err)

@@ -143,7 +143,7 @@ func TestDiffGlobal(t *testing.T) {
 		`{"mcpServers":{"q":{"url":"v"},"mine":{"url":"w"}},"theme":"light","userID":"u"}`,
 		Drift{Path: path("mcpServers", "p"), What: Missing, Source: "b", Secret: true},
 		Drift{Path: path("mcpServers", "q"), What: Present, Source: "b", Secret: true},
-		Drift{Path: path("theme"), What: Differs, Source: "b", Have: "light", Want: "dark"})
+		Drift{Path: path("theme"), What: Differs, Source: "b", Secret: true})
 }
 
 func TestSecret(t *testing.T) {
@@ -158,8 +158,8 @@ func TestSecret(t *testing.T) {
 		{Settings, path("mcpServers", "p"), false},
 		{Global, path("mcpServers"), true},
 		{Global, path("mcpServers", "p"), true},
-		{Global, path("theme"), false},
-		{Global, path("env"), false},
+		{Global, path("theme"), true},
+		{Global, path("primaryApiKey"), true},
 	} {
 		if got := Secret(tc.kind, tc.path); got != tc.want {
 			t.Errorf("Secret(%v, %q) = %v, want %v", tc.kind, tc.path, got, tc.want)
