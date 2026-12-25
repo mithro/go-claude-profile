@@ -71,8 +71,9 @@ body.stale #reading table { opacity: .45; }
 {{template "reading" .}}
 <script>
 (function () {
-  var body = document.body, stale = +body.dataset.stale;
+  var body = document.body, stale = +body.dataset.stale, served = !!body.dataset.period;
   window.monitorLost = 0;
+  window.monitorFetched = Date.now();
   function ago(ms) {
     var s = Math.max(0, Math.round(ms / 1000));
     if (s < 90) return s + " s";
@@ -87,6 +88,7 @@ body.stale #reading table { opacity: .45; }
     var t = r ? Date.parse(r.dataset.taken) : NaN;
     if (isNaN(t)) return;
     var age = Date.now() - t, a = document.getElementById("age");
+    if (served) age = Date.now() - window.monitorFetched;
     if (a) a.textContent = "(" + ago(age) + " ago)";
     body.classList.toggle("stale", age > stale || window.monitorLost > 0);
   };
@@ -120,6 +122,7 @@ body.stale #reading table { opacity: .45; }
       document.getElementById("reading").replaceWith(next);
       if (next.dataset.title) document.title = next.dataset.title;
       window.monitorLost = 0;
+      window.monitorFetched = Date.now();
       lost.hidden = true;
       window.monitorTick();
     }).catch(failed);
