@@ -1,6 +1,7 @@
 # Config layers: claude-profile owns every setting it is told about
 
-Status: design, not built (20 December 2026). Changes how configs are
+Status: stage 1 built (go-claude-profile); stages 2 and 3 not started.
+Changes how configs are
 stored and resolved, so it replaces the storage and the merging described
 in `2026-12-07-profile-configs-design.md`; what that document says about
 `new`, plugins, links, `CLAUDE.md`, exact configs and claude.ai connectors
@@ -75,8 +76,9 @@ These make the work a failure even if the rest is right:
 - A write to `.claude.json` that loses what a running session wrote at
   the same moment (the locked, key-by-key writer of `global.go` exists
   for this; no whole-file write is ever made).
-- A value under `env`, or an MCP server's definition, printed by any
-  command: either can hold a token. They are named, never shown.
+- A value under `env`, or any value of `.claude.json` (an MCP server's
+  definition among them), printed by any command: each can hold a token.
+  They are named, never shown.
 - A setting that differs between profiles for no recorded reason. Every
   intentional difference ends up in a layer.
 
@@ -344,8 +346,9 @@ stay as they are (derived, not declared).
 
 - **`doctor`**: for each profile with lists, one failure per managed
   key that differs, as now, plus the file the expected value comes from
-  (`configs/base/settings.host.json`). Values under `env` and MCP definitions are named
-  and not shown. A listed file that is a broken link or does not parse,
+  (`configs/base/settings.host.json`). Values under `env` and
+  every value of `.claude.json`, MCP definitions included, are named and
+  not shown. A listed file that is a broken link or does not parse,
   an unknown config, or a refused `.claude.json` key is a failure of its
   own.
 - **`apply [--dry-run] PROFILE`**: reads the profile's `settings.json`,
@@ -367,13 +370,14 @@ stay as they are (derived, not declared).
   key `doctor` reports as different for that profile. With
   `--for OTHER` the value goes into OTHER's files: that is how a value
   is taken from `~/.claude`, which has no files of its own. It prints the file
-  it wrote and the keys, never a value under `env` or an MCP definition.
+  it wrote and the keys, never a value: not one under `env`, and none of
+  `.claude.json`, MCP definitions included.
   Writing to a file that is a link writes through it into the rcfiles
   checkout; committing there is the owner's step.
 - **`show --expected PROFILE`**: the merged managed settings as one
   `settings.json`-shaped document (and `--expected-global` for the
-  other), with `env` values and MCP definitions replaced by a
-  placeholder. This is the answer to "what does claude-profile want
+  other), with `env` values and every value of `.claude.json` replaced by
+  a placeholder. This is the answer to "what does claude-profile want
   this profile to have".
 ### rcfiles and dot-claude
 
