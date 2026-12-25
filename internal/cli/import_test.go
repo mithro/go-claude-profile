@@ -435,7 +435,13 @@ func TestImportNotIntoAProfile(t *testing.T) {
 				}
 				f.config(`{"ignore_profiles": [` + ignored + `], "extra_profiles": {"extra": "~/elsewhere/extra"},
 					"profiles": {"work": {"` + kind + `": ["` + file + `"]}}}`)
-				f.refusesImport(exitFail, []string{"work", key}, file, "import does not write there")
+				why := "import does not write there"
+				if file == "~/dl/x.json" {
+					// Its directory is a link to nothing: the lists do
+					// not load, which comes first.
+					why = "a link that leads nowhere"
+				}
+				f.refusesImport(exitFail, []string{"work", key}, file, why)
 			}
 		}
 	}
