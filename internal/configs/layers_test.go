@@ -654,3 +654,109 @@ func TestApplySettingsLeavesTheModeOfAFileChangedUnderIt(t *testing.T) {
 		t.Errorf("%v, %v", fi, err)
 	}
 }
+
+// What apply does not change in settings.json comes back in the text it
+// had: an escape that names half a character, a number as it is spelled, a
+// key given twice inside a value nobody manages. That holds for the keys
+// nobody manages, for the entries nobody manages of an object that is
+// merged by entry, and for the members a set already had. Only the spacing
+// changes.
+func TestApplyKeepsTheTextOfWhatItDoesNotChange(t *testing.T) {
+	home := newHome(t)
+	e := resolve(t, tree(t, home, map[string]string{"configs/base/settings.base.json": `{"model": "opus", "kept": "same\u00e9",
+		"env": {"MANAGED": "v", "SAME": 1.0}, "permissions": {"allow": ["A"]}, "sandbox": {"network": {"x": 1}}}`}), home, "work", "")
+	dir := Dir{Path: filepath.Join(home, ".claude-work"), GlobalJSON: filepath.Join(home, ".claude-work", ".claude.json")}
+	path := filepath.Join(dir.Path, "settings.json")
+	write(t, path, `{"model": "sonnet", "odd": "a\ud800b", "big": 12345678901234567890, "f": 1.0, "e": 1E2, "z": -0.0,
+		"esc": "\u00e9\/<\u2028", "kept": "same\u00E9",
+		"nested": {"k": ["\udfff", 1.50], "twice": 1, "twice": 2},
+		"env": {"MINE": "x\ud800y", "NUM": 2.50, "SAME": 1.00},
+		"permissions": {"allow": ["Old\ud800", 3.0], "other": 2.0},
+		"sandbox": {"mine": "\ud800", "network": {"x": 2}}}`)
+	changes, err := ApplyFiles(e, dir.Path, false)
+	if err != nil || len(changes) != 1 {
+		t.Fatalf("ApplyFiles = %s, %v", showChanges(changes), err)
+	}
+	const want = `{
+  "big": 12345678901234567890,
+  "e": 1E2,
+  "env": {
+    "MANAGED": "v",
+    "MINE": "x\ud800y",
+    "NUM": 2.50,
+    "SAME": 1.00
+  },
+  "esc": "\u00e9\/<\u2028",
+  "f": 1.0,
+  "kept": "same\u00E9",
+  "model": "opus",
+  "nested": {
+    "k": [
+      "\udfff",
+      1.50
+    ],
+    "twice": 1,
+    "twice": 2
+  },
+  "odd": "a\ud800b",
+  "permissions": {
+    "allow": [
+      "Old\ud800",
+      3.0,
+      "A"
+    ],
+    "other": 2.0
+  },
+  "sandbox": {
+    "mine": "\ud800",
+    "network": {
+      "x": 1
+    }
+  },
+  "z": -0.0
+}
+`
+	if got := read(t, path); got != want {
+		t.Errorf("settings.json:\n got %s\nwant %s", got, want)
+	}
+	expect(t, about(t, e, dir, KindSettings))
+	if changes, err := ApplyFiles(e, dir.Path, false); err != nil || len(changes) != 0 {
+		t.Errorf("a second run changes: %s, %v", showChanges(changes), err)
+	}
+}
+
+// A settings.json with a key twice at its top says two things: it is not
+// replaced, like one that does not parse. doctor has the one difference,
+// to mend by hand, and apply refuses, both naming the key.
+func TestSettingsWithAKeyTwice(t *testing.T) {
+	for content, key := range map[string]string{
+		`{"model": "sonnet", "theme": "a", "theme": "b"}`: `"theme"`,
+		`{"model": "opus", "model": "opus"}`:              `"model"`,
+		// Two spellings of one name.
+		`{"th\u0065me": 1, "theme": 1}`: `"theme"`,
+	} {
+		e, dir := workProfile(t, noPlugins, content, "")
+		path := filepath.Join(dir.Path, "settings.json")
+		got := about(t, e, dir, KindSettings)
+		if len(got) != 1 || got[0].Key != "(the file)" || !got[0].ByHand || !strings.Contains(got[0].What, "twice: "+key) || !strings.Contains(got[0].What, "by hand") {
+			t.Errorf("%s: Diff: %s", content, show(got))
+		}
+		for _, dryRun := range []bool{true, false} {
+			changes, err := ApplyFiles(e, dir.Path, dryRun)
+			if !errors.Is(err, ErrSettingsUnusable) || len(changes) != 0 || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "twice: "+key) {
+				t.Errorf("%s, dry run %v: ApplyFiles: %s, %v", content, dryRun, showChanges(changes), err)
+			}
+		}
+		if got := read(t, path); got != content {
+			t.Errorf("%s: the file is now %q", content, got)
+		}
+		if _, err := os.Lstat(path + ".before-apply"); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s: a copy was kept: %v", content, err)
+		}
+		// The connectors are worked out all the same, for doctor to get
+		// that far.
+		if _, err := e.ForProfile(dir, nil); err != nil {
+			t.Errorf("%s: ForProfile: %v", content, err)
+		}
+	}
+}

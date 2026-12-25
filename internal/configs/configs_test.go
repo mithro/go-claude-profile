@@ -1556,7 +1556,14 @@ func TestApplyFilesReplacesALinkedSettings(t *testing.T) {
 			}
 			want := string(pretty(appliedBase(t)))
 			if name == "same content" {
-				want = string(pretty(object(t, baseSettings)))
+				// Nothing of it changes, so each key's value is as the
+				// file has it, the order of the keys inside it too.
+				want = string(pretty(map[string]any{
+					"model":             "opus",
+					"cleanupPeriodDays": json.Number("1095"),
+					"statusLine":        json.RawMessage(`{"type": "command", "command": "~/.claude/bin/statusline.py"}`),
+					"permissions":       object(t, baseSettings)["permissions"],
+				}))
 			}
 			if got := read(t, path); got != want {
 				t.Errorf("settings.json = %q", got)

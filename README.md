@@ -1894,6 +1894,7 @@ plugins`). What a difference can be:
 | `missing (a link to …)`, `leads to …, not …`, `leads nowhere: …`, `not a link (…)` | A link of the config. |
 | `a link to …, not a copy` | `settings.json` or `CLAUDE.md`. |
 | `…: not a JSON object: …; apply does not replace it: mend it, or remove it, by hand` | `settings.json` does not parse. `apply` refuses the profile until it does. |
+| `…: a key is there twice: "…"; apply does not replace it: …` | `settings.json` has that key twice at its top. `apply` refuses the profile until one is taken out. |
 
 A difference of at most 20 lines is shown as a diff (`-` the
 profile's, `+` the files'); a longer one as its counts. Values that
@@ -1941,12 +1942,17 @@ claude-profile apply work
 - **`settings.json`**: sets the managed keys and removes those given as
   `null`. Every other key keeps its value. When there is something to
   change the file is written anew, with its keys sorted, and the old one
-  is kept beside it as `settings.json.before-apply`. It keeps its mode,
+  is kept beside it as `settings.json.before-apply`. What is not changed
+  is written in the text it had, but for the spacing: a number as it is
+  spelled (`1.0`, `1E2`), a string with its escapes, the keys inside a
+  value in their order. That holds for the keys nobody manages, for the
+  entries nobody manages of `env`, `permissions` and the other objects
+  merged by entry, and for the members a set already had. It keeps its mode,
   unless the files give a value under `env`, which may be a token: the file
   written is then for you alone to read (0600), and so is the old one. A
   link is replaced by a copy. A file that is there and is **not one JSON
-  object** (a typo, text after the object, nothing in it at all) is never
-  replaced: `apply` refuses the profile, with `--dry-run` too, names the
+  object** (a typo, text after the object, nothing in it at all), or has
+  **one key twice** at its top, is never replaced: `apply` refuses the profile, with `--dry-run` too, names the
   file and says to mend it or remove it by hand. Nothing in the profile is
   changed and no copy is kept; `doctor` reports it as a difference `apply`
   cannot mend. A file that is not there, or holds `{}`, is filled.

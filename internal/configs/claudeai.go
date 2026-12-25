@@ -132,8 +132,8 @@ func (e *Expected) ForProfile(dir Dir, reported []string) (*Expected, error) {
 		return nil, fmt.Errorf("%s gives %s as null (it must be absent), but the claude_ai of config %s names connectors, which needs that key: take one of the two out",
 			e.Settings.Source([]string{keyDenied}), keyDenied, e.Config)
 	}
-	have, err := readObject(filepath.Join(dir.Path, "settings.json"))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, errNotObject) {
+	have, _, err := readSettings(filepath.Join(dir.Path, "settings.json"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) && !unreadable(err) {
 		return nil, err
 	}
 	seen, err := SeenConnectors(dir.GlobalJSON)

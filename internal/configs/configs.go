@@ -304,6 +304,11 @@ func readObject(path string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseObject(path, data)
+}
+
+// parseObject is readObject of the file at path, which holds data.
+func parseObject(path string, data []byte) (map[string]any, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	var v map[string]any
@@ -319,6 +324,106 @@ func readObject(path string) (map[string]any, error) {
 // errNotObject is what readObject gives for a file that holds something
 // other than one JSON object.
 var errNotObject = errors.New("not a JSON object")
+
+// errTwice is what readSettings gives for a settings.json with one key
+// twice at its top: it says two things, and reading it takes the last.
+var errTwice = errors.New("a key is there twice")
+
+// unreadable reports whether err is of a settings.json that is there and
+// cannot be gone by: not one JSON object, or one with a key twice.
+func unreadable(err error) bool {
+	return errors.Is(err, errNotObject) || errors.Is(err, errTwice)
+}
+
+// readSettings is readObject for a profile's settings.json, with the text
+// of each of its keys' values as the file has it (nil for a file that holds
+// null). A key that is there twice is errTwice, which names it.
+func readSettings(path string) (map[string]any, map[string]json.RawMessage, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	values, err := parseObject(path, data)
+	if err != nil {
+		return nil, nil, err
+	}
+	texts, err := memberTexts(data)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return values, texts, nil
+}
+
+// memberTexts is the text of the value of each key of the JSON object that
+// data holds, by the key's name as it is read; nil for null, which is no
+// object. A name that two keys have is errTwice: two that are spelled
+// differently and read the same are one name.
+func memberTexts(data []byte) (map[string]json.RawMessage, error) {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil, nil
+	}
+	_, all, err := members(data)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]json.RawMessage{}
+	for _, m := range all {
+		if _, twice := out[m.key]; twice {
+			return nil, fmt.Errorf("%w: %q", errTwice, m.key)
+		}
+		out[m.key] = data[m.start:m.end]
+	}
+	return out, nil
+}
+
+// asWritten is out, a value that is to be written where have was, with all
+// of it that is the same as it was in the text it had there (text): the
+// whole of it, or else those of its entries, or of the members it had from
+// the start of its list, that are. What is written of it is then as it was
+// but for the spacing: an escape, a number's spelling and a key given twice
+// are not something json.Marshal gives back. A nil text is of nothing.
+func asWritten(out, have any, text json.RawMessage) any {
+	if text == nil {
+		return out
+	}
+	if Equal(out, have) {
+		return text
+	}
+	switch out := out.(type) {
+	case map[string]any:
+		was, ok := have.(map[string]any)
+		var texts map[string]json.RawMessage
+		if !ok || json.Unmarshal(text, &texts) != nil {
+			return out
+		}
+		return entriesAsWritten(out, was, texts)
+	case []any:
+		was, ok := have.([]any)
+		var texts []json.RawMessage
+		if !ok || json.Unmarshal(text, &texts) != nil || len(texts) != len(was) {
+			return out
+		}
+		kept := slices.Clone(out)
+		for i := range min(len(out), len(was)) {
+			kept[i] = asWritten(out[i], was[i], texts[i])
+		}
+		return kept
+	}
+	return out
+}
+
+// entriesAsWritten is asWritten for each entry of the object out that have
+// has too, the text of which is in texts.
+func entriesAsWritten(out, have map[string]any, texts map[string]json.RawMessage) map[string]any {
+	kept := make(map[string]any, len(out))
+	for name, v := range out {
+		kept[name] = v
+		if was, ok := have[name]; ok {
+			kept[name] = asWritten(v, was, texts[name])
+		}
+	}
+	return kept
+}
 
 // Equal compares two decoded JSON values, as layers.Equal does.
 func Equal(a, b any) bool { return layers.Equal(a, b) }
@@ -381,7 +486,8 @@ func plainParents(dir, link string) (through string, ok bool) {
 	return "", true
 }
 
-// pretty is v as indented JSON with a final newline; "" for a nil v.
+// pretty is v as indented JSON with a final newline; "" for a nil v. A
+// json.RawMessage in v is written as it is, but for its spacing.
 func pretty(v any) []byte {
 	if v == nil {
 		return nil
@@ -607,9 +713,9 @@ func Diff(e *Expected, dir Dir) ([]Difference, error) {
 // comparing. A profile with no managed key may have any file there.
 func settingsDiffs(e *Expected, path string) (out []Difference, whole bool, err error) {
 	managed := !e.Settings.Empty()
-	have, err := readObject(path)
+	have, _, err := readSettings(path)
 	switch {
-	case errors.Is(err, errNotObject):
+	case unreadable(err):
 		if managed {
 			// apply refuses it. Its text is not shown: there is no
 			// telling what is in it.
@@ -760,12 +866,13 @@ type Change struct {
 var ErrInTheWay = errors.New("a file or directory is where a link belongs")
 
 // ErrSettingsUnusable is in the error of ApplyFiles for a profile with a
-// managed key whose settings.json is not one JSON object: there is no
+// managed key whose settings.json is not one JSON object, or has a key
+// twice at its top: there is no
 // telling what was meant by it, so it is not replaced, no copy of it is
 // kept, and nothing else of the profile is changed either.
 var ErrSettingsUnusable = errors.New("apply does not replace it: mend it, or remove it, by hand")
 
-// unusable is the refusal of a settings.json that readObject gave err for.
+// unusable is the refusal of a settings.json that readSettings gave err for.
 // It is one error, not two joined: a caller that takes joined errors apart
 // would say half of it.
 func unusable(err error) error {
@@ -781,9 +888,10 @@ var ErrChangedUnder = errors.New("settings.json was changed while it was being a
 // ApplyFiles sets the managed keys of the profile's settings.json, makes its
 // CLAUDE.md and links what is expected, and returns what it changed. With
 // dryRun it changes nothing and returns what it would change. Every other
-// key of settings.json keeps its value. A file that is replaced is kept
-// beside itself as <name>.before-apply. A settings.json that is not one JSON
-// object is not replaced: with a key managed it is ErrSettingsUnusable, with
+// key of settings.json keeps its value, in the text it had (asWritten). A
+// file that is replaced is kept beside itself as <name>.before-apply. A
+// settings.json that is not one JSON object, or has a key twice at its top,
+// is not replaced: with a key managed it is ErrSettingsUnusable, with
 // dryRun too, and nothing is changed. Nothing is made or changed through a
 // directory of the profile that is a link, and a link that is not expected
 // is left where it is. ErrChangedUnder and ErrInTheWay stop none of the
@@ -895,13 +1003,14 @@ var BeforeSettingsRename = func() {}
 // applySettings sets the managed keys of the settings.json at path, and says
 // what it changed; nil for nothing. A file that is a link is replaced by
 // one of the profile's own when a key is managed, and one that is not a
-// JSON object is refused then (ErrSettingsUnusable), with dryRun too: it is
-// neither written nor kept a copy of.
+// JSON object, or has a key twice at its top, is refused then
+// (ErrSettingsUnusable), with dryRun too: it is neither written nor kept a
+// copy of. What is not changed is written in the text it had (asWritten).
 func applySettings(e *Expected, path string, dryRun, keep bool) (*Change, error) {
 	// Looked at before it is read, so that a write after this is seen.
 	was, serr := os.Stat(path)
-	have, err := readObject(path)
-	broken := errors.Is(err, errNotObject)
+	have, texts, err := readSettings(path)
+	broken := unreadable(err)
 	if err != nil && !broken && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
@@ -949,7 +1058,7 @@ func applySettings(e *Expected, path string, dryRun, keep bool) (*Change, error)
 	if private {
 		mode = 0o600
 	}
-	err = replaceIf(path, pretty(out), mode, private, keep && lerr == nil && !isLink, func() error {
+	err = replaceIf(path, pretty(entriesAsWritten(out, have, texts)), mode, private, keep && lerr == nil && !isLink, func() error {
 		BeforeSettingsRename()
 		now, err := os.Stat(path)
 		switch {
