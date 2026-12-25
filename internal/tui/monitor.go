@@ -469,27 +469,8 @@ func (m *Monitor) totals() (running, busy, waiting, suspended int, cpu float64, 
 	if m.snap == nil {
 		return
 	}
-	for _, s := range m.snap.Sessions {
-		if s.State == sessions.Suspended {
-			suspended++
-			continue
-		}
-		running++
-		switch s.Status {
-		case "busy":
-			busy++
-		case "waiting":
-			waiting++
-		}
-		if s.Counted {
-			continue // in the numbers of the session it runs for
-		}
-		if s.CPUPercent != nil {
-			cpu += *s.CPUPercent
-		}
-		mem += s.MemoryBytes
-	}
-	return
+	t := m.snap.Totals()
+	return t.Running, t.Busy, t.Waiting, t.Suspended, t.CPU, t.Memory
 }
 
 // Title is the terminal's title while the monitor is shown: its figures,
@@ -498,15 +479,7 @@ func (m *Monitor) Title() string {
 	if m.snap == nil {
 		return "claude monitor"
 	}
-	running, busy, waiting, suspended, cpu, mem := m.totals()
-	t := fmt.Sprintf("claude monitor: %d running, %d busy", running, busy)
-	if waiting > 0 {
-		t += fmt.Sprintf(", %d waiting", waiting)
-	}
-	if suspended > 0 {
-		t += fmt.Sprintf(", %d suspended", suspended)
-	}
-	return t + fmt.Sprintf(", %.0f%% CPU, %s", cpu, monitor.Bytes(mem))
+	return m.snap.Title()
 }
 
 // line draws one row of the table, the cursor's reversed.
