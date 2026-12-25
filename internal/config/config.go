@@ -275,7 +275,10 @@ func (f *File) validate(home string) error {
 	if err := checkLimits("session_limits", f.SessionLimits); err != nil {
 		return err
 	}
-	for name, p := range f.Profiles {
+	// Maps are gone through by name, so that of two mistakes the same one
+	// is reported every time.
+	for _, name := range slices.Sorted(maps.Keys(f.Profiles)) {
+		p := f.Profiles[name]
 		if err := ValidProfileName(name); err != nil {
 			return fmt.Errorf("profiles: %w", err)
 		}
@@ -297,18 +300,25 @@ func (f *File) validate(home string) error {
 			}
 		}
 	}
-	for name, s := range f.Configs {
+	for _, name := range slices.Sorted(maps.Keys(f.Configs)) {
+		s := f.Configs[name]
 		if err := validateTemplate(name, home, s); err != nil {
 			return err
 		}
 	}
-	for where, keys := range map[string][]string{"profiles": slices.Collect(maps.Keys(f.Profiles)),
-		"configs": slices.Collect(maps.Keys(f.Configs)), "extra_profiles": slices.Collect(maps.Keys(f.ExtraProfiles))} {
-		if err := twoSpellings(where, keys); err != nil {
+	for _, m := range []struct {
+		where string
+		keys  []string
+	}{
+		{"profiles", slices.Collect(maps.Keys(f.Profiles))},
+		{"configs", slices.Collect(maps.Keys(f.Configs))},
+		{"extra_profiles", slices.Collect(maps.Keys(f.ExtraProfiles))},
+	} {
+		if err := twoSpellings(m.where, m.keys); err != nil {
 			return err
 		}
 	}
-	for name := range f.ExtraProfiles {
+	for _, name := range slices.Sorted(maps.Keys(f.ExtraProfiles)) {
 		if name == "default" {
 			return fmt.Errorf("extra_profiles: %q is ~/.claude and cannot be redefined", name)
 		}
@@ -357,7 +367,8 @@ func validateTemplate(name, home string, s Template) error {
 			return fmt.Errorf("%s.from: %q is not clean, a profile's name, or a directory (absolute, or starting with ~/)", where, s.From)
 		}
 	}
-	for key, raw := range s.Settings {
+	for _, key := range slices.Sorted(maps.Keys(s.Settings)) {
+		raw := s.Settings[key]
 		if key == "" {
 			return fmt.Errorf("%s.settings: an empty key", where)
 		}
@@ -382,7 +393,9 @@ func validateTemplate(name, home string, s Template) error {
 	if s.ClaudeMD != "" && !filepath.IsAbs(s.ClaudeMD) && !strings.HasPrefix(s.ClaudeMD, "~/") {
 		return fmt.Errorf("%s.claude_md: %q must be absolute, or start with ~/", where, s.ClaudeMD)
 	}
-	for link, target := range s.Links {
+	links := slices.Sorted(maps.Keys(s.Links))
+	for _, link := range links {
+		target := s.Links[link]
 		if link == "" || link == "." || strings.HasPrefix(link, "~") || filepath.IsAbs(link) || !filepath.IsLocal(link) || filepath.Clean(link) != link || strings.ContainsFunc(link, unicode.IsControl) {
 			return fmt.Errorf("%s.links: %q is not a path inside the profile", where, link)
 		}
@@ -395,7 +408,7 @@ func validateTemplate(name, home string, s Template) error {
 			return fmt.Errorf("%s.links: %q cannot be a link: Claude Code or the config keeps it", where, link)
 		}
 		// A link inside a link would be made in what the outer one leads to.
-		for other := range s.Links {
+		for _, other := range links {
 			if strings.HasPrefix(link, other+"/") {
 				return fmt.Errorf("%s.links: %q is inside the link %q", where, link, other)
 			}
@@ -501,7 +514,8 @@ func (f *File) ConfigNames() []string {
 }
 
 func checkLimits(where string, l Limits) error {
-	for k, v := range l {
+	for _, k := range slices.Sorted(maps.Keys(l)) {
+		v := l[k]
 		if !slices.Contains(allowedLimits, k) {
 			return fmt.Errorf("%s: %q is not one of %s", where, k, strings.Join(allowedLimits, ", "))
 		}

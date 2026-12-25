@@ -853,3 +853,33 @@ func TestClearAccountColourOfTheBaseFile(t *testing.T) {
 		t.Errorf("the colour is from %s", src)
 	}
 }
+
+// The base and host files are the ones beside the local file, also when that
+// is a link into another directory: the file it leads to is rewritten.
+func TestEditThroughASymlinkReadsTheFilesBesideTheLink(t *testing.T) {
+	path, home := configFiles(t, map[string]string{
+		BaseFile: `{"chromes": {"a": {"account": "w@example.com"}}}`,
+	})
+	real := filepath.Join(home, "dotfiles", LocalFile)
+	if err := os.MkdirAll(filepath.Dir(real), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{LocalFile: "{}", BaseFile: "not JSON"} {
+		if err := os.WriteFile(filepath.Join(filepath.Dir(real), name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(real, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetDefaultChrome(path, home, "zed", "a"); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(path); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("the local file is no longer a symlink: %v %v", fi, err)
+	}
+	want := "{\n" + commentLine + "  \"profiles\": {\n    \"zed\": {\n      \"chromes\": [\"a\"]\n    }\n  }\n}\n"
+	if data, _ := os.ReadFile(real); string(data) != want {
+		t.Errorf("the link's target:\n%s\nwant:\n%s", data, want)
+	}
+}

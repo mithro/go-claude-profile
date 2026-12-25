@@ -68,25 +68,23 @@ func load(base, host, local, home string) (*File, error) {
 		}
 	}
 	// What is valid is a matter for the merged whole: a profile in one
-	// file may use a Chrome another one has. The first file whose arrival
-	// gives the error the whole has is the one named.
+	// file may use a Chrome another one has. So an error of it is not laid
+	// at any one file's door.
 	merged := map[string]any{}
-	failed := make([]error, len(read))
-	f := &File{}
-	for i, l := range read {
+	for _, l := range read {
 		mergeObject(merged, l.Values, nil)
-		data, err := encode(merged)
-		if err != nil {
-			return nil, err
-		}
-		if f, failed[i] = decode(data); failed[i] == nil {
-			failed[i] = f.validate(home)
-		}
 	}
-	if n := len(read); n > 0 && failed[n-1] != nil {
-		last := failed[n-1]
-		i := slices.IndexFunc(failed, func(err error) bool { return err != nil && err.Error() == last.Error() })
-		return nil, fmt.Errorf("%s: %w", read[i].Name, last)
+	data, err := encode(merged)
+	if err != nil {
+		return nil, err
+	}
+	f, err := decode(data)
+	if err == nil {
+		err = f.validate(home)
+	}
+	// Without a file there is nothing to be wrong.
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", whole(filepath.Dir(base), read), err)
 	}
 	f.Dir = filepath.Dir(base)
 	old := filepath.Join(f.Dir, OldFile)
@@ -95,6 +93,20 @@ func load(base, host, local, home string) (*File, error) {
 	}
 	f.finish(home)
 	return f, nil
+}
+
+// whole says what an error of the merged configuration is of: the one file
+// there is, else the directory and the files that are there.
+func whole(dir string, read []layers.Layer) string {
+	if len(read) == 1 {
+		return read[0].Name
+	}
+	names := make([]string, len(read))
+	for i, l := range read {
+		names[i] = filepath.Base(l.Name)
+	}
+	last := len(names) - 1
+	return fmt.Sprintf("%s: %s and %s together", dir, strings.Join(names[:last], ", "), names[last])
 }
 
 // encode writes merged values as the text decode reads.
@@ -139,8 +151,8 @@ func canonicalFields(v any, t reflect.Type) error {
 		}
 	case map[string]any:
 		if t.Kind() == reflect.Map {
-			for _, e := range value {
-				if err := canonicalFields(e, t.Elem()); err != nil {
+			for _, key := range slices.Sorted(maps.Keys(value)) {
+				if err := canonicalFields(value[key], t.Elem()); err != nil {
 					return err
 				}
 			}
@@ -287,7 +299,13 @@ func mergeAccountLists(have, add []any) []any {
 // address is the email of an entry of "accounts" as it is compared.
 func address(entry any) string {
 	if obj, ok := entry.(map[string]any); ok {
-		entry = obj["email"]
+		// Whatever the case of the key; the last of two, as the merged
+		// text is read.
+		for _, key := range slices.Sorted(maps.Keys(obj)) {
+			if strings.EqualFold(key, "email") {
+				entry = obj[key]
+			}
+		}
 	}
 	s, _ := entry.(string)
 	return strings.TrimSpace(s)

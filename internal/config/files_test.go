@@ -130,11 +130,9 @@ func TestLoadErrorNamesTheFile(t *testing.T) {
 		file  string
 		want  string
 	}{
-		"unknown key": {map[string]string{HostFile: `{"nope": 1}`, LocalFile: `{}`}, HostFile, `unknown field "nope"`},
-		"not JSON":    {map[string]string{BaseFile: `{`, LocalFile: `{}`}, BaseFile, "not a JSON object"},
-		"bad value":   {map[string]string{BaseFile: `{}`, HostFile: `{"session_limits": {"Nope": "1"}}`, LocalFile: `{}`}, HostFile, `"Nope" is not one of`},
-		"twice in one file": {map[string]string{HostFile: `{"accounts": ["a@example.com", "A@example.com"]}`, LocalFile: `{}`},
-			HostFile, "list each account once"},
+		// A file's own mistake, found as it is read.
+		"unknown key":        {map[string]string{HostFile: `{"nope": 1}`, LocalFile: `{}`}, HostFile, `unknown field "nope"`},
+		"not JSON":           {map[string]string{BaseFile: `{`, LocalFile: `{}`}, BaseFile, "not a JSON object"},
 		"two cases of a key": {map[string]string{LocalFile: `{"tmp_dir": "/a", "Tmp_Dir": "/b"}`}, LocalFile, "twice"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -175,5 +173,90 @@ func TestLoadDoesNotReadConfigJSON(t *testing.T) {
 		if len(f.Accounts) != 0 || f.OldFile != filepath.Join(filepath.Dir(path), OldFile) {
 			t.Errorf("accounts %v, OldFile %q", f.Accounts, f.OldFile)
 		}
+	}
+}
+
+// An error of the merged configuration is not laid at one file's door: it is
+// of the directory and of every file that is there.
+func TestLoadErrorOfTheWholeNamesEveryFile(t *testing.T) {
+	for name, tc := range map[string]struct {
+		files map[string]string
+		which string
+		want  string
+	}{
+		"a mistake in base, host adds a config": {map[string]string{
+			BaseFile: `{"profiles": {"work": {"config": "nope"}}}`,
+			HostFile: `{"configs": {"mine": {"from": "clean"}}}`,
+		}, "config.base.json and config.host.json together", `profiles.work.config: no config named "nope"`},
+		"all three": {map[string]string{BaseFile: `{}`, HostFile: `{"session_limits": {"Nope": "1"}}`, LocalFile: `{}`},
+			"config.base.json, config.host.json and config.local.json together", `"Nope" is not one of`},
+		"an account twice": {map[string]string{HostFile: `{"accounts": ["a@example.com", "A@example.com"]}`, LocalFile: `{}`},
+			"config.host.json and config.local.json together", "list each account once"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path, home := configFiles(t, tc.files)
+			_, err := Load(path, home)
+			want := filepath.Dir(path) + ": " + tc.which + ": "
+			if err == nil || !strings.HasPrefix(err.Error(), want) || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v, want it to start %q and have %q", err, want, tc.want)
+			}
+		})
+	}
+}
+
+func TestLoadErrorOfTheOnlyFileNamesIt(t *testing.T) {
+	for _, name := range []string{BaseFile, HostFile, LocalFile} {
+		path, home := configFiles(t, map[string]string{name: `{"profiles": {"work": {"config": "nope"}}}`})
+		_, err := Load(path, home)
+		want := filepath.Join(filepath.Dir(path), name) + ": profiles.work.config: "
+		if err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("err = %v, want it to start %q", err, want)
+		}
+	}
+}
+
+// Of two mistakes the same one is reported on every run, though the parts of
+// the configuration are maps.
+func TestLoadErrorIsTheSameEveryTime(t *testing.T) {
+	for name, body := range map[string]string{
+		"profiles":           `{"profiles": {"a": {"config": "nope"}, "b": {"config": "nope"}}}`,
+		"configs":            `{"configs": {"a": {}, "b": {}}}`,
+		"settings":           `{"configs": {"a": {"from": "clean", "settings": {"enabledPlugins": 1, "extraKnownMarketplaces": 2}}}}`,
+		"links":              `{"configs": {"a": {"from": "clean", "links": {"/a": "~/a", "/b": "~/b"}}}}`,
+		"a link inside":      `{"configs": {"a": {"from": "clean", "links": {"a": "~/a", "a/b": "~/b", "a/c": "~/c"}}}}`,
+		"limits":             `{"session_limits": {"Nope": "1", "Neither": "2"}}`,
+		"extra_profiles":     `{"extra_profiles": {"A": "/a", "B": "/b"}}`,
+		"two spellings":      `{"profiles": {"a@b.c": {}, "a-b-c": {}}, "configs": {"a@b.c": {"from": "clean"}, "a-b-c": {"from": "clean"}}}`,
+		"a key in two cases": `{"profiles": {"a": {"account": "x", "Account": "y"}, "b": {"config": "x", "Config": "y"}}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path, home := configFiles(t, map[string]string{LocalFile: body})
+			var first string
+			for i := range 20 {
+				_, err := Load(path, home)
+				if err == nil {
+					t.Fatal("it loaded")
+				}
+				if i == 0 {
+					first = err.Error()
+				} else if err.Error() != first {
+					t.Fatalf("run %d: %q, run 0: %q", i, err, first)
+				}
+			}
+		})
+	}
+}
+
+// An account's "email" is a field like the others: read whatever its case.
+func TestLoadMergesAnAccountWhateverTheCaseOfItsKey(t *testing.T) {
+	f := mustLoad(t, map[string]string{
+		BaseFile:  `{"accounts": ["w@example.com", "x@example.com"]}`,
+		LocalFile: `{"accounts": [{"Email": "w@example.com", "color": {"light": "#1f6feb", "dark": "#58a6ff", "xterm": 33}}]}`,
+	})
+	if got := f.AccountEmails(); !reflect.DeepEqual(got, []string{"w@example.com", "x@example.com"}) {
+		t.Errorf("accounts = %v", got)
+	}
+	if c, _ := f.ColourFor("w@example.com"); c.Xterm != 33 {
+		t.Errorf("colour = %+v", c)
 	}
 }
