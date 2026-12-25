@@ -263,7 +263,7 @@ func TestChromeCommand(t *testing.T) {
 		t.Errorf("after setting: %d %q", code, f.out)
 	}
 	// Choosing the default again changes nothing, the file included.
-	path := filepath.Join(f.home, ".config", "claude-profile", "config.json")
+	path := filepath.Join(f.home, ".config", "claude-profile", "config.local.json")
 	before, _ := os.ReadFile(path)
 	if err := os.WriteFile(path, append(before, '\n'), 0o644); err != nil {
 		t.Fatal(err)
@@ -283,7 +283,7 @@ func TestChromeCommand(t *testing.T) {
 			t.Errorf("chrome %v: exit %d (%s)", bad, code, f.errb)
 		}
 	}
-	data, _ := os.ReadFile(filepath.Join(f.home, ".config", "claude-profile", "config.json"))
+	data, _ := os.ReadFile(filepath.Join(f.home, ".config", "claude-profile", "config.local.json"))
 	if !strings.Contains(string(data), `"link_dir": "/x"`) {
 		t.Errorf("the rest of config.json was lost:\n%s", data)
 	}

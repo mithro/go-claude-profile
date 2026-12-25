@@ -161,7 +161,7 @@ func TestConfigOfAnOlderVersionIsRefused(t *testing.T) {
 			f.profile("work", "w@example.com")
 			f.d.Env["CLAUDE_PROFILE"] = "work"
 			f.config(tc.body)
-			path := filepath.Join(f.home, ".config", "claude-profile", "config.json")
+			path := filepath.Join(f.home, ".config", "claude-profile", "config.local.json")
 			msg := path + `: json: unknown field "` + tc.key + `"`
 			want := "claude-profile: " + msg + "\n"
 			for _, argv := range [][]string{{"claude-ac", "issues"}, {"claude-profile", "run", "--profile", "work"}, {"claude-profile", "list"},

@@ -27,7 +27,7 @@ const wrongLoginConfig = `{"configs": {"fresh": {"from": "default"}, "acct": {"f
 // configJSON is config.json as it is on disk, "" when there is none.
 func (f *fixture) configJSON() string {
 	f.t.Helper()
-	data, err := os.ReadFile(filepath.Join(f.home, ".config", "claude-profile", "config.json"))
+	data, err := os.ReadFile(filepath.Join(f.home, ".config", "claude-profile", "config.local.json"))
 	if err != nil && !os.IsNotExist(err) {
 		f.t.Fatal(err)
 	}

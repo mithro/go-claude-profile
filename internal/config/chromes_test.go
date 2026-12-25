@@ -249,7 +249,7 @@ func TestChromeProfileName(t *testing.T) {
 // Two accounts may each have their own Chrome for one purpose.
 func TestPurposePerAccount(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "config.json")
+	path := filepath.Join(dir, "config.local.json")
 	os.WriteFile(path, []byte(`{"chromes": {
 		"discord": {"purpose": "discord", "account": "a@example.com", "hosts": ["discord.com"], "home": "https://discord.com/x",
 			"color": {"light": "#5865f2", "dark": "#5865f2", "xterm": 63}},

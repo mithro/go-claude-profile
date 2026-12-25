@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/mithro/go-claude-profile/internal/layers"
 )
 
 const editBefore = `{
@@ -28,7 +30,7 @@ const editBefore = `{
 func editConfig(t *testing.T, body string) (path, home string) {
 	t.Helper()
 	home = t.TempDir()
-	path = filepath.Join(home, ".config", "claude-profile", "config.json")
+	path = filepath.Join(home, ".config", "claude-profile", "config.local.json")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +115,7 @@ func TestSetDefaultChromeRefusals(t *testing.T) {
 
 func TestSetDefaultChromeWritesThroughASymlink(t *testing.T) {
 	path, home := editConfig(t, editBefore)
-	real := filepath.Join(home, "dotfiles", "config.json")
+	real := filepath.Join(home, "dotfiles", "config.local.json")
 	if err := os.MkdirAll(filepath.Dir(real), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +217,7 @@ func TestSetDefaultChromeBehindASymlinkedDirectory(t *testing.T) {
 	if err := os.Symlink(real, link); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(link, "claude-profile", "config.json")
+	path := filepath.Join(link, "claude-profile", "config.local.json")
 	before, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
@@ -236,7 +238,7 @@ func TestSetDefaultChromeBehindASymlinkedDirectory(t *testing.T) {
 	if after.Mode().Perm() != 0o640 {
 		t.Errorf("mode %v", after.Mode().Perm())
 	}
-	left, _ := filepath.Glob(filepath.Join(real, "claude-profile", ".config.json.*"))
+	left, _ := filepath.Glob(filepath.Join(real, "claude-profile", ".config.local.json.*"))
 	if len(left) != 0 {
 		t.Errorf("temporary files left: %v", left)
 	}
@@ -244,7 +246,7 @@ func TestSetDefaultChromeBehindASymlinkedDirectory(t *testing.T) {
 
 func TestSetDefaultChromeThroughASymlinkStaysASymlinkAndIsReplacedWhole(t *testing.T) {
 	path, home := editConfig(t, editBefore)
-	real := filepath.Join(home, "dotfiles", "config.json")
+	real := filepath.Join(home, "dotfiles", "config.local.json")
 	if err := os.MkdirAll(filepath.Dir(real), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -272,17 +274,17 @@ func TestSetDefaultChromeThroughASymlinkStaysASymlinkAndIsReplacedWhole(t *testi
 
 func TestSetDefaultChromeThroughASymlinkToAFileNotThereYet(t *testing.T) {
 	path, home := editConfig(t, editBefore)
-	real := filepath.Join(home, "dotfiles", "config.json")
+	real := filepath.Join(home, "dotfiles", "config.local.json")
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join("..", "..", "dotfiles", "config.json"), path); err != nil {
+	if err := os.Symlink(filepath.Join("..", "..", "dotfiles", "config.local.json"), path); err != nil {
 		t.Fatal(err)
 	}
-	// Nothing to make a Chrome the default of: the refusal must leave the
+	// A link that leads nowhere does not load: the refusal must leave the
 	// symlink as it is and make no file.
-	if err := SetDefaultChrome(path, home, "zed", "disc"); err == nil {
-		t.Fatal("an empty config has no Chrome named disc")
+	if err := SetDefaultChrome(path, home, "zed", "disc"); !errors.Is(err, layers.ErrBrokenLink) {
+		t.Fatalf("err = %v, want a broken link", err)
 	}
 	if fi, err := os.Lstat(path); err != nil || fi.Mode()&os.ModeSymlink == 0 {
 		t.Errorf("config.json is no longer a symlink: %v %v", fi, err)
@@ -313,7 +315,7 @@ func TestEditWritesNothingWhenItsCheckRefuses(t *testing.T) {
 	if got, _ := os.ReadFile(path); string(got) != editBefore {
 		t.Errorf("the file was changed:\n%s", got)
 	}
-	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(path), ".config.json.*")); len(left) != 0 {
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(path), ".config.local.json.*")); len(left) != 0 {
 		t.Errorf("temporary files left: %v", left)
 	}
 }
@@ -475,7 +477,7 @@ func TestSetProfileConfigKeepsEveryKey(t *testing.T) {
 
 func TestSetProfileConfigWithoutAFile(t *testing.T) {
 	home := t.TempDir()
-	path := filepath.Join(home, ".config", "claude-profile", "config.json")
+	path := filepath.Join(home, ".config", "claude-profile", "config.local.json")
 	// Neither the file nor its directory is there.
 	if err := SetProfileConfig(path, home, "work", "clean"); err != nil {
 		t.Fatal(err)
@@ -576,7 +578,7 @@ func TestSetProfileConfigRefusals(t *testing.T) {
 
 	// With no file, an unknown config makes none.
 	home3 := t.TempDir()
-	absent := filepath.Join(home3, ".config", "claude-profile", "config.json")
+	absent := filepath.Join(home3, ".config", "claude-profile", "config.local.json")
 	if err := SetProfileConfig(absent, home3, "p", "work"); err == nil || !strings.Contains(err.Error(), "(configs: default, clean)") {
 		t.Errorf("unknown config, no file: %v", err)
 	}
@@ -587,7 +589,7 @@ func TestSetProfileConfigRefusals(t *testing.T) {
 
 func TestSetProfileConfigWritesThroughASymlink(t *testing.T) {
 	path, home := editConfig(t, configBefore)
-	real := filepath.Join(home, "dotfiles", "config.json")
+	real := filepath.Join(home, "dotfiles", "config.local.json")
 	if err := os.MkdirAll(filepath.Dir(real), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -803,5 +805,51 @@ func TestRecordNewProfile(t *testing.T) {
 	data, _ := os.ReadFile(path)
 	if strings.Contains(string(data), `"account": ""`) {
 		t.Errorf("an empty account was written:\n%s", data)
+	}
+}
+
+func TestEditWritesOnlyTheLocalFile(t *testing.T) {
+	const base = `{"profiles": {"work": {"account": "w@example.com"}}, "configs": {"mine": {"from": "clean"}}}`
+	path, home := configFiles(t, map[string]string{BaseFile: base})
+	if err := SetProfileConfig(path, home, "work", "mine"); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(filepath.Dir(path), BaseFile)); string(data) != base {
+		t.Errorf("the base file was changed:\n%s", data)
+	}
+	want := "{\n" + commentLine + "  \"profiles\": {\n    \"work\": {\n      \"config\": \"mine\"\n    }\n  }\n}\n"
+	if data, _ := os.ReadFile(path); string(data) != want {
+		t.Errorf("config.local.json:\n%s\nwant:\n%s", data, want)
+	}
+	f, err := Load(path, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := f.Profiles["work"]; p.Config != "mine" || p.Account != "w@example.com" {
+		t.Errorf("profiles.work = %+v", p)
+	}
+}
+
+// A colour that only the base file has is cleared by an entry without one
+// in the local file, which takes the base's entry's place.
+func TestClearAccountColourOfTheBaseFile(t *testing.T) {
+	const base = `{"accounts": [{"email": "w@example.com", "color": {"light": "#eb6834", "dark": "#f07a4a", "xterm": 208}}]}`
+	path, home := configFiles(t, map[string]string{BaseFile: base})
+	if err := ClearAccountColour(path, home, "w@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(filepath.Dir(path), BaseFile)); string(data) != base {
+		t.Errorf("the base file was changed:\n%s", data)
+	}
+	want := "{\n" + commentLine + "  \"accounts\": [\"w@example.com\"]\n}\n"
+	if data, _ := os.ReadFile(path); string(data) != want {
+		t.Errorf("config.local.json:\n%s\nwant:\n%s", data, want)
+	}
+	f, err := Load(path, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, src := f.ColourFor("w@example.com"); src != ColourFromFallback {
+		t.Errorf("the colour is from %s", src)
 	}
 }

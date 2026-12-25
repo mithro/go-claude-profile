@@ -15,7 +15,7 @@ import (
 )
 
 func (f *fixture) configPath() string {
-	return filepath.Join(f.home, ".config", "claude-profile", "config.json")
+	return filepath.Join(f.home, ".config", "claude-profile", "config.local.json")
 }
 
 // configText is config.json as it is, "" when there is none.
@@ -104,7 +104,7 @@ func TestColourSetsFromOneValue(t *testing.T) {
 			if f.out.String() != wantOut {
 				t.Errorf("stdout %q, want %q", f.out, wantOut)
 			}
-			for _, want := range []string{"Written to ~/.config/claude-profile/config.json.", "The picker and list show it at once, the status line within half a minute (it caches the answer).\n",
+			for _, want := range []string{"Written to ~/.config/claude-profile/config.local.json.", "The picker and list show it at once, the status line within half a minute (it caches the answer).\n",
 				"A Chrome (this account's: one) takes it at its next start", "(claude-chrome stop NAME, then claude-chrome start NAME; other\nsessions may be using it).\n"} {
 				if !strings.Contains(f.errb.String(), want) {
 					t.Errorf("stderr lacks %q: %s", want, f.errb)

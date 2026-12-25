@@ -270,7 +270,7 @@ func readJSON(t *testing.T, path string) map[string]any {
 
 func (f *fixture) recordedConfig(name string) string {
 	f.t.Helper()
-	data, err := os.ReadFile(filepath.Join(f.home, ".config", "claude-profile", "config.json"))
+	data, err := os.ReadFile(filepath.Join(f.home, ".config", "claude-profile", "config.local.json"))
 	if err != nil {
 		return ""
 	}
@@ -1168,7 +1168,7 @@ func TestMCPFailuresAndSharedFiles(t *testing.T) {
 	if err := os.Symlink(filepath.Join(f.home, ".claude.json"), filepath.Join(shared, ".claude.json")); err != nil {
 		t.Fatal(err)
 	}
-	f.write(filepath.Join(f.home, ".config", "claude-profile", "config.json"), `{"configs": {"one": {"from": "fresh"}}}`, 0o644)
+	f.write(filepath.Join(f.home, ".config", "claude-profile", "config.local.json"), `{"configs": {"one": {"from": "fresh"}}}`, 0o644)
 	// fresh has the server "local" and not "tracker"; shared reads the
 	// default profile's .claude.json through its link.
 	global := readJSON(t, filepath.Join(f.home, ".claude-fresh", ".claude.json"))
@@ -1436,7 +1436,7 @@ func TestDoctorNoConfigOddCases(t *testing.T) {
 
 func (f *fixture) recordedAccount(name string) string {
 	f.t.Helper()
-	data, err := os.ReadFile(filepath.Join(f.home, ".config", "claude-profile", "config.json"))
+	data, err := os.ReadFile(filepath.Join(f.home, ".config", "claude-profile", "config.local.json"))
 	if err != nil {
 		return ""
 	}

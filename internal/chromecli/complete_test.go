@@ -29,7 +29,7 @@ func (f *fixture) complete(words ...string) []string {
 
 func TestChromeComplete(t *testing.T) {
 	f := newFixture(t)
-	f.write(filepath.Join(f.home, ".config", "claude-profile", "config.json"),
+	f.write(filepath.Join(f.home, ".config", "claude-profile", "config.local.json"),
 		`{"chromes": {"work": {"account": "work@example.org"}, "docs": {"account": "work@example.org", "purpose": "docs"}}}`)
 	if got := f.complete("stop", ""); !slices.Equal(got, []string{"docs", "work"}) {
 		t.Errorf("stop: %q", got)
@@ -59,7 +59,7 @@ func TestChromeComplete(t *testing.T) {
 	}
 	// A config.json that does not load: commands still complete, and no
 	// Chrome does.
-	f.write(filepath.Join(f.home, ".config", "claude-profile", "config.json"), `{not json`)
+	f.write(filepath.Join(f.home, ".config", "claude-profile", "config.local.json"), `{not json`)
 	if got := f.complete("stop", ""); got != nil {
 		t.Errorf("stop with a broken config: %q", got)
 	}

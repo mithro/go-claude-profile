@@ -1,22 +1,18 @@
-// Package config loads claude-profile's own configuration file,
-// ~/.config/claude-profile/config.json. A missing file means all defaults.
+// Package config loads claude-profile's own configuration: the files
+// config.base.json, config.host.json and config.local.json in
+// ~/.config/claude-profile, merged. A missing file means all defaults.
 package config
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"unicode"
-
-	"github.com/mithro/go-claude-profile/internal/xdg"
 )
 
 // Limits are systemd resource-control properties, by name.
@@ -124,7 +120,7 @@ func (*managedComment) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// File is the whole configuration file.
+// File is the whole configuration, as the three files merged give it.
 type File struct {
 	Comment        managedComment      `json:"_comment"`
 	Accounts       Accounts            `json:"accounts"`
@@ -142,6 +138,11 @@ type File struct {
 	// sessionLimitsSet records that config.json set session_limits itself,
 	// before the defaults were merged in.
 	sessionLimitsSet bool
+
+	// Dir is the directory the files are in.
+	Dir string `json:"-"`
+	// OldFile is the path of a config.json found there, "" for none.
+	OldFile string `json:"-"`
 }
 
 // ConfiguredLimits names, as config keys and sorted, the non-empty limits
@@ -259,35 +260,6 @@ func ValidProfileName(name string) error {
 		return fmt.Errorf("invalid profile name %q: too long (its systemd slice's name would be %d bytes too long)", name, escaped-maxEscapedProfileName)
 	}
 	return nil
-}
-
-// Path is where the configuration file lives. A relative XDG_CONFIG_HOME
-// is ignored (xdg.Dir).
-func Path(env map[string]string, home string) string {
-	return filepath.Join(xdg.Dir(env, "XDG_CONFIG_HOME", filepath.Join(home, ".config")), "claude-profile", "config.json")
-}
-
-// Load reads and validates the configuration file at path. A missing file
-// gives the defaults.
-func Load(path, home string) (*File, error) {
-	var f File
-	data, err := os.ReadFile(path)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
-		return nil, err
-	default:
-		dec := json.NewDecoder(bytes.NewReader(data))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&f); err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
-		}
-		if err := f.validate(home); err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
-		}
-	}
-	f.finish(home)
-	return &f, nil
 }
 
 func (f *File) validate(home string) error {

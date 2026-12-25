@@ -14,7 +14,7 @@ import (
 
 func writeConfig(t *testing.T, body string) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "config.json")
+	path := filepath.Join(t.TempDir(), "config.local.json")
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -155,14 +155,14 @@ func TestLoadRejectsTheKeysOfOlderVersions(t *testing.T) {
 }
 
 func TestPath(t *testing.T) {
-	if got := Path(map[string]string{}, "/home/u"); got != "/home/u/.config/claude-profile/config.json" {
+	if got := Path(map[string]string{}, "/home/u"); got != "/home/u/.config/claude-profile/config.local.json" {
 		t.Errorf("default Path = %q", got)
 	}
-	if got := Path(map[string]string{"XDG_CONFIG_HOME": "/x"}, "/home/u"); got != "/x/claude-profile/config.json" {
+	if got := Path(map[string]string{"XDG_CONFIG_HOME": "/x"}, "/home/u"); got != "/x/claude-profile/config.local.json" {
 		t.Errorf("XDG Path = %q", got)
 	}
 	for _, rel := range []string{"rel", "./rel", "../rel"} {
-		if got := Path(map[string]string{"XDG_CONFIG_HOME": rel}, "/home/u"); got != "/home/u/.config/claude-profile/config.json" {
+		if got := Path(map[string]string{"XDG_CONFIG_HOME": rel}, "/home/u"); got != "/home/u/.config/claude-profile/config.local.json" {
 			t.Errorf("Path(XDG_CONFIG_HOME=%q) = %q", rel, got)
 		}
 	}
@@ -526,7 +526,7 @@ func TestLoadRejectsMoreConfigMistakes(t *testing.T) {
 		"an escape in a plugin": {`{"from": "clean", "plugins": ["a\u001b@y"]}`, "is not NAME@MARKETPLACE"},
 	} {
 		home := t.TempDir()
-		path := filepath.Join(home, "config.json")
+		path := filepath.Join(home, "config.local.json")
 		if err := os.WriteFile(path, []byte(`{"configs": {"s": `+tc.config+`}}`), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -536,11 +536,22 @@ func TestLoadRejectsMoreConfigMistakes(t *testing.T) {
 	}
 }
 
+// loadBody loads body as the local file, without the directory it was in, so
+// that what two of them load as can be compared.
+func loadBody(t *testing.T, body string) (*File, error) {
+	t.Helper()
+	f, err := Load(writeConfig(t, body), "/home/u")
+	if f != nil {
+		f.Dir = ""
+	}
+	return f, err
+}
+
 // The warning the writer puts at the top of the file is a key Load reads
 // past: whatever its text, the config is what it is without the key.
 func TestLoadIgnoresTheComment(t *testing.T) {
 	const rest = `"tmp_dir": "/x/tmp", "profiles": {"w": {"account": "a@example.com"}}`
-	want, err := Load(writeConfig(t, `{`+rest+`}`), "/home/u")
+	want, err := loadBody(t, `{`+rest+`}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -550,7 +561,7 @@ func TestLoadIgnoresTheComment(t *testing.T) {
 		`{"_comment": "", ` + rest + `}`,
 		`{` + rest + `, "_comment": "at the end"}`,
 	} {
-		got, err := Load(writeConfig(t, body), "/home/u")
+		got, err := loadBody(t, body)
 		if err != nil {
 			t.Errorf("%s: %v", body, err)
 			continue
@@ -560,11 +571,11 @@ func TestLoadIgnoresTheComment(t *testing.T) {
 		}
 	}
 	// The comment alone is a config of defaults, as an empty file is.
-	empty, err := Load(writeConfig(t, `{}`), "/home/u")
+	empty, err := loadBody(t, `{}`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := Load(writeConfig(t, `{"_comment": "x"}`), "/home/u")
+	got, err := loadBody(t, `{"_comment": "x"}`)
 	if err != nil || !reflect.DeepEqual(got, empty) {
 		t.Errorf("the comment alone: %+v, %v", got, err)
 	}
@@ -573,7 +584,7 @@ func TestLoadIgnoresTheComment(t *testing.T) {
 // Load takes the last of a key that is there twice, _comment like any
 // other: it is the writer that refuses such a file.
 func TestLoadTakesTheLastOfAKeyThatIsThereTwice(t *testing.T) {
-	want, err := Load(writeConfig(t, `{"tmp_dir": "/x/b"}`), "/home/u")
+	want, err := loadBody(t, `{"tmp_dir": "/x/b"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -582,7 +593,7 @@ func TestLoadTakesTheLastOfAKeyThatIsThereTwice(t *testing.T) {
 		`{"_comment": "a", "_comment": "b", "tmp_dir": "/x/b"}`,
 		`{"_comment": "a", "tmp_dir": "/x/a", "_comment": "b", "tmp_dir": "/x/b"}`,
 	} {
-		got, err := Load(writeConfig(t, body), "/home/u")
+		got, err := loadBody(t, body)
 		if err != nil {
 			t.Errorf("%s: %v", body, err)
 			continue

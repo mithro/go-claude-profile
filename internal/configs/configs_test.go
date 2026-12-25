@@ -88,7 +88,7 @@ func object(t *testing.T, text string) map[string]any {
 // loadConfig loads body as the config.json of home.
 func loadConfig(t *testing.T, home, body string) *config.File {
 	t.Helper()
-	path := filepath.Join(home, ".config", "claude-profile", "config.json")
+	path := filepath.Join(home, ".config", "claude-profile", "config.local.json")
 	write(t, path, body)
 	cfg, err := config.Load(path, home)
 	if err != nil {

@@ -16,7 +16,10 @@ import (
 	"github.com/mithro/go-claude-profile/internal/colour"
 )
 
-// The functions here change config.json for the user. The file may have
+// The functions here change the configuration for the user. They write the
+// local file (config.local.json, the path they are given) and no other: the
+// base and host files are only read, so a change to what one of them says
+// is made in the local file, which is merged over it. The file may have
 // been written by hand (some settings have no command yet), so a change
 // keeps every key the file has, in the order the file has them: only the
 // value asked for is replaced. The one exception is the note on who writes
@@ -234,11 +237,11 @@ func writeOrdered(b *strings.Builder, v any, indent string) {
 }
 
 // SetDefaultChrome makes chrome the default Chrome of profile in the
-// config file at path: it moves to the front of profiles.<profile>.chromes,
+// local file at path: it moves to the front of profiles.<profile>.chromes,
 // or is added there. The other Chromes the profile may use stay, in their
 // order. chrome must be one of the file's chromes. The result is checked
 // as Load checks a config before it replaces the file, so a change that
-// would leave a config.json Load rejects changes nothing.
+// would leave a configuration Load rejects changes nothing.
 func SetDefaultChrome(path, home, profile, chrome string) error {
 	return edit(path, home, func(root *object, f *File) error {
 		if _, ok := f.Chromes[chrome]; !ok {
@@ -268,7 +271,7 @@ func SetDefaultChrome(path, home, profile, chrome string) error {
 	})
 }
 
-// AddChrome adds the purpose Chrome name to the chromes of the config.json
+// AddChrome adds the purpose Chrome name to the chromes of the local file
 // at path: its purpose and account, and its hosts, home and cdp when it has
 // them (a colour is not written: the Chrome has its account's). A Chrome
 // of that name that is already there is left as it is when it has the same
@@ -319,7 +322,7 @@ func AddChrome(path, home, name string, c Chrome) error {
 	})
 }
 
-// SetProfileConfig records name as the config of profile in the config.json
+// SetProfileConfig records name as the config of profile in the local file
 // at path (profiles.<profile>.config). name must be a config the file knows.
 // Like SetDefaultChrome, a change the result of which Load would reject
 // changes nothing.
@@ -440,11 +443,12 @@ func SetAccountColour(path, home, email string, c colour.Colour) error {
 	})
 }
 
-// ClearAccountColour takes the colour of the account email out of the
-// config file at path. The account stays in "accounts", as its email
-// alone (an entry holds nothing but the email and the colour), and from
-// then on has the reserved colour. An account that has no colour there is
-// an error, and nothing is written.
+// ClearAccountColour takes the colour of the account email away. Its entry
+// in "accounts" of the local file becomes its email alone (an entry holds
+// nothing but the email and the colour), and is added when only the base or
+// host file has the account: it takes the place of theirs. The account
+// from then on has the reserved colour. An account that has no colour is an
+// error, and nothing is written.
 func ClearAccountColour(path, home, email string) error {
 	email = strings.TrimSpace(email)
 	return edit(path, home, func(root *object, f *File) error {
@@ -455,15 +459,11 @@ func ClearAccountColour(path, home, email string) error {
 		if err != nil {
 			return err
 		}
-		i := accountEntry(list, email)
-		if i < 0 {
-			return fmt.Errorf("%s has no colour in %s", email, path)
+		if i := accountEntry(list, email); i < 0 {
+			list = append(list, email)
+		} else if obj, ok := list[i].(*object); ok {
+			list[i], _ = obj.get(obj.field("email"))
 		}
-		obj, ok := list[i].(*object)
-		if !ok {
-			return fmt.Errorf("%s has no colour in %s", email, path)
-		}
-		list[i], _ = obj.get(obj.field("email"))
 		root.set(key, list)
 		return nil
 	}, func(after *File) error {
@@ -477,11 +477,13 @@ func ClearAccountColour(path, home, email string) error {
 	})
 }
 
-// edit loads the config at path, lets change alter its ordered form, and
-// replaces the file with the result if that still loads and check accepts
-// what it loads as: the change is judged by what Load makes of the new
-// file, not by what was meant. The new text is written beside the file
-// and renamed over it, so a crash leaves the old file or the new one.
+// edit loads the configuration of path, the local file, lets change alter
+// that file's own ordered form, and replaces the file with the result if
+// the three files still load with it and check accepts what they load as:
+// the change is judged by what Load makes of the new text, not by what was
+// meant. change is given the merged configuration. The new text is written
+// beside the file and renamed over it, so a crash leaves the old file or the
+// new one.
 func edit(path, home string, change func(root *object, f *File) error, check func(after *File) error) error {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -509,19 +511,14 @@ func edit(path, home string, change func(root *object, f *File) error, check fun
 	writeOrdered(&b, root, "")
 	b.WriteByte('\n')
 
-	// A config.json that is a symlink (kept in a dotfiles repository) stays
+	// A file that is a symlink (kept in a dotfiles repository) stays
 	// one: the file it leads to is the one replaced. A symlinked directory
 	// above it needs nothing special.
 	target := path
 	if fi, err := os.Lstat(path); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+		// Load has refused a link that leads nowhere.
 		if target, err = filepath.EvalSymlinks(path); err != nil {
-			// It leads to a file that is not there yet.
-			if target, err = os.Readlink(path); err != nil {
-				return err
-			}
-			if !filepath.IsAbs(target) {
-				target = filepath.Join(filepath.Dir(path), target)
-			}
+			return err
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
@@ -531,7 +528,7 @@ func edit(path, home string, change func(root *object, f *File) error, check fun
 	if fi, err := os.Stat(target); err == nil {
 		mode = fi.Mode().Perm()
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(target), ".config.json.*")
+	tmp, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(path)+".*")
 	if err != nil {
 		return err
 	}
@@ -551,9 +548,10 @@ func edit(path, home string, change func(root *object, f *File) error, check fun
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	after, err := Load(tmp.Name(), home)
+	dir := filepath.Dir(path)
+	after, err := load(filepath.Join(dir, BaseFile), filepath.Join(dir, HostFile), tmp.Name(), home)
 	if err != nil {
-		return fmt.Errorf("the change would leave a config.json that does not load, so nothing was written: %w", err)
+		return fmt.Errorf("the change would leave a configuration that does not load, so nothing was written: %w", err)
 	}
 	if err := check(after); err != nil {
 		return fmt.Errorf("%s was not changed: %w (is a key there in two spellings?)", path, err)

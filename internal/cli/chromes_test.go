@@ -46,7 +46,7 @@ func (f *fixture) proc(pid, cmdline, environ string) {
 
 func (f *fixture) loadConfig() *config.File {
 	f.t.Helper()
-	cfg, err := config.Load(filepath.Join(f.home, ".config", "claude-profile", "config.json"), f.home)
+	cfg, err := config.Load(filepath.Join(f.home, ".config", "claude-profile", "config.local.json"), f.home)
 	if err != nil {
 		f.t.Fatal(err)
 	}

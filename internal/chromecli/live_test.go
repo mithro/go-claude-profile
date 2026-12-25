@@ -254,7 +254,7 @@ func newLiveWith(t *testing.T, vnc bool) *live {
 		w.vnc = freeVNC(70)
 		disp = fmt.Sprintf(`{"mode": "vnc", "vnc_display": %d}`, w.vnc)
 	}
-	os.WriteFile(filepath.Join(home, ".config", "claude-profile", "config.json"),
+	os.WriteFile(filepath.Join(home, ".config", "claude-profile", "config.local.json"),
 		[]byte(`{"chromes": {"live": {"account": "`+liveAccount+`"}}, "display": `+disp+`}`), 0o600)
 	if !vnc {
 		w.desktop()
@@ -683,7 +683,7 @@ func TestLive(t *testing.T) {
 
 	// The account's colour changes while its Chrome is stopped.
 	before := w.manifest()
-	cfgPath := filepath.Join(w.env["HOME"], ".config", "claude-profile", "config.json")
+	cfgPath := filepath.Join(w.env["HOME"], ".config", "claude-profile", "config.local.json")
 	if err := os.WriteFile(cfgPath, []byte(`{"accounts": [{"email": "`+liveAccount+`", "color": {"light": "#14a03c", "dark": "#0a6e28", "xterm": 34}}], `+
 		`"chromes": {"live": {"account": "`+liveAccount+`"}}, "display": {"mode": "xephyr"}}`), 0o600); err != nil {
 		t.Fatal(err)

@@ -559,7 +559,7 @@ func TestChromeCommandOnTheReservedProfile(t *testing.T) {
 	const cfg = `{"chromes": {"one": {"account": "me@example.com"}, "two": {"account": "me@example.com"}},
 		"profiles": {"default": {"chromes": ["two"]}}, "link_dir": "/x"}`
 	f.config(cfg)
-	path := filepath.Join(f.home, ".config", "claude-profile", "config.json")
+	path := filepath.Join(f.home, ".config", "claude-profile", "config.local.json")
 	before := f.desktop()
 	// A Chrome that is the default's already, one that is not, and one that
 	// does not exist: nothing is set.
