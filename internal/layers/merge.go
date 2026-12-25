@@ -56,18 +56,59 @@ func Merge(kind Kind, ls []Layer) (*Managed, error) {
 		members: map[string][]member{},
 	}
 	for _, l := range ls {
-		if kind == Global {
-			if err := CheckGlobal(l.Values); err != nil {
-				return nil, fmt.Errorf("%s: %w", l.Name, err)
-			}
-		}
-		for _, name := range slices.Sorted(maps.Keys(l.Values)) {
-			if err := m.put(m.Values, []string{name}, l.Values[name], l.Name); err != nil {
-				return nil, fmt.Errorf("%s: %w", l.Name, err)
-			}
+		if err := m.add(l); err != nil {
+			return nil, err
 		}
 	}
 	return m, nil
+}
+
+// With is m with one more layer merged over it. m stays as it is.
+func (m *Managed) With(l Layer) (*Managed, error) {
+	out := &Managed{
+		Kind:    m.Kind,
+		Values:  clone(m.Values).(map[string]any),
+		source:  maps.Clone(m.source),
+		members: maps.Clone(m.members),
+	}
+	for key, list := range out.members {
+		out.members[key] = slices.Clip(list)
+	}
+	if err := out.add(l); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// clone is a copy of a decoded JSON value that put may merge into: its
+// objects are new ones, and to append to a list of it makes a new list.
+func clone(v any) any {
+	switch v := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for name, value := range v {
+			out[name] = clone(value)
+		}
+		return out
+	case []any:
+		return slices.Clip(v)
+	}
+	return v
+}
+
+// add merges the layer l over what m has.
+func (m *Managed) add(l Layer) error {
+	if m.Kind == Global {
+		if err := CheckGlobal(l.Values); err != nil {
+			return fmt.Errorf("%s: %w", l.Name, err)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(l.Values)) {
+		if err := m.put(m.Values, []string{name}, l.Values[name], l.Name); err != nil {
+			return fmt.Errorf("%s: %w", l.Name, err)
+		}
+	}
+	return nil
 }
 
 // put merges the value a layer has at path into parent, the merged object

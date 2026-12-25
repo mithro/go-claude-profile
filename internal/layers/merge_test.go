@@ -234,3 +234,35 @@ func TestMergeGlobalRefusesState(t *testing.T) {
 	// settings.json has no such keys of its own.
 	merge(t, Settings, layer("h", `{"projects":{}}`))
 }
+
+func TestWith(t *testing.T) {
+	m := merge(t, Settings, layer("a", `{"modelSettings":{"m":{"x":1}},"deniedMcpServers":["p","q","r"],"env":null}`))
+	const before = `{"modelSettings":{"m":{"x":1}},"deniedMcpServers":["p","q","r"],"env":null}`
+	// Two from the same one: neither may write into the other's lists.
+	b, err := m.With(layer("b", `{"modelSettings":{"m":{"y":2}},"deniedMcpServers":["q","b"],"env":{"A":"1"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := m.With(layer("c", `{"deniedMcpServers":["c"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkValues(t, m, before)
+	checkValues(t, b, `{"modelSettings":{"m":{"x":1,"y":2}},"deniedMcpServers":["p","q","r","b"],"env":{"A":"1"}}`)
+	checkValues(t, c, `{"modelSettings":{"m":{"x":1}},"deniedMcpServers":["p","q","r","c"],"env":null}`)
+	checkSource(t, m, "", "modelSettings", "m", "y")
+	checkSource(t, b, "b", "modelSettings", "m", "y")
+	checkSource(t, b, "a", "modelSettings", "m", "x")
+	for want, in := range map[string]*Managed{"b": b, "c": c, "": m} {
+		if got := in.sourceOfMember([]string{"deniedMcpServers"}, "b"); (want == "b") != (got == "b") {
+			t.Errorf("%q: the member b is from %q", want, got)
+		}
+	}
+	if _, err := m.With(layer("bad", `{"env":1}`)); err == nil || !strings.Contains(err.Error(), "bad: env") {
+		t.Errorf("err = %v", err)
+	}
+	if _, err := merge(t, Global).With(layer("bad", `{"userID":"x"}`)); err == nil {
+		t.Error("a Global layer is not checked")
+	}
+	checkValues(t, m, before)
+}
