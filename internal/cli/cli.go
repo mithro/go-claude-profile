@@ -59,6 +59,11 @@ type Deps struct {
 	Exec func(path string, argv, env []string) error
 	// Run runs a command to completion.
 	Run func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error
+	// RunDetached is Run in a session of its own, with no terminal and
+	// its input and output nowhere: for a program that may stay after
+	// this one (the browser xdg-open starts), which a Ctrl-C typed at
+	// this one must not end.
+	RunDetached func(argv, env []string) error
 	// RunCtx is Run in a process group of its own, which is stopped when
 	// ctx is done: SIGTERM to the group, then SIGKILL to what is left of
 	// it loginKillWait later, or at once when kill is closed. It is the
@@ -124,6 +129,12 @@ func OSDeps() Deps {
 			cmd := exec.Command(argv[0], argv[1:]...)
 			cmd.Env = env
 			cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
+			return cmd.Run()
+		},
+		RunDetached: func(argv, env []string) error {
+			cmd := exec.Command(argv[0], argv[1:]...)
+			cmd.Env = env
+			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 			return cmd.Run()
 		},
 		RunCtx:       runGroup,

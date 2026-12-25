@@ -3,10 +3,12 @@ package cli
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -214,6 +216,89 @@ func TestServeReadsOncePerPeriod(t *testing.T) {
 	}
 }
 
+// A reading that panics fails the request that asked for it, and nothing
+// more: the next request makes a reading.
+func TestServeGoesOnAfterAReadingPanics(t *testing.T) {
+	s := newServed(t)
+	read := s.read
+	panics := true
+	s.read = func(noTranscripts bool) monitor.Snapshot {
+		if panics {
+			panic("a reading panicked")
+		}
+		return read(noTranscripts)
+	}
+	get := func() (code int, panicked bool) {
+		defer func() { panicked = recover() != nil }()
+		return s.get("/" + testToken + "/table").Code, false
+	}
+	// The first reading of all.
+	if _, panicked := get(); !panicked {
+		t.Fatal("the reading did not panic")
+	}
+	panics = false
+	done := make(chan int, 1)
+	go func() { code, _ := get(); done <- code }()
+	select {
+	case code := <-done:
+		if code != http.StatusOK {
+			t.Fatalf("after a panic in the first reading: %d", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("after a panic in the first reading, a request hangs")
+	}
+	s.background()
+	// A later one, made for a request.
+	s.later(5 * time.Second)
+	panics = true
+	if _, panicked := get(); !panicked {
+		t.Fatal("the later reading did not panic")
+	}
+	panics = false
+	before := len(s.reads)
+	if code, _ := get(); code != http.StatusOK || len(s.reads) != before+1 {
+		t.Errorf("after a panic in a later reading: %d, %d readings more", code, len(s.reads)-before)
+	}
+	// And one made in the background.
+	s2 := newServed(t)
+	read2 := s2.read
+	s2.read = func(noTranscripts bool) monitor.Snapshot {
+		if !noTranscripts && panics {
+			panic("a reading panicked")
+		}
+		return read2(noTranscripts)
+	}
+	panics = true
+	s2.get("/" + testToken + "/")
+	func() {
+		defer func() { recover() }()
+		s2.background()
+	}()
+	panics = false
+	s2.later(5 * time.Second)
+	before = len(s2.reads)
+	if w := s2.get("/" + testToken + "/table"); w.Code != http.StatusOK || len(s2.reads) != before+1 {
+		t.Errorf("after a panic in the background reading: %d, %d readings more", w.Code, len(s2.reads)-before)
+	}
+}
+
+// What is listened on is loopback whatever the name it was asked for by
+// resolved to.
+func TestLoopbackAddr(t *testing.T) {
+	for addr, want := range map[string]bool{"127.0.0.1:80": true, "127.9.9.9:1": true, "[::1]:80": true, "192.168.1.2:80": false, "0.0.0.0:80": false, "[::]:80": false, "10.0.0.1:1": false} {
+		tcp, err := net.ResolveTCPAddr("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := loopbackAddr(tcp); got != want {
+			t.Errorf("%s: %v, want %v", addr, got, want)
+		}
+	}
+	if loopbackAddr(&net.UnixAddr{Name: "/x", Net: "unix"}) {
+		t.Error("a Unix socket's address counts as loopback TCP")
+	}
+}
+
 // Only loopback is listened on: from another machine the page is reached
 // through ssh -L.
 func TestLoopbackListen(t *testing.T) {
@@ -256,7 +341,8 @@ func serving(t *testing.T, f *fixture, with func(url string), args ...string) in
 // command line. The file is gone when the server ends.
 func TestMonitorServeOpensAFileNotTheURL(t *testing.T) {
 	f := monitorWorld(t)
-	open := filepath.Join(f.home, ".local", "state", "claude-profile", "monitor-open.html")
+	// Named for the process: two servers do not share one.
+	open := filepath.Join(f.home, ".local", "state", "claude-profile", "monitor-open-"+strconv.Itoa(os.Getpid())+".html")
 	var url, body, table, link string
 	var mode os.FileMode
 	code := serving(t, f, func(u string) {

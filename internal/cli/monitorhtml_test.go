@@ -2,19 +2,25 @@ package cli
 
 import (
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-// opened are the files xdg-open was run on.
+// opened are the files xdg-open was run on. It is started in a session of
+// its own (RunDetached): a browser it starts is not ended by the Ctrl-C
+// that ends monitor --serve, and through Run it would be.
 func opened(f *fixture) []string {
 	f.runMu.Lock()
 	defer f.runMu.Unlock()
-	var out []string
 	for _, argv := range f.runs {
+		if len(argv) > 0 && filepath.Base(argv[0]) == "xdg-open" {
+			f.t.Errorf("xdg-open was run in claude-profile's own process group: %q", argv)
+		}
+	}
+	var out []string
+	for _, argv := range f.detached {
 		if len(argv) > 0 && filepath.Base(argv[0]) == "xdg-open" {
 			out = append(out, strings.Join(argv[1:], " "))
 		}
@@ -132,13 +138,7 @@ func TestMonitorHTMLOpenFails(t *testing.T) {
 			f.d.LookPath = func(name string) (string, error) { return "", errors.New("not found") }
 		},
 		"fails": func(f *fixture) {
-			run := f.d.Run
-			f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
-				if filepath.Base(argv[0]) == "xdg-open" {
-					return errors.New("exit status 3")
-				}
-				return run(argv, env, stdin, stdout, stderr)
-			}
+			f.d.RunDetached = func(argv, env []string) error { return errors.New("exit status 3") }
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -72,14 +72,16 @@ var openWait = 3 * time.Second
 
 // openInBrowser opens the file at path in the user's browser, with
 // xdg-open. Only ever a file: an address that holds a secret is not put
-// on a command line, which every user of the machine can read.
+// on a command line, which every user of the machine can read. It runs in
+// a session of its own: the browser it may start is not in this process's
+// group, so the Ctrl-C that ends monitor --serve does not end it.
 func openInBrowser(d Deps, path string) error {
 	opener, err := d.LookPath("xdg-open")
 	if err != nil {
 		return errors.New("there is no xdg-open")
 	}
 	done := make(chan error, 1)
-	go func() { done <- d.Run([]string{opener, path}, launch.EnvList(d.Env), nil, nil, nil) }()
+	go func() { done <- d.RunDetached([]string{opener, path}, launch.EnvList(d.Env)) }()
 	select {
 	case err := <-done:
 		if err != nil {

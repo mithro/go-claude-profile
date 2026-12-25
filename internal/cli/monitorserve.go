@@ -147,9 +147,11 @@ func (s *monitorServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // reading is the reading to show now, and whether it has the
 // transcripts: a new one when the last is a period old and none is being
-// made, else the last.
+// made, else the last. A reading that panics takes its request with it
+// and leaves the server as it was: the next request makes one.
 func (s *monitorServer) reading() (monitor.Snapshot, bool) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	switch {
 	case !s.have:
 		// Under the lock: it takes no time, and until it is made there
@@ -163,19 +165,36 @@ func (s *monitorServer) reading() (monitor.Snapshot, bool) {
 	case !s.busy && s.now().Sub(s.at) >= s.period:
 		s.busy = true
 		s.mu.Unlock()
-		s.fill()
-		s.mu.Lock()
+		// Locked again whatever fill does: the deferred Unlock needs it.
+		func() {
+			defer s.mu.Lock()
+			s.fill()
+		}()
 	}
-	defer s.mu.Unlock()
 	return s.snap, s.full
 }
 
-// fill makes a full reading; busy was set by whoever calls it.
+// fill makes a full reading; busy was set by whoever calls it, and is
+// cleared however the reading ends.
 func (s *monitorServer) fill() {
+	done := false
+	defer func() {
+		if !done {
+			s.mu.Lock()
+			s.busy = false
+			s.mu.Unlock()
+		}
+	}()
 	snap := s.read(false)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.snap, s.full, s.at, s.busy = snap, true, s.now(), false
+	s.snap, s.full, s.at, s.busy, done = snap, true, s.now(), false, true
+}
+
+// loopbackAddr reports whether a is a TCP address on loopback.
+func loopbackAddr(a net.Addr) bool {
+	tcp, ok := a.(*net.TCPAddr)
+	return ok && tcp.IP.IsLoopback()
 }
 
 // monitorServeContext is done when the server is to end: SIGINT or
@@ -219,6 +238,11 @@ func monitorServe(d Deps, w *world, read func(noTranscripts bool) monitor.Snapsh
 	if err != nil {
 		return fail(d, fmt.Errorf("cannot listen on %s: %w", listen, err))
 	}
+	// The name asked for is loopback; so must be what it resolved to.
+	if !loopbackAddr(ln.Addr()) {
+		ln.Close()
+		return fail(d, fmt.Errorf("%s is not on loopback here (it is %s): not listening", listen, ln.Addr()))
+	}
 	period := monitorFast
 	handler := &monitorServer{token: token, period: period, now: time.Now, read: read,
 		page: func(snap monitor.Snapshot, full bool) page.Page {
@@ -229,7 +253,8 @@ func monitorServe(d Deps, w *world, read func(noTranscripts bool) monitor.Snapsh
 			return p
 		}}
 	// No error log: a line of it could hold a request's path.
-	server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, ErrorLog: log.New(io.Discard, "", 0)}
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, WriteTimeout: time.Minute, IdleTimeout: 2 * time.Minute,
+		ErrorLog: log.New(io.Discard, "", 0)}
 	failed := make(chan error, 1)
 	go func() { failed <- server.Serve(ln) }()
 	ctx, stop := monitorServeContext()
@@ -243,7 +268,8 @@ func monitorServe(d Deps, w *world, read func(noTranscripts bool) monitor.Snapsh
 	// The one place the token is said.
 	fmt.Fprintln(d.Stdout, url)
 	if !noOpen {
-		open := filepath.Join(filepath.Dir(statePath), "monitor-open.html")
+		// Named for this process: two servers do not share one.
+		open := filepath.Join(filepath.Dir(statePath), fmt.Sprintf("monitor-open-%d.html", os.Getpid()))
 		var b bytes.Buffer
 		err := openPage.Execute(&b, url)
 		if err == nil {
