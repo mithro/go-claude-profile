@@ -78,14 +78,17 @@ func TestDoctorFailsOnANewConnector(t *testing.T) {
 	c.connectors = append(c.connectors, "Google Calendar")
 	got := f.doctorLines()
 	for _, want := range []string{
-		"FAIL  profile work config (work): 2 differences; to mend, run claude-profile apply work",
-		"      settings.json deniedMcpServers: lacks a member (from config work: claude_ai)",
-		`+  "serverName": "claude.ai Google Calendar"`,
-		"      claude.ai connector Google Calendar: not allowed by the config, and not denied: a session gets it (new on claude.ai since the last apply?)",
+		"FAIL  profile work config (work): 1 difference; to mend, run claude-profile apply work",
+		"      claude.ai connector Google Calendar: not allowed by the config, and not denied: a session gets it (new on claude.ai since the last apply?) (from config work: claude_ai)",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("doctor does not say %q:\n%s", want, got)
 		}
+	}
+	// The one connector is one difference: the entry that would deny it
+	// is not a second.
+	if strings.Contains(got, "deniedMcpServers") {
+		t.Errorf("doctor reports the connector twice:\n%s", got)
 	}
 	if code := f.run("claude-profile", "apply", "work"); code != exitOK {
 		t.Fatalf("apply: exit %d: %s", code, f.errb)

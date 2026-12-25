@@ -206,7 +206,6 @@ func TestForProfileAllowsADeniedOneAgain(t *testing.T) {
 }
 
 func TestApplyAndDiffConnectors(t *testing.T) {
-	denied := func(name string) []byte { return []byte("{\n  \"serverName\": \"claude.ai " + name + "\"\n}\n") }
 	e, dir := claudeAIProfile(t, `{"connectors": ["Claude Docs"], "synced_plugins": false}`, "", `{}`, "")
 	got, err := e.ForProfile(dir, []string{"Claude Docs", "Gmail"})
 	if err != nil {
@@ -216,12 +215,13 @@ func TestApplyAndDiffConnectors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// One difference for the connector, not a second for the entry of
+	// deniedMcpServers that would deny it.
 	expect(t, diffs,
-		Difference{Kind: KindSettings, Key: keyDenied, What: "lacks a member", Source: "config w: claude_ai", Want: denied("Gmail")},
 		Difference{Kind: KindSettings, Key: keySyncedPlugins, What: "missing", Source: "config w: claude_ai", Want: []byte("false\n")},
-		Difference{Kind: KindConnector, Key: "Gmail", What: "not allowed by the config, and not denied: a session gets it (new on claude.ai since the last apply?)"})
-	if !diffs[2].Mismatch() || diffs[2].Name() != "claude.ai connector Gmail" {
-		t.Errorf("connector difference: mismatch %v, name %q", diffs[2].Mismatch(), diffs[2].Name())
+		Difference{Kind: KindConnector, Key: "Gmail", What: "not allowed by the config, and not denied: a session gets it (new on claude.ai since the last apply?)", Source: "config w: claude_ai"})
+	if len(diffs) == 2 && (!diffs[1].Mismatch() || diffs[1].Name() != "claude.ai connector Gmail") {
+		t.Errorf("connector difference: mismatch %v, name %q", diffs[1].Mismatch(), diffs[1].Name())
 	}
 	if _, err := ApplyFiles(got, dir.Path, false); err != nil {
 		t.Fatal(err)
@@ -248,8 +248,44 @@ func TestApplyAndDiffConnectors(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect(t, diffs,
-		Difference{Kind: KindSettings, Key: keyDenied, What: "lacks a member", Source: "config w: claude_ai", Want: denied("Google Drive")},
-		Difference{Kind: KindConnector, Key: "Google Drive", What: "not allowed by the config, and not denied: a session gets it (new on claude.ai since the last apply?)"})
+		Difference{Kind: KindConnector, Key: "Google Drive", What: "not allowed by the config, and not denied: a session gets it (new on claude.ai since the last apply?)", Source: "config w: claude_ai"})
+}
+
+// A member that deniedMcpServers lacks for any other reason is reported as
+// the set's: one a listed file gives that is no claude.ai connector, one
+// for a connector the account is not known to have, and one with more in
+// it than the connector's name. A connector that a listed file denies and
+// the account has is the connector's one difference, from that file.
+func TestDiffOtherDeniedMembersAreStillReported(t *testing.T) {
+	denied := func(name string) []byte { return []byte("{\n  \"serverName\": \"" + name + "\"\n}\n") }
+	e, dir := claudeAIProfile(t, `{"connectors": ["Claude Docs"]}`,
+		`{"deniedMcpServers": [{"serverName": "other"}, {"serverName": "claude.ai Elsewhere"}, {"serverName": "claude.ai Gmail"},
+			{"serverName": "claude.ai Slack", "more": true}]}`, `{}`, "")
+	got, err := e.ForProfile(dir, []string{"Claude Docs", "Gmail", "Slack"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	diffs, err := Diff(got, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const file = "configs/w/settings.local.json"
+	expect(t, diffs,
+		Difference{Kind: KindSettings, Key: keyDenied, What: "lacks a member", Source: file, Want: denied("other")},
+		Difference{Kind: KindSettings, Key: keyDenied, What: "lacks a member", Source: file, Want: denied("claude.ai Elsewhere")},
+		Difference{Kind: KindSettings, Key: keyDenied, What: "lacks a member", Source: file,
+			Want: []byte("{\n  \"more\": true,\n  \"serverName\": \"claude.ai Slack\"\n}\n")},
+		Difference{Kind: KindConnector, Key: "Gmail", What: "not allowed by the config, and not denied: a session gets it (new on claude.ai since the last apply?)", Source: file},
+		Difference{Kind: KindConnector, Key: "Slack", What: "not allowed by the config, and not denied: a session gets it (new on claude.ai since the last apply?)"})
+	if len(diffs) == 5 && diffs[4].Source != "" {
+		t.Errorf("the connector Slack is said to be from %q", diffs[4].Source)
+	}
+	if _, err := ApplyFiles(got, dir.Path, false); err != nil {
+		t.Fatal(err)
+	}
+	if diffs, err := Diff(got, dir); err != nil || len(diffs) != 0 {
+		t.Errorf("after apply: %s, %v", show(diffs), err)
+	}
 }
 
 func TestDiffAllowedConnectorTheAccountLacks(t *testing.T) {

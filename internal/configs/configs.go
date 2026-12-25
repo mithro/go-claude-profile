@@ -619,14 +619,39 @@ func settingsDiffs(e *Expected, path string) (out []Difference, whole bool, err 
 		target, _ := os.Readlink(path)
 		out = append(out, Difference{Kind: KindSettings, Key: "(the file)", What: "a link to " + target + ", not a copy"})
 	}
+	connectors := connectorDiffs(e, have)
 	for _, d := range layers.Diff(e.Settings, have) {
+		// The entry that would deny a connector the profile gets and
+		// should not is that connector's difference, said once.
+		if i := deniesOneOf(connectors, d); i >= 0 {
+			connectors[i].Source = d.Source
+			continue
+		}
 		diff := Difference{Kind: KindSettings, Key: layers.Key(d.Path), What: d.What, Source: d.Source, Drift: d.What, Path: d.Path}
 		if !d.Secret {
 			diff.Have, diff.Want = pretty(d.Have), pretty(d.Want)
 		}
 		out = append(out, diff)
 	}
-	return append(out, connectorDiffs(e, have)...), true, nil
+	return append(out, connectors...), true, nil
+}
+
+// deniesOneOf is the index in connectors, the differences of connectorDiffs,
+// of the connector that is not denied and that d is the missing denial of:
+// the drift of a deniedMcpServers without the member that is that
+// connector's name and nothing more. -1 when d is anything else: another
+// key, another kind of member, or one for a connector with no difference
+// of its own.
+func deniesOneOf(connectors []Difference, d layers.Drift) int {
+	entry, _ := d.Want.(map[string]any)
+	server, _ := entry["serverName"].(string)
+	name, ok := strings.CutPrefix(server, config.ConnectorPrefix)
+	if d.What != layers.Lacks || !slices.Equal(d.Path, []string{keyDenied}) || len(entry) != 1 || !ok {
+		return -1
+	}
+	return slices.IndexFunc(connectors, func(c Difference) bool {
+		return c.Kind == KindConnector && c.What == notDenied && c.Key == name
+	})
 }
 
 // claudeMDDiff is how the CLAUDE.md at path differs from the expected one;

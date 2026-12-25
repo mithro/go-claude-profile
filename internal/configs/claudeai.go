@@ -221,6 +221,10 @@ func (e *Expected) limitConnectors(c *config.ClaudeAI) {
 	}
 }
 
+// notDenied is what is wrong with a connector the profile gets and should
+// not.
+const notDenied = "not allowed by the config, and not denied: a session gets it (new on claude.ai since the last apply?)"
+
 // connectorDiffs are the connectors of the profile's account that its
 // config does not allow and its settings (have) do not deny yet: a
 // session there gets them. Each is one added on claude.ai since the last
@@ -235,8 +239,7 @@ func connectorDiffs(e *Expected, have map[string]any) []Difference {
 	denied := DeniedConnectors(have)
 	for _, name := range e.AccountConnectors {
 		if !containsFold(e.ConnectorsAllowed, name) && !slices.Contains(denied, name) {
-			out = append(out, Difference{Kind: KindConnector, Key: name,
-				What: "not allowed by the config, and not denied: a session gets it (new on claude.ai since the last apply?)"})
+			out = append(out, Difference{Kind: KindConnector, Key: name, What: notDenied})
 		}
 	}
 	for _, name := range e.deniedButAllowed(have) {

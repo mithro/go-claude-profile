@@ -2237,15 +2237,12 @@ config gives now fails the check like any other key, with the diff. A
 connector of the account that the config does not allow and the profile
 does not deny yet, one added on claude.ai since the last `apply`, is a
 failure of its own: a session started in the profile gets it, which is
-what the list is there to stop. `apply` mends it.
+what the list is there to stop. It is said once, as the connector's, and
+not a second time as the entry `deniedMcpServers` lacks. `apply` mends it.
 
 ```
-FAIL  profile writing config (writing): 2 differences; to mend, run claude-profile apply writing (…)
-      settings.json deniedMcpServers: lacks a member (from config writing: claude_ai)
-        +{
-        +  "serverName": "claude.ai Gmail"
-        +}
-      claude.ai connector Gmail: not allowed by the config, and not denied: a session gets it (new on claude.ai since the last apply?)
+FAIL  profile writing config (writing): 1 difference; to mend, run claude-profile apply writing (…)
+      claude.ai connector Gmail: not allowed by the config, and not denied: a session gets it (new on claude.ai since the last apply?) (from config writing: claude_ai)
 ```
 
 A connector the config allows that the account does not have (a name
