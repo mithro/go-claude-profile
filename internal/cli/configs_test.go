@@ -1837,7 +1837,7 @@ func TestApplyRemovesAServerThatMustBeAbsent(t *testing.T) {
 	if want := []string{"mcp remove --scope user playwright-stealth"}; code != exitOK || !slices.Equal(c.calls, want) {
 		t.Errorf("exit %d, claude was run as %q, want %q: %s", code, c.calls, want, f.errb)
 	}
-	if want := "MCP server playwright-stealth: removed, the config does not give it; its definition is kept in " + kept + " (claude mcp add-json --scope user playwright-stealth puts it back from there)"; !strings.Contains(f.errb.String(), want) {
+	if want := "MCP server playwright-stealth: removed, configs/base/claude.host.json gives it as null; its definition is kept in " + kept + " (claude mcp add-json --scope user playwright-stealth puts it back from there)"; !strings.Contains(f.errb.String(), want) {
 		t.Errorf("stderr lacks %q:\n%s", want, f.errb)
 	}
 	if strings.Contains(f.out.String()+f.errb.String(), "s3cret") {

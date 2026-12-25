@@ -269,10 +269,14 @@ func TestInventoryJSON(t *testing.T) {
 		byName[name] = p
 	}
 	// Every list is there, and a list, for a profile with nothing.
-	for _, key := range []string{"plugins", "mcp_servers", "connectors", "skills", "notes", "other_differences"} {
+	for _, key := range []string{"plugins", "mcp_servers", "connectors", "skills", "other_differences"} {
 		if string(byName["bare"][key]) != "[]" {
 			t.Errorf("bare's %s: %s", key, byName["bare"][key])
 		}
+	}
+	var notes []string
+	if err := json.Unmarshal(byName["bare"]["notes"], &notes); err != nil || !slices.Equal(notes, []string{notLoggedIn}) {
+		t.Errorf("bare's notes: %s", byName["bare"]["notes"])
 	}
 	entryKeys := map[string][]string{
 		"plugins":     {"config", "id", "installed", "marketplace", "skills", "state", "version"},
@@ -864,5 +868,55 @@ func TestInventoryWithNoConfigRecorded(t *testing.T) {
 	}
 	if got := cells(t, f.out.String(), "work"); got["gone"]["work"] != "✗ stdio" || got["✗"]["work"] != "2" {
 		t.Errorf("table:\n%s", f.out)
+	}
+}
+
+// A profile that is not logged in is not checked, as doctor does not check
+// it: no thing of it is marked as a difference or an extra, in the table
+// and in the JSON, and the note is doctor's. Logged in, it is checked.
+func TestInventoryOfAProfileNotLoggedIn(t *testing.T) {
+	for name, recorded := range map[string]string{"with a config": `"config": "base"`, "with none": ``} {
+		t.Run(name, func(t *testing.T) {
+			f, _, _ := configsFixture(t)
+			f.config(`{"profiles": {"out": {` + recorded + `}}}`)
+			dir := f.profile("out", "")
+			f.write(filepath.Join(dir, ".claude.json"), `{"mcpServers": {"mine": {"command": "x"}}}`, 0o600)
+
+			f.run("claude-profile", "doctor")
+			if want := "note  profile out: " + notLoggedIn + "\n"; !strings.Contains(f.out.String(), want) {
+				t.Fatalf("doctor lacks %q:\n%s", want, f.out)
+			}
+			if code := f.run("claude-profile", "inventory", "out"); code != exitOK {
+				t.Fatalf("exit %d: %s", code, f.errb)
+			}
+			table, _, _ := strings.Cut(f.out.String(), "Totals")
+			if strings.ContainsAny(table, "✗+") || !strings.Contains(table, "mine") {
+				t.Errorf("the table marks an unchecked profile:\n%s", table)
+			}
+			if got := strings.Contains(table, "base (unchecked)"); got != (recorded != "") {
+				t.Errorf("the header says (unchecked): %v\n%s", got, table)
+			}
+			if want := "profile out: " + notLoggedIn + "\n"; !strings.Contains(f.errb.String(), want) {
+				t.Errorf("stderr lacks %q:\n%s", want, f.errb)
+			}
+			read := func() invProfile {
+				t.Helper()
+				f.run("claude-profile", "inventory", "--json", "out")
+				var out inventoryOutput
+				if err := json.Unmarshal(f.out.Bytes(), &out); err != nil || len(out.Profiles) != 1 {
+					t.Fatalf("%v:\n%s", err, f.out)
+				}
+				return out.Profiles[0]
+			}
+			p := read()
+			if len(p.OtherDifferences) != 0 || len(p.MCPServers) != 1 || p.MCPServers[0].Config != cfgUnchecked || !slices.Equal(p.Notes, []string{notLoggedIn}) {
+				t.Errorf("--json: %+v", p)
+			}
+
+			f.write(filepath.Join(dir, ".claude.json"), `{"oauthAccount": {"emailAddress": "o@example.com"}, "mcpServers": {"mine": {"command": "x"}}}`, 0o600)
+			if p := read(); len(p.OtherDifferences) == 0 || len(p.MCPServers) != 3 {
+				t.Errorf("logged in, it is not checked: %+v", p)
+			}
+		})
 	}
 }

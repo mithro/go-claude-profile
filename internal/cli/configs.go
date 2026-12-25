@@ -330,7 +330,11 @@ func applyConfig(d Deps, w *world, dir configs.Dir, e *configs.Expected, dryRun 
 			res.changes++
 			res.failures = append(res.failures, fmt.Sprintf("MCP server %s: not removed, its definition could not be kept first: %v", name, keepErr))
 		default:
-			run("MCP server "+name+": removed, the config does not give it; its definition is kept in "+kept+" (claude mcp add-json --scope user "+name+" puts it back from there)",
+			why := "the config does not give it"
+			if _, given := e.MCP[name]; given {
+				why = e.Global.Source([]string{"mcpServers", name}) + " gives it as null"
+			}
+			run("MCP server "+name+": removed, "+why+"; its definition is kept in "+kept+" (claude mcp add-json --scope user "+name+" puts it back from there)",
 				nil, name, "mcp", "remove", "--scope", "user", name)
 		}
 	}
@@ -721,6 +725,10 @@ func doctorConfigs(d Deps, w *world, mode string) (failed bool) {
 	return failed
 }
 
+// notLoggedIn is why doctor and inventory do not check a profile that is
+// not logged in.
+const notLoggedIn = "it is not logged in, so it is not checked; it can be applied only once it is logged in"
+
 // doctorProfile is doctorConfigs for one profile.
 func doctorProfile(d Deps, w *world, name, mode string) (failed bool) {
 	label := "FAIL"
@@ -748,7 +756,7 @@ func doctorProfile(d Deps, w *world, name, mode string) (failed bool) {
 		return failed
 	case p.Account == "":
 		// apply refuses it, so there is no command to give yet.
-		note("it is not logged in, so it is not checked; it can be applied only once it is logged in")
+		note("%s", notLoggedIn)
 		return failed
 	}
 	e, err := w.resolveFor(name, "")

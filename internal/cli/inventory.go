@@ -244,8 +244,9 @@ func diffConfig(d configs.Difference) string {
 // profileInventory is what p has, each thing with doctor's verdict on it
 // against p's config and the settings files it lists. It runs nothing: the
 // claude.ai connectors are those Claude Code last recorded
-// (configs.ForProfile with none reported). A config or a file that cannot
-// be used leaves p unchecked, and a note says why.
+// (configs.ForProfile with none reported). A profile that is not logged in
+// is unchecked, as in doctor, and so is one with a config or a file that
+// cannot be used; a note says why.
 func profileInventory(w *world, p profile.Profile) invProfile {
 	inv := inventory.Read(p, w.home)
 	out := invProfile{Profile: p.Name, Account: p.Account, Config: w.cfg.ProfileConf(p.Name).Config,
@@ -255,7 +256,11 @@ func profileInventory(w *world, p profile.Profile) invProfile {
 		out.Notes = []string{}
 	}
 	e, diffs, why := checkAgainst(w, p, out.Config)
-	if why != "" {
+	switch why {
+	case "":
+	case notLoggedIn: // as doctor says it
+		out.Notes = append(out.Notes, why)
+	default:
 		out.Notes = append(out.Notes, fmt.Sprintf("not checked against %s: %s", whatOf(out.Config), why))
 	}
 	out.checked = e != nil
@@ -282,6 +287,9 @@ func checkAgainst(w *world, p profile.Profile, name string) (*configs.Expected, 
 			return nil, nil, ""
 		}
 		return nil, nil, fmt.Sprintf("the profile is %s, and has no config", profile.ReservedNote)
+	}
+	if p.Account == "" {
+		return nil, nil, notLoggedIn
 	}
 	e, err := w.resolveFor(p.Name, name)
 	if err != nil {
