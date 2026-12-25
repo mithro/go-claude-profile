@@ -13,6 +13,13 @@ import (
 // recorded gets.
 const DefaultConfigName = "base"
 
+// remoteName is the Remote Control profile's name, and the config whose
+// files it gets when it has no config recorded, in place of
+// DefaultConfigName: it is managed apart from the others (the owner), so it
+// has nothing of theirs unless its entry or a link says so. It is told by its
+// name only until profiles have kinds (the later design of managed services).
+const remoteName = "rc"
+
 // Lists is what a profile's managed files are read from.
 type Lists struct {
 	Config   string   // the config whose own keys apply: "" for none
@@ -33,6 +40,9 @@ func (f *File) ListsFor(profile, configName string) Lists {
 	}
 	if configName == "" {
 		configName = DefaultConfigName
+		if profile == remoteName {
+			configName = remoteName
+		}
 	}
 	// As the file spells it: the config's directory has one name.
 	configName = f.ConfigKey(configName)

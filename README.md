@@ -1594,6 +1594,9 @@ with a token in it belongs in a `local` file.
   **not** those of `configs/base` as well. To share a file, link it
   (`configs/work/settings.base.json` → `../base/settings.base.json`), or
   list it.
+- **The profile `rc`** (the [Remote Control
+  server's](#a-remote-control-server)) with no config recorded gets the files
+  of `configs/rc`, not those of `configs/base`.
 
 **A list of your own** goes in the profile's entry, and takes the place of
 the whole built-in one:
@@ -2666,9 +2669,10 @@ hourly, after whatever installs a new Claude Code.
 1. The profile is brought to its config and [settings
    files](#the-settings-files), as `claude-profile apply PROFILE` does,
    whether or not a config is recorded for it (skipped when nothing is
-   managed in it). With none recorded the files are those of
-   `configs/base`: record a config of its own, `rc` say, for a profile that
-   is not to have them.
+   managed in it). With none recorded, a profile called `rc` gets the files
+   of `configs/rc`, and none of `configs/base`; any other gets those of
+   `configs/base`, so record a config of its own for one that is not to have
+   them.
 2. Its plugins are updated, as `claude-profile plugins update PROFILE`
    does. Sessions started after this get both.
 3. A server that is out of date is restarted: at once when all of its
@@ -2807,7 +2811,7 @@ the command wrote.
 | `session_limits` | Limits for every session's scope. | `MemoryHigh=6G`, `MemoryMax=8G`, `MemorySwapMax=2G`, `TasksMax=4096` |
 | `profiles.<name>.account` | The account this profile should be logged into; a mismatch is a warning (a launch) or a failure (`doctor`), and `new` refuses a login into another. | none |
 | `default_config` | The [config](#configs) a new profile starts with when there is none with its name or its account's address. | none (`new` needs `--config`) |
-| `profiles.<name>.config` | The [config](#configs) the profile was made from; `doctor` compares the profile with it. Written by `new` and `apply --config`. Not for `default` (`~/.claude`). | none (the files of `configs/base` are used) |
+| `profiles.<name>.config` | The [config](#configs) the profile was made from; `doctor` compares the profile with it. Written by `new` and `apply --config`. Not for `default` (`~/.claude`). | none (the files of `configs/base` are used; for `rc`, those of `configs/rc`) |
 | `profiles.<name>.settings_files`<br>`profiles.<name>.global_files` | The profile's [settings files](#the-settings-files) for `settings.json` and for `.claude.json`, in order. Not for `default`. | the six built in |
 | `profiles.<name>.claude_md` | The file the profile's `CLAUDE.md` is a copy of; `""` for none. Not for `default`. | `configs/CONFIG/CLAUDE.md` |
 | `configs.<name>` | A [config](#configs): `plugins`, `links`, `claude_ai` (`connectors`, `synced_plugins`), `exact`, `trusted_folders`, `account`. The name is one a profile can have. | `clean` is built in |
@@ -3251,7 +3255,7 @@ What behaves differently:
   files name and leaves the rest. Something an earlier `apply` put there,
   a link included, stays until a file gives it as `null` or you remove it.
 - `doctor` checks profiles with no config recorded too, against the files
-  of `configs/base`.
+  of `configs/base` (of `configs/rc` for the profile `rc`).
 - `list --json` gives each of `configs` as `{"name"}`; it had `from` too.
 
 ### Upgrading: launch presets and setups

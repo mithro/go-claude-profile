@@ -60,6 +60,46 @@ func TestListsNoConfigRecorded(t *testing.T) {
 	}
 }
 
+// The Remote Control profile has a config of its own without a record of it:
+// it gets nothing of base's unless its entry says so.
+func TestListsRemoteControl(t *testing.T) {
+	own := Lists{
+		Settings: six("rc", "rc", "settings"),
+		Global:   six("rc", "rc", "claude"),
+		ClaudeMD: "configs/rc/CLAUDE.md",
+	}
+	named := own
+	named.Config = "rc"
+	base := Lists{
+		Config:   "base",
+		Settings: six("base", "rc", "settings"),
+		Global:   six("base", "rc", "claude"),
+		ClaudeMD: "configs/base/CLAUDE.md",
+	}
+	for name, tc := range map[string]struct {
+		config, given string
+		want          Lists
+	}{
+		"nothing recorded":           {`{"configs": {"base": {}}}`, "", own},
+		"an entry without a config":  {`{"configs": {"base": {}}, "profiles": {"rc": {"account": "a@example.com"}}}`, "", own},
+		"a config called rc":         {`{"configs": {"base": {}, "rc": {}}}`, "", named},
+		"base recorded":              {`{"configs": {"base": {}}, "profiles": {"rc": {"config": "base"}}}`, "", base},
+		"base given":                 {`{"configs": {"base": {}}}`, "base", base},
+		"default_config is not used": {`{"configs": {"base": {}}, "default_config": "base"}`, "", own},
+	} {
+		t.Run(name, func(t *testing.T) {
+			checkLists(t, mustLoad(t, map[string]string{LocalFile: tc.config}).ListsFor("rc", tc.given), tc.want)
+		})
+	}
+	// Another profile is as it was, a config called rc or not.
+	f := mustLoad(t, map[string]string{LocalFile: `{"configs": {"rc": {}}}`})
+	checkLists(t, f.ListsFor("rc2", ""), Lists{
+		Settings: six("base", "rc2", "settings"),
+		Global:   six("base", "rc2", "claude"),
+		ClaudeMD: "configs/base/CLAUDE.md",
+	})
+}
+
 func TestListsGivenConfigWins(t *testing.T) {
 	f := mustLoad(t, map[string]string{LocalFile: `{"profiles": {"p": {"config": "a"}}, "configs": {"a": {}, "b": {}}}`})
 	checkLists(t, f.ListsFor("p", "b"), Lists{
