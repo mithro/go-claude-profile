@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -434,7 +435,13 @@ func listOf(lists config.Lists, kind layers.Kind) []string {
 // listedPath is the one path of a listed file, under whatever name it is
 // listed: with every link followed, whether or not anything is there.
 func (w *world) listedPath(name string) (string, error) {
-	path, err := configs.RealPath(layers.Path(w.cfg.Dir, w.home, name))
+	// layers.Path has taken any .. out as text, which is how Load reads the
+	// name too, so there is one reading of it.
+	plain, err := filepath.Abs(layers.Path(w.cfg.Dir, w.home, name))
+	if err != nil {
+		return "", err
+	}
+	path, err := configs.RealPath(plain)
 	if err != nil {
 		return "", fmt.Errorf("%s cannot be followed: %w", name, err)
 	}
@@ -458,59 +465,110 @@ func (w *world) indexOf(list []string, path string) (int, error) {
 // profile's directory.
 var profileFiles = []string{"settings.json", "settings.local.json", ".claude.json", ".credentials.json"}
 
+// readings are the places that path, as HOME or the configuration has it, may
+// mean. With a .. after a link in it there are two: claude-profile takes the
+// .. out as text (filepath.Join, filepath.Clean) before it asks for anything
+// in the directory, and the kernel, which is asked by Claude Code for the path
+// as it is written, goes up from where the link leads. One that is not a
+// whole path starts at the working directory. They are not yet followed:
+// RealPath does that, and nothing else may.
+func readings(path string) ([]string, error) {
+	if !filepath.IsAbs(path) {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return nil, err
+		}
+		path = cwd + "/" + path
+	}
+	if clean := filepath.Clean(path); clean != path {
+		return []string{path, clean}, nil
+	}
+	return []string{path}, nil
+}
+
+// below is what follows dir in path, which are both a RealPath, when path is
+// in dir at any depth, and not dir itself.
+func below(dir, path string) (rest string, ok bool) {
+	rest, ok = strings.CutPrefix(path, strings.TrimSuffix(dir, "/")+"/")
+	return rest, ok && rest != ""
+}
+
 // notAProfiles is an error when the file at path (a listedPath), which a
 // list has as name, is anywhere in a profile's directory, or is a .claude.json
 // of the home folder's. A list may name one, but only apply writes there, and
 // nothing does in ~/.claude. Every ~/.claude-<name> counts, one that is not
 // there yet too: a profile made later would own what is in it. So does the
 // directory that one of them is a link to, and what a link in the place of
-// one of a profile's profileFiles leads to, there or not.
+// one of a profile's profileFiles leads to, there or not. The home folder and
+// an extra_profiles directory count under each of their readings.
 func (w *world) notAProfiles(name, path string) error {
 	refused := fmt.Errorf("%s leads to %s, which is a profile's own: import does not write there", name, w.tilde(path))
-	home, err := configs.RealPath(w.home)
-	if err != nil {
-		return err
-	}
-	if rest, ok := strings.CutPrefix(path, home+"/"); ok {
-		top, _, inside := strings.Cut(rest, "/")
-		if inside && (top == ".claude" || strings.HasPrefix(top, ".claude-")) || !inside && strings.HasPrefix(top, ".claude.json") {
-			return refused
-		}
-	}
-	entries, err := os.ReadDir(home)
-	if err != nil {
-		return err
-	}
-	dirs := []string{filepath.Join(home, ".claude")}
-	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), ".claude-") {
-			dirs = append(dirs, filepath.Join(home, e.Name()))
-		}
-	}
-	for _, dir := range w.cfg.ExtraProfiles {
-		dirs = append(dirs, dir)
-	}
-	// is reports whether path is what a path of a profile's leads to, or with
-	// inside is in it. A loop of links leads nowhere.
-	is := func(of string, inside bool) (bool, error) {
-		real, err := configs.RealPath(of)
+	// leadsTo is where a path of a profile's leads; ok is false for a loop of
+	// links, which leads nowhere.
+	leadsTo := func(of string) (string, bool, error) {
+		at, err := configs.RealPath(of)
 		switch {
 		case errors.Is(err, syscall.ELOOP):
-			return false, nil
+			return "", false, nil
 		case err != nil:
-			return false, fmt.Errorf("%s cannot be followed, so there is no telling whether %s is a profile's own: %w", w.tilde(of), name, err)
+			return "", false, fmt.Errorf("%s cannot be followed, so there is no telling whether %s is a profile's own: %w", w.tilde(of), name, err)
 		}
-		return real == path || inside && strings.HasPrefix(path, real+"/"), nil
+		return at, true, nil
 	}
-	if found, err := is(filepath.Join(home, ".claude.json"), false); err != nil || found {
-		return cmp.Or(err, refused)
+	homes, err := readings(w.home)
+	if err != nil {
+		return err
 	}
-	for _, dir := range dirs {
-		if found, err := is(dir, true); err != nil || found {
+	// The directories of the profiles, as they are written.
+	var dirs []string
+	for _, written := range homes {
+		home, err := configs.RealPath(written)
+		if err != nil {
+			return err
+		}
+		if rest, ok := below(home, path); ok {
+			top, _, inside := strings.Cut(rest, "/")
+			if inside && (top == ".claude" || strings.HasPrefix(top, ".claude-")) || !inside && strings.HasPrefix(top, ".claude.json") {
+				return refused
+			}
+		}
+		if at, ok, err := leadsTo(filepath.Join(home, ".claude.json")); err != nil || ok && at == path {
 			return cmp.Or(err, refused)
 		}
+		dirs = append(dirs, filepath.Join(home, ".claude"))
+		entries, err := os.ReadDir(home)
+		// Only claude-profile's reading of HOME need be there.
+		if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+			return err
+		}
+		for _, e := range entries {
+			if strings.HasPrefix(e.Name(), ".claude-") {
+				dirs = append(dirs, filepath.Join(home, e.Name()))
+			}
+		}
+	}
+	for _, extra := range slices.Sorted(maps.Keys(w.cfg.ExtraProfiles)) {
+		written, err := readings(w.cfg.ExtraProfiles[extra])
+		if err != nil {
+			return err
+		}
+		dirs = append(dirs, written...)
+	}
+	for _, dir := range dirs {
+		// A file, or a link to one, is no directory, whatever its name.
+		if info, err := os.Stat(dir); err == nil && !info.IsDir() {
+			continue
+		}
+		// Only what is in the directory is the profile's: the place itself,
+		// when a link leads to it, may be any file's.
+		if at, ok, err := leadsTo(dir); err != nil {
+			return err
+		} else if _, in := below(at, path); ok && in {
+			return refused
+		}
 		for _, file := range profileFiles {
-			if found, err := is(dir+"/"+file, false); err != nil || found {
+			// Not filepath.Join, which would take a .. out of dir as text.
+			if at, ok, err := leadsTo(dir + "/" + file); err != nil || ok && at == path {
 				return cmp.Or(err, refused)
 			}
 		}
@@ -552,9 +610,17 @@ func (w *world) writeImport(d Deps, f *importFile) error {
 // to it is. A link on the way to the home folder does not count, as all there
 // is in it is reached through that.
 func (w *world) throughLink(name, path string) (bool, error) {
-	plain := layers.Path(w.cfg.Dir, w.home, name)
-	if rest, ok := strings.CutPrefix(plain, w.home+"/"); ok {
-		home, err := configs.RealPath(w.home)
+	plain, err := filepath.Abs(layers.Path(w.cfg.Dir, w.home, name))
+	if err != nil {
+		return false, err
+	}
+	// The home folder as layers.Path has it: with any .. taken out as text.
+	clean, err := filepath.Abs(w.home)
+	if err != nil {
+		return false, err
+	}
+	if rest, ok := strings.CutPrefix(plain, clean+"/"); ok {
+		home, err := configs.RealPath(clean)
 		if err != nil {
 			return false, err
 		}
