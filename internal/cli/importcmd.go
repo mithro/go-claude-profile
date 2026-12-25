@@ -425,38 +425,66 @@ func (w *world) listedPath(name string) string {
 var profileFiles = []string{"settings.json", "settings.local.json", ".claude.json", ".credentials.json"}
 
 // notAProfiles is an error when the file at path (a listedPath), which a
-// list has as name, is one of Claude Code's own in a profile, there or not,
-// or what one of them is a link to. A list may name it, but only apply
-// writes there, and nothing does in ~/.claude. Every directory that may be a
-// profile counts, one that ignore_profiles names or that has no login too.
+// list has as name, is anywhere in a profile's directory, or is a .claude.json
+// of the home folder's. A list may name one, but only apply writes there, and
+// nothing does in ~/.claude. Every ~/.claude-<name> counts, one that is not
+// there yet too: a profile made later would own what is in it. So does the
+// directory that one of them is a link to, and what a link in the place of
+// one of a profile's profileFiles leads to, there or not.
 func (w *world) notAProfiles(name, path string) error {
-	refused := fmt.Errorf("%s leads to %s, which is Claude Code's own file: import does not write there", name, w.tilde(path))
-	if profile.InsideDesktop(w.home, path) {
-		return refused
+	refused := fmt.Errorf("%s leads to %s, which is a profile's own: import does not write there", name, w.tilde(path))
+	home := profile.RealPath(w.home)
+	if rest, ok := strings.CutPrefix(path, home+"/"); ok {
+		top, _, inside := strings.Cut(rest, "/")
+		if inside && (top == ".claude" || strings.HasPrefix(top, ".claude-")) || !inside && strings.HasPrefix(top, ".claude.json") {
+			return refused
+		}
 	}
-	own := []string{filepath.Join(w.home, ".claude.json")}
-	add := func(dir string) {
+	entries, err := os.ReadDir(home)
+	if err != nil {
+		return err
+	}
+	dirs := []string{filepath.Join(home, ".claude")}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".claude-") {
+			dirs = append(dirs, filepath.Join(home, e.Name()))
+		}
+	}
+	for _, dir := range w.cfg.ExtraProfiles {
+		dirs = append(dirs, dir)
+	}
+	own := []string{filepath.Join(home, ".claude.json")}
+	for _, dir := range dirs {
+		if strings.HasPrefix(path, linkTarget(dir)+"/") {
+			return refused
+		}
 		for _, file := range profileFiles {
 			own = append(own, filepath.Join(dir, file))
 		}
 	}
-	add(filepath.Join(w.home, ".claude"))
-	entries, err := os.ReadDir(w.home)
-	if err != nil {
-		return err
-	}
-	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), ".claude-") {
-			add(filepath.Join(w.home, e.Name()))
-		}
-	}
-	for _, dir := range w.cfg.ExtraProfiles {
-		add(dir)
-	}
-	if slices.ContainsFunc(own, func(file string) bool { return profile.RealPath(file) == path }) {
+	if slices.ContainsFunc(own, func(file string) bool { return linkTarget(file) == path }) {
 		return refused
 	}
 	return nil
+}
+
+// linkTarget is the path that the link at path leads to in the end, also when
+// nothing is there, which profile.RealPath does not follow a link to. It is
+// the real path of what is no link.
+func linkTarget(path string) string {
+	// As many links as the C library follows: more are a loop.
+	for range 40 {
+		path = filepath.Join(profile.RealPath(filepath.Dir(path)), filepath.Base(path))
+		target, err := os.Readlink(path)
+		if err != nil {
+			break
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(path), target)
+		}
+		path = target
+	}
+	return path
 }
 
 // writeImport writes the file, and makes its directory if need be. When a
