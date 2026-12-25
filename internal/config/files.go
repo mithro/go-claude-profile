@@ -93,7 +93,7 @@ func load(base, host, local, localName, home string) (*File, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", whole(filepath.Dir(base), read), err)
 	}
-	f.Dir = filepath.Dir(base)
+	f.Dir, f.anyFile = filepath.Dir(base), len(read) > 0
 	old := filepath.Join(f.Dir, OldFile)
 	if _, err := os.Lstat(old); err == nil {
 		f.OldFile = old

@@ -137,6 +137,18 @@ type File struct {
 	Dir string `json:"-"`
 	// OldFile is the path of a config.json found there, "" for none.
 	OldFile string `json:"-"`
+	// anyFile records that one of the three files is there.
+	anyFile bool
+}
+
+// OldFileWarning says that the one configuration file there is, is the old
+// one, which nothing reads: all it sets is as if it were not set. "" when
+// there is no such file, or one of the three that are read is there too.
+func (f *File) OldFileWarning() string {
+	if f.OldFile == "" || f.anyFile {
+		return ""
+	}
+	return f.OldFile + " is no longer read and there is no " + LocalFile + ": running on defaults (see Upgrading in the README)"
 }
 
 // ConfiguredLimits names, as config keys and sorted, the non-empty limits

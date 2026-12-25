@@ -258,3 +258,31 @@ func TestLoadMergesAnAccountWhateverTheCaseOfItsKey(t *testing.T) {
 		t.Errorf("colour = %+v", c)
 	}
 }
+
+// With the old file alone, everything it says is lost to the defaults: that
+// is worth a warning. With any of the three files it is not.
+func TestOldFileWarning(t *testing.T) {
+	for name, tc := range map[string]struct {
+		files map[string]string
+		warns bool
+	}{
+		"nothing":              {nil, false},
+		"the old file":         {map[string]string{OldFile: `{}`}, true},
+		"the old file, broken": {map[string]string{OldFile: `{`}, true},
+		"beside the base":      {map[string]string{OldFile: `{}`, BaseFile: `{}`}, false},
+		"beside the host's":    {map[string]string{OldFile: `{}`, HostFile: `{}`}, false},
+		"beside the local":     {map[string]string{OldFile: `{}`, LocalFile: `{}`}, false},
+		"the local alone":      {map[string]string{LocalFile: `{}`}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := mustLoad(t, tc.files)
+			want := ""
+			if tc.warns {
+				want = filepath.Join(f.Dir, OldFile) + " is no longer read and there is no config.local.json: running on defaults (see Upgrading in the README)"
+			}
+			if got := f.OldFileWarning(); got != want {
+				t.Errorf("got  %q\nwant %q", got, want)
+			}
+		})
+	}
+}

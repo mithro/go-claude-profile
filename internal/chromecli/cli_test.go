@@ -322,3 +322,40 @@ func TestListIgnoresARelativeXDGConfigHome(t *testing.T) {
 		t.Errorf("user-data-dirs %q, want %s and not the one under relcfg", paths, nested)
 	}
 }
+
+// With only a config.json of before, no Chrome it names is known: the
+// commands that read the configuration say so. Completion does not, and nor
+// does the guard, which Claude Code runs at each call and which reads it only
+// for names.
+func TestOldFileAloneIsWarnedOf(t *testing.T) {
+	const event = `{"hook_event_name": "PreToolUse", "session_id": "s-1", "tool_name": "mcp__claude-in-chrome__navigate"}`
+	for _, tc := range []struct {
+		args []string
+		want bool
+	}{
+		{[]string{"status"}, true},
+		{[]string{"stop", "work"}, true},
+		{[]string{"__complete", "--", "claude-chrome", "stop", ""}, false},
+		{[]string{"guard"}, false},
+		{[]string{"version"}, false},
+	} {
+		f := newFixture(t)
+		f.launchDeps(event)
+		dir := filepath.Join(f.home, ".config", "claude-profile")
+		f.write(filepath.Join(dir, "config.json"), `{"chromes": {"work": {"account": "a@example.com"}}}`)
+		warning := "claude-chrome: warning: " + filepath.Join(dir, "config.json") +
+			" is no longer read and there is no config.local.json: running on defaults (see Upgrading in the README)\n"
+		f.run(tc.args...)
+		want := 0
+		if tc.want {
+			want = 1
+		}
+		if got := strings.Count(f.errb.String(), warning); got != want {
+			t.Errorf("%q: the warning is there %d times, want %d:\n%s", tc.args, got, want, f.errb)
+		}
+		f.write(filepath.Join(dir, "config.local.json"), `{}`)
+		if f.run(tc.args...); strings.Contains(f.errb.String(), "no longer read") {
+			t.Errorf("%q with config.local.json: %s", tc.args, f.errb)
+		}
+	}
+}

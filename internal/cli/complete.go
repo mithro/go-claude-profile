@@ -85,7 +85,10 @@ type liveSource struct {
 	w      *world
 }
 
-func newLiveSource(d Deps, only string) *liveSource { return &liveSource{d: d, only: only} }
+func newLiveSource(d Deps, only string) *liveSource {
+	d.oldFile = nil // a Tab shows no warning
+	return &liveSource{d: d, only: only}
+}
 
 func (s *liveSource) world() *world {
 	if !s.loaded {

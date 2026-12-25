@@ -109,6 +109,9 @@ func NewLauncher(d Deps) (*launcher.Launcher, error) {
 	if err != nil {
 		return nil, err
 	}
+	if warning := cfg.OldFileWarning(); warning != "" {
+		fmt.Fprintf(d.Stderr, "%s: warning: %s\n", toolName, warning)
+	}
 	return newLauncher(d, cfg)
 }
 

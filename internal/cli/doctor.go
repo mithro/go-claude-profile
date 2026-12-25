@@ -41,6 +41,7 @@ func cmdDoctor(args []string, d Deps) int {
 	if !slices.Contains([]string{"fail", "warn", "skip"}, *configsMode) {
 		return fail(d, usage.Errorf("--configs is fail, warn or skip, not %q", *configsMode))
 	}
+	d.oldFile = nil // a check of its own, below, says it
 	w, err := load(d)
 	var cerr configError
 	switch {

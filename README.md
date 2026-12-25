@@ -3134,7 +3134,9 @@ pictures of each in a terminal, see
 now [three files](#configuration), and a config's settings are [files of
 their own](#configs). No command converts the old file: write the new ones
 by hand, once on each host. Until the old file is gone, `doctor` fails with
-one line that says so. An older claude-profile reads only `config.json`, so
+one line that says so. While none of the three is there, everything runs on
+the defaults, and the commands that read the configuration warn of it on
+stderr. An older claude-profile reads only `config.json`, so
 upgrade a host first and then change its files over.
 
 | In the old `config.json` | Now |
