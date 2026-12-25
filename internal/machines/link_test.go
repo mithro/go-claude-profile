@@ -524,3 +524,71 @@ func TestLinksDoNotWaitForEachOther(t *testing.T) {
 	close(block)
 	a.Close()
 }
+
+// A program that is told to end while it writes, and writes on before it
+// goes: the link reads what it says to the end, so that the program can
+// go, and Close comes back.
+func TestLinkCloseWhileTheProgramWrites(t *testing.T) {
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	errR, errW := io.Pipe()
+	ended := make(chan error, 1)
+	started := make(chan struct{})
+	var kill sync.Once
+	o := Options{Start: func(argv []string) (*Proc, error) {
+		close(started)
+		return &Proc{Stdin: inW, Stdout: outR, Stderr: errR,
+			Wait: func() error { return <-ended },
+			Kill: func() {
+				kill.Do(func() {
+					inR.Close()
+					go func() {
+						// Its last words, written whether or not anyone
+						// reads them: only then does it end.
+						for i := 0; i < 3; i++ {
+							io.WriteString(outW, reading("late", true)+"\n")
+						}
+						io.WriteString(errW, "terminated\n")
+						outW.Close()
+						errW.Close()
+						ended <- errors.New("signal: terminated")
+					}()
+				})
+			}}, nil
+	}}
+	l := NewLink(entry, o)
+	<-started
+	go io.WriteString(outW, `{"claude_profile_report":1,"version":"x","host":"big"}`+"\n")
+	until(t, l, "connected", func(m monitor.Machine) bool { return m.State == monitor.MachineConnected })
+	done := make(chan struct{})
+	go func() { l.Close(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Close does not come back from a program that writes as it ends")
+	}
+}
+
+// A program that will not end at all does not hold Close for ever.
+func TestLinkCloseWhenTheProgramWillNotEnd(t *testing.T) {
+	old := closeWait
+	closeWait = 50 * time.Millisecond
+	defer func() { closeWait = old }()
+	_, inW := io.Pipe()
+	outR, _ := io.Pipe()
+	errR, _ := io.Pipe()
+	never := make(chan error)
+	started := make(chan struct{})
+	l := NewLink(entry, Options{Start: func(argv []string) (*Proc, error) {
+		close(started)
+		return &Proc{Stdin: inW, Stdout: outR, Stderr: errR, Wait: func() error { return <-never }, Kill: func() {}}, nil
+	}})
+	<-started
+	done := make(chan struct{})
+	go func() { l.Close(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Close waits for ever for a program that will not end")
+	}
+}

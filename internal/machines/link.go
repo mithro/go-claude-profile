@@ -27,6 +27,10 @@ const (
 	maxSaid = 200
 )
 
+// closeWait is how long a program that was told to end is waited for. One
+// that will not end is left behind: a link that is closed comes back.
+var closeWait = 5 * time.Second
+
 // Proc is a program started with pipes: the ssh of a link. Wait returns
 // when it has ended; Kill ends it, and may be called more than once.
 type Proc struct {
@@ -190,19 +194,16 @@ func (l *Link) serve(proc *Proc) (why string, read bool) {
 	if l.isClosed() {
 		proc.Kill()
 	}
+	// Everything it says is read, to the end: a program that is not read
+	// cannot write, and one that cannot write may never end.
 	lines := make(chan []byte)
-	quit := make(chan struct{})
 	go func() {
 		defer close(lines)
 		in := bufio.NewReader(proc.Stdout)
 		for {
 			line, err := in.ReadBytes('\n')
 			if len(bytes.TrimSpace(line)) > 0 {
-				select {
-				case lines <- line:
-				case <-quit:
-					return
-				}
+				lines <- line
 			}
 			if err != nil {
 				return
@@ -311,10 +312,29 @@ loop:
 			break loop
 		}
 	}
-	close(quit)
 	proc.Kill()
-	stderr := <-lastErr
-	werr := proc.Wait()
+	// What it still says is passed over, and its end is waited for, but
+	// not for ever: one that will not end is left behind.
+	type end struct {
+		stderr string
+		err    error
+	}
+	ended := make(chan end, 1)
+	go func() {
+		for range lines {
+		}
+		stderr := <-lastErr
+		ended <- end{stderr, proc.Wait()}
+	}()
+	stderr, werr := "", error(nil)
+	select {
+	case e := <-ended:
+		stderr, werr = e.stderr, e.err
+	case <-time.After(closeWait):
+		if reason == "" {
+			reason = "its ssh did not end when it was told to"
+		}
+	}
 	l.mu.Lock()
 	l.stdin, l.proc, l.asked = nil, nil, time.Time{}
 	l.mu.Unlock()
