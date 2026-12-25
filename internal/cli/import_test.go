@@ -293,19 +293,23 @@ func TestImportDriftNull(t *testing.T) {
 	}
 }
 
-// Nor can one inside a value: it is left out, and told of.
+// Nor can one that is an entry of an object merged entry by entry: it is left
+// out, and told of. Inside a value that is compared as it is written, a null
+// is a part of that value like any other.
 func TestImportNullsInside(t *testing.T) {
 	const line = " is null in the profile: not imported\n"
 	f := importFixture(t, `{}`,
-		`{"env": {"A": null, "B": "s3cret", "a.b": null}, "modelSettings": {"m": {"window": null}, "n": {"window": 1, "effort": null}},
-		  "permissions": {"allow": ["Z", null], "deny": []}, "statusLine": {"type": "x", "deep": {"y": null}},
-		  "sandbox": {"on": null, "deep": {"x": null}}, "hooks": {}}`,
+		`{"env": {"A": null, "B": "s3cret", "a.b": null}, "modelSettings": {"m": {"window": null}, "n": {"window": {"x": null}, "effort": null}},
+		  "permissions": {"allow": null, "deny": [], "ask": ["Z"]}, "statusLine": {"type": "x", "deep": {"y": null}, "list": [null]},
+		  "sandbox": {"on": null, "off": null}, "hooks": {"Stop": [{"matcher": null}]}}`,
 		`{"mcpServers": {"p": {"command": "s3cret", "env": {"T": null}}, "q": null}}`)
 	f.layer(workLocal, `{"env": {"A": "mine"}, "sandbox": {"on": true}}`)
-	f.imports(exitOK, "work", "settings:env", "settings:env", "settings:modelSettings", "settings:permissions", "settings:statusLine", "settings:hooks", "global:mcpServers")
-	f.holds(workLocal, `{"env": {"A": "mine", "B": "s3cret"}, "modelSettings": {"n": {"window": 1}},
-		"permissions": {"allow": ["Z"], "deny": []}, "statusLine": {"type": "x"}, "sandbox": {"on": true}, "hooks": {}}`)
-	f.holds(workGlobalLocal, `{"mcpServers": {"p": {"command": "s3cret"}}}`)
+	keys := []string{"settings:env", "settings:modelSettings", "settings:permissions", "settings:statusLine", "settings:hooks", "global:mcpServers"}
+	f.imports(exitOK, append([]string{"work", "settings:env"}, keys...)...)
+	f.holds(workLocal, `{"env": {"A": "mine", "B": "s3cret"}, "modelSettings": {"n": {"window": {"x": null}}},
+		"permissions": {"deny": [], "ask": ["Z"]}, "statusLine": {"type": "x", "deep": {"y": null}, "list": [null]},
+		"sandbox": {"on": true}, "hooks": {"Stop": [{"matcher": null}]}}`)
+	f.holds(workGlobalLocal, `{"mcpServers": {"p": {"command": "s3cret", "env": {"T": null}}}}`)
 	var got string
 	for _, l := range strings.SplitAfter(f.errb.String(), "\n") {
 		if strings.HasSuffix(l, line) {
@@ -314,23 +318,28 @@ func TestImportNullsInside(t *testing.T) {
 	}
 	if want := "settings:env.A" + line + `settings:env.a\.b` + line +
 		"settings:modelSettings.m.window" + line + "settings:modelSettings.n.effort" + line +
-		"settings:permissions.allow.1" + line + "settings:statusLine.deep.y" + line +
-		"global:mcpServers.p.env.T" + line + "global:mcpServers.q" + line; got != want {
+		"settings:permissions.allow" + line + "global:mcpServers.q" + line; got != want {
 		t.Errorf("stderr\n got %s\nwant %s", got, want)
 	}
 
 	// Nothing but nulls is as a null at the key itself.
-	before := f.tree(f.home)
+	own := filepath.Join(f.home, ".claude-work", "settings.json")
+	before := f.tree(own)
 	f.refusesImport(exitFail, []string{"work", "settings:model", "settings:sandbox"},
-		"settings:sandbox.deep.x"+line, "settings:sandbox.on"+line, "settings:sandbox has nothing but nulls in profile work", "work has no settings:model")
-	f.layer("configs/base/settings.base.json", `{"sandbox": null}`)
+		"settings:sandbox.off"+line, "settings:sandbox.on"+line, "settings:sandbox has nothing but nulls in profile work", "work has no settings:model")
+	f.layer(baseSettings, `{"sandbox": null, "statusLine": {"type": "old"}}`)
 	f.layer(workLocal, `{}`)
 	f.imports(exitOK, "--drift", "work")
 	if got := f.out.String(); !strings.Contains(got, "not imported: settings:sandbox has nothing but nulls in the profile") {
 		t.Errorf("stdout %q", got)
 	}
-	f.holds(workLocal, `{}`)
-	if own := filepath.Join(f.home, ".claude-work", "settings.json"); before[own] != f.tree(own)[own] {
+	f.holds(workLocal, `{"statusLine": {"type": "x", "deep": {"y": null}, "list": [null]}}`)
+	// What was imported is no longer a difference.
+	f.imports(exitOK, "--drift", "work")
+	if strings.Contains(f.out.String(), "statusLine") {
+		t.Errorf("imported again: %q", f.out)
+	}
+	if !maps.Equal(before, f.tree(own)) {
 		t.Error("the profile changed")
 	}
 }

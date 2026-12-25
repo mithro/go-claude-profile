@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/mithro/go-claude-profile/internal/config"
@@ -172,9 +171,10 @@ type importPlan struct {
 // holds: the values have, which the profile from has, merged into what the
 // file has by the rules the listed files are merged with. The lists are those
 // of the profile to. A key that cannot be imported is an error, and all of
-// them are told; but with drift a null is a note. A null inside a value is
-// left out: in a settings file it would say that the entry must be absent,
-// and the profile's does not. The plan has those also when there is an error.
+// them are told; but with drift a null is a note. A null that is an entry of
+// a value merged entry by entry is left out: in a settings file it would say
+// that the entry must be absent, and the profile's does not. The plan has
+// those also when there is an error.
 func (w *world) planImport(from, to string, lists config.Lists, keys []importKey, have map[layers.Kind]map[string]any, file string, drift bool) (*importPlan, error) {
 	plan := &importPlan{}
 	var errs []error
@@ -219,38 +219,29 @@ func (w *world) planImport(from, to string, lists config.Lists, keys []importKey
 	return plan, errors.Join(errs...)
 }
 
-// withoutNulls is a copy of the value v at key without the nulls in it, each
-// of which is told to found; the place in a list is a name in the key. What
-// has nothing left once they are out goes too: nil when that is v itself.
+// withoutNulls is the value v at key without the nulls that are entries of an
+// object merged entry by entry, each of which is told to found. An object
+// with nothing left once they are out goes too: nil when that is v itself.
+// Any other value is compared as it is written, and stays whole.
 func withoutNulls(key importKey, v any, found func(importKey)) any {
-	at := func(name string) importKey { return importKey{key.kind, append(slices.Clip(key.path), name)} }
-	switch v := v.(type) {
-	case nil:
+	if v == nil {
 		found(key)
-	case map[string]any:
-		out := map[string]any{}
-		for _, name := range slices.Sorted(maps.Keys(v)) {
-			if kept := withoutNulls(at(name), v[name], found); kept != nil {
-				out[name] = kept
-			}
-		}
-		if len(out) > 0 || len(v) == 0 {
-			return out
-		}
-	case []any:
-		out := []any{}
-		for i, member := range v {
-			if kept := withoutNulls(at(strconv.Itoa(i)), member, found); kept != nil {
-				out = append(out, kept)
-			}
-		}
-		if len(out) > 0 || len(v) == 0 {
-			return out
-		}
-	default:
+		return nil
+	}
+	object, ok := v.(map[string]any)
+	if !ok || len(object) == 0 || !layers.IsByEntry(key.kind, key.path) {
 		return v
 	}
-	return nil
+	out := map[string]any{}
+	for _, name := range slices.Sorted(maps.Keys(object)) {
+		if kept := withoutNulls(importKey{key.kind, append(slices.Clip(key.path), name)}, object[name], found); kept != nil {
+			out[name] = kept
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // layer is a settings file, called name, that has the key alone.
