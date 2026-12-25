@@ -465,12 +465,13 @@ func (w *world) indexOf(list []string, path string) (int, error) {
 // profile's directory.
 var profileFiles = []string{"settings.json", "settings.local.json", ".claude.json", ".credentials.json"}
 
-// readings are the places that path, as HOME has it, may mean. With a .. after a link in it there are two: claude-profile takes the
-// .. out as text (filepath.Join, filepath.Clean) before it asks for anything
-// in the directory, and the kernel, which is asked by Claude Code for the path
-// as it is written, goes up from where the link leads. One that is not a
-// whole path starts at the working directory. They are not yet followed:
-// RealPath does that, and nothing else may.
+// readings are the places that path, as HOME has it, may mean. With a ..
+// after a link in it there are two: claude-profile takes the .. out as text
+// (filepath.Join, filepath.Clean) before it asks for anything in the
+// directory, and the kernel, which is asked by Claude Code for the path as it
+// is written, goes up from where the link leads. One that is not a whole path
+// starts at the working directory. They are not yet followed: RealPath does
+// that, and nothing else may.
 func readings(path string) ([]string, error) {
 	if !filepath.IsAbs(path) {
 		cwd, err := os.Getwd()
