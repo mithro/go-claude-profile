@@ -67,3 +67,16 @@ func IsSet(kind Kind, path []string) bool {
 func IsByEntry(kind Kind, path []string) bool {
 	return ruleFor(kind, path) == byEntry
 }
+
+// Unit is the key nearest to path, at it or above it, that has a value of
+// its own to the merge rules: one that is replaced as a whole, a set, or an
+// object merged name by name that path itself names. A file that held only a
+// part of such a value would give that part for all of it.
+func Unit(kind Kind, path []string) []string {
+	for i := 1; i < len(path); i++ {
+		if ruleFor(kind, path[:i]) != byEntry {
+			return path[:i:i]
+		}
+	}
+	return path
+}

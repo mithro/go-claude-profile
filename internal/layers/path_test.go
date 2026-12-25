@@ -87,3 +87,35 @@ func TestGetSet(t *testing.T) {
 		}
 	}
 }
+
+func TestUnit(t *testing.T) {
+	for key, want := range map[string]string{
+		"settings:model":                       "model",
+		"settings:statusLine":                  "statusLine",
+		"settings:statusLine.command":          "statusLine",
+		"settings:statusLine.a.b":              "statusLine",
+		"settings:env":                         "env",
+		"settings:env.A":                       "env.A",
+		"settings:env.A.b":                     "env.A",
+		"settings:modelSettings.m":             "modelSettings.m",
+		"settings:modelSettings.m.window":      "modelSettings.m.window",
+		"settings:modelSettings.m.window.x":    "modelSettings.m.window",
+		"settings:permissions":                 "permissions",
+		"settings:permissions.allow":           "permissions.allow",
+		"settings:permissions.allow.0":         "permissions.allow",
+		"settings:hooks.PreToolUse.0.hooks":    "hooks.PreToolUse",
+		"settings:deniedMcpServers.0":          "deniedMcpServers",
+		"global:mcpServers":                    "mcpServers",
+		`global:mcpServers.my\.server`:         `mcpServers.my\.server`,
+		`global:mcpServers.my\.server.command`: `mcpServers.my\.server`,
+		"global:env.A":                         "env",
+	} {
+		kind, path, err := ParseKey(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := Key(Unit(kind, path)); got != want {
+			t.Errorf("Unit of %s is %s, want %s", key, got, want)
+		}
+	}
+}

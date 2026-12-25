@@ -212,14 +212,12 @@ func TestImportMissingKey(t *testing.T) {
 }
 
 // A null on the way to a key says that what is there must be absent: the key
-// imported overrides that. Anything else on the way is not replaced.
+// imported overrides that.
 func TestImportUnderANull(t *testing.T) {
-	f := importFixture(t, `{}`, `{"env": {"A": "1"}, "statusLine": {"type": "command"}}`, `{}`)
-	f.layer(workLocal, `{"env": null, "theme": "dark", "statusLine": "s3cret"}`)
+	f := importFixture(t, `{}`, `{"env": {"A": "1"}}`, `{}`)
+	f.layer(workLocal, `{"env": null, "theme": "dark"}`)
 	f.imports(exitOK, "work", "settings:env.A")
-	f.holds(workLocal, `{"env": {"A": "1"}, "theme": "dark", "statusLine": "s3cret"}`)
-	f.mode(workLocal, 0o644)
-	f.refusesImport(exitFail, []string{"work", "settings:statusLine.type"}, workLocal, "statusLine: not an object")
+	f.holds(workLocal, `{"env": {"A": "1"}, "theme": "dark"}`)
 }
 
 func TestImportDrift(t *testing.T) {
@@ -359,6 +357,130 @@ func TestImportUsage(t *testing.T) {
 	}
 	f.config(`{"profiles": {"work": {"settings_files": []}}}`)
 	f.refusesImport(exitUsage, []string{"work", "settings:model"}, "lists no settings files")
+}
+
+// says checks stdout and stderr of the last command, whole.
+func (f *fixture) says(stdout, stderr string) {
+	f.t.Helper()
+	if got := f.out.String(); got != stdout {
+		f.t.Errorf("stdout\n got %q\nwant %q", got, stdout)
+	}
+	if got := f.errb.String(); got != stderr {
+		f.t.Errorf("stderr\n got %q\nwant %q", got, stderr)
+	}
+}
+
+// A key below one that is one value to the merge rules imports all of that:
+// a part of it in a later file would take the place of the whole.
+func TestImportPartOfAValue(t *testing.T) {
+	f := importFixture(t, `{"statusLine": {"type": "command", "command": "old"}}`,
+		`{"statusLine": {"type": "command", "command": "new", "padding": 0}, "permissions": {"allow": ["A"]}}`,
+		`{"mcpServers": {"p": {"command": "srv", "env": {"TOKEN": "s3cret"}}}}`)
+	f.imports(exitOK, "work", "settings:statusLine.command", "settings:statusLine.type", "global:mcpServers.p.command")
+	f.says(workLocal+": settings:statusLine\n"+workGlobalLocal+": global:mcpServers.p\n",
+		"settings:statusLine.command is part of settings:statusLine, which is one value: all of settings:statusLine was imported\n"+
+			"settings:statusLine.type is part of settings:statusLine, which is one value: all of settings:statusLine was imported\n"+
+			"global:mcpServers.p.command is part of global:mcpServers.p, which is one value: all of global:mcpServers.p was imported\n")
+	f.holds(workLocal, `{"statusLine": {"type": "command", "command": "new", "padding": 0}}`)
+	f.holds(workGlobalLocal, `{"mcpServers": {"p": {"command": "srv", "env": {"TOKEN": "s3cret"}}}}`)
+	f.mode(workGlobalLocal, 0o600)
+
+	f.refusesImport(exitFail, []string{"work", "settings:statusLine.nope"}, "work has no settings:statusLine.nope")
+	f.refusesImport(exitUsage, []string{"work", "settings:model", "settings:permissions.allow.0"},
+		"settings:permissions.allow.0", "import settings:permissions.allow")
+}
+
+func TestImportTightensAFile(t *testing.T) {
+	f := importFixture(t, `{}`, `{"model": "sonnet", "env": {"TOKEN": "s3cret"}}`, `{}`)
+	f.layer(workLocal, `{"theme": "dark"}`)
+	f.imports(exitOK, "work", "settings:model")
+	f.mode(workLocal, 0o644)
+	f.says(workLocal+": settings:model\n", "")
+	f.imports(exitOK, "work", "settings:env.TOKEN")
+	f.mode(workLocal, 0o600)
+	f.says(workLocal+": settings:env.TOKEN\n",
+		workLocal+": its mode was 0644 and is now 0600, as what was written may hold a token\n")
+	f.holds(workLocal, `{"theme": "dark", "model": "sonnet", "env": {"TOKEN": "s3cret"}}`)
+	// Once is enough.
+	f.imports(exitOK, "work", "settings:env.TOKEN")
+	f.says(workLocal+": settings:env.TOKEN\n", "")
+}
+
+func TestImportATokenThroughALink(t *testing.T) {
+	f := importFixture(t, `{}`, `{"model": "sonnet", "env": {"TOKEN": "s3cret"}}`, `{}`)
+	checkout := filepath.Join(f.root, "checkout")
+	f.write(filepath.Join(checkout, "settings.base.json"), `{}`, 0o644)
+	if err := os.Remove(f.layerPath(baseSettings)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(checkout, "settings.base.json"), f.layerPath(baseSettings)); err != nil {
+		t.Fatal(err)
+	}
+	warning := func(file, target string) string {
+		return "claude-profile: warning: " + file + " is a link to " + filepath.Join(checkout, target) +
+			": what was written may hold a token; check it before it is committed\n"
+	}
+	f.imports(exitOK, "--file", baseSettings, "work", "settings:model")
+	f.says(baseSettings+": settings:model\n", "")
+	f.imports(exitOK, "--file", baseSettings, "work", "settings:env.TOKEN")
+	f.says(baseSettings+": settings:env.TOKEN\n", warning(baseSettings, "settings.base.json"))
+	f.mode(baseSettings, 0o644)
+
+	// A new file in a directory that is a link is in the checkout too.
+	if err := os.MkdirAll(f.layerPath("profiles"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(checkout, f.layerPath("profiles/work")); err != nil {
+		t.Fatal(err)
+	}
+	f.imports(exitOK, "work", "settings:env.TOKEN")
+	f.says(workLocal+": settings:env.TOKEN\n", warning(workLocal, "settings.local.json"))
+	f.mode(workLocal, 0o600)
+}
+
+// A home folder that is itself reached through a link makes no file a link.
+func TestImportWithALinkedHome(t *testing.T) {
+	f := importFixture(t, `{}`, `{"env": {"TOKEN": "s3cret"}}`, `{}`)
+	link := filepath.Join(f.root, "linked-home")
+	if err := os.Symlink(f.home, link); err != nil {
+		t.Fatal(err)
+	}
+	f.d.Env["HOME"], f.d.Env["XDG_CONFIG_HOME"] = link, filepath.Join(link, ".config")
+	f.imports(exitOK, "work", "settings:env.TOKEN")
+	f.says(workLocal+": settings:env.TOKEN\n", "")
+}
+
+func TestImportOverridden(t *testing.T) {
+	f := importFixture(t, `{"permissions": {"allow": ["A"]}}`,
+		`{"model": "sonnet", "env": {"A": "s3cret", "B": "2"}, "permissions": {"allow": ["Z"]}, "theme": "dark"}`, `{}`)
+	const host = "configs/base/settings.host.json"
+	f.layer(host, `{"model": "opus", "env": {"A": "1", "C": "3"}, "permissions": {"allow": ["H"]}}`)
+	f.layer(workLocal, `{"theme": null}`)
+	warning := func(key, later string) string {
+		return "claude-profile: warning: " + key + ": " + later + ", later in the list, gives another value: what was imported has no effect until that is changed\n"
+	}
+	// The union of a set, and of an env, holds what was imported.
+	f.imports(exitOK, "--file", baseSettings, "work", "settings:model", "settings:env.B", "settings:permissions.allow")
+	if got, want := f.errb.String(), warning("settings:model", host); !strings.HasSuffix(got, want) || strings.Count(got, "warning") != 1 {
+		t.Errorf("stderr %q, want at the end %q", got, want)
+	}
+	f.imports(exitOK, "--file", baseSettings, "work", "settings:env", "settings:theme")
+	f.says(baseSettings+": settings:env\n"+baseSettings+": settings:theme\n",
+		warning("settings:env.A", host)+warning("settings:theme", workLocal))
+
+	// A later null takes all there was away.
+	f.layer(host, `{"env": null}`)
+	f.imports(exitOK, "--file", baseSettings, "work", "settings:env.B")
+	f.says(baseSettings+": settings:env.B\n", warning("settings:env", host))
+	f.layer(workLocal, `{"env": {"C": "3"}}`)
+	f.imports(exitOK, "--file", baseSettings, "work", "settings:env.B")
+	f.says(baseSettings+": settings:env.B\n", warning("settings:env.B", workLocal))
+
+	// Into the last file nothing is.
+	f.imports(exitOK, "work", "settings:model", "settings:env", "settings:theme")
+	if strings.Contains(f.errb.String(), "later in the list") {
+		t.Errorf("stderr %q", f.errb)
+	}
 }
 
 func TestCompleteImport(t *testing.T) {

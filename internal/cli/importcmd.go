@@ -3,7 +3,6 @@ package cli
 import (
 	"flag"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -36,7 +35,13 @@ type importFile struct {
 	name   string // as the list has it
 	path   string // with every link followed
 	values map[string]any
-	keys   []importKey
+	keys   []imported
+}
+
+// imported is a key that goes into a file, and the value it gets.
+type imported struct {
+	importKey
+	value any
 }
 
 // cmdImport copies the values that a profile has now into settings files
@@ -62,6 +67,10 @@ func cmdImport(args []string, d Deps) int {
 		kind, path, err := layers.ParseKey(arg)
 		if err != nil {
 			return fail(d, usage.Errorf("%v", err))
+		}
+		if unit := layers.Unit(kind, path); len(unit) < len(path) && layers.IsSet(kind, unit) {
+			set := importKey{kind, unit}
+			return fail(d, usage.Errorf("%s: %s is a list, whose members are not imported one by one: import %s", arg, set, set))
 		}
 		keys = append(keys, importKey{kind, path})
 	}
@@ -105,8 +114,15 @@ func cmdImport(args []string, d Deps) int {
 	}
 	failed := false
 	var files []*importFile
+	var parts []string // what is said of the keys that are part of a value
 	for _, key := range keys {
 		v, ok := layers.Get(have[key.kind], key.path)
+		if unit := layers.Unit(key.kind, key.path); ok && len(unit) < len(key.path) {
+			whole := importKey{key.kind, unit}
+			parts = append(parts, fmt.Sprintf("%s is part of %s, which is one value: all of %s was imported", key, whole, whole))
+			key = whole
+			v, _ = layers.Get(have[key.kind], key.path)
+		}
 		switch {
 		case !ok:
 			fail(d, fmt.Errorf("%s has no %s", from.Name, key))
@@ -127,7 +143,9 @@ func cmdImport(args []string, d Deps) int {
 		if err := setOverNull(f.values, key.path, v); err != nil {
 			return fail(d, fmt.Errorf("%s: %w", f.name, err))
 		}
-		f.keys = append(f.keys, key)
+		if !slices.ContainsFunc(f.keys, func(k imported) bool { return k.String() == key.String() }) {
+			f.keys = append(f.keys, imported{key, v})
+		}
 	}
 	if failed {
 		return exitFail
@@ -138,18 +156,29 @@ func cmdImport(args []string, d Deps) int {
 		}
 	}
 	for _, f := range files {
-		if err := f.write(); err != nil {
+		if err := w.writeImport(d, f); err != nil {
 			return fail(d, fmt.Errorf("%s: %w", f.name, err))
 		}
 		for _, key := range f.keys {
 			fmt.Fprintln(d.Stdout, term.Printable(f.name+": "+key.String()))
 		}
 	}
+	for _, part := range parts {
+		fmt.Fprintln(d.Stderr, term.Printable(part))
+	}
 	for _, note := range notes {
 		fmt.Fprintln(d.Stdout, term.Printable("not imported: "+note))
 	}
 	if *drift && len(files) == 0 && len(notes) == 0 {
 		fmt.Fprintf(d.Stdout, "profile %s: nothing to import\n", from.Name)
+	}
+	if e, err = w.resolveFor(to.Name, ""); err != nil {
+		return fail(d, err)
+	}
+	for _, f := range files {
+		if err := warnOverridden(d, f, e); err != nil {
+			return fail(d, err)
+		}
 	}
 	return exitOK
 }
@@ -319,15 +348,82 @@ func (w *world) checkImport(f *importFile, lists config.Lists) error {
 	return nil
 }
 
-// write writes the file, and makes its directory if need be. A new file that
-// gets a value that may be a token is the user's alone to read.
-func (f *importFile) write() error {
+// writeImport writes the file, and makes its directory if need be. When a
+// value that goes into it may be a token, a new file is the user's alone to
+// read, and one that is there is made so first; but one that a link leads to
+// is another place's (a checkout's, say), so its mode stays, and a warning
+// says where the value went.
+func (w *world) writeImport(d Deps, f *importFile) error {
 	if err := os.MkdirAll(filepath.Dir(f.path), 0o755); err != nil {
 		return err
 	}
-	mode := fs.FileMode(0o644)
-	if slices.ContainsFunc(f.keys, func(k importKey) bool { return layers.Secret(k.kind, k.path) }) {
-		mode = 0o600
+	if !slices.ContainsFunc(f.keys, func(k imported) bool { return layers.Secret(k.kind, k.path) }) {
+		return configs.WriteSettings(f.path, f.values, 0o644)
 	}
-	return configs.WriteSettings(f.path, f.values, mode)
+	target, linked := w.throughLink(f)
+	tightened := ""
+	if info, err := os.Stat(f.path); err == nil && !linked && info.Mode().Perm()&0o044 != 0 {
+		if err := os.Chmod(f.path, 0o600); err != nil {
+			return err
+		}
+		tightened = fmt.Sprintf("%s: its mode was %04o and is now 0600, as what was written may hold a token", f.name, info.Mode().Perm())
+	}
+	if err := configs.WriteSettings(f.path, f.values, 0o600); err != nil {
+		return err
+	}
+	if tightened != "" {
+		fmt.Fprintln(d.Stderr, term.Printable(tightened))
+	}
+	if linked {
+		warn(d, "%s is a link to %s: what was written may hold a token; check it before it is committed", f.name, target)
+	}
+	return nil
+}
+
+// throughLink is where the file really is, and whether a link leads there:
+// the file itself, or a directory on the way to it. A link on the way to the
+// home folder is not one, as all there is in it is reached through that. The
+// file's directory must be there.
+func (w *world) throughLink(f *importFile) (target string, linked bool) {
+	target = filepath.Join(followed(filepath.Dir(f.path)), filepath.Base(f.path))
+	plain := w.layerPath(f.name)
+	if rest, ok := strings.CutPrefix(plain, w.home+"/"); ok {
+		plain = filepath.Join(followed(w.home), rest)
+	}
+	return target, target != plain
+}
+
+// warnOverridden warns of each value written to the file that e, what the
+// profile is managed to have now, does not have as it was imported: a later
+// file names the key too. What is merged may hold more than was imported.
+func warnOverridden(d Deps, f *importFile, e *configs.Expected) error {
+	for _, key := range f.keys {
+		now := e.Settings
+		if key.kind == layers.Global {
+			now = e.Global
+		}
+		alone := map[string]any{}
+		if err := layers.Set(alone, key.path, key.value); err != nil {
+			return err
+		}
+		want, err := layers.Merge(key.kind, []layers.Layer{{Name: f.name, Values: alone}})
+		if err != nil {
+			return err
+		}
+		for _, drift := range layers.Diff(want, now.Values) {
+			// A null in what was imported, which is still one.
+			if have, ok := layers.Get(now.Values, drift.Path); ok && have == nil && drift.What == layers.Present {
+				continue
+			}
+			// The file that gives the key, or for one that is gone what it
+			// was in.
+			at := drift.Path
+			for len(at) > 1 && now.Source(at) == "" {
+				at = at[:len(at)-1]
+			}
+			warn(d, "%s: %s, later in the list, gives another value: what was imported has no effect until that is changed",
+				importKey{key.kind, drift.Path}, now.Source(at))
+		}
+	}
+	return nil
 }
