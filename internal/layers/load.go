@@ -52,7 +52,7 @@ func Load(root, home string, list []string) ([]Layer, error) {
 		}
 		if info.Mode()&fs.ModeSymlink != 0 {
 			if _, err := os.Stat(path); err != nil {
-				return nil, fmt.Errorf("%s: %w", name, ErrBrokenLink)
+				return nil, fmt.Errorf("%s: %w: %w", name, ErrBrokenLink, err)
 			}
 		}
 		values, err := read(path)

@@ -108,6 +108,10 @@ func (m *Managed) put(parent map[string]any, path []string, value any, layer str
 			m.source[key] = layer
 		}
 		for _, v := range list {
+			// null means "must be absent", which a member cannot say.
+			if v == nil {
+				return wrongShape(path, "null in a list that is merged as a set")
+			}
 			if !slices.ContainsFunc(have, func(w any) bool { return Equal(v, w) }) {
 				have = append(have, v)
 				m.members[key] = append(m.members[key], member{v, layer})

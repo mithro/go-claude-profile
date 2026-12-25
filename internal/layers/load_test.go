@@ -3,6 +3,7 @@ package layers
 import (
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -57,6 +58,9 @@ func TestLoadBrokenLinkIsAnError(t *testing.T) {
 	_, err := Load(root, t.TempDir(), []string{"x.json"})
 	if !errors.Is(err, ErrBrokenLink) || !strings.Contains(err.Error(), "x.json") {
 		t.Errorf("err = %v, want ErrBrokenLink naming x.json", err)
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("err = %v, want the cause in it too", err)
 	}
 }
 

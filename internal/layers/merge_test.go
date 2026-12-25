@@ -177,6 +177,8 @@ func TestMergeWrongShape(t *testing.T) {
 		{Settings, `{"permissions":[]}`, "permissions"},
 		{Settings, `{"permissions":{"allow":{}}}`, "permissions.allow"},
 		{Settings, `{"hooks":{"Stop":{}}}`, "hooks.Stop"},
+		{Settings, `{"permissions":{"allow":["A",null]}}`, "permissions.allow"},
+		{Settings, `{"hooks":{"Stop":[null]}}`, "hooks.Stop"},
 		{Settings, `{"modelSettings":{"m":1}}`, "modelSettings.m"},
 		{Global, `{"mcpServers":[]}`, "mcpServers"},
 	} {
