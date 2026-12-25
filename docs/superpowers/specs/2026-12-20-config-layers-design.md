@@ -348,13 +348,20 @@ stay as they are (derived, not declared).
   key that differs, as now, plus the file the expected value comes from
   (`configs/base/settings.host.json`). Values under `env`,
   values of `.claude.json` keys the files can name, and MCP definitions are
-  named and not shown. A listed file that is a broken link or does not parse,
-  an unknown config, or a refused `.claude.json` key is a failure of its
-  own.
+  named and not shown. A listed file that is a broken link, that sits under
+  a directory that is a broken link, or that does not parse, an unknown
+  config, or a refused `.claude.json` key is a failure of its own. So are
+  two directories under `profiles/` for the two spellings of one profile's
+  name, and a `settings.json` that is not one JSON object or has a
+  top-level key twice while a key in it is managed: `apply` cannot mend
+  those, and `doctor` says so.
 - **`apply [--dry-run] PROFILE`**: reads the profile's `settings.json`,
   sets the managed keys to their expected values, writes it back with
-  every other key as it was (same key order where it can), keeping the
-  old file as `settings.json.before-apply`. Then the `.claude.json`
+  every other key as it was (top-level keys sorted; a value it does not
+  change keeps its exact JSON text), keeping the old file as
+  `settings.json.before-apply`. A `settings.json` that is not one JSON
+  object, or has a top-level key twice, is not replaced: `apply` refuses
+  the whole profile and writes nothing. Then the `.claude.json`
   keys, MCP servers, links, plugins, `CLAUDE.md` and trusted folders as
   today. `apply default` stays refused, and `profiles.default` may still
   record no config and no lists.
