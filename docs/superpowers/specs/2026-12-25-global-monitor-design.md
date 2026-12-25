@@ -108,13 +108,31 @@ claude-profile global-monitor --report
 - This machine is shown first, read in this process as `monitor` reads
   it, under its host name. `--no-local` leaves it out; with it and no
   machine at all, it is a usage error.
+- A machine that is this machine is not shown twice (a `machines.json`
+  shared between machines lists the one it is read on). While this
+  machine is shown, an entry is this machine when its `name` or its
+  `ssh` is this machine's host name, with or without its domain, or
+  `localhost`: it gets no link. One that ssh reaches by another name is
+  found by its hello, whose `host` is this machine's: its link is
+  closed and it is left out from then on. With `--no-local` nothing is
+  left out: `global-monitor --no-local localhost` reads this machine
+  over ssh. *(Builder's call.)*
 - The modes are `monitor`'s, with its rules for `--output`, `--listen`
   and `--no-open`. Bare, it is the terminal screen, and where that
   cannot open it is the usage error `monitor` gives, naming `--once`.
 - `--timeout` (10 s) is how long `--once`, `--json` and `--html` wait
-  for the machines' full readings before printing what there is; a
-  machine that has not answered by then is shown as not answering. It
-  does not go with the screen or `--serve`, which never wait.
+  for the machines' readings before printing what there is; a machine
+  that has not answered by then is shown as not answering. It does not
+  go with the screen or `--serve`, which never wait.
+- `--sample` (1 s; 0 for none) is `monitor`'s, for the same three
+  modes: CPU rates are measured over it. This machine is read as
+  `monitor` reads it. A remote machine is asked for a reading, and
+  `--sample` after its full one has come, for another, which is the one
+  shown: its rates are over that time. A machine whose second reading
+  has not come by `--timeout` is shown with its first, whose rates are
+  over however long its transcripts took to read. With `--sample 0` the
+  first full reading is shown. The protocol has no word for this: the
+  viewer asks twice. *(Builder's call.)*
 - Exit status: 0 when a reading was shown, whatever the machines
   answered (each one's state is in the table and in the JSON); 2 for a
   usage error; 1 when nothing could be shown (the page not written, the
@@ -204,6 +222,15 @@ One for each remote machine, each on its own: none waits for another.
   old. For the one-shot modes, once.
 - A machine's last reading stays shown while its link is lost, marked
   as old, with since when: where things were is worth more than a blank.
+- A link that is up may still not answer (the reporter hangs, a reading
+  there takes minutes). A `read` not answered within 15 s makes the
+  machine's reading old, as a lost link's is, its link still
+  `connected`; one not answered within 60 s ends the link (`lost`: `no
+  reading for 60 s`), and it is started again. *(Builder's call.)*
+- How old a machine's reading is, is counted from when it arrived here,
+  by this machine's clock: its `taken_at` is another machine's clock,
+  and is used only for what `monitor` uses it for there (how long a
+  session has been idle).
 - On leaving, every ssh is ended (its standard input closed, then
   SIGTERM to its process group), and that is waited for briefly.
 
@@ -223,8 +250,12 @@ One for each remote machine, each on its own: none waits for another.
   rows are dim.
 - Its claude-profile's version is shown when it is not this one's:
   `claude-profile 1.0.post9`.
-- The title line's figures are all machines' together, with how many
-  machines answer: `3 machines, 2 connected`.
+- The title line's figures are those of the machines whose reading is
+  current (this machine, and each connected one that answers), with
+  how many of all that is: `3 machines, 2 answering`, this machine
+  counted in both. A reading that is old is shown dim and counted in
+  nothing: the totals say what is known to be so now. *(Builder's
+  call.)*
 - A machine with no session shows `monitor`'s own note under its
   heading.
 
@@ -253,8 +284,10 @@ the links, so a machine's reading shows one fetch later.
 ### --json
 
 `{"taken_at", "machines": [{"name", "ssh", "local", "state", "since",
-"error", "host", "version", "full", "reading"}]}`, every key always
-present: `state` is `local`, `connecting`, `connected` or `lost`;
+"error", "host", "version", "full", "old", "received_at", "reading"}]}`,
+every key always present: `state` is `local`, `connecting`, `connected`
+or `lost`; `old` is whether its reading is old (above), `received_at`
+when it arrived here (`null` with no reading);
 `error` is `""` when there is none; `reading` is `null` for a machine
 that has not answered, else the report's `reading` (so with the keys
 `monitor --json` lacks).
