@@ -4,7 +4,7 @@
 
 **Goal:** A profile's managed settings come from an ordered list of
 settings-shaped files; `doctor` reports and `apply` sets only the keys
-those files name; `import`, `show --expected` and `config convert` exist.
+those files name; `import` and `show --expected` exist.
 
 **Architecture:** A new package `internal/layers` loads the listed files,
 merges them by a rule per key, and compares or applies the result to a
@@ -38,11 +38,13 @@ Read it first; this plan does not repeat its reasons.
   `"(not shown)"` stands for it wherever one would appear.
 - `~/.claude` (profile `default`, and any profile for which
   `profile.Profile.Reserved()` is true) is never checked and never
-  written. `config convert` and `import` may read it.
+  written. `import --for` may read it.
 - A listed file that does not exist is skipped; one that is a symbolic
   link to nothing, or does not parse, is an error.
 - JSON `null` as a merged value means "must be absent from the profile".
 - Commands that record something write `config.local.json` only.
+- No upgrade path (the owner's: the five or six machines are changed
+  over by hand). The old `config.json` is not read by anything.
 - Never create files in `/tmp` in tests or scripts: use `t.TempDir()`.
 - No American-style dates in text or comments.
 - Small commits, one per step that says "Commit". Messages in the
@@ -80,14 +82,13 @@ Read it first; this plan does not repeat its reasons.
 | `internal/layers/compare.go` (new) | Drift between managed keys and an object; apply them to it |
 | `internal/layers/path.go` (new) | `settings:a.b` key paths; get and set by path |
 | `internal/layers/global.go` (new) | Which `.claude.json` keys a file may name |
-| `internal/config/files.go` (new) | The three config files: paths, merging, the old form |
+| `internal/config/files.go` (new) | The three config files: paths and merging |
 | `internal/config/lists.go` (new) | A profile's file lists and their built-in default |
 | `internal/config/config.go`, `edit.go`, `spelling.go` | Schema changes; writes go to the local file |
 | `internal/configs/configs.go`, `global.go`, `claudeai.go` | `Resolve` from layers; managed-only `Diff` and `ApplyFiles`; `.claude.json` scalars; MCP `null` |
 | `internal/cli/configs.go`, `launcher.go`, `list.go`, `inventory.go`, `picker.go` | Callers of the above |
 | `internal/cli/expected.go` (new) | `show --expected`, `--expected-global` |
 | `internal/cli/importcmd.go` (new) | `import` |
-| `internal/cli/convert.go` (new) | `config convert` |
 | `internal/cli/helpers_test.go` | Fixture helpers that write the new files |
 
 Decisions the spec left to the builder, made here:
@@ -481,7 +482,7 @@ git commit -m "layers: key paths, and which .claude.json keys a file may name"
 
 ---
 
-### Task 4: config: three files, and the old one still launches
+### Task 4: config: three files in place of one
 
 **Files:**
 - Create: `internal/config/files.go`
@@ -493,13 +494,15 @@ git commit -m "layers: key paths, and which .claude.json keys a file may name"
 - Produces:
 
 ```go
-// The three files, in the order they are merged, and the old single one.
+// The three files, in the order they are merged.
 const (
-    BaseFile   = "config.base.json"
-    HostFile   = "config.host.json"
-    LocalFile  = "config.local.json"
-    LegacyFile = "config.json"
+    BaseFile  = "config.base.json"
+    HostFile  = "config.host.json"
+    LocalFile = "config.local.json"
 )
+
+// OldFile is the single file of before, which is no longer read.
+const OldFile = "config.json"
 
 // Dir is ~/.config/claude-profile (XDG_CONFIG_HOME honoured as now).
 func Dir(env map[string]string, home string) string
@@ -508,13 +511,12 @@ func Dir(env map[string]string, home string) string
 func Path(env map[string]string, home string) string
 
 // Load reads the three files beside path (path names the local one) and
-// merges them. None of them there and a config.json there: that file is
-// read in its old form and File.Legacy is set.
+// merges them. config.json is not read.
 func Load(path, home string) (*File, error)
 
 // On File:
-Dir    string `json:"-"` // the directory the files are in
-Legacy bool   `json:"-"` // read from config.json: configs are not usable
+Dir     string `json:"-"` // the directory the files are in
+OldFile string `json:"-"` // the path of a config.json found there, "" for none
 ```
 
 Merging is done on the decoded JSON of the three files, before the one
@@ -545,35 +547,26 @@ func TestLoadMergesBaseHostLocal(t *testing.T) {
 }
 func TestLoadErrorNamesTheFile(t *testing.T)      // host file `{"nope":1}` -> error contains "config.host.json"
 func TestLoadBrokenLinkIsAnError(t *testing.T)    // config.host.json -> nowhere
-func TestLoadLegacy(t *testing.T) {
-    // only config.json: {"accounts":["a@example.com"],"profiles":{"work":{"config":"mine"}},
-    //   "configs":{"mine":{"from":"default","settings":{"model":"x"},"claude_md":"~/x.md","plugins":["p@m"]}}}
-    // loads; Legacy true; Accounts as given; ProfileConf("work").Config == "mine"
+func TestLoadDoesNotReadConfigJSON(t *testing.T) {
+    // only config.json: {"accounts":["a@example.com"]} -> loads as defaults, no accounts; File.OldFile is its path
+    // with config.local.json too -> OldFile still set
 }
-func TestLegacyIgnoredOnceANewFileExists(t *testing.T) // config.json and config.local.json `{}` -> Legacy false, no accounts
-func TestNewFilesRefuseOldKeys(t *testing.T)           // config.local.json with configs.mine.from -> error naming configs.mine.from and "config convert"
 ```
 
 - [ ] **Step 2: Run them; they fail**
 
-Run: `go test ./internal/config/ -run 'TestPath|TestLoad|TestLegacy|TestNewFiles'`
+Run: `go test ./internal/config/ -run 'TestPath|TestLoad'`
 Expected: FAIL
 
 - [ ] **Step 3: Implement `files.go`; change `Path` and `Load`**
 
-For the old form, `Template` keeps three fields that only `config.json`
-may use: `From string`, `Settings map[string]json.RawMessage`,
-`ClaudeMD string` (their tags unchanged). `validateTemplate` refuses a
-non-empty one unless the file is the legacy one, with
-`"%s.from: no longer a key; run claude-profile config convert"` (and the
-same for `settings`; `claude_md` moves to the profile in Task 5).
+`Template` is not changed in this task (Task 5 changes it).
 
 - [ ] **Step 4: Make `edit` write the local file**
 
 `edit(path, …)` reads and rewrites `path` alone (the local file) in its
 ordered form, and judges the result by `Load` of the three with the new
-text in the local one's place. When `File.Legacy` is set it rewrites
-`config.json` as it does today (Task 7 turns that into a refusal).
+text in the local one's place.
 A key the change sets that only the base or host file has is created in
 the local file. Add to `edit_test.go`:
 
@@ -582,7 +575,6 @@ func TestEditWritesOnlyTheLocalFile(t *testing.T) {
     // base has profiles.work.account; SetProfileConfig(local, home, "work", "mine") with configs.mine in base
     // -> base's bytes unchanged; local is {"_comment":…,"profiles":{"work":{"config":"mine"}}}; Load gives both
 }
-func TestEditLegacyStillWritesConfigJSON(t *testing.T) // only config.json there: it is the file rewritten, no local file is made
 ```
 
 - [ ] **Step 5: Run everything; mend the tests that wrote `config.json`**
@@ -590,11 +582,8 @@ func TestEditLegacyStillWritesConfigJSON(t *testing.T) // only config.json there
 The fixtures of `internal/config`, `internal/cli` (`fixture.config`),
 `internal/chromecli` and `internal/chrome/...` write the configuration
 to `config.Path(...)`: they now write the local file with no other
-change. Tests whose configs use `from` or `settings` keep passing in
-this task only because their fixture writes `config.json` by name: make
-`fixture.config` in `internal/cli/helpers_test.go` write `config.json`
-when the body has `"from"` and the local file otherwise, with a comment
-that Task 7 removes the first case.
+change, and every test passes as before (`from` and `settings` in a
+config are still read until Task 5).
 
 Run: `gofmt -l . ; go vet ./... ; go test -race ./...`
 Expected: no output from gofmt, PASS
@@ -711,8 +700,10 @@ Expected: FAIL
 - [ ] **Step 4: Port `config_test.go`, `spelling_test.go`, `edit_test.go`**
 
 Every test config that has `"from"` loses that key; a test that was
-about `from`, `settings` or the built-in `default` config is deleted or
-rewritten for the legacy file (`TestLoadLegacy` covers reading it).
+about `from`, `settings`, a config's `claude_md` or the built-in
+`default` config is deleted. `Template` loses `From`, `Settings` and
+`ClaudeMD` outright: a file that has one is rejected as any unknown key
+is.
 
 Run: `go test -race ./internal/config/`
 Expected: PASS. (`internal/configs` and `internal/cli` do not compile
@@ -890,7 +881,7 @@ git commit -m "configs: what a profile should hold comes from its listed files, 
 **Interfaces:**
 - Consumes: `configs.Resolve(cfg, home, profile, configName)`,
   `Expected.Unmanaged`, `Difference.Source`, `configs.ErrChangedUnder`,
-  `config.File.Legacy`, `StartingConfig`.
+  `config.File.OldFile`, `StartingConfig`.
 - Produces: `func (w *world) resolveFor(profile, configName string) (*configs.Expected, error)`
   in place of `resolveConfig(name)`; fixture helper
   `func (f *fixture) layer(path, body string)` writing a file under the
@@ -904,21 +895,15 @@ Behaviour:
   recorded" refusal is kept only when `Expected.Unmanaged`. The headline
   says `to its settings files` in place of `to config NAME` when there
   is no config. `ErrChangedUnder` is a failure line, not a fatal error.
-  `File.Legacy` refuses with the `config convert` message, exit 2.
 - **doctor** (`doctorConfigs`): every profile that is not reserved and
   not ignored is checked, not only those with a config recorded.
   `Unmanaged`: `note  profile X: none of its settings files exists, so
   nothing is checked`. An error from `resolveFor` (a broken link, a file
   that does not parse, a refused `.claude.json` key, an unknown config)
   is that profile's FAIL line with the error. Each difference line ends
-  with ` (from SOURCE)` when `Source` is set. `File.Legacy` is one FAIL:
-  `config.json is in the old form: run claude-profile config convert`,
-  and no profile is checked. `doctorNoConfig` is removed.
-- **every command that records something** (`config.edit`): with
-  `File.Legacy` it changes nothing and returns
-  `errors.New("config.json is in the old form: run claude-profile config convert")`.
-  Launching, `list`, `sessions`, `monitor` and the picker's reading
-  still work on the old file.
+  with ` (from SOURCE)` when `Source` is set. `File.OldFile` is one FAIL:
+  `PATH is no longer read: move what it holds into config.local.json and settings files (see Configs in the README), then remove it`.
+  `doctorNoConfig` is removed.
 - **new**: `StartingConfig` giving `""` is a usage error:
   `no config for profile NAME: name one with --config (configs: …), or set default_config`.
 - **list**: the `configs` section prints each config's name and what it
@@ -939,16 +924,13 @@ func TestApplySetsOnlyManagedKeys(t *testing.T) {
 }
 func TestApplyDryRunHidesEnv(t *testing.T)   // a layer sets env.TOKEN "s3cret": stderr of apply --dry-run has "(not shown)" and not "s3cret"
 func TestApplyDefaultStillRefused(t *testing.T) // apply default -> exit 2, ~/.claude/settings.json untouched even with configs/base files present
-func TestApplyLegacyRefused(t *testing.T)    // only config.json -> exit 2, stderr names config convert
 // doctor_test.go
 func TestDoctorNamesTheSource(t *testing.T)  // stdout has "settings.json model: differs (from configs/base/settings.base.json)"
 func TestDoctorBrokenLink(t *testing.T)      // configs/base/settings.host.json -> nowhere: "FAIL  profile work" with the path; exit 1
 func TestDoctorChecksAProfileWithNoConfig(t *testing.T) // no profiles entry, configs/base/settings.base.json exists -> it is checked
 func TestDoctorUnmanagedIsANote(t *testing.T)
 func TestDoctorLeavesDefaultAlone(t *testing.T) // ~/.claude/settings.json differs from base: only the existing reserved note
-func TestDoctorLegacy(t *testing.T)
-func TestLegacyStillLaunches(t *testing.T)   // only config.json (with a config that has from): run --profile work execs claude as before
-func TestLegacyRefusesToRecord(t *testing.T) // colour ACCOUNT --next -> exit 1 with the config convert message; config.json's bytes unchanged
+func TestDoctorOldConfigJSON(t *testing.T)   // a config.json there -> the FAIL line above, exit 1; the profiles are still checked
 // launcher / new
 func TestNewWithNoConfigToStartFrom(t *testing.T) // no default_config, no config named as the profile -> exit 2 with the message above
 func TestNewUsesDefaultConfig(t *testing.T)       // default_config "base" -> the profile is recorded with config base in config.local.json
@@ -963,8 +945,7 @@ Expected: FAIL (compile)
 
 - [ ] **Step 4: Port the package's tests**
 
-`fixture.config` always writes the local file (the `"from"` case of
-Task 4 goes). Each test config loses `from`; `"settings": {…}` in a
+Each test config loses `from`; `"settings": {…}` in a
 config becomes `f.layer("configs/NAME/settings.base.json", …)`; a test
 that gave a base in `~/.claude` puts that content in
 `configs/base/settings.base.json` and `claude.base.json` and records
@@ -1192,98 +1173,7 @@ git commit -m "import: copy a profile's value of a key into one of its settings 
 
 ---
 
-### Task 11: `config convert`
-
-**Files:**
-- Create: `internal/cli/convert.go`, `internal/config/legacy.go`
-- Test: `internal/cli/convert_test.go`
-
-**Interfaces:**
-- Consumes: `config.Load` (`File.Legacy`), `config.LegacyFile`,
-  `layers.CheckGlobal`, `configs.MCPServers`, `configs.LinkDirs`.
-- Produces:
-  - `config.ReadLegacy(dir, home string) (*File, []byte, error)`: the
-    old file's `File` (with `Template.From`, `Settings`, `ClaudeMD`
-    filled) and its bytes.
-  - `claude-profile config convert [--dry-run]`, registered as
-    `"config"` with the one sub-command `convert`:
-    `"turn an old config.json into settings files: config convert [--dry-run]"`.
-
-What it writes, all as real files under `config.Dir`, refusing (exit 1,
-nothing written) if any of `config.base.json`, `config.host.json`,
-`config.local.json`, `configs/` or `profiles/` is already there:
-
-1. `configs/base/settings.local.json`: `~/.claude/settings.json` as it
-   is now, plus `extraKnownMarketplaces` entries for every marketplace
-   in `~/.claude/plugins/known_marketplaces.json` that it does not list.
-   `configs/base/claude.local.json`: `{"mcpServers": …}` from
-   `~/.claude.json` (0600). `configs/base/CLAUDE.md`: a copy of
-   `~/.claude/CLAUDE.md` if there is one.
-2. For each old config `N`:
-   `configs/N/settings.local.json` holding its `settings` (a `null`
-   stays `null`; an `enabledPlugins` or `extraKnownMarketplaces` entry
-   that is `null` stays `null`); its `claude_md` file copied to
-   `configs/N/CLAUDE.md`.
-3. `config.local.json`: the old file without each config's `from`,
-   `settings` and `claude_md`, with `"default_config": "base"`, a
-   `configs.base` entry whose `links` has one entry per entry of
-   `~/.claude`'s four link directories (target: the real path;
-   `skills/synced` left out), and, for every profile whose old config
-   had `from` `default` (the built-in `default` config too), explicit
-   lists: `base`'s three files, then `N`'s three, then the profile's
-   three (and the same for `global_files`), with `"config": "N"`
-   (`"base"` for one that had the built-in `default`). A profile whose
-   config had `from: "clean"` gets no lists (the default six of `N`). A
-   config made from another profile or a directory is not converted:
-   one line says so and names it, and its profiles keep `"config": "N"`
-   with the default lists.
-4. `config.json` is renamed `config.json.before-convert`.
-
-It prints each file written, then
-`run claude-profile doctor, then move what should be shared into rcfiles`.
-`--dry-run` prints the same list and writes nothing.
-
-- [ ] **Step 1: Write the failing tests**
-
-```go
-func TestConvert(t *testing.T) {
-    // ~/.claude/settings.json {"model":"opus","enabledPlugins":{"a@m":true}}; ~/.claude.json mcpServers {"playwright":{…}};
-    // ~/.claude/CLAUDE.md "hello"; ~/.claude/skills/x -> /real/x; known_marketplaces.json {"m":{"source":{"source":"github","repo":"o/r"}}}
-    // config.json: accounts […], session_limits {…},
-    //   configs {"ws":{"from":"default","settings":{"model":"sonnet","cleanupPeriodDays":null},"plugins":["p@m"],"trusted_folders":["~/w"]},
-    //            "bare":{"from":"clean"}},
-    //   profiles {"work":{"config":"ws"},"old":{"config":"default"},"b":{"config":"bare"},"none":{}}
-    // after: exit 0; config.json gone, config.json.before-convert has its bytes;
-    // configs/base/settings.local.json has model opus, the plugin, extraKnownMarketplaces.m;
-    // configs/base/claude.local.json has playwright, mode 0600; configs/base/CLAUDE.md "hello";
-    // configs/ws/settings.local.json == {"cleanupPeriodDays":null,"model":"sonnet"};
-    // Load: no error, Legacy false, default_config "base", configs.base.links {"skills/x":"/real/x"},
-    //   ListsFor("work","").Settings == base's three, ws's three, work's three; ListsFor("old","").Config == "base";
-    //   ListsFor("b","").Settings == the default six of bare; session_limits and accounts as before
-    // `doctor` afterwards: the profile "work", whose settings.json is what the old apply would have written, has no difference
-}
-func TestConvertDryRun(t *testing.T)        // nothing on disk changes; stdout lists the files
-func TestConvertRefusesTwice(t *testing.T)  // config.local.json there -> exit 1, nothing changed
-func TestConvertNoOldFile(t *testing.T)     // exit 1: there is no config.json to convert
-func TestConvertFromAProfile(t *testing.T)  // configs.x.from "work": a line naming x; the rest is converted
-func TestConvertLeavesClaudeAlone(t *testing.T) // every file under ~/.claude and ~/.claude.json: same bytes and mtime after
-```
-
-- [ ] **Step 2: Run; fail. Step 3: Implement. Step 4: Run all; pass.**
-
-Run: `go test -race ./internal/cli/ -run TestConvert` then `gofmt -l . ; go vet ./... ; go test -race ./...`
-Expected: FAIL before, PASS after
-
-- [ ] **Step 5: Commit**
-
-```bash
-git add internal
-git commit -m "config convert: an old config.json becomes settings files, once"
-```
-
----
-
-### Task 12: README, completion, and the spec's status
+### Task 11: README, completion, and the spec's status
 
 **Files:**
 - Modify: `README.md` (`## Configs` and its sub-sections, `## Configuration`,
@@ -1293,7 +1183,7 @@ git commit -m "config convert: an old config.json becomes settings files, once"
   `docs/superpowers/specs/2026-12-20-config-layers-design.md` (status line)
 
 **Interfaces:**
-- Consumes: every command of Tasks 7 to 11, as built.
+- Consumes: every command of Tasks 7 to 10, as built.
 
 - [ ] **Step 1: Rewrite `## Configs` in the README**
 
@@ -1302,16 +1192,19 @@ which one commands write; the file lists and the built-in default of
 six; missing against broken link; the merge rules (the spec's table);
 the three states of a key (`value`, nothing, `null`); `global_files` and
 which `.claude.json` keys are allowed; `doctor`'s source; `apply`;
-`import` (`--file`, `--drift`, `--for`); `show --expected`;
-`config convert` and what to do after it; that `~/.claude` is not
-managed. Remove every mention of `from`, of the built-in `default`
-config and of `"settings"` inside a config. Add an "Upgrading" entry:
-after the upgrade, launching works as before, `doctor` fails with the
-`config convert` line until it is run.
+`import` (`--file`, `--drift`, `--for`); `show --expected`; that
+`~/.claude` is not managed. Remove every mention of `from`, of the built-in `default`
+config and of `"settings"` inside a config. Add an "Upgrading" entry
+that says the old `config.json` is no longer read and, in a short
+worked example, how to write by hand what it held: its top-level keys
+into `config.local.json`, a config's `settings` into
+`configs/NAME/settings.base.json`, and what profiles took from
+`~/.claude` (settings, MCP servers, `CLAUDE.md`, links) into the `base`
+config's files.
 
 - [ ] **Step 2: Completion**
 
-`import`, `config` and `convert`, and the flags `--file`, `--drift`,
+`import`, and the flags `--file`, `--drift`,
 `--for`, `--expected`, `--expected-global`, complete as the other
 commands and flags do. Extend the existing completion tests with one
 case each.

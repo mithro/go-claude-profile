@@ -46,7 +46,7 @@ That has three costs, all seen in December 2026:
   configuration.
 - `~/.claude` stays reserved for Claude Desktop (the owner's): it is
   unmanaged, never checked and never changed. It is nobody's base. Its
-  values can be read, by `config convert` and by `import default`.
+  values can be read by `import`.
 - The Remote Control profile `rc` stays a profile with a config of its
   own (the owner's: "specially managed and configured"): its default
   list is `configs/rc/...`, so it gets nothing from `base` unless its
@@ -63,7 +63,8 @@ That has three costs, all seen in December 2026:
   `.claude.json` that is state (see "What of `.claude.json`").
 - Sharing the episodic-memory MCP server between sessions.
 - Compatibility with the single `config.json` of today. There is one
-  user and five hosts: the old form is converted once, then not read.
+  user and five hosts: they are changed over by hand (the owner's), and
+  the old file is not read by anything.
 
 ## Anti-goals
 
@@ -240,9 +241,6 @@ a base gave is declared:
   the only source there is now.
 - **MCP servers**: `mcpServers` in a `global_files` file.
 
-`config convert` snapshots all of these from `~/.claude` into the new
-`base` config.
-
 **`new` with no config named** uses, in order: the config named after
 the profile, the one named after its account, then `default_config`
 (`config.base.json` sets it to `base`). None of them: an error listing
@@ -377,16 +375,6 @@ stay as they are (derived, not declared).
   other), with `env` values and MCP definitions replaced by a
   placeholder. This is the answer to "what does claude-profile want
   this profile to have".
-- **`config convert`**: reads today's `config.json` and writes the new
-  form, all as real files (`config.local.json`, and each config's
-  `settings` as `configs/<name>/settings.local.json` with the default
-  lists), to be moved into rcfiles by hand. A new config `base` is made
-  from what `~/.claude` has at that moment (its `settings.json`, its
-  user-scope MCP servers and the rest of "What a base used to give"),
-  and every converted config's lists start with `base`'s files where it
-  had `from: "default"`. This is the one time a live profile is read as
-  a source. The old file is renamed, not removed.
-
 ### rcfiles and dot-claude
 
 - rcfiles gains a `claude-profile/` tree with the same relative paths
@@ -417,11 +405,11 @@ Three stages, each usable on its own:
 
 1. **go-claude-profile**: the file lists, merge rules, managed-keys-only
    `doctor` and `apply`, `global_files`, `import`,
-   `show --expected`, `config convert`; a release.
+   `show --expected`; a release.
 2. **rcfiles and dot-claude**: the `claude-profile/` tree, the `setup.sh`
    changes, the declared MCP servers.
 3. **The fleet** (x1c-work, big-storage, ten64.welland, desktop.buddy,
-   the Amazon instance): upgrade, convert, give every profile a config
+   the Amazon instance): upgrade, write the new files by hand, give every profile a config
    (those without one today: desktop.buddy `fpgas-online`,
    `wafer-space`, `me-mith-ro`; Amazon `tcad`, `ws180g`; ten64.welland
    `usage-*`), `import --drift` for what was set on purpose (1M
