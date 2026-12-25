@@ -1041,7 +1041,8 @@ func TestDoctorAndApplyAgree(t *testing.T) {
 
 // The file apply keeps is the one that was there before it ran, even when
 // one of Claude Code's commands then changes a managed key and that is put
-// right again; what else it wrote is the profile's own, and stays. A settings.json only its owner can read stays so.
+// right again; what else it wrote is the profile's own, and stays. A
+// settings.json only its owner can read stays so.
 func TestApplyKeepsTheOriginalFile(t *testing.T) {
 	f, c, _ := configsFixture(t)
 	work := f.profile("work", "w@example.com")
@@ -1676,26 +1677,37 @@ func TestApplyWhenSettingsChangeUnderIt(t *testing.T) {
 	path := filepath.Join(work, "settings.json")
 	f.config(`{"profiles": {"work": {"config": "base"}}}`)
 	const theirs = `{"model": "theirs"}`
-	// Another program that keeps writing: every look at the file sees
-	// another time on it. A run may still slip between two of its writes,
+	// Another program keeps writing the file, until apply runs the first of
+	// Claude Code's commands: apply's last pass over settings.json, after
+	// them, would find it quiet. Every look at the file before that sees
+	// another time on it. A run may still slip between two of the writes,
 	// so a few are made.
-	stop, stopped := make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(stopped)
-		for at := time.Unix(1000, 0); ; at = at.Add(time.Second) {
-			select {
-			case <-stop:
-				return
-			default:
-				os.Chtimes(path, at, at)
-			}
-		}
-	}()
+	var quiet func()
+	inner := c.run
+	f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
+		quiet()
+		return inner(argv, env, stdin, stdout, stderr)
+	}
 	seen := false
 	for range 20 {
+		os.RemoveAll(filepath.Join(work, "plugins"))
+		f.profile("work", "w@example.com")
 		f.write(path, theirs, 0o644)
-		c.calls = nil
+		stop, stopped := make(chan struct{}), make(chan struct{})
+		quiet = sync.OnceFunc(func() { close(stop); <-stopped })
+		go func() {
+			defer close(stopped)
+			for at := time.Unix(1000, 0); ; at = at.Add(time.Second) {
+				select {
+				case <-stop:
+					return
+				default:
+					os.Chtimes(path, at, at)
+				}
+			}
+		}()
 		code := f.run("claude-profile", "apply", "work")
+		quiet()
 		if seen = strings.Contains(f.errb.String(), "FAILED: settings.json was changed while it was being applied: run apply again\n"); !seen {
 			continue
 		}
@@ -1704,8 +1716,6 @@ func TestApplyWhenSettingsChangeUnderIt(t *testing.T) {
 		}
 		break
 	}
-	close(stop)
-	<-stopped
 	if !seen {
 		t.Fatalf("no apply saw the file change; the last said:\n%s", f.errb)
 	}
