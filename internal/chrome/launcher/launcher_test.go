@@ -1056,7 +1056,7 @@ func TestHomeChangedWhileRunning(t *testing.T) {
 	if st := w.l.running(w.chrome("chat")); st == nil || st.Chrome != pid {
 		t.Error("restarted")
 	}
-	if !strings.Contains(w.err.String(), "home") || !strings.Contains(w.err.String(), "https://chat.example.org/app") {
+	if !strings.Contains(w.err.String(), "and the configuration now says") || !strings.Contains(w.err.String(), "https://chat.example.org/app") {
 		t.Errorf("not reported: %q", w.err.String())
 	}
 	w.out.Reset()

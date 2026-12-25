@@ -144,6 +144,21 @@ func TestUsageErrors(t *testing.T) {
 	}
 }
 
+// The help of a command names the file it writes, and not one that is no
+// longer read.
+func TestCommandHelpNamesTheConfiguration(t *testing.T) {
+	for _, tc := range []struct{ command, want string }{
+		{"start", "added to config.local.json if the account has none"},
+		{"close-chrome", "so that the configuration need not name it"},
+	} {
+		f := newFixture(t)
+		f.run(tc.command, "--help")
+		if all := f.out.String() + f.errb.String(); !strings.Contains(all, tc.want) || strings.Contains(all, "config.json") {
+			t.Errorf("%s --help does not say %q:\n%s", tc.command, tc.want, all)
+		}
+	}
+}
+
 func TestHelp(t *testing.T) {
 	f := newFixture(t)
 	if got := f.run("help"); got != exitOK {

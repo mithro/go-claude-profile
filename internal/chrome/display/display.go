@@ -199,7 +199,7 @@ func (h *Host) Choose(mode string, own int) (display, xauth string, err error) {
 	if mode == config.DisplayXephyr {
 		what = "display.mode is xephyr, and there is " + what
 	}
-	fix := "set display.mode to auto or vnc in config.json for claude-chrome's own VNC display, or run it from a " +
+	fix := "set display.mode to auto or vnc in config.local.json for claude-chrome's own VNC display, or run it from a " +
 		"desktop session (local or Chrome Remote Desktop) with DISPLAY set"
 	return "", "", &NoDesktop{fmt.Sprintf("%s (%s); %s", what, strings.Join(whys, "; "), fix)}
 }

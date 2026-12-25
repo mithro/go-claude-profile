@@ -53,10 +53,10 @@ type Profile struct {
 
 // ConfigClean is the config that is built in: every configuration has it.
 // It has no files.
-const ConfigClean = "clean" // nothing but the status line
+const ConfigClean = "clean"
 
 // Template is one config: what a config gives its profiles beside the
-// files they list. It is an entry of "configs" in config.json, or the one
+// files they list. It is an entry of "configs" in the configuration, or the one
 // built in. The type is not called Config so that it is not taken for the
 // configuration file, which is File.
 type Template struct {

@@ -366,7 +366,7 @@ func cmdChrome(args []string, d Deps) int {
 			return fail(d, w.reserved(p, "sets no Chrome"))
 		}
 		if _, ok := w.cfg.Chromes[args[1]]; !ok {
-			return fail(d, usage.Errorf("no Chrome named %q in config.json (chromes: %s)", args[1], cmp.Or(strings.Join(w.cfg.ChromeNames(), ", "), "none")))
+			return fail(d, usage.Errorf("no Chrome named %q in the configuration (chromes: %s)", args[1], cmp.Or(strings.Join(w.cfg.ChromeNames(), ", "), "none")))
 		}
 		if has := w.cfg.ProfileChromes(p.Name); len(has) > 0 && has[0] == args[1] {
 			fmt.Fprintf(d.Stderr, "%s is already the default Chrome of %s.\n", args[1], p.Name)
@@ -390,7 +390,7 @@ func cmdChrome(args []string, d Deps) int {
 	running := runningChromes(d, w)
 	chromes := w.cfg.ProfileChromes(p.Name)
 	if len(chromes) == 0 {
-		fmt.Fprintf(d.Stdout, "%s has no Chrome set (chromes in config.json: %s)\n", p.Name, cmp.Or(strings.Join(w.cfg.ChromeNames(), ", "), "none"))
+		fmt.Fprintf(d.Stdout, "%s has no Chrome set (chromes in the configuration: %s)\n", p.Name, cmp.Or(strings.Join(w.cfg.ChromeNames(), ", "), "none"))
 		return exitOK
 	}
 	for i, n := range chromes {

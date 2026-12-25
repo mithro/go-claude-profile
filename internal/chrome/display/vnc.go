@@ -223,7 +223,7 @@ func (h *Host) vncNumber() (int, error) {
 		n := *h.VNCDisplay
 		if why := h.vncNumberProblem(n); why != "" {
 			return 0, fmt.Errorf("display.vnc_display :%d cannot be used: %s; end what uses it, or pin another "+
-				"number (or none) in config.json", n, why)
+				"number (or none) in config.local.json", n, why)
 		}
 		return n, nil
 	}
@@ -237,7 +237,7 @@ func (h *Host) vncNumber() (int, error) {
 		}
 	}
 	return 0, fmt.Errorf("no free display from :%d to :%d for claude-chrome's own VNC server; set "+
-		"display.vnc_display in config.json to one that is free", base, maxVNCDisplay)
+		"display.vnc_display in config.local.json to one that is free", base, maxVNCDisplay)
 }
 
 // socketPathProblem says why the VNC socket's path cannot be a Unix

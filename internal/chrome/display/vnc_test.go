@@ -262,7 +262,7 @@ func TestVNCDisplay(t *testing.T) {
 		w.h.VNCDisplay = &n
 		w.files["/tmp/.X77-lock"] = true
 		if _, err := w.h.Ensure(config.DisplayVNC, 10, 10); err == nil || !strings.Contains(err.Error(), "vnc_display :77") ||
-			!strings.Contains(err.Error(), "lock file") {
+			!strings.Contains(err.Error(), "lock file") || !strings.HasSuffix(err.Error(), "or pin another number (or none) in config.local.json") {
 			t.Errorf("%v", err)
 		}
 	})
@@ -270,7 +270,8 @@ func TestVNCDisplay(t *testing.T) {
 		w := vncWorld(t)
 		w.h.VNCBase = 98
 		w.owners[98], w.owners[99] = 0, 1000
-		if _, err := w.h.Ensure(config.DisplayVNC, 10, 10); err == nil || !strings.Contains(err.Error(), "no free display") {
+		if _, err := w.h.Ensure(config.DisplayVNC, 10, 10); err == nil || !strings.Contains(err.Error(), "no free display") ||
+			!strings.Contains(err.Error(), "set display.vnc_display in config.local.json to one that is free") {
 			t.Errorf("%v", err)
 		}
 	})

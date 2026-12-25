@@ -301,14 +301,14 @@ func TestDoctorConfig(t *testing.T) {
 		dontWant []string
 	}{
 		"unknown key": {`{"chromez": {}}`, exitFail,
-			[]string{`FAIL  config.json: `, `unknown field "chromez"`,
-				`config.json uses a key this claude-profile (dev) doesn't know ("chromez"): ` + newer}, nil},
+			[]string{`FAIL  configuration: `, `unknown field "chromez"`,
+				`the configuration uses a key this claude-profile (dev) doesn't know ("chromez"): ` + newer}, nil},
 		"unknown key in account": {`{"accounts": [{"email": "a@example.com", "colour": {}}]}`, exitFail,
 			[]string{`unknown field "colour"`, `doesn't know ("colour"): ` + newer}, nil},
 		"unknown Chrome": {`{"profiles": {"work": {"chromes": ["nope"]}}}`, exitFail,
-			[]string{`FAIL  config.json: `, `profiles.work.chromes: no Chrome named "nope" in chromes`}, []string{newer}},
+			[]string{`FAIL  configuration: `, `profiles.work.chromes: no Chrome named "nope" in chromes`}, []string{newer}},
 		"malformed colour": {`{"accounts": [{"email": "a@example.com", "color": {"light": "#12", "dark": "#000000", "xterm": 20}}]}`, exitFail,
-			[]string{`FAIL  config.json: `, `accounts[0].color: light: "#12" is not a #rrggbb colour`}, []string{newer}},
+			[]string{`FAIL  configuration: `, `accounts[0].color: light: "#12" is not a #rrggbb colour`}, []string{newer}},
 		"Chrome account differs from configured": {`{"profiles": {"work": {"account": "claude@example.com", "chromes": ["org"]}}, "chromes": {` + org + `}}`, exitFail,
 			[]string{"FAIL  chrome org (claude@example.org): its account is claude@example.org, but profile work is claude@example.com"}, nil},
 		"Chrome account differs from logged in": {`{"profiles": {"work": {"chromes": ["org"]}}, "chromes": {` + org + `}}`, exitFail,

@@ -323,7 +323,7 @@ func TestDoctorPointsAReservedKeyAtUpgrading(t *testing.T) {
 		f := newFixture(t)
 		f.profile("work", "w@example.com")
 		f.config(body)
-		if code := f.run("claude-profile", "doctor"); code != exitFail || !strings.Contains(f.out.String(), "FAIL  config.json: ") {
+		if code := f.run("claude-profile", "doctor"); code != exitFail || !strings.Contains(f.out.String(), "FAIL  configuration: ") {
 			t.Errorf("%s: exit %d, stdout %q", body, code, f.out)
 		}
 		if want := fmt.Sprintf(pointer, name); name != "" && !strings.Contains(f.out.String(), want) {

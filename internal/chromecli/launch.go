@@ -251,7 +251,7 @@ func init() {
 			profile := fs.String("profile", "", "the profile of your Chrome to copy (a directory name, e.g. \"Profile 2\")")
 			seed := fs.Bool("seed-colour", false, "use Chrome's own (muted) colour theme instead of the theme extension, for a profile that cannot take it")
 			timeout := fs.Int("timeout", 90, "seconds to wait for the Claude extension to connect")
-			purpose := fs.String("purpose", "", "this session's account's Chrome for PURPOSE (e.g. discord), added to config.json if the account has none")
+			purpose := fs.String("purpose", "", "this session's account's Chrome for PURPOSE (e.g. discord), added to config.local.json if the account has none")
 			hosts := fs.String("hosts", "", "with --purpose, for a Chrome that is added: the only hosts it may reach, comma-separated")
 			home := fs.String("home", "", "with --purpose, for a Chrome that is added: its https:// start page")
 			return func(l *launcher.Launcher, pos []string) error {
@@ -297,7 +297,7 @@ func init() {
 		})
 	launcherCommand("close-chrome", "what the logout guard runs: close Chrome NAME if it is still PID", "[--dir DIR] NAME PID",
 		[2]int{2, 2}, func(fs *flag.FlagSet) func(*launcher.Launcher, []string) error {
-			dir := fs.String("dir", "", "the Chrome's user-data-dir, so that config.json need not name it")
+			dir := fs.String("dir", "", "the Chrome's user-data-dir, so that the configuration need not name it")
 			return func(l *launcher.Launcher, pos []string) error {
 				pid, err := strconv.Atoi(pos[1])
 				if err != nil {

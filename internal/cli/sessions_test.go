@@ -250,8 +250,11 @@ func TestChromeCommand(t *testing.T) {
 	f := newFixture(t)
 	f.profile("work", "b@example.com")
 	f.config(`{"chromes": {"one": {"account": "b@example.com"}, "two": {"account": "b@example.com"}}, "link_dir": "/x"}`)
-	if code := f.run("claude-profile", "chrome", "work"); code != exitOK || !strings.Contains(f.out.String(), "work has no Chrome set (chromes in config.json: one, two)") {
+	if code := f.run("claude-profile", "chrome", "work"); code != exitOK || !strings.Contains(f.out.String(), "work has no Chrome set (chromes in the configuration: one, two)") {
 		t.Errorf("no Chrome yet: %d %q", code, f.out)
+	}
+	if code := f.run("claude-profile", "chrome", "work", "nope"); code != exitUsage || !strings.Contains(f.errb.String(), `no Chrome named "nope" in the configuration (chromes: one, two)`) {
+		t.Errorf("no such Chrome: %d %q", code, f.errb)
 	}
 	if code := f.run("claude-profile", "chrome", "work", "two"); code != exitOK {
 		t.Fatalf("set: %d %s", code, f.errb)

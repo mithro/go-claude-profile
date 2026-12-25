@@ -1179,8 +1179,8 @@ func (m *Model) chromePane(w, rows int) []string {
 	out := []string{m.titleLine(w, ": default Chrome"), strings.Repeat(" ", w)}
 	if len(m.Chromes) == 0 {
 		out = append(out,
-			dim(term.Fit(" config.json has no Chromes. Add one under \"chromes\" (see the README,", w)),
-			dim(term.Fit(" \"Colours and Chromes\"), then choose it here.", w)))
+			dim(term.Fit(" The configuration has no Chromes. Add one under \"chromes\" (see the", w)),
+			dim(term.Fit(" README, \"Colours and Chromes\"), then choose it here.", w)))
 		return pad(out, w, rows)
 	}
 	// name, state and what it is to this profile always; its kind and its
@@ -1250,7 +1250,7 @@ func (m *Model) chromePane(w, rows int) []string {
 	}
 	out = append(out, dim(term.Fit(more, w)),
 		dim(term.Fit(" Enter puts it first in the profile's list", w)),
-		dim(term.Fit(" in config.json. To remove one, or to set", w)),
-		dim(term.Fit(" none, edit that file.", w)))
+		dim(term.Fit(" in config.local.json. To remove one, or to", w)),
+		dim(term.Fit(" set none, edit that file.", w)))
 	return pad(out, w, rows)
 }
