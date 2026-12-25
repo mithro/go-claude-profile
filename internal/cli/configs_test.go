@@ -14,7 +14,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
+
+	"github.com/mithro/go-claude-profile/internal/configs"
 )
 
 // fakeClaude stands in for Claude Code's login, plugin and mcp commands.
@@ -1670,63 +1671,99 @@ func TestApplyWithNoConfigRecorded(t *testing.T) {
 }
 
 // A settings.json something else writes to while apply runs is left as it
-// is: that step failed, the others are done, and the next apply does it.
+// is, by the last pass over it too: that step failed, the others are done,
+// and the next apply does it.
 func TestApplyWhenSettingsChangeUnderIt(t *testing.T) {
-	f, c, _ := configsFixture(t)
+	f, _, _ := configsFixture(t)
 	work := f.profile("work", "w@example.com")
 	path := filepath.Join(work, "settings.json")
 	f.config(`{"profiles": {"work": {"config": "base"}}}`)
 	const theirs = `{"model": "theirs"}`
-	// Another program keeps writing the file, until apply runs the first of
-	// Claude Code's commands: apply's last pass over settings.json, after
-	// them, would find it quiet. Every look at the file before that sees
-	// another time on it. A run may still slip between two of the writes,
-	// so a few are made.
-	var quiet func()
-	inner := c.run
-	f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
-		quiet()
-		return inner(argv, env, stdin, stdout, stderr)
-	}
-	seen := false
-	for range 20 {
-		os.RemoveAll(filepath.Join(work, "plugins"))
-		f.profile("work", "w@example.com")
-		f.write(path, theirs, 0o644)
-		stop, stopped := make(chan struct{}), make(chan struct{})
-		quiet = sync.OnceFunc(func() { close(stop); <-stopped })
-		go func() {
-			defer close(stopped)
-			for at := time.Unix(1000, 0); ; at = at.Add(time.Second) {
-				select {
-				case <-stop:
-					return
-				default:
-					os.Chtimes(path, at, at)
-				}
-			}
-		}()
-		code := f.run("claude-profile", "apply", "work")
-		quiet()
-		if seen = strings.Contains(f.errb.String(), "FAILED: settings.json was changed while it was being applied: run apply again\n"); !seen {
-			continue
+	f.write(path, `{"model": "old"}`, 0o644)
+	// Written to once: the last pass would find it quiet.
+	looks := 0
+	configs.BeforeSettingsRename = func() {
+		if looks++; looks == 1 {
+			f.write(path, theirs, 0o644)
 		}
-		if code != exitFail {
-			t.Errorf("exit %d, stderr %s", code, f.errb)
-		}
-		break
 	}
-	if !seen {
-		t.Fatalf("no apply saw the file change; the last said:\n%s", f.errb)
+	t.Cleanup(func() { configs.BeforeSettingsRename = func() {} })
+	code := f.run("claude-profile", "apply", "work")
+	if code != exitFail || strings.Count(f.errb.String(), "FAILED: settings.json was changed while it was being applied: run apply again\n") != 1 {
+		t.Errorf("exit %d, stderr %s", code, f.errb)
 	}
 	if got := readJSON(t, path)["model"]; got != "theirs" {
 		t.Errorf("model = %v: the file was replaced all the same", got)
 	}
-	if _, err := os.Stat(filepath.Join(work, "plugins", "installed_plugins.json")); err != nil {
-		t.Errorf("the steps after it were not done: %v", err)
+	for _, done := range []string{"CLAUDE.md", "skills/tidy", "agents/helper.md", "plugins/installed_plugins.json"} {
+		if _, err := os.Stat(filepath.Join(work, done)); err != nil {
+			t.Errorf("a step after it was not done: %v", err)
+		}
 	}
 	if code := f.run("claude-profile", "apply", "work"); code != exitOK || readJSON(t, path)["model"] != "opus" {
 		t.Errorf("the next apply: exit %d, stderr %s", code, f.errb)
+	}
+}
+
+// A change under apply and something in a link's way are two failures, each
+// said.
+func TestApplyWhenSettingsChangeAndALinkIsBlocked(t *testing.T) {
+	f, _, _ := configsFixture(t)
+	work := f.profile("work", "w@example.com")
+	f.config(`{"profiles": {"work": {"config": "base"}}}`)
+	f.write(filepath.Join(work, "skills", "tidy", "SKILL.md"), "mine", 0o644)
+	configs.BeforeSettingsRename = func() { f.write(filepath.Join(work, "settings.json"), `{}`, 0o644) }
+	t.Cleanup(func() { configs.BeforeSettingsRename = func() {} })
+	if code := f.run("claude-profile", "apply", "work"); code != exitFail ||
+		!strings.Contains(f.errb.String(), "FAILED: settings.json was changed while it was being applied: run apply again\n") ||
+		!strings.Contains(f.errb.String(), "FAILED: a file or directory is where a link belongs: skills/tidy (nothing is made or replaced there") {
+		t.Errorf("exit %d, stderr %s", code, f.errb)
+	}
+}
+
+const hiddenLine = "a value under env changes: (not shown)"
+
+// Files that are links with the right text are replaced by copies, which has
+// nothing to do with env: the dry run does not say it has.
+func TestApplyDryRunOfLinkedFiles(t *testing.T) {
+	f := newFixture(t)
+	f.config(`{"configs": {"base": {}}, "profiles": {"work": {"config": "base"}}}`)
+	f.layer("configs/base/settings.base.json", `{"model": "opus"}`)
+	f.layer("configs/base/CLAUDE.md", "Be brief.\n")
+	work := f.profile("work", "w@example.com")
+	for name, to := range map[string]string{"settings.json": "settings.base.json", "CLAUDE.md": "CLAUDE.md"} {
+		if err := os.Symlink(f.layerPath("configs/base/"+to), filepath.Join(work, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := "What would bring profile work to config base:\n  settings.json: a copy in place of the link\n  CLAUDE.md: a copy in place of the link\n"
+	if code := f.run("claude-profile", "apply", "--dry-run", "work"); code != exitFail || !strings.HasPrefix(f.errb.String(), want) || strings.Contains(f.errb.String(), "env") {
+		t.Errorf("exit %d, stderr:\n%s\nwant\n%s", code, f.errb, want)
+	}
+}
+
+// An env value that differs together with another key: the diff shows the
+// other, and the line says of the first what the diff cannot.
+func TestApplyDryRunOfEnvAndAnotherKey(t *testing.T) {
+	f := newFixture(t)
+	f.config(`{"configs": {"base": {}}, "profiles": {"work": {"config": "base"}}}`)
+	f.layer("configs/base/settings.base.json", `{"model": "opus", "env": {"TOKEN": "s3cret"}}`)
+	work := f.profile("work", "w@example.com")
+	f.write(filepath.Join(work, "settings.json"), `{"model": "haiku", "env": {"TOKEN": "s3cret-old"}}`, 0o600)
+	code := f.run("claude-profile", "apply", "--dry-run", "work")
+	got := f.errb.String()
+	if code != exitFail || strings.Contains(got+f.out.String(), "s3cret") {
+		t.Errorf("exit %d, stderr:\n%s", code, got)
+	}
+	for _, want := range []string{`-  "model": "haiku"`, `+  "model": "opus"`, hiddenLine} {
+		if !strings.Contains(got, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, got)
+		}
+	}
+	// With env as it should be, the line is not there.
+	f.write(filepath.Join(work, "settings.json"), `{"model": "haiku", "env": {"TOKEN": "s3cret"}}`, 0o600)
+	if f.run("claude-profile", "apply", "--dry-run", "work"); strings.Contains(f.errb.String(), hiddenLine) {
+		t.Errorf("env is right, stderr:\n%s", f.errb)
 	}
 }
 

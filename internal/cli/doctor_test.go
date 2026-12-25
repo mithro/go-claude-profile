@@ -523,3 +523,26 @@ func TestDoctorOldConfigJSON(t *testing.T) {
 		t.Errorf("%d failed checks, want 1:\n%s", n, f.out)
 	}
 }
+
+// apply refuses a profile that is not logged in, so doctor does not check
+// it: with a config recorded or not, and whatever its files are like.
+func TestDoctorDoesNotCheckAProfileNotLoggedIn(t *testing.T) {
+	for name, body := range map[string]string{
+		"with a config": `{"configs": {"base": {}}, "profiles": {"work": {"config": "base"}, "out": {"config": "base"}}}`,
+		"with none":     `{"configs": {"base": {}}, "profiles": {"work": {"config": "base"}}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, work := doctorFixture(t)
+			f.config(body)
+			f.layer("configs/base/settings.base.json", `{"model": "opus"}`)
+			f.write(filepath.Join(work, "settings.json"), `{"model": "opus"}`, 0o644)
+			f.profile("out", "")
+			f.run("claude-profile", "setup", "install")
+			if code := f.run("claude-profile", "doctor"); code != exitOK {
+				t.Errorf("exit %d", code)
+			}
+			f.wantOut([]string{"note  profile out: it is not logged in, so it is not checked; it can be applied only once it is logged in\n",
+				"ok    profile work config (base)\n"}, []string{"FAIL", "apply out", "profile out config"})
+		})
+	}
+}

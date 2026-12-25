@@ -700,6 +700,9 @@ type Change struct {
 	What string
 	// Have and Want are the texts before and after, for a diff.
 	Have, Want []byte
+	// Hidden: there is a change that is not shown, because its value may be
+	// a token. Have and Want do not tell it.
+	Hidden bool
 }
 
 // ErrInTheWay is returned, with the changes that were made, when a
@@ -709,7 +712,8 @@ var ErrInTheWay = errors.New("a file or directory is where a link belongs")
 
 // ErrChangedUnder is returned when settings.json was written by something
 // else, Claude Code most likely, between the reading and the replacing of
-// it: it is then left as it is.
+// it: it is then left as it is. The changes that were made to the rest are
+// returned with it.
 var ErrChangedUnder = errors.New("settings.json was changed while it was being applied: run apply again")
 
 // ApplyFiles sets the managed keys of the profile's settings.json, makes its
@@ -718,7 +722,8 @@ var ErrChangedUnder = errors.New("settings.json was changed while it was being a
 // key of settings.json keeps its value. A file that is replaced is kept
 // beside itself as <name>.before-apply. Nothing is made or changed through a
 // directory of the profile that is a link, and a link that is not expected
-// is left where it is.
+// is left where it is. ErrChangedUnder and ErrInTheWay stop none of the
+// other steps: they are given at the end, joined (errors.Join).
 func ApplyFiles(e *Expected, dir string, dryRun bool) ([]Change, error) {
 	return applyFiles(e, dir, dryRun, true)
 }
@@ -735,9 +740,13 @@ func applyFiles(e *Expected, dir string, dryRun, keep bool) ([]Change, error) {
 	}
 	var out []Change
 	var inTheWay []string
+	var failed []error // what does not stop the steps after it
 
 	c, err := applySettings(e, filepath.Join(dir, "settings.json"), dryRun, keep)
-	if err != nil {
+	switch {
+	case errors.Is(err, ErrChangedUnder):
+		failed = append(failed, err)
+	case err != nil:
 		return out, err
 	}
 	if c != nil {
@@ -809,13 +818,15 @@ func applyFiles(e *Expected, dir string, dryRun, keep bool) ([]Change, error) {
 		}
 	}
 	if len(inTheWay) > 0 {
-		return out, fmt.Errorf("%w: %s", ErrInTheWay, strings.Join(inTheWay, ", "))
+		failed = append(failed, fmt.Errorf("%w: %s", ErrInTheWay, strings.Join(inTheWay, ", ")))
 	}
-	return out, nil
+	return out, errors.Join(failed...)
 }
 
-// beforeSettingsRename is for the tests.
-var beforeSettingsRename = func() {}
+// BeforeSettingsRename is for tests only, this package's and others': it is
+// called just before a new settings.json is checked for and put in place. A
+// test that sets it puts it back.
+var BeforeSettingsRename = func() {}
 
 // applySettings sets the managed keys of the settings.json at path, and says
 // what it changed; nil for nothing. A file that is a link, or not a JSON
@@ -845,7 +856,8 @@ func applySettings(e *Expected, path string, dryRun, keep bool) (*Change, error)
 	case lerr == nil:
 		what = "replaced"
 	}
-	c := &Change{Path: "settings.json", What: what, Want: pretty(shownObject(out))}
+	c := &Change{Path: "settings.json", What: what, Want: pretty(shownObject(out)),
+		Hidden: slices.ContainsFunc(mended, func(d layers.Drift) bool { return d.Secret })}
 	switch {
 	case broken:
 		c.Have = []byte("(not a JSON object)\n")
@@ -861,7 +873,7 @@ func applySettings(e *Expected, path string, dryRun, keep bool) (*Change, error)
 		mode = 0o600
 	}
 	err = replaceIf(path, pretty(out), mode, keep && lerr == nil && !isLink, func() error {
-		beforeSettingsRename()
+		BeforeSettingsRename()
 		now, err := os.Stat(path)
 		switch {
 		case errors.Is(err, fs.ErrNotExist) && errors.Is(serr, fs.ErrNotExist):

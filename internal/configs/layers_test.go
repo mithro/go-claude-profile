@@ -374,25 +374,38 @@ func TestApplyFilesNull(t *testing.T) {
 	expect(t, about(t, e, dir, KindSettings))
 }
 
+// The steps after settings.json are done, and the error is given at the end.
 func TestApplyFilesChangedUnder(t *testing.T) {
-	defer func() { beforeSettingsRename = func() {} }()
+	defer func() { BeforeSettingsRename = func() {} }()
 	for name, old := range map[string]string{"a file": `{"model": "x"}`, "no file": ""} {
-		e, dir := workProfile(t, noPlugins, old, "")
+		e, dir := workProfile(t, map[string]string{
+			"config.local.json":      `{"profiles": {"work": {"config": "base"}}, "configs": {"base": {"links": {"skills": "/", "agents": "/"}}}}`,
+			"configs/base/CLAUDE.md": "Be brief.\n",
+		}, old, "")
 		path := filepath.Join(dir.Path, "settings.json")
+		mkdir(t, filepath.Join(dir.Path, "agents")) // in the link's way
 		const theirs = `{"model": "x", "theirs": true}`
-		beforeSettingsRename = func() { write(t, path, theirs) }
+		BeforeSettingsRename = func() { write(t, path, theirs) }
 		changes, err := ApplyFiles(e, dir.Path, false)
-		if !errors.Is(err, ErrChangedUnder) || len(changes) != 0 {
+		if !errors.Is(err, ErrChangedUnder) || !errors.Is(err, ErrInTheWay) || !slices.Equal(changePaths(changes), []string{"CLAUDE.md", "skills"}) {
 			t.Errorf("%s: ApplyFiles = %s, %v", name, showChanges(changes), err)
 		}
 		if got := read(t, path); got != theirs {
 			t.Errorf("%s: settings.json = %s", name, got)
 		}
-		if entries, _ := os.ReadDir(dir.Path); len(entries) != 1 {
-			t.Errorf("%s: left behind: %v", name, entries)
+		var names []string
+		entries, _ := os.ReadDir(dir.Path)
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		if want := []string{"CLAUDE.md", "agents", "settings.json", "skills"}; !slices.Equal(names, want) {
+			t.Errorf("%s: the profile holds %q, want %q", name, names, want)
+		}
+		if err := os.Remove(filepath.Join(dir.Path, "agents")); err != nil {
+			t.Fatal(err)
 		}
 		// And then it works, on what is there now.
-		beforeSettingsRename = func() {}
+		BeforeSettingsRename = func() {}
 		if _, err := ApplyFiles(e, dir.Path, false); err != nil {
 			t.Fatal(err)
 		}

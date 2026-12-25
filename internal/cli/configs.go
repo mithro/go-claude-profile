@@ -179,9 +179,9 @@ type applied struct {
 }
 
 // applyConfig makes the profile in dir what e expects: the files and links
-// first, then the first run and the trusted folders in its .claude.json, then the MCP servers, marketplaces and plugins through Claude
-// Code's own commands, removing the servers and plugins an exact config
-// does not give. Each change is a line on d.Stderr. With dryRun nothing is
+// first, then the first run and the trusted folders in its .claude.json,
+// then the MCP servers, marketplaces and plugins through Claude Code's own
+// commands, removing the servers and plugins an exact config does not give. Each change is a line on d.Stderr. With dryRun nothing is
 // changed, and each file's diff is printed whole.
 func applyConfig(d Deps, w *world, dir configs.Dir, e *configs.Expected, dryRun bool) (applied, error) {
 	var res applied
@@ -205,20 +205,21 @@ func applyConfig(d Deps, w *world, dir configs.Dir, e *configs.Expected, dryRun 
 		say("%s: %s", c.Path, c.What)
 		if dryRun {
 			printDiff(d.Stderr, "    ", c.Have, c.Want, -1)
-			if len(c.Have) > 0 && bytes.Equal(c.Have, c.Want) {
-				// The diff has nothing: what differs is hidden in it.
-				say("  only a value under env differs: (not shown)")
+			if c.Hidden {
+				say("  a value under env changes: (not shown)")
 			}
 		}
 	}
-	switch {
-	case errors.Is(err, configs.ErrInTheWay):
-		res.failures = append(res.failures, err.Error()+" (nothing is made or replaced there: move it away, or make the directory the profile's own)")
-	case errors.Is(err, configs.ErrChangedUnder):
-		changedUnder = true
-		res.failures = append(res.failures, err.Error())
-	case err != nil:
-		return res, err
+	for _, err := range joined(err) {
+		switch {
+		case errors.Is(err, configs.ErrInTheWay):
+			res.failures = append(res.failures, err.Error()+" (nothing is made or replaced there: move it away, or make the directory the profile's own)")
+		case errors.Is(err, configs.ErrChangedUnder):
+			changedUnder = true
+			res.failures = append(res.failures, err.Error())
+		default:
+			return res, err
+		}
 	}
 
 	// The two things Claude Code has no command for. The commands below
@@ -418,13 +419,28 @@ func applyConfig(d Deps, w *world, dir configs.Dir, e *configs.Expected, dryRun 
 	for _, c := range again {
 		say("%s: %s, after Claude Code changed it", c.Path, c.What)
 	}
-	switch {
-	case errors.Is(err, configs.ErrChangedUnder):
-		res.failures = append(res.failures, err.Error())
-	case err != nil && !errors.Is(err, configs.ErrInTheWay):
-		return res, err
+	for _, err := range joined(err) {
+		switch {
+		case errors.Is(err, configs.ErrInTheWay): // said already
+		case errors.Is(err, configs.ErrChangedUnder):
+			res.failures = append(res.failures, err.Error())
+		default:
+			return res, err
+		}
 	}
 	return res, nil
+}
+
+// joined is the errors errors.Join made err of, err itself when it is one
+// alone, and none for nil.
+func joined(err error) []error {
+	if j, ok := err.(interface{ Unwrap() []error }); ok {
+		return j.Unwrap()
+	}
+	if err == nil {
+		return nil
+	}
+	return []error{err}
 }
 
 // printDiff prints the line diff of have against want, each line after
@@ -675,9 +691,9 @@ func ownDirs(dir, rel string) bool {
 	return true
 }
 
-// doctorConfigs checks every profile against its config and the settings
-// files it lists, whether or not it has a config recorded; the profile
-// reserved for Claude Desktop is not looked at. mode is fail, warn or skip;
+// doctorConfigs checks every profile that is logged in against its config
+// and the settings files it lists, whether or not it has a config recorded;
+// the profile reserved for Claude Desktop is not looked at. mode is fail, warn or skip;
 // it returns whether a check failed.
 func doctorConfigs(d Deps, w *world, mode string) (failed bool) {
 	if mode == "skip" {
@@ -729,6 +745,10 @@ func doctorProfile(d Deps, w *world, name, mode string) (failed bool) {
 		return failed
 	case p.Reserved():
 		bad("the profile is %s, and has no config", profile.ReservedNote)
+		return failed
+	case p.Account == "":
+		// apply refuses it, so there is no command to give yet.
+		note("it is not logged in, so it is not checked; it can be applied only once it is logged in")
 		return failed
 	}
 	e, err := w.resolveFor(name, "")
