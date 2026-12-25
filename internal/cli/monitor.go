@@ -18,7 +18,7 @@ import (
 )
 
 func init() {
-	register(command{"monitor", "what every running session uses, against its limits, read again every 5 s while looked at: monitor [--once | --json] [--sample DURATION]", cmdMonitor})
+	register(command{"monitor", "what every running session uses, against its limits, read again every 5 s while looked at: monitor [--once | --json | --html [--output FILE] | --serve [--listen ADDR]] [--no-open] [--sample DURATION]", cmdMonitor})
 }
 
 // How often the screen is read again: while its terminal has the focus,

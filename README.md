@@ -265,7 +265,7 @@ make build      # ./claude-profile and ./claude-chrome
 | `claude-profile` | Show [the picker](#the-picker), even inside a session (where `CLAUDE_PROFILE` is set): start or resume a session in the choice, as `run --profile` would, or go to one that is running. Where the picker cannot open (stdin is not a terminal, or there is no terminal), a usage error (exit 2) that says how to name a profile and lists them. Any other first word that is not a command is a usage error: it is not passed to Claude. |
 | `claude-profile run [--profile P] [--window here \| new] [--] [claude args]` | Launch Claude; with `--window new`, in a new tmux window. When the picker is shown, `--window` is where it starts sessions until Tab says otherwise. |
 | `claude-profile sessions [--profile P] [--state S] [--limit N] [--json]` | The sessions of every profile (or one): running, suspended and past. `--state` is `active` (running and suspended, the default), `running`, `suspended`, `past` or `all`; `--limit` is how many past ones per profile (10; 0 for all). In the last column, `~` is before a title Claude Code generated: the session has no name of its own. |
-| `claude-profile monitor [--once \| --json] [--sample DURATION]` | What every running session and Chrome uses, against its limits, with its Claude Code version, remote control, Chrome and tmux window: see [The monitor](#the-monitor). Bare, a screen that is read again every 5 s while its terminal has the focus and every 15 minutes while it has not; `--once` prints one reading as a table and `--json` as JSON, with CPU rates measured over `--sample` (1 s; 0 for none). |
+| `claude-profile monitor [--once \| --json \| --html [--output FILE] \| --serve [--listen ADDR]] [--no-open] [--sample DURATION]` | What every running session and Chrome uses, against its limits, with its Claude Code version, remote control, Chrome and tmux window: see [The monitor](#the-monitor). Bare, a screen that is read again every 5 s while its terminal has the focus and every 15 minutes while it has not; `--once` prints one reading as a table, `--json` as JSON and `--html` as a page it opens in the browser, with CPU rates measured over `--sample` (1 s; 0 for none); `--serve` serves that page on this machine, read again every 5 s while it is looked at: see [The monitor as a page](#the-monitor-as-a-page). |
 | `claude-profile show [--json \| --expected \| --expected-global] PROFILE` | One profile: its account, sessions, Chromes, remote control, settings file, plugins, skills, MCP servers, and its claude.ai connectors (`on` or `denied`) and synced plugins (see [claude.ai connectors and synced plugins](#claudeai-connectors-and-synced-plugins)). With `--expected`, the `settings.json` keys its settings files give, merged, as JSON, and with `--expected-global` the `.claude.json` keys (see [What a profile should have](#what-a-profile-should-have-show---expected)). |
 | `claude-profile inventory [--json] [PROFILE...]` | Every profile's plugins, MCP servers, claude.ai connectors and skills (or those of the profiles named), each against the profile's [config](#configs): one row per thing, one column per profile, a mark and the version in each cell; `✗` exactly where `doctor` reports a difference, and every other difference it reports under "Settings and files". It reads files only, and starts no `claude`. Exit 0 even when a profile differs from its config (`doctor` is the check that fails). See [What each profile has](#what-each-profile-has). |
 | `claude-profile resume [--window here \| new] <session-uuid \| session-name \| generated-title>` | Resume a session in the profile that owns it, from the directory it was started in. A session that is running is refused, with where it runs. A session that is suspended is resumed where it waits: Enter is sent to its `claude-resume` placeholder in its tmux pane (no claude-suspend needed, no Claude started), after checking the pane still runs the placeholder; it says `resumed NAME`, or on stderr why not (exit 1). A name is one given with `/rename` or `--name`; when no session has that name, it is tried against the titles Claude Code generated (see [below](#names-and-generated-titles)). |
@@ -885,8 +885,84 @@ the next key.
 
 Where the screen cannot open (stdin
 is not a terminal), `monitor` is a usage error that names `--once` and
-`--json`. Besides its columns file and the tmux window's name, the monitor
+`--json`. Besides its columns file, the tmux window's name and the pages
+of `--html` and `--serve` (below), the monitor
 changes nothing: it starts and stops nothing.
+
+#### The monitor as a page
+
+The same table as an HTML page, for a browser tab left open beside other
+work. The page shows what the screen shows: the same rows, with the same
+text in every cell and the same marks, the columns the screen was last
+left with (`o`) in their order, and all of each one: nothing is cut to a
+width, and a table wider than the window scrolls sideways under its
+names. A column's heading says what it is when pointed at. The page only
+shows: nothing on it starts, stops or changes a session. It is one file
+with nothing fetched from anywhere else (no script, style, font or
+picture from another place), light or dark as the browser is.
+
+```
+claude-profile monitor --html  [--output FILE] [--no-open] [--sample DURATION]
+claude-profile monitor --serve [--listen ADDR] [--no-open]
+```
+
+- **`--html`** makes one reading (as `--once` does, with CPU rates over
+  `--sample`), writes it as a page, prints the page's path and opens it
+  with `xdg-open`. The page is `monitor.html` in
+  `$XDG_STATE_HOME/claude-profile/` (`~/.local/state/claude-profile/`),
+  beside the columns file, readable by you alone (mode 0600), and written
+  over each time. `--output FILE` writes it somewhere else, and
+  `--output -` prints it on standard output and opens nothing.
+  `--no-open` writes and prints only. Where there is no `xdg-open`, or it
+  fails, the page is written all the same: standard error says it was
+  not opened, and the exit status is 0. The page says when its reading
+  was made, with how long ago, and marks itself as old after five
+  minutes: a page left open is a picture of then, not of now.
+  A browser installed as a snap cannot read hidden directories of your
+  home directory, the state directory among them: give it `--output`
+  with a path it can read, such as one in `~/Downloads`.
+- **`--serve`** serves the page from this machine until it is stopped
+  (Ctrl-C, SIGINT or SIGTERM; exit status 0). It prints the page's
+  address on standard output and opens it; it needs no terminal, so a
+  systemd user unit can run it. The page fetches its table again every
+  5 s **while its tab is visible**, and at once when it becomes visible
+  again; the server makes a reading only when one is asked for and the
+  last is 5 s old. So several tabs share readings, and a page nobody
+  looks at costs nothing. The first page comes at once, without what the
+  transcripts say (`reading transcripts…`), as on the screen. When the
+  server stops answering, the page keeps what it has, says since when it
+  has had no answer, and marks itself as old.
+
+What keeps the served page to you: it carries session names, directories
+and account addresses.
+
+- It listens on loopback only: `--listen` is `127.0.0.1:0` (a free port)
+  by default, and an address that is not `127.0.0.1:PORT`,
+  `[::1]:PORT` or `localhost:PORT` is a usage error. There is no way to
+  listen on every interface.
+- The address has a token, 128 random bits, new each time the server
+  starts: `http://127.0.0.1:PORT/<token>/`. Without it every path
+  answers 404 and nothing else, so another user of the machine, who can
+  reach the port, reads nothing. Treat the address as a password. It is
+  printed on standard output and nowhere else: the browser is not
+  started with it (a command line can be read by every user), but with
+  `monitor-open.html`, a file of yours in the state directory (mode
+  0600, removed when the server ends) that leads to it.
+- A request whose `Host` is not loopback answers 403, which stops a web
+  page from reading it through your browser (DNS rebinding), and only
+  GET and HEAD are answered.
+
+From another machine, tunnel to it, and open the printed address with
+the local port in place of the remote one:
+
+```
+remote$ claude-profile monitor --serve --no-open --listen 127.0.0.1:8377
+http://127.0.0.1:8377/<token>/
+local$  ssh -L 8377:127.0.0.1:8377 remote
+```
+
+A server run from a unit gets a fixed port the same way; its address,
+with the new token, is the first line of its output (the journal).
 
 #### Sessions on an old Claude Code
 

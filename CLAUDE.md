@@ -266,8 +266,9 @@ and removes nothing through a directory of the profile that is a link
 base's. Keep the tests that compare the base before and after.
 
 The monitor is beside the pipeline as well, and reads: it writes only
-the order of its columns (`monitor.json` in the state directory) and, in
-tmux, names its window. `internal/monitor` makes a reading (`Take`):
+the order of its columns (`monitor.json` in the state directory), the
+pages of `--html` and `--serve` beside it (`monitor.html`,
+`monitor-open.html`, both 0600) and, in tmux, names its window. `internal/monitor` makes a reading (`Take`):
 each running session's CPU, memory and tasks from its scope's cgroup, or
 from its processes when it has no scope of its own, its version, remote
 control and Chrome grant, each Chrome `config.json` names, and its
@@ -280,6 +281,16 @@ reports the focus, every 15 minutes while it does not. Its table's left
 part (mark, where, name) never scrolls; the other columns do (`View`).
 Try it by hand only in a private tmux server with `XDG_STATE_HOME` set to
 a scratch directory: its settings write the real columns file otherwise.
+`monitor.Rows` is the one place that decides what a cell says, and it
+has three painters: the screen, `--once`, and the HTML page
+(`internal/monitor/page`, a template that reads nothing and knows no
+HTTP; a test fails when a row carries a colour code the page has no
+class for). `monitor --serve` (`internal/cli/monitorserve.go`) is the
+one TCP listener in claude-profile: loopback only, GET only, behind a
+token that is new each run and is printed on standard output and nowhere
+else, never on a command line (the browser is opened on a 0600 file that
+leads to the address). A change that loosens one of these needs the spec
+changed first (`docs/superpowers/specs/2026-12-25-monitor-html-design.md`).
 
 `remote` is beside the pipeline too, and is for timers: it looks after a
 Remote Control server (`claude remote-control`) that a systemd user unit
