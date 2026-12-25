@@ -2072,6 +2072,13 @@ What it writes:
 - **It merges**, by [the same rules](#how-the-files-are-merged): what the
   file has beside the key stays, and a list that is a set gets the members
   it lacks. (To take a member out, edit the file.)
+- **Only the keys imported change in the file.** Everything else in it
+  keeps its bytes: the order of the keys, the spacing, how the other
+  values are written. A file that is a link into a git checkout gets a
+  diff of the key and no more. A new key goes after the last one of its
+  object, and a new member after the last of its list. A value the file
+  has already is not written again. A file that is not there yet, or
+  holds `{}`, is written with its keys sorted.
 - **A value that is one thing is copied whole.** Asked for a part of one
   (`settings:statusLine.command`), it copies all of `settings:statusLine`
   and says so. A key below a list that is a set is refused: import the

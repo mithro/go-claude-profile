@@ -42,7 +42,10 @@ type importFile struct {
 	path   string         // the one path there is of it (listedPath)
 	linked bool           // a link leads to it (throughLink)
 	values map[string]any // what it has, and once written has
-	keys   []imported
+	// text is what the file holds, with each key merged in so far; nil for
+	// a file that is not there or has no key, which is written anew.
+	text []byte
+	keys []imported
 }
 
 // imported is a key that goes into a file, and the value it gets.
@@ -256,7 +259,8 @@ func (k imported) layer(name string) (layers.Layer, error) {
 }
 
 // add merges the key into what the file has, as if a later file gave it:
-// what the file has beside it stays. It is an error when the file could then
+// what the file has beside it stays, and in its text every byte that is not
+// of the key (configs.MergeText). It is an error when the file could then
 // not be merged with the others, which depends on it alone.
 func (f *importFile) add(key imported) error {
 	if slices.ContainsFunc(f.keys, func(k imported) bool { return k.String() == key.String() }) {
@@ -269,6 +273,19 @@ func (f *importFile) add(key imported) error {
 	m, err := layers.Merge(f.kind, []layers.Layer{{Name: f.name, Values: f.values}, alone})
 	if err != nil {
 		return err
+	}
+	if f.text != nil {
+		text, err := configs.MergeText(f.text, f.kind, key.path, key.value)
+		if err != nil {
+			return fmt.Errorf("%s: %w", f.name, err)
+		}
+		// The text must say what the merge gave, or it is not written.
+		if held, err := configs.ObjectOf(text); err != nil {
+			return fmt.Errorf("%s: %w", f.name, err)
+		} else if now, err := layers.Merge(f.kind, []layers.Layer{{Name: f.name, Values: held}}); err != nil || !configs.Equal(now.Values, m.Values) {
+			return fmt.Errorf("%s could not be changed as meant for %s, so nothing was written", f.name, key)
+		}
+		f.text = text
 	}
 	f.values = m.Values
 	f.keys = append(f.keys, key)
@@ -421,6 +438,12 @@ func (w *world) importFileFor(plan *importPlan, name string, lists config.Lists,
 		return nil, err
 	}
 	f := &importFile{kind: kind, name: entry, path: path, linked: linked, values: values}
+	// A file with keys in it keeps all of its text but the keys imported.
+	if len(values) > 0 {
+		if f.text, err = os.ReadFile(path); err != nil {
+			return nil, err
+		}
+	}
 	plan.files = append(plan.files, f)
 	return f, nil
 }
@@ -587,6 +610,15 @@ func (w *world) notAProfiles(name, path string) error {
 	return nil
 }
 
+// write writes what the file now holds: its text with the keys merged in,
+// or for a new file its values. fresh is the mode of a new file.
+func (f *importFile) write(fresh fs.FileMode) error {
+	if f.text != nil {
+		return configs.WriteText(f.path, f.text, fresh)
+	}
+	return configs.WriteSettings(f.path, f.values, fresh)
+}
+
 // writeImport writes the file, and makes its directory if need be. When a
 // value that goes into it may be a token, a new file is the user's alone to
 // read, and one that is there is made so first; but one that a link leads to
@@ -599,7 +631,7 @@ func (w *world) writeImport(d Deps, f *importFile) error {
 		return err
 	}
 	if !slices.ContainsFunc(f.keys, func(k imported) bool { return layers.Secret(k.kind, k.path) }) {
-		return configs.WriteSettings(f.path, f.values, 0o644)
+		return f.write(0o644)
 	}
 	if info, err := os.Stat(f.path); err == nil && !f.linked && info.Mode().Perm()&0o044 != 0 {
 		if err := os.Chmod(f.path, 0o600); err != nil {
@@ -607,7 +639,7 @@ func (w *world) writeImport(d Deps, f *importFile) error {
 		}
 		fmt.Fprintln(d.Stderr, term.Printable(fmt.Sprintf("%s: its mode was %04o and is now 0600, as what is written there may hold a token", f.name, info.Mode().Perm())))
 	}
-	if err := configs.WriteSettings(f.path, f.values, 0o600); err != nil {
+	if err := f.write(0o600); err != nil {
 		return err
 	}
 	if f.linked {
