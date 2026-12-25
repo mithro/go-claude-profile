@@ -2,6 +2,7 @@ package configs
 
 import (
 	"errors"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -479,7 +480,7 @@ func TestConnectorAFileDenies(t *testing.T) {
 }
 
 // Text after the object is not something to drop without a word: the file
-// is one that is no JSON object, which doctor says and apply keeps a copy of.
+// is one that is no JSON object, which doctor says and apply does not touch.
 func TestSettingsWithTextAfterTheObject(t *testing.T) {
 	for _, after := range []string{`{"theme": "dark"}`, `}`, `junk`} {
 		content := `{"model": "sonnet"} ` + after
@@ -492,11 +493,14 @@ func TestSettingsWithTextAfterTheObject(t *testing.T) {
 			t.Errorf("%s: Diff: %s", content, show(got))
 		}
 		changes, err := ApplyFiles(e, dir.Path, false)
-		if err != nil || len(changes) == 0 || string(changes[0].Have) != "(not a JSON object)\n" {
+		if !errors.Is(err, ErrSettingsUnusable) || len(changes) != 0 {
 			t.Errorf("%s: ApplyFiles: %s, %v", content, showChanges(changes), err)
 		}
-		if got := read(t, path+".before-apply"); got != content {
-			t.Errorf("%s: the file kept is %q", content, got)
+		if got := read(t, path); got != content {
+			t.Errorf("%s: the file is now %q", content, got)
+		}
+		if _, err := os.Lstat(path + ".before-apply"); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s: a copy was kept: %v", content, err)
 		}
 	}
 	// Space after it is nothing.

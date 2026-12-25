@@ -790,11 +790,11 @@ func doctorProfile(d Deps, w *world, name, mode string) (failed bool) {
 			extra = append(extra, diff)
 		}
 	}
-	// apply mends every difference but a plugin it cannot install, whose
-	// line says what does.
+	// apply mends every difference but a plugin it cannot install and a
+	// settings.json it cannot read, whose lines say what does.
 	cannot := 0
 	for _, diff := range wrong {
-		if diff.Kind == configs.KindPluginUnreachable {
+		if diff.Kind == configs.KindPluginUnreachable || diff.ByHand {
 			cannot++
 		}
 	}

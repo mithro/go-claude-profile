@@ -1893,6 +1893,7 @@ plugins`). What a difference can be:
 | `denied, and the config allows it` | A claude.ai connector the profile should get and does not. |
 | `missing (a link to …)`, `leads to …, not …`, `leads nowhere: …`, `not a link (…)` | A link of the config. |
 | `a link to …, not a copy` | `settings.json` or `CLAUDE.md`. |
+| `…: not a JSON object: …; apply does not replace it: mend it, or remove it, by hand` | `settings.json` does not parse. `apply` refuses the profile until it does. |
 
 A difference of at most 20 lines is shown as a diff (`-` the
 profile's, `+` the files'); a longer one as its counts. Values that
@@ -1943,7 +1944,12 @@ claude-profile apply work
   is kept beside it as `settings.json.before-apply`. It keeps its mode,
   unless the files give a value under `env`, which may be a token: the file
   written is then for you alone to read (0600), and so is the old one. A
-  link is replaced by a copy.
+  link is replaced by a copy. A file that is there and is **not one JSON
+  object** (a typo, text after the object, nothing in it at all) is never
+  replaced: `apply` refuses the profile, with `--dry-run` too, names the
+  file and says to mend it or remove it by hand. Nothing in the profile is
+  changed and no copy is kept; `doctor` reports it as a difference `apply`
+  cannot mend. A file that is not there, or holds `{}`, is filled.
 - **`CLAUDE.md`**, when it is managed: replaced, and the old one kept as
   `CLAUDE.md.before-apply`.
 - **Links** of the config that are missing or lead elsewhere. A link the

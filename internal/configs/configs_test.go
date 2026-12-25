@@ -878,17 +878,12 @@ func TestDiffSettings(t *testing.T) {
 	t.Run("settings.json that is not JSON", func(t *testing.T) {
 		f := newFixture(t)
 		write(t, f.path("settings.json"), `{"model": `)
-		// One difference, which apply mends: not an error that stops doctor.
+		// One difference, which apply does not mend: not an error that
+		// stops doctor.
 		diffs, err := Diff(f.e, f.dir)
-		if err != nil || len(diffs) != 1 || diffs[0].Kind != KindSettings || !strings.Contains(diffs[0].What, "not a JSON object") || len(diffs[0].Have) != 0 {
-			t.Fatalf("Diff = %s, %v, want one settings difference", show(diffs), err)
-		}
-		changes, err := ApplyFiles(f.e, f.dir.Path, false)
-		if err != nil || len(changes) != 1 {
-			t.Fatalf("ApplyFiles = %+v, %v", changes, err)
-		}
-		if diffs, err := Diff(f.e, f.dir); err != nil || len(diffs) != 0 {
-			t.Errorf("after apply: %s, %v", show(diffs), err)
+		if err != nil || len(diffs) != 1 || diffs[0].Kind != KindSettings || !diffs[0].ByHand || !diffs[0].Mismatch() ||
+			!strings.Contains(diffs[0].What, "not a JSON object") || !strings.Contains(diffs[0].What, "by hand") || len(diffs[0].Have) != 0 {
+			t.Fatalf("Diff = %s, %v, want one settings difference to mend by hand", show(diffs), err)
 		}
 	})
 	t.Run("settings.json that is a link", func(t *testing.T) {
@@ -908,6 +903,65 @@ func TestDiffSettings(t *testing.T) {
 			t.Errorf("Diff = %s, %v, want the link reported", show(diffs), err)
 		}
 	})
+}
+
+// A settings.json that is not one JSON object is not replaced: there is no
+// telling what was meant by it. apply refuses, with --dry-run in the same
+// words, names the file and says to mend or remove it by hand; nothing is
+// written and no copy is kept. A file with nothing in it at all is such a
+// file too.
+func TestApplyRefusesAnUnreadableSettings(t *testing.T) {
+	for _, content := range []string{`{"model": `, ``, ` `, `[1]`, `"x"`, `{"model": "sonnet"} junk`} {
+		f := newFixture(t)
+		path := f.path("settings.json")
+		write(t, path, content)
+		write(t, f.path("CLAUDE.md"), "another\n")
+		before := snapshot(t, f.dir.Path)
+		for _, dryRun := range []bool{true, false} {
+			changes, err := ApplyFiles(f.e, f.dir.Path, dryRun)
+			if !errors.Is(err, ErrSettingsUnusable) || len(changes) != 0 {
+				t.Errorf("%q, dry run %v: ApplyFiles = %s, %v, want ErrSettingsUnusable and nothing done", content, dryRun, showChanges(changes), err)
+				continue
+			}
+			for _, word := range []string{path, "not a JSON object", "by hand"} {
+				if !strings.Contains(err.Error(), word) {
+					t.Errorf("%q, dry run %v: the error does not say %q: %v", content, dryRun, word, err)
+				}
+			}
+		}
+		if _, err := Reapply(f.e, f.dir.Path); !errors.Is(err, ErrSettingsUnusable) {
+			t.Errorf("%q: Reapply: %v", content, err)
+		}
+		if after := snapshot(t, f.dir.Path); !maps.Equal(before, after) {
+			t.Errorf("%q: apply changed the profile:\n was %q\n  is %q", content, before, after)
+		}
+	}
+}
+
+// An empty object, null, and no file at all are filled as before; and with
+// no key managed a file that does not parse is nothing to apply.
+func TestApplyFillsAnEmptySettings(t *testing.T) {
+	for _, content := range []string{`{}`, "{}\n", `null`, "(none)"} {
+		f := newFixture(t)
+		path := f.path("settings.json")
+		if write(t, path, content); content == "(none)" {
+			remove(t, path)
+		}
+		changes, err := ApplyFiles(f.e, f.dir.Path, false)
+		if err != nil || len(changes) != 1 {
+			t.Errorf("%q: ApplyFiles = %s, %v", content, showChanges(changes), err)
+		}
+		if diffs, err := Diff(f.e, f.dir); err != nil || len(diffs) != 0 {
+			t.Errorf("%q: after apply: %s, %v", content, show(diffs), err)
+		}
+	}
+	home := newHome(t)
+	e := resolve(t, tree(t, home, map[string]string{"configs/base/claude.base.json": `{"theme": "dark"}`}), home, "work", "")
+	dir := filepath.Join(home, ".claude-work")
+	write(t, filepath.Join(dir, "settings.json"), `{"model": `)
+	if changes, err := ApplyFiles(e, dir, false); err != nil || len(changes) != 0 {
+		t.Errorf("nothing managed: ApplyFiles = %s, %v", showChanges(changes), err)
+	}
 }
 
 func TestDiffClaudeMD(t *testing.T) {

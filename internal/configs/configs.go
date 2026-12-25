@@ -451,6 +451,9 @@ type Difference struct {
 	// Exact is set on an extra MCP server or plugin that the config, being
 	// exact, has apply remove: it is then a mismatch.
 	Exact bool
+	// ByHand is set on a difference apply does not mend, and refuses the
+	// profile for: What says what to do.
+	ByHand bool
 }
 
 // Mismatch reports whether the difference means the profile does not match
@@ -608,9 +611,9 @@ func settingsDiffs(e *Expected, path string) (out []Difference, whole bool, err 
 	switch {
 	case errors.Is(err, errNotObject):
 		if managed {
-			// apply replaces it. Its text is not shown: there is no
+			// apply refuses it. Its text is not shown: there is no
 			// telling what is in it.
-			return []Difference{{Kind: KindSettings, Key: "(the file)", What: err.Error()}}, false, nil
+			return []Difference{{Kind: KindSettings, Key: "(the file)", What: unusable(err).Error(), ByHand: true}}, false, nil
 		}
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		return nil, false, err
@@ -756,6 +759,19 @@ type Change struct {
 // replaced.
 var ErrInTheWay = errors.New("a file or directory is where a link belongs")
 
+// ErrSettingsUnusable is in the error of ApplyFiles for a profile with a
+// managed key whose settings.json is not one JSON object: there is no
+// telling what was meant by it, so it is not replaced, no copy of it is
+// kept, and nothing else of the profile is changed either.
+var ErrSettingsUnusable = errors.New("apply does not replace it: mend it, or remove it, by hand")
+
+// unusable is the refusal of a settings.json that readObject gave err for.
+// It is one error, not two joined: a caller that takes joined errors apart
+// would say half of it.
+func unusable(err error) error {
+	return fmt.Errorf("%v; %w", err, ErrSettingsUnusable)
+}
+
 // ErrChangedUnder is returned when settings.json was written by something
 // else, Claude Code most likely, between the reading and the replacing of
 // it: it is then left as it is. The changes that were made to the rest are
@@ -766,7 +782,9 @@ var ErrChangedUnder = errors.New("settings.json was changed while it was being a
 // CLAUDE.md and links what is expected, and returns what it changed. With
 // dryRun it changes nothing and returns what it would change. Every other
 // key of settings.json keeps its value. A file that is replaced is kept
-// beside itself as <name>.before-apply. Nothing is made or changed through a
+// beside itself as <name>.before-apply. A settings.json that is not one JSON
+// object is not replaced: with a key managed it is ErrSettingsUnusable, with
+// dryRun too, and nothing is changed. Nothing is made or changed through a
 // directory of the profile that is a link, and a link that is not expected
 // is left where it is. ErrChangedUnder and ErrInTheWay stop none of the
 // other steps: they are given at the end, joined (errors.Join).
@@ -875,8 +893,10 @@ func applyFiles(e *Expected, dir string, dryRun, keep bool) ([]Change, error) {
 var BeforeSettingsRename = func() {}
 
 // applySettings sets the managed keys of the settings.json at path, and says
-// what it changed; nil for nothing. A file that is a link, or not a JSON
-// object, is replaced by one of the profile's own when a key is managed.
+// what it changed; nil for nothing. A file that is a link is replaced by
+// one of the profile's own when a key is managed, and one that is not a
+// JSON object is refused then (ErrSettingsUnusable), with dryRun too: it is
+// neither written nor kept a copy of.
 func applySettings(e *Expected, path string, dryRun, keep bool) (*Change, error) {
 	// Looked at before it is read, so that a write after this is seen.
 	was, serr := os.Stat(path)
@@ -885,12 +905,19 @@ func applySettings(e *Expected, path string, dryRun, keep bool) (*Change, error)
 	if err != nil && !broken && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
+	if broken {
+		// With nothing managed, any file may be there.
+		if e.Settings.Empty() {
+			return nil, nil
+		}
+		return nil, unusable(err)
+	}
 	fi, lerr := os.Lstat(path)
 	isLink := lerr == nil && fi.Mode()&fs.ModeSymlink != 0
 
 	out, mended := layers.Apply(e.Settings, have)
 	allowed := e.allowDenied(out)
-	if len(mended) == 0 && !allowed && (e.Settings.Empty() || !isLink && !broken) {
+	if len(mended) == 0 && !allowed && (e.Settings.Empty() || !isLink) {
 		return nil, nil
 	}
 	what := "written"
@@ -912,10 +939,7 @@ func applySettings(e *Expected, path string, dryRun, keep bool) (*Change, error)
 	}
 	c := &Change{Path: "settings.json", What: what, Want: pretty(shownObject(out)),
 		Hidden: slices.ContainsFunc(mended, func(d layers.Drift) bool { return d.Secret })}
-	switch {
-	case broken:
-		c.Have = []byte("(not a JSON object)\n")
-	case lerr == nil:
+	if lerr == nil {
 		c.Have = pretty(shownObject(have))
 	}
 	if dryRun {
