@@ -4,9 +4,11 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/mithro/go-claude-profile/internal/config"
@@ -119,6 +121,9 @@ func cmdImport(args []string, d Deps) int {
 		return fail(d, err)
 	}
 	plan, err := w.planImport(from.Name, to.Name, e.Lists, keys, have, *file, *drift)
+	for _, null := range plan.nulls {
+		fmt.Fprintln(d.Stderr, term.Printable(null+" is null in the profile: not imported"))
+	}
 	if err != nil {
 		code := exitOK
 		for _, err := range joined(err) {
@@ -160,13 +165,16 @@ type importPlan struct {
 	files []*importFile
 	parts []string // of the keys that are part of a value imported whole
 	notes []string // of the keys that are not imported
+	nulls []string // the nulls left out of what is imported, by key
 }
 
 // planImport works out which file each key goes into and what that file then
 // holds: the values have, which the profile from has, merged into what the
 // file has by the rules the listed files are merged with. The lists are those
 // of the profile to. A key that cannot be imported is an error, and all of
-// them are told; but with drift a null is a note.
+// them are told; but with drift a null is a note. A null inside a value is
+// left out: in a settings file it would say that the entry must be absent,
+// and the profile's does not. The plan has those also when there is an error.
 func (w *world) planImport(from, to string, lists config.Lists, keys []importKey, have map[layers.Kind]map[string]any, file string, drift bool) (*importPlan, error) {
 	plan := &importPlan{}
 	var errs []error
@@ -182,11 +190,21 @@ func (w *world) planImport(from, to string, lists config.Lists, keys []importKey
 			key = whole
 			v, _ = layers.Get(have[key.kind], key.path)
 		}
+		what := "is null"
+		if v != nil {
+			what = "has nothing but nulls"
+			v = withoutNulls(key, v, func(null importKey) {
+				if !slices.Contains(plan.nulls, null.String()) {
+					plan.nulls = append(plan.nulls, null.String())
+				}
+			})
+		}
 		if v == nil {
+			const why = "and null in a settings file says that it must be absent"
 			if drift {
-				plan.notes = append(plan.notes, fmt.Sprintf("%s is null in the profile, and null in a settings file says that it must be absent", key))
+				plan.notes = append(plan.notes, fmt.Sprintf("%s %s in the profile, %s", key, what, why))
 			} else {
-				errs = append(errs, fmt.Errorf("%s is null in profile %s, and null in a settings file says that it must be absent", key, from))
+				errs = append(errs, fmt.Errorf("%s %s in profile %s, %s", key, what, from, why))
 			}
 			continue
 		}
@@ -195,10 +213,44 @@ func (w *world) planImport(from, to string, lists config.Lists, keys []importKey
 			err = f.add(imported{key, v})
 		}
 		if err != nil {
-			return nil, errors.Join(append(errs, err)...)
+			return plan, errors.Join(append(errs, err)...)
 		}
 	}
 	return plan, errors.Join(errs...)
+}
+
+// withoutNulls is a copy of the value v at key without the nulls in it, each
+// of which is told to found; the place in a list is a name in the key. What
+// has nothing left once they are out goes too: nil when that is v itself.
+func withoutNulls(key importKey, v any, found func(importKey)) any {
+	at := func(name string) importKey { return importKey{key.kind, append(slices.Clip(key.path), name)} }
+	switch v := v.(type) {
+	case nil:
+		found(key)
+	case map[string]any:
+		out := map[string]any{}
+		for _, name := range slices.Sorted(maps.Keys(v)) {
+			if kept := withoutNulls(at(name), v[name], found); kept != nil {
+				out[name] = kept
+			}
+		}
+		if len(out) > 0 || len(v) == 0 {
+			return out
+		}
+	case []any:
+		out := []any{}
+		for i, member := range v {
+			if kept := withoutNulls(at(strconv.Itoa(i)), member, found); kept != nil {
+				out = append(out, kept)
+			}
+		}
+		if len(out) > 0 || len(v) == 0 {
+			return out
+		}
+	default:
+		return v
+	}
+	return nil
 }
 
 // layer is a settings file, called name, that has the key alone.
@@ -473,10 +525,6 @@ func warnOverridden(d Deps, f *importFile, e *configs.Expected) error {
 			return err
 		}
 		for _, drift := range layers.Diff(want, now.Values) {
-			// A null in what was imported, which is still one.
-			if have, ok := layers.Get(now.Values, drift.Path); ok && have == nil && drift.What == layers.Present {
-				continue
-			}
 			// The file that gives the key, or for one that is gone what it
 			// was in.
 			at := drift.Path
