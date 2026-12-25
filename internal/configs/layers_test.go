@@ -464,3 +464,58 @@ func TestConnectorAFileDenies(t *testing.T) {
 		t.Errorf("a second run changes: %s, %v", showChanges(changes), err)
 	}
 }
+
+// Text after the object is not something to drop without a word: the file
+// is one that is no JSON object, which doctor says and apply keeps a copy of.
+func TestSettingsWithTextAfterTheObject(t *testing.T) {
+	for _, after := range []string{`{"theme": "dark"}`, `}`, `junk`} {
+		content := `{"model": "sonnet"} ` + after
+		e, dir := workProfile(t, noPlugins, content, "")
+		path := filepath.Join(dir.Path, "settings.json")
+		if _, err := readObject(path); !errors.Is(err, errNotObject) {
+			t.Errorf("%s: readObject: %v, want errNotObject", content, err)
+		}
+		if got := about(t, e, dir, KindSettings); len(got) != 1 || got[0].Key != "(the file)" {
+			t.Errorf("%s: Diff: %s", content, show(got))
+		}
+		changes, err := ApplyFiles(e, dir.Path, false)
+		if err != nil || len(changes) == 0 || string(changes[0].Have) != "(not a JSON object)\n" {
+			t.Errorf("%s: ApplyFiles: %s, %v", content, showChanges(changes), err)
+		}
+		if got := read(t, path+".before-apply"); got != content {
+			t.Errorf("%s: the file kept is %q", content, got)
+		}
+	}
+	// Space after it is nothing.
+	e, dir := workProfile(t, noPlugins, "{\"model\": \"sonnet\"} \n\n", "")
+	if got := about(t, e, dir, KindSettings); len(got) == 0 || got[0].Key == "(the file)" {
+		t.Errorf("space after the object: %s", show(got))
+	}
+}
+
+// A new settings.json that holds env values is its owner's only: one may be
+// a token. Any other new one is as Claude Code writes its own.
+func TestNewSettingsMode(t *testing.T) {
+	for name, tc := range map[string]struct {
+		env  string
+		want os.FileMode
+	}{
+		"env":          {`{"model": "opus", "env": {"A": "1"}}`, 0o600},
+		"no env":       {`{"model": "opus"}`, 0o644},
+		"no env entry": {`{"model": "opus", "env": {}}`, 0o644},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, dir := workProfile(t, map[string]string{
+				"config.local.json":               noPlugins["config.local.json"],
+				"configs/base/settings.base.json": tc.env,
+				"configs/base/settings.host.json": "",
+			}, "", "")
+			if _, err := ApplyFiles(e, dir.Path, false); err != nil {
+				t.Fatal(err)
+			}
+			if fi, err := os.Stat(filepath.Join(dir.Path, "settings.json")); err != nil || fi.Mode().Perm() != tc.want {
+				t.Errorf("settings.json: %v, %v; want mode %o", fi.Mode(), err, tc.want)
+			}
+		})
+	}
+}

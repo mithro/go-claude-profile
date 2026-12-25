@@ -121,10 +121,16 @@ func DeniedConnectors(settings map[string]any) []string {
 // denied when Claude Code no longer reports it, which it does not do for a
 // denied one. Each is named as Claude Code names it.
 //
-// A config that names no connectors gives e itself.
+// A config that names no connectors gives e itself. A listed file that says
+// there must be no deniedMcpServers contradicts one that does, and is an
+// error.
 func (e *Expected) ForProfile(dir Dir, reported []string) (*Expected, error) {
 	if !e.LimitsConnectors {
 		return e, nil
+	}
+	if v, ok := e.Settings.Values[keyDenied]; ok && v == nil {
+		return nil, fmt.Errorf("%s gives %s as null (it must be absent), but the claude_ai of config %s names connectors, which needs that key: take one of the two out",
+			e.Settings.Source([]string{keyDenied}), keyDenied, e.Config)
 	}
 	have, err := readObject(filepath.Join(dir.Path, "settings.json"))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, errNotObject) {

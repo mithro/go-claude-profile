@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -30,6 +31,9 @@ const (
 	keyPlugins      = "enabledPlugins"
 	keyMarketplaces = "extraKnownMarketplaces"
 )
+
+// keyEnv is the key of settings.json whose values can hold tokens.
+const keyEnv = "env"
 
 // keyServers is the key of .claude.json that holds the MCP servers for
 // every project.
@@ -294,7 +298,8 @@ func sourceArg(source any) string {
 	return ""
 }
 
-// readObject reads a JSON object, with numbers kept as they are written.
+// readObject reads a file that holds one JSON object and nothing after it,
+// with numbers kept as they are written.
 func readObject(path string) (map[string]any, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -305,6 +310,9 @@ func readObject(path string) (map[string]any, error) {
 	var v map[string]any
 	if err := dec.Decode(&v); err != nil {
 		return nil, fmt.Errorf("%s: %w: %v", path, errNotObject, err)
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("%s: %w: something follows the object", path, errNotObject)
 	}
 	return v, nil
 }
@@ -318,7 +326,7 @@ func Equal(a, b any) bool { return layers.Equal(a, b) }
 
 // secretKeys are the keys of settings.json whose values are not shown in a
 // diff: they can hold tokens.
-var secretKeys = []string{"env"}
+var secretKeys = []string{keyEnv}
 
 // shownObject is settings as they are put in a diff: without the values
 // that can hold tokens.
@@ -851,7 +859,12 @@ func applySettings(e *Expected, path string, dryRun, keep bool) (*Change, error)
 	if dryRun {
 		return c, nil
 	}
-	err = replaceIf(path, pretty(out), keep && lerr == nil && !isLink, func() error {
+	// A value under env may be a token: a new file with one is its owner's.
+	mode := fs.FileMode(newMode)
+	if env, _ := e.Settings.Values[keyEnv].(map[string]any); len(env) > 0 {
+		mode = 0o600
+	}
+	err = replaceIf(path, pretty(out), mode, keep && lerr == nil && !isLink, func() error {
 		beforeSettingsRename()
 		now, err := os.Stat(path)
 		switch {
@@ -880,12 +893,16 @@ func orEmpty(m map[string]any) map[string]any {
 // replace writes data to path through a temporary file beside it. With
 // keep, what was at path stays as <path>.before-apply.
 func replace(path string, data []byte, keep bool) error {
-	return replaceIf(path, data, keep, func() error { return nil })
+	return replaceIf(path, data, newMode, keep, func() error { return nil })
 }
 
+// newMode is the mode of a file made where there was none, as Claude Code
+// writes its own.
+const newMode = 0o644
+
 // replaceIf is replace, unless check, asked just before path changes,
-// gives an error.
-func replaceIf(path string, data []byte, keep bool, check func() error) error {
+// gives an error. fresh is the mode of the file when there was none.
+func replaceIf(path string, data []byte, fresh fs.FileMode, keep bool, check func() error) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
 	if err != nil {
 		return err
@@ -897,8 +914,8 @@ func replaceIf(path string, data []byte, keep bool, check func() error) error {
 	}
 	// A regular file keeps its mode (0600, where it holds tokens), and a
 	// copy in place of a link has that of what the link leads to, made
-	// writable; a new one is 0644, as Claude Code writes its own.
-	mode := fs.FileMode(0o644)
+	// writable.
+	mode := fresh
 	if fi, err := os.Lstat(path); err == nil && fi.Mode().IsRegular() {
 		mode = fi.Mode().Perm()
 	} else if fi, err := os.Stat(path); err == nil && fi.Mode().IsRegular() {

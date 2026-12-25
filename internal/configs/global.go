@@ -273,7 +273,7 @@ func writeGlobal(e *Expected, path string, held func() bool) error {
 	if global, err = wholeObject(data); err != nil || len(globalDiffs(e, global)) > 0 {
 		return fmt.Errorf("%s could not be changed as meant, so nothing was written", path)
 	}
-	return replaceIf(path, data, false, func() error {
+	return replaceIf(path, data, newMode, false, func() error {
 		beforeGlobalRename()
 		now, err := os.Lstat(path)
 		switch {

@@ -323,3 +323,26 @@ func TestForProfileComparesNamesWithoutCase(t *testing.T) {
 		Difference{Kind: KindUnknownConnector, Key: "Nothing", What: "allowed by the config, and the account has no connector by that name"},
 		Difference{Kind: KindUnknownConnector, Key: "gmail", What: "allowed by the config, and the account has no connector by that name"})
 }
+
+// A file that says there must be no deniedMcpServers and a config whose
+// connectors are kept to by that key contradict each other: neither is
+// dropped without a word.
+func TestForProfileWithDeniedAsNull(t *testing.T) {
+	for _, reported := range [][]string{{"Gmail"}, nil} {
+		e, dir := claudeAIProfile(t, `{"connectors": []}`, `{"deniedMcpServers": null}`, "", "")
+		_, err := e.ForProfile(dir, reported)
+		if err == nil {
+			t.Fatalf("reported %q: no error", reported)
+		}
+		for _, want := range []string{"configs/w/settings.local.json", "deniedMcpServers", "null", "config w", "claude_ai"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("the error lacks %q: %v", want, err)
+			}
+		}
+	}
+	// With no connectors named, the null is a null as any other.
+	e, dir := claudeAIProfile(t, `{"synced_plugins": false}`, `{"deniedMcpServers": null}`, "", "")
+	if got, err := e.ForProfile(dir, []string{"Gmail"}); err != nil || got != e {
+		t.Errorf("without a limit: %v", err)
+	}
+}
