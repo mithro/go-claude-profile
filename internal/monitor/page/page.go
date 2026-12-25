@@ -194,13 +194,13 @@ func build(p Page) view {
 		default:
 			state = "idle"
 		}
-		if r.Kind == "chrome" && r.Dim {
+		if (r.Kind == "chrome" || r.Kind == "machine") && r.Dim {
 			state = "dim"
 		}
 		rv.Class = join(r.Kind, state)
 		mark, markCode := r.MarkCell()
 		switch r.Kind {
-		case "account", "note":
+		case "account", "note", "machine":
 			rv.Span = 1 + len(cols)
 			if c := p.Colours[r.Account]; r.Kind == "account" && colourRE.MatchString(c.Light) && colourRE.MatchString(c.Dark) {
 				rv.Style = template.CSS("--light:" + strings.ToLower(c.Light) + ";--dark:" + strings.ToLower(c.Dark))

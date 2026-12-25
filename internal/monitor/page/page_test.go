@@ -287,3 +287,32 @@ func TestAccountColour(t *testing.T) {
 		}
 	}
 }
+
+// A machine's heading, in global-monitor's rows, is a row of its own
+// class across the whole table, and its rows follow it.
+func TestPageMachineRows(t *testing.T) {
+	snap := fixture()
+	ms := []monitor.Machine{{Name: "here", State: monitor.MachineLocal, Snap: &snap, Full: true}, {Name: "big", State: monitor.MachineConnecting}}
+	p := pageOf(snap)
+	p.Rows, p.Title = monitor.MachineRows(ms), monitor.MachinesTitle(ms)
+	out := render(t, p)
+	rows := trs(t, out)
+	var machines []string
+	for _, r := range rows {
+		if strings.Contains(r, `class="machine`) {
+			machines = append(machines, r)
+			if !strings.Contains(r, `colspan="13"`) {
+				t.Errorf("a machine's heading does not span the table: %s", r)
+			}
+		}
+	}
+	if len(machines) != 2 || !strings.Contains(machines[0], "here  (5 running") || !strings.Contains(machines[1], "big  (connecting…)") {
+		t.Errorf("the machines' headings: %q", machines)
+	}
+	if !strings.Contains(rows[len(rows)-1], "big") || !strings.Contains(out, "s-busy") {
+		t.Error("the machines' rows are not in their order")
+	}
+	if !strings.Contains(out, "<title>claude global-monitor: 2 machines, 1 answering") {
+		t.Error("the title is not the machines'")
+	}
+}
