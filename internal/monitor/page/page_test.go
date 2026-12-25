@@ -226,6 +226,37 @@ func TestTableIsPartOfPage(t *testing.T) {
 	}
 }
 
+// The server's own time is beside the reading's, for the served page to
+// work the reading's age out from one clock; a page that is given none
+// has none. The part that is fetched has it as the whole page does.
+func TestReadingHasTheServersNow(t *testing.T) {
+	p := pageOf(fixture())
+	if out := render(t, p); strings.Contains(out, "data-now=") {
+		t.Errorf("a page given no time of its own has one:\n%.300s", out)
+	}
+	p.Served, p.Period = true, 5*time.Second
+	p.Now = p.TakenAt.Add(7 * time.Second)
+	want := `<div id="reading" data-taken="2026-12-25T16:49:05Z" data-now="2026-12-25T16:49:12Z" `
+	var part bytes.Buffer
+	if err := RenderTable(&part, p); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(part.String(), want) {
+		t.Errorf("the part starts %.120q, want %q", part.String(), want)
+	}
+	if out := render(t, p); !strings.Contains(out, part.String()) {
+		t.Error("the page does not hold the part as it is fetched")
+	}
+	p.Now = time.Time{}
+	part.Reset()
+	if err := RenderTable(&part, p); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(part.String(), "data-now=") {
+		t.Errorf("a part given no time of its own has one: %.200s", part.String())
+	}
+}
+
 // A reading with no session is a page all the same, and says so.
 func TestPageEmpty(t *testing.T) {
 	snap := monitor.Snapshot{TakenAt: time.Unix(1, 0)}

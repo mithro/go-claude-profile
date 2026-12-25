@@ -37,6 +37,10 @@ type Page struct {
 	Outdated  int
 	Note      string
 	TakenAt   time.Time
+	// Now is the time on the clock TakenAt was read from, when the page
+	// was made: the served page works the reading's age out from the
+	// two, whatever the browser's clock says. Zero leaves it out.
+	Now time.Time
 	// Colours are the accounts' colours; an account with none, or with
 	// one that is no colour, has a plain heading.
 	Colours map[string]Colour
@@ -112,7 +116,7 @@ type view struct {
 	CPU, Memory            string
 	Outdated               int
 	Full, Served           bool
-	Taken, TakenText       string
+	Taken, TakenText, Now  string
 	PeriodMS, StaleMS      int64
 	PeriodSeconds          int64
 	TableStyle             template.CSS
@@ -149,6 +153,9 @@ func build(p Page) view {
 	if !p.TakenAt.IsZero() {
 		v.Taken = p.TakenAt.Format(time.RFC3339)
 		v.TakenText = p.TakenAt.Format("2006-01-02 15:04:05 MST")
+	}
+	if !p.Now.IsZero() {
+		v.Now = p.Now.Format(time.RFC3339)
 	}
 	if p.Served {
 		period := p.Period

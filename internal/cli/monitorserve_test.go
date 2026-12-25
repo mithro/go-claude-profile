@@ -159,6 +159,22 @@ func TestServeTableIsThePagesPart(t *testing.T) {
 	}
 }
 
+// Each answer has the server's own time beside the reading's: the page
+// works the reading's age out from the two, on one clock.
+func TestServeAnswersWithTheServersTime(t *testing.T) {
+	s := newServed(t)
+	s.get("/" + testToken + "/")
+	s.background()
+	s.later(3 * time.Second)
+	want := `<div id="reading" data-taken="2026-12-25T12:00:00Z" data-now="2026-12-25T12:00:03Z" `
+	if part := s.get("/" + testToken + "/table").Body.String(); !strings.HasPrefix(part, want) {
+		t.Errorf("the table starts %.120q, want %q", part, want)
+	}
+	if whole := s.get("/" + testToken + "/").Body.String(); !strings.Contains(whole, want) {
+		t.Errorf("the page has no %q", want)
+	}
+}
+
 // The first answer does not wait for the transcripts: it is of a reading
 // made without them, says so, and the full reading is made behind it.
 func TestServeFirstAnswerDoesNotWait(t *testing.T) {

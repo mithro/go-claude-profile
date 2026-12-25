@@ -203,9 +203,14 @@ One HTML document, the same template for both modes.
   "12 s ago", and mark the page stale (the table faint, a line
   saying so) once the reading is older than five minutes in the one-shot
   page, or once the served page has had no answer for three periods. The
-  served page counts from when it last had an answer, by the browser's
-  clock alone: through `ssh -L` the reading's time is another machine's,
-  and the two clocks may differ by more than a period. Without script the
+  served page counts its staleness from when it last had an answer, by
+  the browser's clock alone: through `ssh -L` the reading's time is
+  another machine's, and the two clocks may differ by more than a
+  period. Its "ago" is the reading's age all the same: each answer has
+  the server's own time beside the reading's (`data-now` beside
+  `data-taken`, from `page.Page.Now`; the one-shot page has none), and
+  the age is their difference plus how long the browser has had the
+  answer, so the two clocks are never compared. Without script the
   absolute time is still there.
 
 ### The served page's updates

@@ -973,9 +973,11 @@ journal, which members of the groups `adm` and `systemd-journal` can
 read as well as you: on a machine where that matters, send the unit's
 standard output to a file of your own (`StandardOutput=file:…`).
 
-The served page counts its age from when it last had an answer, so a
-clock that differs between the two ends of a tunnel does not make it
-look old. `--output` makes the directories of its path that are not
+The served page's "ago" is the reading's age: how old the reading was
+by the server's clock when it was sent, and how long the page has had
+it. The page is old when it has had no answer for three periods. Neither
+compares the browser's clock with the server's, so a clock that differs
+between the two ends of a tunnel makes it neither look old nor new. `--output` makes the directories of its path that are not
 there (mode 0700). Stopping the server with Ctrl-C does not close a
 browser it started.
 

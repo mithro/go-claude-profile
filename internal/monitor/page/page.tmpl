@@ -1,4 +1,4 @@
-{{define "reading"}}<div id="reading" data-taken="{{.Taken}}" data-title="{{.Title}}">
+{{define "reading"}}<div id="reading" data-taken="{{.Taken}}"{{if .Now}} data-now="{{.Now}}"{{end}} data-title="{{.Title}}">
 <p class="figures"><strong>claude-profile monitor</strong>
 {{- if .Installed}} <span>claude {{.Installed}}</span>{{end}}
  <span>{{.Totals.Running}} running, {{.Totals.Busy}} busy{{if .Totals.Waiting}}, <b class="red">{{.Totals.Waiting}} waiting</b>{{end}}{{if .Totals.Suspended}}, {{.Totals.Suspended}} suspended{{end}}</span>
@@ -87,10 +87,17 @@ body.stale #reading table { opacity: .45; }
     var r = document.getElementById("reading");
     var t = r ? Date.parse(r.dataset.taken) : NaN;
     if (isNaN(t)) return;
-    var age = Date.now() - t, a = document.getElementById("age");
-    if (served) age = Date.now() - window.monitorFetched;
+    var age = Date.now() - t, old = age, a = document.getElementById("age");
+    if (served) {
+      // How old the reading was by its server's clock when it was sent,
+      // and how long this page has had it: the two clocks are never
+      // compared. It is stale when no answer came, whatever its age.
+      var now = Date.parse(r.dataset.now);
+      old = Date.now() - window.monitorFetched;
+      age = isNaN(now) ? old : now - t + old;
+    }
     if (a) a.textContent = "(" + ago(age) + " ago)";
-    body.classList.toggle("stale", age > stale || window.monitorLost > 0);
+    body.classList.toggle("stale", old > stale || window.monitorLost > 0);
   };
   window.monitorTick();
   setInterval(window.monitorTick, 1000);

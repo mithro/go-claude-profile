@@ -136,8 +136,12 @@ func (s *monitorServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	snap, full := s.reading()
+	p := s.page(snap, full)
+	// This machine's clock, as the reading's time is: the page takes
+	// the reading's age from the two, and not from its browser's.
+	p.Now = s.now()
 	var b bytes.Buffer
-	if err := render(&b, s.page(snap, full)); err != nil {
+	if err := render(&b, p); err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
