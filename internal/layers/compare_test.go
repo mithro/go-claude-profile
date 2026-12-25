@@ -122,6 +122,12 @@ var wrongShapes = []struct {
 	{`{"permissions":{"allow":["A"]}}`, `{"permissions":{"allow":{}}}`,
 		Drift{Path: path("permissions", "allow"), What: Differs, Source: "b",
 			Have: map[string]any{}, Want: []any{"A"}}},
+	// null is a value of the wrong shape as any other is.
+	{`{"env":{"A":"1"}}`, `{"env":null}`,
+		Drift{Path: path("env"), What: Differs, Source: "b", Secret: true}},
+	{`{"permissions":{"allow":["A"]}}`, `{"permissions":{"allow":null}}`,
+		Drift{Path: path("permissions", "allow"), What: Differs, Source: "b",
+			Want: []any{"A"}}},
 }
 
 func TestDiffWrongShapeInProfile(t *testing.T) {

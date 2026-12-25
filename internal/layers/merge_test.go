@@ -225,3 +225,12 @@ func TestRuleKinds(t *testing.T) {
 		}
 	}
 }
+
+func TestMergeGlobalRefusesState(t *testing.T) {
+	_, err := Merge(Global, []Layer{layer("g", `{"theme":"dark"}`), layer("h", `{"projects":{}}`)})
+	if err == nil || !strings.HasPrefix(err.Error(), "h: projects: ") {
+		t.Errorf("Merge: err = %v, want one with h and projects", err)
+	}
+	// settings.json has no such keys of its own.
+	merge(t, Settings, layer("h", `{"projects":{}}`))
+}

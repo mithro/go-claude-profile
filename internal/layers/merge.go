@@ -46,7 +46,8 @@ func (m *Managed) Empty() bool {
 	return len(m.Values) == 0
 }
 
-// Merge merges layers in order by the rule of each key.
+// Merge merges layers in order by the rule of each key. A Global
+// layer may hold only what CheckGlobal allows.
 func Merge(kind Kind, ls []Layer) (*Managed, error) {
 	m := &Managed{
 		Kind:    kind,
@@ -55,6 +56,11 @@ func Merge(kind Kind, ls []Layer) (*Managed, error) {
 		members: map[string][]member{},
 	}
 	for _, l := range ls {
+		if kind == Global {
+			if err := CheckGlobal(l.Values); err != nil {
+				return nil, fmt.Errorf("%s: %w", l.Name, err)
+			}
+		}
 		for _, name := range slices.Sorted(maps.Keys(l.Values)) {
 			if err := m.put(m.Values, []string{name}, l.Values[name], l.Name); err != nil {
 				return nil, fmt.Errorf("%s: %w", l.Name, err)
