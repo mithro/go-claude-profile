@@ -50,7 +50,7 @@ func trusts(global map[string]any, folder string) bool {
 
 // firstRun takes from the default profile's .claude.json whether the person
 // has been through Claude Code's first-run screens. Nobody else can say it
-// for them, so it is that file whatever the config is made from.
+// for them, so it is that file whatever files the profile lists.
 func (e *Expected) firstRun(globalJSON string) {
 	global, err := readObject(globalJSON)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {

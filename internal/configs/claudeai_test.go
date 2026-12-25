@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mithro/go-claude-profile/internal/layers"
 )
 
 func TestParseMCPList(t *testing.T) {
@@ -73,21 +75,17 @@ func TestSeenAndDeniedConnectors(t *testing.T) {
 	}
 }
 
-// claudeAIProfile is a config with the given claude_ai, resolved, and a
-// profile directory with the given settings.json and .claude.json ("" for
-// none).
+// claudeAIProfile is a config, w, with the given claude_ai and
+// settings.local.json, resolved, and a profile directory with the given
+// settings.json and .claude.json ("" for none).
 func claudeAIProfile(t *testing.T, claudeAI, configSettings, settings, global string) (*Expected, Dir) {
 	t.Helper()
 	home := newHome(t)
-	body := `{"configs": {"w": {"from": "clean", "claude_ai": ` + claudeAI
+	files := map[string]string{"config.local.json": `{"configs": {"w": {"claude_ai": ` + claudeAI + `}}}`}
 	if configSettings != "" {
-		body += `, "settings": ` + configSettings
+		files["configs/w/settings.local.json"] = configSettings
 	}
-	cfg := loadConfig(t, home, body+`}}}`)
-	e, err := Resolve(cfg, home, noProfiles, "w")
-	if err != nil {
-		t.Fatal(err)
-	}
+	e := resolve(t, tree(t, home, files), home, "p", "w")
 	dir := Dir{Path: filepath.Join(home, ".claude-w"), GlobalJSON: filepath.Join(home, ".claude-w", ".claude.json")}
 	mkdir(t, dir.Path)
 	if settings != "" {
@@ -101,7 +99,7 @@ func claudeAIProfile(t *testing.T, claudeAI, configSettings, settings, global st
 
 func deniedOf(t *testing.T, e *Expected) string {
 	t.Helper()
-	return strings.TrimSpace(string(pretty(e.Settings[keyDenied])))
+	return strings.TrimSpace(string(pretty(e.Settings.Values[keyDenied])))
 }
 
 func TestResolveSyncedPlugins(t *testing.T) {
@@ -112,14 +110,9 @@ func TestResolveSyncedPlugins(t *testing.T) {
 		`{"connectors": []}`:        nil,
 	} {
 		e, _ := claudeAIProfile(t, claudeAI, "", "", "")
-		if got, ok := e.Settings[keySyncedPlugins]; got != want || (want == nil && ok) {
+		if got, ok := e.Settings.Values[keySyncedPlugins]; got != want || (want == nil && ok) {
 			t.Errorf("%s: syncClaudeAiPlugins = %v (set: %v), want %v", claudeAI, got, ok, want)
 		}
-	}
-	// claude_ai comes after the config's settings.
-	e, _ := claudeAIProfile(t, `{"synced_plugins": false}`, `{"syncClaudeAiPlugins": true}`, "", "")
-	if e.Settings[keySyncedPlugins] != false {
-		t.Errorf("claude_ai over settings: %v", e.Settings[keySyncedPlugins])
 	}
 }
 
@@ -158,6 +151,14 @@ func TestForProfileDeniesWhatIsNotAllowed(t *testing.T) {
 	if !slices.Equal(got.AccountConnectors, []string{"Claude Docs", "Gmail", "Google Drive"}) || !got.ReportedConnectors {
 		t.Errorf("account: %q %v", got.AccountConnectors, got.ReportedConnectors)
 	}
+	for name, source := range map[string]string{"claude.ai Gmail": "configs/w/settings.local.json", "claude.ai Google Drive": "config w: claude_ai"} {
+		drifts := layers.Diff(got.Settings, map[string]any{})
+		if !slices.ContainsFunc(drifts, func(d layers.Drift) bool {
+			return Equal(d.Want, map[string]any{"serverName": name}) && d.Source == source
+		}) {
+			t.Errorf("%s is not from %s: %+v", name, source, drifts)
+		}
+	}
 	if deniedOf(t, e) != before {
 		t.Error("ForProfile changed the Expected it was given")
 	}
@@ -187,8 +188,8 @@ func TestForProfileNoConnectors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := got.Settings[keyDenied]; ok || got.ReportedConnectors {
-		t.Errorf("nothing known: %v, reported %v", got.Settings[keyDenied], got.ReportedConnectors)
+	if _, ok := got.Settings.Values[keyDenied]; ok || got.ReportedConnectors {
+		t.Errorf("nothing known: %v, reported %v", got.Settings.Values[keyDenied], got.ReportedConnectors)
 	}
 }
 
@@ -205,7 +206,7 @@ func TestForProfileAllowsADeniedOneAgain(t *testing.T) {
 }
 
 func TestApplyAndDiffConnectors(t *testing.T) {
-	const gmail = "[\n  {\n    \"serverName\": \"claude.ai Gmail\"\n  }\n]"
+	denied := func(name string) []byte { return []byte("{\n  \"serverName\": \"claude.ai " + name + "\"\n}\n") }
 	e, dir := claudeAIProfile(t, `{"connectors": ["Claude Docs"], "synced_plugins": false}`, "", `{}`, "")
 	got, err := e.ForProfile(dir, []string{"Claude Docs", "Gmail"})
 	if err != nil {
@@ -216,8 +217,8 @@ func TestApplyAndDiffConnectors(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect(t, diffs,
-		Difference{Kind: KindSettings, Key: keyDenied, What: "missing", Want: []byte(gmail + "\n")},
-		Difference{Kind: KindSettings, Key: keySyncedPlugins, What: "missing", Want: []byte("false\n")},
+		Difference{Kind: KindSettings, Key: keyDenied, What: "lacks a member", Source: "config w: claude_ai", Want: denied("Gmail")},
+		Difference{Kind: KindSettings, Key: keySyncedPlugins, What: "missing", Source: "config w: claude_ai", Want: []byte("false\n")},
 		Difference{Kind: KindConnector, Key: "Gmail", What: "not allowed by the config, and not denied: a session gets it (new on claude.ai since the last apply?)"})
 	if !diffs[2].Mismatch() || diffs[2].Name() != "claude.ai connector Gmail" {
 		t.Errorf("connector difference: mismatch %v, name %q", diffs[2].Mismatch(), diffs[2].Name())
@@ -247,8 +248,7 @@ func TestApplyAndDiffConnectors(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect(t, diffs,
-		Difference{Kind: KindSettings, Key: keyDenied, What: "differs", Have: []byte(gmail + "\n"),
-			Want: []byte("[\n  {\n    \"serverName\": \"claude.ai Gmail\"\n  },\n  {\n    \"serverName\": \"claude.ai Google Drive\"\n  }\n]\n")},
+		Difference{Kind: KindSettings, Key: keyDenied, What: "lacks a member", Source: "config w: claude_ai", Want: denied("Google Drive")},
 		Difference{Kind: KindConnector, Key: "Google Drive", What: "not allowed by the config, and not denied: a session gets it (new on claude.ai since the last apply?)"})
 }
 
@@ -273,24 +273,25 @@ func TestDiffAllowedConnectorTheAccountLacks(t *testing.T) {
 	}
 }
 
-// The profile's own denials of other servers are kept, after the config's;
-// one the config gives too is not repeated.
+// The profile's own denials of other servers are kept, in their place; one a
+// listed file gives too is not repeated.
 func TestForProfileKeepsTheProfilesOtherDenials(t *testing.T) {
 	e, dir := claudeAIProfile(t, `{"connectors": []}`,
-		`{"deniedMcpServers": [{"serverName": "web"}]}`,
+		`{"deniedMcpServers": [{"serverName": "web"}, {"serverName": "new"}]}`,
 		`{"deniedMcpServers": [{"serverName": "claude.ai Gmail"}, {"serverUrl": "https://x.example.com/*"}, {"serverName": "web"}, {"serverName": "tracker"}, "odd"]}`, "")
 	got, err := e.ForProfile(dir, []string{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `[{"serverName":"web"},{"serverUrl":"https://x.example.com/*"},{"serverName":"tracker"},"odd",{"serverName":"claude.ai Gmail"}]`
-	if d, _ := json.Marshal(got.Settings[keyDenied]); string(d) != want {
-		t.Errorf("deniedMcpServers =\n%s\nwant\n%s", d, want)
-	}
-	// And so the profile matches once applied.
 	if _, err := ApplyFiles(got, dir.Path, false); err != nil {
 		t.Fatal(err)
 	}
+	want := `[{"serverName":"claude.ai Gmail"},{"serverUrl":"https://x.example.com/*"},{"serverName":"web"},{"serverName":"tracker"},"odd",{"serverName":"new"}]`
+	have := object(t, read(t, filepath.Join(dir.Path, "settings.json")))
+	if d, _ := json.Marshal(have[keyDenied]); string(d) != want {
+		t.Errorf("deniedMcpServers =\n%s\nwant\n%s", d, want)
+	}
+	// And so the profile matches once applied.
 	again, _ := e.ForProfile(dir, []string{})
 	if diffs, err := Diff(again, dir); err != nil || len(diffs) != 0 {
 		t.Errorf("after apply: %s, %v", show(diffs), err)

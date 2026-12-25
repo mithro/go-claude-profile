@@ -46,16 +46,12 @@ func aboutGlobal(t *testing.T, e *Expected, dir Dir) []string {
 
 func resolveIn(t *testing.T, home, config, name string) *Expected {
 	t.Helper()
-	e, err := Resolve(loadConfig(t, home, config), home, noProfiles, name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return e
+	return resolve(t, loadConfig(t, home, config), home, "work", name)
 }
 
-// The mark follows ~/.claude, whatever the config is made from: the person
+// The mark follows ~/.claude, whatever the config is: the person
 // has seen the screens or has not.
-func TestFirstRunFollowsTheBase(t *testing.T) {
+func TestFirstRunFollowsTheDefaultProfile(t *testing.T) {
 	for text, want := range map[string]bool{
 		`{"hasCompletedOnboarding": true}`:   true,
 		`{"hasCompletedOnboarding": false}`:  false,
@@ -65,13 +61,12 @@ func TestFirstRunFollowsTheBase(t *testing.T) {
 	} {
 		home := newHome(t)
 		mkdir(t, filepath.Join(home, ".claude"))
-		mkdir(t, filepath.Join(home, "base"))
 		if text != "" {
 			write(t, filepath.Join(home, ".claude.json"), text)
 		}
 		dir := profileWith(t, home, `{"oauthAccount": {}}`)
-		for _, name := range []string{"default", "clean", "dir"} {
-			e := resolveIn(t, home, `{"configs": {"dir": {"from": "~/base"}}}`, name)
+		for _, name := range []string{"clean", "own"} {
+			e := resolveIn(t, home, `{"configs": {"own": {}}}`, name)
 			got := aboutGlobal(t, e, dir)
 			if e.FirstRunDone != want || (len(got) == 1) != want {
 				t.Errorf("%s from %q: %v, %q", name, text, e.FirstRunDone, got)
@@ -84,8 +79,8 @@ func TestFirstRunFollowsTheBase(t *testing.T) {
 }
 
 // A ~/.claude.json that cannot be read says nothing of the first run, and
-// does not stop a config that takes nothing else from it.
-func TestFirstRunWithABrokenBaseFile(t *testing.T) {
+// does not stop anything: nothing else is taken from it.
+func TestFirstRunWithABrokenDefaultFile(t *testing.T) {
 	home := newHome(t)
 	write(t, filepath.Join(home, ".claude.json"), `[1]`)
 	if e := resolveIn(t, home, `{}`, "clean"); e.FirstRunDone || !hasNote(e, "first run") {
@@ -115,7 +110,7 @@ func TestTrustedFoldersAreResolved(t *testing.T) {
 		"~/file/in":         "file/in",
 	} {
 		want = filepath.Join(home, want)
-		e := resolveIn(t, home, `{"configs": {"w": {"from": "clean", "trusted_folders": ["`+folder+`", "`+want+`"]}}}`, "w")
+		e := resolveIn(t, home, `{"configs": {"w": {"trusted_folders": ["`+folder+`", "`+want+`"]}}}`, "w")
 		if !slices.Equal(e.Trusted, []string{want}) || len(e.Notes) > 0 {
 			t.Errorf("%s: %q %q, want %s", folder, e.Trusted, e.Notes, want)
 		}
@@ -137,8 +132,8 @@ func TestTrustedFolderThatCannotBeFollowed(t *testing.T) {
 	home := newHome(t)
 	symlink(t, "b", filepath.Join(home, "a"))
 	symlink(t, "a", filepath.Join(home, "b"))
-	cfg := loadConfig(t, home, `{"configs": {"w": {"from": "clean", "trusted_folders": ["~/a/x"]}}}`)
-	if _, err := Resolve(cfg, home, noProfiles, "w"); err == nil || !strings.Contains(err.Error(), "trusted_folders: "+home+"/a/x") {
+	cfg := loadConfig(t, home, `{"configs": {"w": {"trusted_folders": ["~/a/x"]}}}`)
+	if _, err := Resolve(cfg, home, "work", "w"); err == nil || !strings.Contains(err.Error(), "trusted_folders: "+home+"/a/x") {
 		t.Errorf("%v", err)
 	}
 }
@@ -196,8 +191,8 @@ func TestTrustedFolderThatLeadsToTheHomeFolder(t *testing.T) {
 	for _, tc := range []struct{ home, folder string }{
 		{home, "~/self"}, {home, "~/top"}, {home, "~/up"}, {home, "~/roundabout"}, {home, alias}, {alias, home}, {alias, filepath.Dir(home)},
 	} {
-		cfg := loadConfig(t, tc.home, `{"configs": {"w": {"from": "clean", "trusted_folders": ["`+tc.folder+`"]}}}`)
-		if _, err := Resolve(cfg, tc.home, noProfiles, "w"); err == nil || !strings.Contains(err.Error(), "home folder") {
+		cfg := loadConfig(t, tc.home, `{"configs": {"w": {"trusted_folders": ["`+tc.folder+`"]}}}`)
+		if _, err := Resolve(cfg, tc.home, "work", "w"); err == nil || !strings.Contains(err.Error(), "home folder") {
 			t.Errorf("home %s, %s: %v", tc.home, tc.folder, err)
 		}
 	}
@@ -210,7 +205,7 @@ func TestOtherTrustIsNotReported(t *testing.T) {
 	mkdir(t, filepath.Join(home, "a"))
 	dir := profileWith(t, home, `{"projects": {"/other": {"hasTrustDialogAccepted": true}, "`+home+`/a": {"hasTrustDialogAccepted": true}}}`)
 	for _, list := range []string{"", `, "trusted_folders": []`, `, "trusted_folders": ["~/a"]`} {
-		e := resolveIn(t, home, `{"configs": {"w": {"from": "clean", "exact": true`+list+`}}}`, "w")
+		e := resolveIn(t, home, `{"configs": {"w": {"exact": true`+list+`}}}`, "w")
 		if got := aboutGlobal(t, e, dir); len(got) > 0 {
 			t.Errorf("%s: %q", list, got)
 		}
