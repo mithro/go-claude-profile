@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -65,33 +64,40 @@ func (f *File) ListsFor(profile, configName string) Lists {
 // profileDirName is what the directory of profile is called under
 // profiles/ in the built-in paths. A listed file that is not there is
 // skipped without a word, so it must not depend on which spelling of an
-// address was asked for: it is the key of the profile's entry, else the
-// spelling there is a directory of, when that is one, else profile.
+// address was asked for, nor hide what is on disk: it is the spelling
+// there is a directory of, when that is one, else the key of the profile's
+// entry, else profile.
 func (f *File) profileDirName(profile string) string {
-	if key, ok, _ := Lookup(slices.Collect(maps.Keys(f.Profiles)), profile); ok {
-		return key
+	if dirs := f.profileDirs(profile); len(dirs) == 1 {
+		return dirs[0]
 	}
+	return f.ProfileKey(profile)
+}
+
+// profileDirs are the directories under profiles/ that are profile's, in
+// either spelling.
+func (f *File) profileDirs(profile string) []string {
 	// A File that was not loaded has no directory to look in.
 	if f.Dir == "" {
-		return profile
+		return nil
 	}
 	root := filepath.Join(f.Dir, "profiles")
 	// Not there, or not to be read: there is nothing to go by.
 	entries, err := os.ReadDir(root)
 	if err != nil {
-		return profile
+		return nil
 	}
 	var dirs []string
 	for _, e := range entries {
+		if !SameName(e.Name(), profile) {
+			continue
+		}
 		// A link to a directory is one.
 		if info, err := os.Stat(filepath.Join(root, e.Name())); err == nil && info.IsDir() {
 			dirs = append(dirs, e.Name())
 		}
 	}
-	if name, ok, _ := Lookup(dirs, profile); ok {
-		return name
-	}
-	return profile
+	return dirs
 }
 
 // configDir is the directory of a config's files in the built-in paths.

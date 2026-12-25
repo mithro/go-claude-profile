@@ -83,8 +83,9 @@ func TestListsConfigSpelling(t *testing.T) {
 }
 
 // Both spellings of a profile's name give the same lists: its directory in
-// the built-in paths is named as its entry in profiles is, else as the one
-// directory there is for it, else as asked.
+// the built-in paths is named as the one directory there is for it, else
+// as its entry in profiles is, else as asked. What is on disk comes first:
+// a file there is never skipped for how the configuration spells the name.
 func TestListsSpellings(t *testing.T) {
 	const address, dashed = "me@example.org", "me-example-org"
 	for name, tc := range map[string]struct {
@@ -94,7 +95,10 @@ func TestListsSpellings(t *testing.T) {
 	}{
 		"an entry by address":      {address, nil, map[string]string{address: address, dashed: address}},
 		"an entry dashed":          {dashed, nil, map[string]string{address: dashed, dashed: dashed}},
-		"an entry over a dir":      {address, []string{dashed}, map[string]string{address: address, dashed: address}},
+		"the dir over an entry":    {address, []string{dashed}, map[string]string{address: dashed, dashed: dashed}},
+		"and the other way round":  {dashed, []string{address}, map[string]string{address: address, dashed: address}},
+		"both dirs, an entry":      {address, []string{address, dashed}, map[string]string{address: address, dashed: address}},
+		"both dirs, dashed entry":  {dashed, []string{address, dashed}, map[string]string{address: dashed, dashed: dashed}},
 		"only the address's dir":   {"", []string{address}, map[string]string{address: address, dashed: address}},
 		"only the dashed dir":      {"", []string{dashed}, map[string]string{address: dashed, dashed: dashed}},
 		"both dirs":                {"", []string{address, dashed}, map[string]string{address: address, dashed: dashed}},
