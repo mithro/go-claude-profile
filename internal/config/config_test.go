@@ -200,6 +200,41 @@ func TestConfiguredLimits(t *testing.T) {
 	}
 }
 
+// What a config and a profile say is what Load gives, with ~/ in what a
+// link leads to made the home directory.
+func TestLoadConfigs(t *testing.T) {
+	f, err := Load(writeConfig(t, `{
+		"configs": {
+			"work": {"links": {"skills/x": "~/s/x", "keybindings.json": "/abs/keys.json", "a/b/c": "~/deep"}},
+			"bare": {}
+		},
+		"profiles": {
+			"review": {"config": "bare"},
+			"c": {"config": "work", "account": "c@example.com"},
+			"b": {"config": "clean"},
+			"none": {}
+		}
+	}`), "/home/u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantLinks := map[string]string{"skills/x": "/home/u/s/x", "keybindings.json": "/abs/keys.json", "a/b/c": "/home/u/deep"}
+	if got := f.Configs["work"].Links; !reflect.DeepEqual(got, wantLinks) {
+		t.Errorf("work.links = %v, want %v", got, wantLinks)
+	}
+	if got := f.Configs["bare"]; !reflect.DeepEqual(got, Template{}) {
+		t.Errorf("bare = %+v, want nothing", got)
+	}
+	for prof, want := range map[string]string{"review": "bare", "c": "work", "b": "clean", "none": "", "absent": ""} {
+		if got := f.Profiles[prof].Config; got != want {
+			t.Errorf("profiles.%s.config = %q, want %q", prof, got, want)
+		}
+	}
+	if got := f.Profiles["c"].Account; got != "c@example.com" {
+		t.Errorf("profiles.c.account = %q", got)
+	}
+}
+
 func TestLoadRejectsConfigs(t *testing.T) {
 	entry := func(body string) string { return `{"configs": {"w": ` + body + `}}` }
 	cases := map[string]struct{ body, want string }{

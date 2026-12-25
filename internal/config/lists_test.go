@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -69,17 +70,87 @@ func TestListsGivenConfigWins(t *testing.T) {
 	})
 }
 
-// A config is named in its files' paths as the file spells it, and the
-// profile as it was asked for.
-func TestListsSpellings(t *testing.T) {
-	f := mustLoad(t, map[string]string{LocalFile: `{"profiles": {"me@example.org": {"config": "work-example-com"}},
+// A config is named in its files' paths as the file spells it.
+func TestListsConfigSpelling(t *testing.T) {
+	f := mustLoad(t, map[string]string{LocalFile: `{"profiles": {"p": {"config": "work-example-com"}},
 		"configs": {"work@example.com": {}}}`})
-	checkLists(t, f.ListsFor("me-example-org", ""), Lists{
+	checkLists(t, f.ListsFor("p", ""), Lists{
 		Config:   "work@example.com",
-		Settings: six("work@example.com", "me-example-org", "settings"),
-		Global:   six("work@example.com", "me-example-org", "claude"),
+		Settings: six("work@example.com", "p", "settings"),
+		Global:   six("work@example.com", "p", "claude"),
 		ClaudeMD: "configs/work@example.com/CLAUDE.md",
 	})
+}
+
+// Both spellings of a profile's name give the same lists: its directory in
+// the built-in paths is named as its entry in profiles is, else as the one
+// directory there is for it, else as asked.
+func TestListsSpellings(t *testing.T) {
+	const address, dashed = "me@example.org", "me-example-org"
+	for name, tc := range map[string]struct {
+		entry string            // the key in profiles, "" for no entry
+		dirs  []string          // the directories under profiles/
+		want  map[string]string // asked for -> the directory in the paths
+	}{
+		"an entry by address":      {address, nil, map[string]string{address: address, dashed: address}},
+		"an entry dashed":          {dashed, nil, map[string]string{address: dashed, dashed: dashed}},
+		"an entry over a dir":      {address, []string{dashed}, map[string]string{address: address, dashed: address}},
+		"only the address's dir":   {"", []string{address}, map[string]string{address: address, dashed: address}},
+		"only the dashed dir":      {"", []string{dashed}, map[string]string{address: dashed, dashed: dashed}},
+		"both dirs":                {"", []string{address, dashed}, map[string]string{address: address, dashed: dashed}},
+		"neither":                  {"", nil, map[string]string{address: address, dashed: dashed}},
+		"another profile's dir":    {"", []string{"work"}, map[string]string{address: address, dashed: dashed}},
+		"two addresses' dirs":      {"", []string{"a@b.c", "a.b@c"}, map[string]string{"a-b-c": "a-b-c", "a@b.c": "a@b.c"}},
+		"an entry of another name": {"work", []string{address}, map[string]string{dashed: address}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := `{}`
+			if tc.entry != "" {
+				body = `{"profiles": {"` + tc.entry + `": {}}}`
+			}
+			path, home := configFiles(t, map[string]string{LocalFile: body})
+			for _, dir := range tc.dirs {
+				if err := os.MkdirAll(filepath.Join(filepath.Dir(path), "profiles", dir), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f, err := Load(path, home)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for asked, dir := range tc.want {
+				checkLists(t, f.ListsFor(asked, ""), Lists{
+					Settings: six("base", dir, "settings"),
+					Global:   six("base", dir, "claude"),
+					ClaudeMD: "configs/base/CLAUDE.md",
+				})
+			}
+		})
+	}
+}
+
+// A profile's directory may be a link to one; a file of its name is none.
+func TestListsSpellingsOfWhatIsNotAPlainDirectory(t *testing.T) {
+	path, home := configFiles(t, map[string]string{LocalFile: `{}`})
+	profiles := filepath.Join(filepath.Dir(path), "profiles")
+	if err := os.MkdirAll(profiles, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(profiles, "a@example.org")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(profiles, "b@example.org"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f, err := Load(path, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for asked, dir := range map[string]string{"a-example-org": "a@example.org", "b-example-org": "b-example-org"} {
+		if got := f.ListsFor(asked, "").Settings; !slices.Equal(got[3:], six("base", dir, "settings")[3:]) {
+			t.Errorf("%s: %q", asked, got[3:])
+		}
+	}
 }
 
 func TestListsOwnListReplacesWhole(t *testing.T) {
@@ -119,6 +190,11 @@ func TestListsClean(t *testing.T) {
 	f := mustLoad(t, map[string]string{LocalFile: `{"profiles": {"p": {"config": "clean"}}}`})
 	checkLists(t, f.ListsFor("p", ""), Lists{Config: ConfigClean})
 	checkLists(t, f.ListsFor("other", "clean"), Lists{Config: ConfigClean})
+	// A list on the profile's entry replaces the default whole: clean only
+	// makes the built-in default empty.
+	f = mustLoad(t, map[string]string{LocalFile: `{"profiles": {"p": {"config": "clean",
+		"settings_files": ["s.json"], "global_files": ["g.json"], "claude_md": "c.md"}}}`})
+	checkLists(t, f.ListsFor("p", ""), Lists{Config: ConfigClean, Settings: []string{"s.json"}, Global: []string{"g.json"}, ClaudeMD: "c.md"})
 }
 
 func TestListsClaudeMD(t *testing.T) {
@@ -162,6 +238,10 @@ func TestStartingConfig(t *testing.T) {
 		if got := f.StartingConfig("side", ""); got != want {
 			t.Errorf("default_config %q: StartingConfig = %q, want %q", set, got, want)
 		}
+	}
+	// With no configuration at all there is none either.
+	if got := (&File{}).StartingConfig("x", "me@example.org"); got != "" {
+		t.Errorf("an empty configuration: %q", got)
 	}
 	// None of them: no config can be chosen.
 	f = mustLoad(t, map[string]string{LocalFile: `{"configs": {"base": {}}}`})

@@ -2,6 +2,9 @@ package config
 
 import (
 	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"unicode"
@@ -21,7 +24,9 @@ type Lists struct {
 
 // ListsFor is the lists of profile, were its config configName ("" for
 // the one recorded). The profile's own lists if its entry has them, else
-// the six built-in ones. The config "clean" has no built-in ones.
+// the six built-in ones. The config "clean" has no built-in ones. Both
+// spellings of an address's profile give the same built-in ones
+// (profileDirName), but for one with both directories and no entry.
 func (f *File) ListsFor(profile, configName string) Lists {
 	p := f.ProfileConf(profile)
 	if configName == "" {
@@ -38,9 +43,10 @@ func (f *File) ListsFor(profile, configName string) Lists {
 		l.Config = configName
 	}
 	if configName != ConfigClean {
-		l.Settings = builtInList(configName, profile, "settings")
-		l.Global = builtInList(configName, profile, "claude")
-		l.ClaudeMD = "configs/" + configName + "/CLAUDE.md"
+		dir := f.profileDirName(profile)
+		l.Settings = builtInList(configName, dir, "settings")
+		l.Global = builtInList(configName, dir, "claude")
+		l.ClaudeMD = configDir(configName) + "/CLAUDE.md"
 	}
 	// A list that is there replaces the built-in one whole, an empty one
 	// too.
@@ -56,13 +62,47 @@ func (f *File) ListsFor(profile, configName string) Lists {
 	return l
 }
 
+// profileDirName is what the directory of profile is called under
+// profiles/ in the built-in paths. A listed file that is not there is
+// skipped without a word, so it must not depend on which spelling of an
+// address was asked for: it is the key of the profile's entry, else the
+// spelling there is a directory of, when that is one, else profile.
+func (f *File) profileDirName(profile string) string {
+	if key, ok, _ := Lookup(slices.Collect(maps.Keys(f.Profiles)), profile); ok {
+		return key
+	}
+	// A File that was not loaded has no directory to look in.
+	if f.Dir == "" {
+		return profile
+	}
+	root := filepath.Join(f.Dir, "profiles")
+	// Not there, or not to be read: there is nothing to go by.
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return profile
+	}
+	var dirs []string
+	for _, e := range entries {
+		// A link to a directory is one.
+		if info, err := os.Stat(filepath.Join(root, e.Name())); err == nil && info.IsDir() {
+			dirs = append(dirs, e.Name())
+		}
+	}
+	if name, ok, _ := Lookup(dirs, profile); ok {
+		return name
+	}
+	return profile
+}
+
+// configDir is the directory of a config's files in the built-in paths.
+func configDir(config string) string { return "configs/" + config }
+
 // builtInList is the list of a profile that writes none: the config's
 // files, then the profile's own, each as base, host and local. stem is
-// what the files' names start with. This is the only place a name is
-// filled into a path.
+// what the files' names start with.
 func builtInList(config, profile, stem string) []string {
 	var out []string
-	for _, dir := range []string{"configs/" + config, "profiles/" + profile} {
+	for _, dir := range []string{configDir(config), "profiles/" + profile} {
 		for _, part := range []string{"base", "host", "local"} {
 			out = append(out, dir+"/"+stem+"."+part+".json")
 		}
