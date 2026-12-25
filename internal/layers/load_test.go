@@ -131,3 +131,20 @@ func TestLoadADirectoryIsAnError(t *testing.T) {
 		t.Errorf("err = %v, want an error naming d.json", err)
 	}
 }
+
+func TestPath(t *testing.T) {
+	for name, want := range map[string]string{
+		"a/b.json":        "/root/a/b.json",
+		"./a/../b.json":   "/root/b.json",
+		"~/x/../b.json":   "/home/me/b.json",
+		"/abs/x/../b":     "/abs/b",
+		"a/~/b.json":      "/root/a/~/b.json",
+		"/abs//b.json":    "/abs/b.json",
+		"~other/b.json":   "/root/~other/b.json",
+		"../outside.json": "/outside.json",
+	} {
+		if got := Path("/root", "/home/me", name); got != want {
+			t.Errorf("Path of %s is %s, want %s", name, got, want)
+		}
+	}
+}

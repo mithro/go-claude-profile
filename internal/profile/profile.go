@@ -53,13 +53,13 @@ func (p Profile) Reserved() bool { return p.Default || p.Desktop }
 // itself: a Claude started with any of these as its config directory
 // writes Claude Desktop's files.
 func InDesktop(home, path string) bool {
-	return realPath(path) == realPath(home) || InsideDesktop(home, path)
+	return RealPath(path) == RealPath(home) || InsideDesktop(home, path)
 }
 
 // InsideDesktop reports whether path, with symlinks resolved, is ~/.claude
 // or inside it: where nothing may be written.
 func InsideDesktop(home, path string) bool {
-	return within(realPath(filepath.Join(home, ".claude")), realPath(path))
+	return within(RealPath(filepath.Join(home, ".claude")), RealPath(path))
 }
 
 // within reports whether path is dir or inside it.
@@ -122,7 +122,7 @@ func Discover(home string, cfg *config.File) ([]Profile, error) {
 		// The same name under its other spelling, in another directory:
 		// "If both directories exist, that is an error" (the owner).
 		for _, q := range found {
-			if q.Name != p.Name && config.SameName(q.Name, p.Name) && realPath(q.Dir) != realPath(p.Dir) {
+			if q.Name != p.Name && config.SameName(q.Name, p.Name) && RealPath(q.Dir) != RealPath(p.Dir) {
 				p.Twin = q.Dir
 			}
 		}
@@ -164,7 +164,7 @@ func Formers(home string, cfg *config.File, ps []Profile) ([]Former, error) {
 		if !exists(filepath.Join(dir, ".claude.json")) && !exists(filepath.Join(dir, ".credentials.json")) {
 			continue
 		}
-		if slices.ContainsFunc(ps, func(p Profile) bool { return realPath(p.Dir) == realPath(dir) }) {
+		if slices.ContainsFunc(ps, func(p Profile) bool { return RealPath(p.Dir) == RealPath(dir) }) {
 			continue
 		}
 		out = append(out, Former{Dir: dir, Reason: r})
@@ -247,9 +247,9 @@ func Matches(ps []Profile, name string) []Profile {
 
 // ByDir returns the profile whose directory is dir, after resolving symlinks.
 func ByDir(ps []Profile, dir string) (Profile, bool) {
-	want := realPath(dir)
+	want := RealPath(dir)
 	for _, p := range ps {
-		if realPath(p.Dir) == want {
+		if RealPath(p.Dir) == want {
 			return p, true
 		}
 	}
@@ -301,9 +301,9 @@ func otherSpellingDir(home, name string) string {
 // profile: they refuse a name whose other spelling is on disk.
 func OtherSpellingDir(home, name string) string { return otherSpellingDir(home, name) }
 
-// realPath is p with symlinks resolved as far as it exists: the part that
+// RealPath is p with symlinks resolved as far as it exists: the part that
 // does not exist yet is kept as it is written.
-func realPath(p string) string {
+func RealPath(p string) string {
 	p = filepath.Clean(p)
 	rest := ""
 	for at := p; ; {

@@ -322,22 +322,159 @@ func TestImportDefaultNeedsFor(t *testing.T) {
 	f.refusesImport(exitUsage, []string{"--drift", "default"}, reservedText)
 }
 
-// A list may lead anywhere, to a file import must not write too: one of a
-// profile's own.
+// A list may lead anywhere, to a file import must not write too: one that
+// Claude Code uses in a profile, whether or not it is there and whether or not
+// claude-profile knows the profile.
 func TestImportNotIntoAProfile(t *testing.T) {
 	f := importFixture(t, `{}`, `{"model": "sonnet"}`, `{"theme": "dark"}`)
 	f.profile("other", "o@example.com")
-	link := f.layerPath("linked.json")
-	if err := os.Symlink(filepath.Join(f.home, ".claude", "settings.json"), link); err != nil {
+	f.write(filepath.Join(f.home, ".claude-other", ".claude.json"), `{"editorMode": "vim"}`, 0o600)
+	extra := filepath.Join(f.home, "elsewhere", "extra")
+	bare := filepath.Join(f.home, ".claude-bare") // no profile: it has no files
+	checkout := filepath.Join(f.home, "checkout.json")
+	f.write(checkout, `{}`, 0o644)
+	for _, dir := range []string{extra, bare, filepath.Join(f.home, ".claude-shared")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, target := range map[string]string{
+		f.layerPath("linked.json"): filepath.Join(f.home, ".claude", "settings.json"),
+		f.layerPath("lnk"):         bare,
+		f.layerPath("homelnk"):     f.home,
+		filepath.Join(f.home, ".claude-shared", "settings.json"): checkout,
+	} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, file := range []string{
+		"linked.json", "~/.claude/new.json", "~/.claude/deep/new.json", "homelnk/.claude/new.json",
+		"~/.claude-work/settings.json", "~/.claude-other/settings.json", "~/.claude-other/settings.local.json",
+		"~/.claude-other/.claude.json", "~/.claude-other/.credentials.json",
+		"lnk/settings.json", "lnk/.claude.json", "~/elsewhere/extra/settings.json", "~/.claude.json", "homelnk/.claude.json",
+		"~/checkout.json", // what a profile's settings.json is a link to
+	} {
+		for _, ignored := range []string{``, `"other"`} {
+			for kind, key := range map[string]string{"settings_files": "settings:model", "global_files": "global:theme"} {
+				if kind == "global_files" && (file == "linked.json" || file == "~/.claude.json" || file == "homelnk/.claude.json") {
+					continue // it has what no global file may: that is refused before
+				}
+				f.config(`{"ignore_profiles": [` + ignored + `], "extra_profiles": {"extra": "~/elsewhere/extra"},
+					"profiles": {"work": {"` + kind + `": ["` + file + `"]}}}`)
+				f.refusesImport(exitFail, []string{"work", key}, file, "import does not write there")
+			}
+		}
+	}
+	// Another file there is not Claude Code's.
+	f.config(`{"profiles": {"work": {"settings_files": ["lnk/mine.json"]}}}`)
+	f.imports(exitOK, "work", "settings:model")
+	if got := readJSON(t, filepath.Join(bare, "mine.json")); !reflect.DeepEqual(got, map[string]any{"model": "sonnet"}) {
+		t.Errorf("got %v", got)
+	}
+}
+
+// The reproduction of the review: two files that are not there, in a profile
+// reached through a link.
+func TestImportNotIntoAProfileThroughALinkedDirectory(t *testing.T) {
+	f := importFixture(t, `{}`, `{"model": "sonnet"}`, `{"theme": "dark"}`)
+	other := filepath.Join(f.home, ".claude-other")
+	f.write(filepath.Join(other, ".credentials.json"), `{}`, 0o600)
+	if err := os.Symlink(other, f.layerPath("lnk")); err != nil {
 		t.Fatal(err)
 	}
-	for _, file := range []string{"linked.json", "~/.claude/new.json", "~/.claude-other/settings.json", "~/.claude-work/settings.json"} {
-		f.config(`{"profiles": {"work": {"settings_files": ["` + file + `"]}}}`)
-		f.refusesImport(exitFail, []string{"work", "settings:model"}, file)
+	f.config(`{"profiles": {"work": {"settings_files": ["lnk/settings.json"], "global_files": ["lnk/.claude.json"]}}}`)
+	f.refusesImport(exitFail, []string{"work", "settings:model", "global:theme"}, "import does not write there")
+}
+
+// One file cannot hold both kinds of key, under whatever names it is listed.
+func TestImportFileOfBothKinds(t *testing.T) {
+	f := importFixture(t, `{}`, `{"model": "sonnet"}`, `{"theme": "dark"}`)
+	if err := os.MkdirAll(f.layerPath("real"), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	f.write(filepath.Join(f.home, ".claude-other", ".claude.json"), `{"editorMode": "vim"}`, 0o600)
-	f.config(`{"profiles": {"work": {"global_files": ["~/.claude-other/.claude.json"]}}}`)
-	f.refusesImport(exitFail, []string{"work", "global:theme"}, "~/.claude-other/.claude.json")
+	if err := os.Symlink("real", f.layerPath("lnk")); err != nil {
+		t.Fatal(err)
+	}
+	for _, global := range []string{"lnk/x.json", "real/x.json", "real/../lnk/./x.json"} {
+		f.config(`{"profiles": {"work": {"settings_files": ["real/x.json"], "global_files": ["` + global + `", "profiles/work/claude.local.json"]}}}`)
+		f.refusesImport(exitFail, []string{"work", "settings:model"}, "real/x.json", "both")
+		f.refusesImport(exitFail, []string{"--file", global, "work", "global:theme"}, global, "both")
+	}
+}
+
+// Two names of one new file are one file.
+func TestImportTwoNamesOfOneFile(t *testing.T) {
+	f := importFixture(t, `{}`, `{"model": "sonnet", "theme": "dark"}`, `{}`)
+	if err := os.MkdirAll(f.layerPath("real"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("real", f.layerPath("lnk")); err != nil {
+		t.Fatal(err)
+	}
+	f.config(`{"profiles": {"work": {"settings_files": ["real/x.json", "lnk/x.json"]}}}`)
+	f.imports(exitOK, "work", "settings:model")
+	f.imports(exitOK, "--file", "real/x.json", "work", "settings:theme")
+	f.says("real/x.json: settings:theme\n", "")
+	f.holds("real/x.json", `{"model": "sonnet", "theme": "dark"}`)
+}
+
+// What is imported is merged into what the file has, as a later layer would
+// be: the file's own entries stay, and so do its nulls.
+func TestImportMerges(t *testing.T) {
+	f := importFixture(t, `{}`,
+		`{"env": {"A": "1", "N": "2"}, "permissions": {"allow": ["Z"], "defaultMode": "plan"}, "statusLine": {"type": "new"},
+		  "hooks": {"Stop": [{"hooks": [1]}]}, "modelSettings": {"m": {"window": 1}}}`,
+		`{"mcpServers": {"p": {"command": "new"}}}`)
+	f.layer(workLocal, `{"env": {"A": "0", "C": null, "KEEP": "k", "N": null},
+		"permissions": {"allow": ["B", "Z"], "deny": ["D"], "ask": null}, "statusLine": {"type": "old", "padding": 1},
+		"hooks": {"Stop": [{"hooks": [0]}], "Start": [{"hooks": [2]}]}, "modelSettings": {"m": {"effort": "x"}, "o": {"window": 3}}}`)
+	f.layer(workGlobalLocal, `{"theme": "dark", "mcpServers": {"p": {"command": "old", "args": []}, "q": {"command": "q"}, "gone": null}}`)
+	f.imports(exitOK, "work", "settings:env", "settings:permissions", "settings:statusLine", "settings:hooks", "settings:modelSettings", "global:mcpServers")
+	f.holds(workLocal, `{"env": {"A": "1", "C": null, "KEEP": "k", "N": "2"},
+		"permissions": {"allow": ["B", "Z"], "deny": ["D"], "ask": null, "defaultMode": "plan"}, "statusLine": {"type": "new"},
+		"hooks": {"Stop": [{"hooks": [0]}, {"hooks": [1]}], "Start": [{"hooks": [2]}]},
+		"modelSettings": {"m": {"effort": "x", "window": 1}, "o": {"window": 3}}}`)
+	f.holds(workGlobalLocal, `{"theme": "dark", "mcpServers": {"p": {"command": "new"}, "q": {"command": "q"}, "gone": null}}`)
+}
+
+// --file is checked also when there is nothing to import.
+func TestImportDriftFileNotListed(t *testing.T) {
+	f := importFixture(t, `{"model": "opus"}`, `{"model": "opus"}`, `{}`)
+	f.refusesImport(exitUsage, []string{"--drift", "--file", "elsewhere.json", "work"},
+		"elsewhere.json is not one of work's settings files", workLocal, workGlobalLocal)
+	for _, file := range []string{workLocal, workGlobalLocal} {
+		f.imports(exitOK, "--drift", "--file", file, "work")
+		f.says("profile work: nothing to import\n", "")
+	}
+}
+
+// The mode is told of when it changes, whatever becomes of the write.
+func TestImportTightensThenFails(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root writes everywhere")
+	}
+	f := importFixture(t, `{}`, `{"env": {"TOKEN": "s3cret"}}`, `{}`)
+	f.layer(workLocal, `{}`)
+	dir := filepath.Dir(f.layerPath(workLocal))
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o755) })
+	f.imports(exitFail, "work", "settings:env.TOKEN")
+	if got := f.errb.String(); !strings.HasPrefix(got, workLocal+": its mode was 0644 and is now 0600") || f.out.Len() != 0 {
+		t.Errorf("stdout %q, stderr %q", f.out, got)
+	}
+	f.mode(workLocal, 0o600)
+	f.holds(workLocal, `{}`)
+}
+
+// With both of the profile's files broken, it is always the same that is told.
+func TestImportBrokenProfile(t *testing.T) {
+	f := importFixture(t, `{}`, `[`, `[`)
+	for range 20 {
+		f.refusesImport(exitFail, []string{"work", "global:theme", "settings:model"}, ".claude-work/settings.json")
+	}
 }
 
 func TestImportUsage(t *testing.T) {
@@ -399,7 +536,7 @@ func TestImportTightensAFile(t *testing.T) {
 	f.imports(exitOK, "work", "settings:env.TOKEN")
 	f.mode(workLocal, 0o600)
 	f.says(workLocal+": settings:env.TOKEN\n",
-		workLocal+": its mode was 0644 and is now 0600, as what was written may hold a token\n")
+		workLocal+": its mode was 0644 and is now 0600, as what is written there may hold a token\n")
 	f.holds(workLocal, `{"theme": "dark", "model": "sonnet", "env": {"TOKEN": "s3cret"}}`)
 	// Once is enough.
 	f.imports(exitOK, "work", "settings:env.TOKEN")
@@ -492,6 +629,25 @@ func TestCompleteImport(t *testing.T) {
 		args := append([]string{"__complete", "--", "claude-profile", "import"}, words...)
 		if got := f.complete(args...); !slices.Equal(got, []string{"work"}) {
 			t.Errorf("%q: %q", words, got)
+		}
+	}
+}
+
+// --file offers the files that are listed, by the profile of --for when that
+// is on the line already, else by any that can be written for.
+func TestCompleteImportFile(t *testing.T) {
+	f := importFixture(t, `{}`, `{}`, `{}`)
+	f.profile("other", "o@example.com")
+	f.config(`{"profiles": {"work": {"settings_files": ["b.json", "~/a.json"], "global_files": ["g.json"]},
+		"other": {"settings_files": ["b.json", "o.json"], "global_files": []}}}`)
+	for _, tc := range []struct{ words, want []string }{
+		{[]string{"--file", ""}, []string{"b.json", "g.json", "o.json", "~/a.json"}},
+		{[]string{"--file", "o"}, []string{"o.json"}},
+		{[]string{"--for", "work", "--file", ""}, []string{"b.json", "g.json", "~/a.json"}},
+		{[]string{"--for=other", "--file="}, []string{"--file=b.json", "--file=o.json"}},
+	} {
+		if got := f.complete(append([]string{"__complete", "--", "claude-profile", "import"}, tc.words...)...); !slices.Equal(got, tc.want) {
+			t.Errorf("%q: %q, want %q", tc.words, got, tc.want)
 		}
 	}
 }

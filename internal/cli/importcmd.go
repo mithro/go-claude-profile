@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -32,9 +33,10 @@ func (k importKey) String() string { return k.kind.String() + ":" + layers.Key(k
 
 // importFile is a settings file that import writes.
 type importFile struct {
-	name   string // as the list has it
-	path   string // with every link followed
-	values map[string]any
+	kind   layers.Kind
+	name   string         // as the list has it
+	path   string         // the one path there is of it (listedPath)
+	values map[string]any // what it has, and once written has
 	keys   []imported
 }
 
@@ -100,6 +102,10 @@ func cmdImport(args []string, d Deps) int {
 		return fail(d, err)
 	}
 
+	if err := w.checkFile(to.Name, e.Lists, keys, *file); err != nil {
+		return fail(d, err)
+	}
+
 	var notes []string
 	if *drift {
 		diffs, err := configs.Diff(e, dirOf(w, from))
@@ -112,50 +118,16 @@ func cmdImport(args []string, d Deps) int {
 	if err != nil {
 		return fail(d, err)
 	}
-	failed := false
-	var files []*importFile
-	var parts []string // what is said of the keys that are part of a value
-	for _, key := range keys {
-		v, ok := layers.Get(have[key.kind], key.path)
-		if unit := layers.Unit(key.kind, key.path); ok && len(unit) < len(key.path) {
-			whole := importKey{key.kind, unit}
-			parts = append(parts, fmt.Sprintf("%s is part of %s, which is one value: all of %s was imported", key, whole, whole))
-			key = whole
-			v, _ = layers.Get(have[key.kind], key.path)
+	plan, err := w.planImport(from.Name, to.Name, e.Lists, keys, have, *file, *drift)
+	if err != nil {
+		code := exitOK
+		for _, err := range joined(err) {
+			code = fail(d, err)
 		}
-		switch {
-		case !ok:
-			fail(d, fmt.Errorf("%s has no %s", from.Name, key))
-			failed = true
-			continue
-		case v == nil && *drift:
-			notes = append(notes, fmt.Sprintf("%s is null in the profile, and null in a settings file says that it must be absent", key))
-			continue
-		case v == nil:
-			fail(d, fmt.Errorf("%s is null in profile %s, and null in a settings file says that it must be absent", key, from.Name))
-			failed = true
-			continue
-		}
-		f, err := w.importFileFor(&files, to.Name, e.Lists, key.kind, *file)
-		if err != nil {
-			return fail(d, err)
-		}
-		if err := setOverNull(f.values, key.path, v); err != nil {
-			return fail(d, fmt.Errorf("%s: %w", f.name, err))
-		}
-		if !slices.ContainsFunc(f.keys, func(k imported) bool { return k.String() == key.String() }) {
-			f.keys = append(f.keys, imported{key, v})
-		}
+		return code
 	}
-	if failed {
-		return exitFail
-	}
-	for _, f := range files {
-		if err := w.checkImport(f, e.Lists); err != nil {
-			return fail(d, err)
-		}
-	}
-	for _, f := range files {
+	notes = append(notes, plan.notes...)
+	for _, f := range plan.files {
 		if err := w.writeImport(d, f); err != nil {
 			return fail(d, fmt.Errorf("%s: %w", f.name, err))
 		}
@@ -163,24 +135,97 @@ func cmdImport(args []string, d Deps) int {
 			fmt.Fprintln(d.Stdout, term.Printable(f.name+": "+key.String()))
 		}
 	}
-	for _, part := range parts {
+	for _, part := range plan.parts {
 		fmt.Fprintln(d.Stderr, term.Printable(part))
 	}
 	for _, note := range notes {
 		fmt.Fprintln(d.Stdout, term.Printable("not imported: "+note))
 	}
-	if *drift && len(files) == 0 && len(notes) == 0 {
+	if *drift && len(plan.files) == 0 && len(notes) == 0 {
 		fmt.Fprintf(d.Stdout, "profile %s: nothing to import\n", from.Name)
 	}
 	if e, err = w.resolveFor(to.Name, ""); err != nil {
 		return fail(d, err)
 	}
-	for _, f := range files {
+	for _, f := range plan.files {
 		if err := warnOverridden(d, f, e); err != nil {
 			return fail(d, err)
 		}
 	}
 	return exitOK
+}
+
+// importPlan is what import is about to write, and to say.
+type importPlan struct {
+	files []*importFile
+	parts []string // of the keys that are part of a value imported whole
+	notes []string // of the keys that are not imported
+}
+
+// planImport works out which file each key goes into and what that file then
+// holds: the values have, which the profile from has, merged into what the
+// file has by the rules the listed files are merged with. The lists are those
+// of the profile to. A key that cannot be imported is an error, and all of
+// them are told; but with drift a null is a note.
+func (w *world) planImport(from, to string, lists config.Lists, keys []importKey, have map[layers.Kind]map[string]any, file string, drift bool) (*importPlan, error) {
+	plan := &importPlan{}
+	var errs []error
+	for _, key := range keys {
+		v, ok := layers.Get(have[key.kind], key.path)
+		if !ok {
+			errs = append(errs, fmt.Errorf("%s has no %s", from, key))
+			continue
+		}
+		if unit := layers.Unit(key.kind, key.path); len(unit) < len(key.path) {
+			whole := importKey{key.kind, unit}
+			plan.parts = append(plan.parts, fmt.Sprintf("%s is part of %s, which is one value: all of %s was imported", key, whole, whole))
+			key = whole
+			v, _ = layers.Get(have[key.kind], key.path)
+		}
+		if v == nil {
+			if drift {
+				plan.notes = append(plan.notes, fmt.Sprintf("%s is null in the profile, and null in a settings file says that it must be absent", key))
+			} else {
+				errs = append(errs, fmt.Errorf("%s is null in profile %s, and null in a settings file says that it must be absent", key, from))
+			}
+			continue
+		}
+		f, err := w.importFileFor(plan, to, lists, key.kind, file)
+		if err == nil {
+			err = f.add(imported{key, v})
+		}
+		if err != nil {
+			return nil, errors.Join(append(errs, err)...)
+		}
+	}
+	return plan, errors.Join(errs...)
+}
+
+// layer is a settings file, called name, that has the key alone.
+func (k imported) layer(name string) (layers.Layer, error) {
+	values := map[string]any{}
+	err := layers.Set(values, k.path, k.value)
+	return layers.Layer{Name: name, Values: values}, err
+}
+
+// add merges the key into what the file has, as if a later file gave it:
+// what the file has beside it stays. It is an error when the file could then
+// not be merged with the others, which depends on it alone.
+func (f *importFile) add(key imported) error {
+	if slices.ContainsFunc(f.keys, func(k imported) bool { return k.String() == key.String() }) {
+		return nil
+	}
+	alone, err := key.layer(f.name)
+	if err != nil {
+		return err
+	}
+	m, err := layers.Merge(f.kind, []layers.Layer{{Name: f.name, Values: f.values}, alone})
+	if err != nil {
+		return err
+	}
+	f.values = m.Values
+	f.keys = append(f.keys, key)
+	return nil
 }
 
 // driftKeys are the managed keys that the profile has another value of, or
@@ -211,18 +256,21 @@ func driftKeys(diffs []configs.Difference) (keys []importKey, notes []string) {
 func valuesOf(w *world, p profile.Profile, keys []importKey, both bool) (map[layers.Kind]map[string]any, error) {
 	dir := dirOf(w, p)
 	out := map[layers.Kind]map[string]any{}
-	for kind, path := range map[layers.Kind]string{
-		layers.Settings: filepath.Join(dir.Path, "settings.json"),
-		layers.Global:   dir.GlobalJSON,
+	for _, file := range []struct {
+		kind layers.Kind
+		path string
+	}{
+		{layers.Settings, filepath.Join(dir.Path, "settings.json")},
+		{layers.Global, dir.GlobalJSON},
 	} {
-		if !both && !slices.ContainsFunc(keys, func(k importKey) bool { return k.kind == kind }) {
+		if !both && !slices.ContainsFunc(keys, func(k importKey) bool { return k.kind == file.kind }) {
 			continue
 		}
-		values, err := readLayer("", "", path)
+		values, err := readLayer("", "", file.path)
 		if err != nil {
 			return nil, err
 		}
-		out[kind] = values
+		out[file.kind] = values
 	}
 	return out, nil
 }
@@ -240,31 +288,69 @@ func readLayer(root, home, name string) (map[string]any, error) {
 	return ls[0].Values, nil
 }
 
-// importFileFor is the file that a key of the kind goes into: the last that
-// the lists of the profile called name have for the kind, or the one that
-// file ("" for none) names. It is added to files when it is not among them:
-// keys of both kinds may go into one file.
-func (w *world) importFileFor(files *[]*importFile, name string, lists config.Lists, kind layers.Kind, file string) (*importFile, error) {
+// checkFile is an error when the profile called name has no file to import
+// one of the keys into, or when file ("" for none) is not one. With no keys,
+// as they are not known yet, it may be a file of either kind.
+func (w *world) checkFile(name string, lists config.Lists, keys []importKey, file string) error {
+	if len(keys) == 0 && file != "" {
+		_, err := w.entryFor(name, slices.Concat(lists.Settings, lists.Global), file)
+		return err
+	}
+	for _, key := range keys {
+		if len(listOf(lists, key.kind)) == 0 {
+			return noFiles(name, key.kind)
+		}
+		if _, err := w.entryFor(name, listOf(lists, key.kind), file); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func noFiles(name string, kind layers.Kind) error {
+	return usage.Errorf("profile %s lists no %s files, so there is none to import into", name, kind)
+}
+
+// entryFor is the entry of list that file names, as it is written or by
+// where it leads; the last one when file is "". The list, which the profile
+// called name has, has an entry.
+func (w *world) entryFor(name string, list []string, file string) (string, error) {
+	if file == "" {
+		return list[len(list)-1], nil
+	}
+	if slices.Contains(list, file) {
+		return file, nil
+	}
+	path := w.listedPath(file)
+	if i := slices.IndexFunc(list, func(s string) bool { return w.listedPath(s) == path }); i >= 0 {
+		return list[i], nil
+	}
+	return "", usage.Errorf("%s is not one of %s's settings files (they are: %s)", file, name, strings.Join(list, ", "))
+}
+
+// importFileFor is the file of the plan that a key of the kind goes into:
+// the last that the lists of the profile called name have for the kind, or
+// the one that file ("" for none) names. It is added when it is not there.
+func (w *world) importFileFor(plan *importPlan, name string, lists config.Lists, kind layers.Kind, file string) (*importFile, error) {
 	list := listOf(lists, kind)
 	if len(list) == 0 {
-		return nil, usage.Errorf("profile %s lists no %s files, so there is none to import into", name, kind)
+		return nil, noFiles(name, kind)
 	}
-	entry := list[len(list)-1]
-	if file != "" {
-		i := slices.Index(list, file)
-		if i < 0 {
-			i = slices.IndexFunc(list, func(s string) bool { return w.layerPath(s) == w.layerPath(file) })
-		}
-		if i < 0 {
-			return nil, usage.Errorf("%s is not one of %s's settings files (they are: %s)", file, name, strings.Join(list, ", "))
-		}
-		entry = list[i]
+	entry, err := w.entryFor(name, list, file)
+	if err != nil {
+		return nil, err
 	}
-	path := followed(w.layerPath(entry))
-	for _, f := range *files {
-		if f.path == path {
-			return f, nil
-		}
+	// One file is of one kind, so each kind has one file here.
+	if i := slices.IndexFunc(plan.files, func(f *importFile) bool { return f.kind == kind }); i >= 0 {
+		return plan.files[i], nil
+	}
+	path := w.listedPath(entry)
+	other := layers.Global
+	if kind == layers.Global {
+		other = layers.Settings
+	}
+	if slices.ContainsFunc(listOf(lists, other), func(s string) bool { return w.listedPath(s) == path }) {
+		return nil, fmt.Errorf("%s is in both the settings files and the global files of profile %s, and one file cannot be both: import does not write there", entry, name)
 	}
 	if err := w.notAProfiles(entry, path); err != nil {
 		return nil, err
@@ -273,8 +359,8 @@ func (w *world) importFileFor(files *[]*importFile, name string, lists config.Li
 	if err != nil {
 		return nil, err
 	}
-	f := &importFile{name: entry, path: path, values: values}
-	*files = append(*files, f)
+	f := &importFile{kind: kind, name: entry, path: path, values: values}
+	plan.files = append(plan.files, f)
 	return f, nil
 }
 
@@ -285,65 +371,47 @@ func listOf(lists config.Lists, kind layers.Kind) []string {
 	return lists.Settings
 }
 
-// layerPath is the clean absolute path of a listed file.
-func (w *world) layerPath(name string) string {
-	return filepath.Clean(layers.Path(w.cfg.Dir, w.home, name))
+// listedPath is the one path of a listed file, under whatever name it is
+// listed: with every link followed, as far as it is there.
+func (w *world) listedPath(name string) string {
+	return profile.RealPath(layers.Path(w.cfg.Dir, w.home, name))
 }
 
-// followed is path with every link in it followed, or path when nothing is
-// there.
-func followed(path string) string {
-	if real, err := filepath.EvalSymlinks(path); err == nil {
-		return real
-	}
-	return path
-}
+// profileFiles are the files that Claude Code reads and writes itself in a
+// profile's directory.
+var profileFiles = []string{"settings.json", "settings.local.json", ".claude.json", ".credentials.json"}
 
-// notAProfiles is an error when the file at path, which a list has as name,
-// is one that Claude Code reads in a profile. A list may name it, but only
-// apply writes there, and nothing does in ~/.claude.
+// notAProfiles is an error when the file at path (a listedPath), which a
+// list has as name, is one of Claude Code's own in a profile, there or not,
+// or what one of them is a link to. A list may name it, but only apply
+// writes there, and nothing does in ~/.claude. Every directory that may be a
+// profile counts, one that ignore_profiles names or that has no login too.
 func (w *world) notAProfiles(name, path string) error {
-	refused := func(whose string) error {
-		return fmt.Errorf("%s leads to %s, which is profile %s's own file: import does not write there", name, w.tilde(path), whose)
+	refused := fmt.Errorf("%s leads to %s, which is Claude Code's own file: import does not write there", name, w.tilde(path))
+	if profile.InsideDesktop(w.home, path) {
+		return refused
 	}
-	if profile.InsideDesktop(w.home, path) || path == followed(filepath.Join(w.home, ".claude.json")) {
-		return refused("default")
-	}
-	for _, p := range w.profiles {
-		dir := dirOf(w, p)
-		if path == followed(filepath.Join(dir.Path, "settings.json")) || path == followed(dir.GlobalJSON) {
-			return refused(p.Name)
+	own := []string{filepath.Join(w.home, ".claude.json")}
+	add := func(dir string) {
+		for _, file := range profileFiles {
+			own = append(own, filepath.Join(dir, file))
 		}
 	}
-	return nil
-}
-
-// setOverNull is layers.Set, but for a null on the way: it says that what is
-// there must be absent, and a key imported under it overrides that.
-func setOverNull(values map[string]any, path []string, v any) error {
-	for i := 1; i < len(path); i++ {
-		if have, ok := layers.Get(values, path[:i]); ok && have == nil {
-			if err := layers.Set(values, path[:i], map[string]any{}); err != nil {
-				return err
-			}
+	add(filepath.Join(w.home, ".claude"))
+	entries, err := os.ReadDir(w.home)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".claude-") {
+			add(filepath.Join(w.home, e.Name()))
 		}
 	}
-	return layers.Set(values, path, v)
-}
-
-// checkImport is an error when the file, once written, could not be merged
-// into what the profile with the lists is managed to have. The other files
-// were merged already, and whether a file can be depends on it alone.
-func (w *world) checkImport(f *importFile, lists config.Lists) error {
-	for _, kind := range []layers.Kind{layers.Settings, layers.Global} {
-		for _, name := range listOf(lists, kind) {
-			if followed(w.layerPath(name)) != f.path {
-				continue
-			}
-			if _, err := layers.Merge(kind, []layers.Layer{{Name: name, Path: f.path, Values: f.values}}); err != nil {
-				return err
-			}
-		}
+	for _, dir := range w.cfg.ExtraProfiles {
+		add(dir)
+	}
+	if slices.ContainsFunc(own, func(file string) bool { return profile.RealPath(file) == path }) {
+		return refused
 	}
 	return nil
 }
@@ -360,37 +428,31 @@ func (w *world) writeImport(d Deps, f *importFile) error {
 	if !slices.ContainsFunc(f.keys, func(k imported) bool { return layers.Secret(k.kind, k.path) }) {
 		return configs.WriteSettings(f.path, f.values, 0o644)
 	}
-	target, linked := w.throughLink(f)
-	tightened := ""
+	linked := w.throughLink(f)
 	if info, err := os.Stat(f.path); err == nil && !linked && info.Mode().Perm()&0o044 != 0 {
 		if err := os.Chmod(f.path, 0o600); err != nil {
 			return err
 		}
-		tightened = fmt.Sprintf("%s: its mode was %04o and is now 0600, as what was written may hold a token", f.name, info.Mode().Perm())
+		fmt.Fprintln(d.Stderr, term.Printable(fmt.Sprintf("%s: its mode was %04o and is now 0600, as what is written there may hold a token", f.name, info.Mode().Perm())))
 	}
 	if err := configs.WriteSettings(f.path, f.values, 0o600); err != nil {
 		return err
 	}
-	if tightened != "" {
-		fmt.Fprintln(d.Stderr, term.Printable(tightened))
-	}
 	if linked {
-		warn(d, "%s is a link to %s: what was written may hold a token; check it before it is committed", f.name, target)
+		warn(d, "%s is a link to %s: what was written may hold a token; check it before it is committed", f.name, f.path)
 	}
 	return nil
 }
 
-// throughLink is where the file really is, and whether a link leads there:
-// the file itself, or a directory on the way to it. A link on the way to the
-// home folder is not one, as all there is in it is reached through that. The
-// file's directory must be there.
-func (w *world) throughLink(f *importFile) (target string, linked bool) {
-	target = filepath.Join(followed(filepath.Dir(f.path)), filepath.Base(f.path))
-	plain := w.layerPath(f.name)
+// throughLink reports whether a link leads to the file: it is one itself, or
+// a directory on the way to it is. A link on the way to the home folder does
+// not count, as all there is in it is reached through that.
+func (w *world) throughLink(f *importFile) bool {
+	plain := layers.Path(w.cfg.Dir, w.home, f.name)
 	if rest, ok := strings.CutPrefix(plain, w.home+"/"); ok {
-		plain = filepath.Join(followed(w.home), rest)
+		plain = filepath.Join(profile.RealPath(w.home), rest)
 	}
-	return target, target != plain
+	return f.path != plain
 }
 
 // warnOverridden warns of each value written to the file that e, what the
@@ -402,11 +464,11 @@ func warnOverridden(d Deps, f *importFile, e *configs.Expected) error {
 		if key.kind == layers.Global {
 			now = e.Global
 		}
-		alone := map[string]any{}
-		if err := layers.Set(alone, key.path, key.value); err != nil {
+		alone, err := key.layer(f.name)
+		if err != nil {
 			return err
 		}
-		want, err := layers.Merge(key.kind, []layers.Layer{{Name: f.name, Values: alone}})
+		want, err := layers.Merge(key.kind, []layers.Layer{alone})
 		if err != nil {
 			return err
 		}
