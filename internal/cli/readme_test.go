@@ -245,7 +245,9 @@ func TestReadmeUpgradingExample(t *testing.T) {
 	for _, name := range []string{"configs/base/settings.base.json", "configs/base/claude.base.json", "configs/work/settings.base.json"} {
 		f.layer(name, readmeJSON(t, blocks, name))
 	}
-	f.config(readmeJSON(t, blocks, "config.local.json"))
+	// Step 1: a definition with a token goes in the file beside it.
+	f.layer("configs/base/claude.local.json", `{"mcpServers": {"tokened": {"command": "x", "env": {"TOKEN": "s3cret"}}}}`)
+	f.config(readmeJSON(t, blocks, "`config.local.json`"))
 	if err := os.Remove(f.layerPath("config.base.json")); err != nil {
 		t.Fatal(err)
 	}
@@ -281,6 +283,10 @@ func TestReadmeUpgradingExample(t *testing.T) {
 	}
 	f.shows("--expected", `{"model": "opus", "cleanupPeriodDays": 365, "env": {"EDITOR": "(not shown)"},
 		"statusLine": {"type": "command", "command": "~/bin/statusline"}}`)
+	f.shows("--expected-global", `{"mcpServers": {"playwright": "(not shown)", "tokened": "(not shown)"}}`)
+	f.change(".claude.json", func(v map[string]any) { v["theme"] = "dark" })
+	f.imports(exitOK, "work", "global:theme")
+	f.holds("profiles/work/claude.local.json", `{"theme": "dark"}`)
 	for _, name := range []string{"CLAUDE.md", "skills/notes/SKILL.md"} {
 		if _, err := os.Stat(filepath.Join(work, name)); err != nil {
 			t.Errorf("the profile lacks what the old config gave: %v", err)
