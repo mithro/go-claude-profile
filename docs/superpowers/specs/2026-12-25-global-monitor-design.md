@@ -195,8 +195,12 @@ standard input ends (the ssh connection closed) or it cannot write.
 - A reader ignores keys it does not know and takes a missing key as its
   zero value. A hello with a protocol number greater than the reader's
   is "a newer claude-profile than this one": shown as such, and its
-  readings are still read as far as they go. A first line that is no
-  hello is "no claude-profile that can report".
+  readings are still read as far as they go. Lines before the hello
+  that are no hello are passed over (a shell there may greet on
+  standard output); a program that ends without one is "its
+  claude-profile cannot report", with the last line of its standard
+  error, else the first line it said. *(Builder's call, while building:
+  the first draft refused at the first such line.)*
 
 ### The links (this side)
 
@@ -226,7 +230,8 @@ One for each remote machine, each on its own: none waits for another.
   there takes minutes). A `read` not answered within 15 s makes the
   machine's reading old, as a lost link's is, its link still
   `connected`; one not answered within 60 s ends the link (`lost`: `no
-  reading for 60 s`), and it is started again. *(Builder's call.)*
+  reading for 1m0s`), and it is started again. Whoever shows the
+  machine is told at both moments. *(Builder's call.)*
 - How old a machine's reading is, is counted from when it arrived here,
   by this machine's clock: its `taken_at` is another machine's clock,
   and is used only for what `monitor` uses it for there (how long a
