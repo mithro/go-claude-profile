@@ -82,14 +82,7 @@ func cmdMonitor(args []string, d Deps) int {
 	if err != nil {
 		return fail(d, err)
 	}
-	m := monitor.New()
-	extra := newMonitorInputs(d, w)
-	read := func(noTranscripts bool) monitor.Snapshot {
-		scan := sessions.Scan(w.profiles, d.ProcRoot, d.panes())
-		return m.Take(monitor.Input{Profiles: w.profiles, Ignores: w.cfg.Ignores, Live: scan.Live, Suspended: scan.Suspended,
-			ProcRoot: d.ProcRoot, CgroupRoot: d.CgroupRoot, UID: d.UID, Now: time.Now(), NoTranscripts: noTranscripts,
-			Home: w.home, Installed: extra.installed(), Grants: extra.grants, Chromes: extra.chromes, ChromeRoots: extra.chromeRoots})
-	}
+	read := monitorReader(d, w)
 	statePath := monitorStatePath(d.Env, w.home)
 	if *serve {
 		return monitorServe(d, w, read, statePath, *listen, *noOpen)
@@ -136,6 +129,19 @@ func cmdMonitor(args []string, d Deps) int {
 		fmt.Fprintln(d.Stdout, "\n"+note+".")
 	}
 	return exitOK
+}
+
+// monitorReader is what makes this machine's readings, each one's rates
+// worked out from the one before. It is not to be called twice at once.
+func monitorReader(d Deps, w *world) func(noTranscripts bool) monitor.Snapshot {
+	m := monitor.New()
+	extra := newMonitorInputs(d, w)
+	return func(noTranscripts bool) monitor.Snapshot {
+		scan := sessions.Scan(w.profiles, d.ProcRoot, d.panes())
+		return m.Take(monitor.Input{Profiles: w.profiles, Ignores: w.cfg.Ignores, Live: scan.Live, Suspended: scan.Suspended,
+			ProcRoot: d.ProcRoot, CgroupRoot: d.CgroupRoot, UID: d.UID, Now: time.Now(), NoTranscripts: noTranscripts,
+			Home: w.home, Installed: extra.installed(), Grants: extra.grants, Chromes: extra.chromes, ChromeRoots: extra.chromeRoots})
+	}
 }
 
 // monitorScreen shows the readings on the terminal until q. A reading is
