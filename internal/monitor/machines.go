@@ -67,6 +67,10 @@ func (m Machine) heading() string {
 		case MachineLocal:
 			return m.Name + "  (reading…)"
 		}
+		if m.Error != "" {
+			// One that did not answer in the time it was given.
+			return m.Name + "  (" + m.Error + ")"
+		}
 		return m.Name + "  (connecting…)"
 	}
 	t := m.Snap.Totals()

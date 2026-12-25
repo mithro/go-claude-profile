@@ -1,5 +1,6 @@
 {{define "reading"}}<div id="reading" data-taken="{{.Taken}}"{{if .Now}} data-now="{{.Now}}"{{end}} data-title="{{.Title}}">
-<p class="figures"><strong>claude-profile monitor</strong>
+<p class="figures"><strong>{{.Heading}}</strong>
+{{- if .Machines}} <span>{{.Machines}}</span>{{end}}
 {{- if .Installed}} <span>claude {{.Installed}}</span>{{end}}
  <span>{{.Totals.Running}} running, {{.Totals.Busy}} busy{{if .Totals.Waiting}}, <b class="red">{{.Totals.Waiting}} waiting</b>{{end}}{{if .Totals.Suspended}}, {{.Totals.Suspended}} suspended{{end}}</span>
  <span>{{.CPU}} CPU, {{.Memory}}</span>

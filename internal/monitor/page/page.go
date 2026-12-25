@@ -27,9 +27,14 @@ type Page struct {
 	// is left out); Order, the columns shown, in their order.
 	Rows  []monitor.Row
 	Order []string
-	// Title is the document's title: monitor.Snapshot.Title.
-	Title  string
-	Totals monitor.Totals
+	// Title is the document's title: monitor.Snapshot.Title. Heading is
+	// what the page calls itself above the table, "claude-profile
+	// monitor" when it is ""; Machines, what it says of the machines
+	// there, "" for one machine's page.
+	Title    string
+	Heading  string
+	Machines string
+	Totals   monitor.Totals
 	// Installed is the installed Claude Code's version, "" when unknown;
 	// Outdated, how many sessions run another; Note, what to do about
 	// them (monitor.Snapshot.RestartNote), "" for nothing.
@@ -111,6 +116,7 @@ type headView struct {
 }
 
 type view struct {
+	Heading, Machines      string
 	Title, Installed, Note string
 	Totals                 monitor.Totals
 	CPU, Memory            string
@@ -150,6 +156,10 @@ func build(p Page) view {
 	v := view{Title: p.Title, Installed: p.Installed, Note: p.Note, Totals: p.Totals, Outdated: p.Outdated, Full: p.Full, Served: p.Served,
 		CPU: fmt.Sprintf("%.0f%%", p.Totals.CPU), Memory: monitor.Bytes(p.Totals.Memory),
 		StaleMS: StaleAfter.Milliseconds()}
+	v.Heading, v.Machines = p.Heading, p.Machines
+	if v.Heading == "" {
+		v.Heading = "claude-profile monitor"
+	}
 	if !p.TakenAt.IsZero() {
 		v.Taken = p.TakenAt.Format(time.RFC3339)
 		v.TakenText = p.TakenAt.Format("2006-01-02 15:04:05 MST")

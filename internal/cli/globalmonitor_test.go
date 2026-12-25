@@ -1,0 +1,327 @@
+package cli
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/mithro/go-claude-profile/internal/machines"
+)
+
+// otherMachine is another machine: monitorWorld again, its session under
+// another name, and its own name for itself.
+func otherMachine(t *testing.T, host, label string) *fixture {
+	t.Helper()
+	f := monitorWorld(t)
+	f.d.Hostname = func() string { return host }
+	paths, _ := filepath.Glob(filepath.Join(f.home, ".claude-work", "projects", "*", sidRun+".jsonl"))
+	if len(paths) != 1 {
+		t.Fatalf("the remote world's transcript: %v", paths)
+	}
+	data, _ := os.ReadFile(paths[0])
+	f.write(paths[0], strings.ReplaceAll(string(data), "running-one", label), 0o644)
+	return f
+}
+
+// fakeSSH is what Deps.Pipe gives in these tests, and no ssh: for each
+// machine by the name ssh would be given, another world whose reporter
+// runs in this process, "refused" (ssh fails) or "silent" (it connects
+// and never says a word). It counts what it started.
+type fakeSSH struct {
+	t       *testing.T
+	mu      sync.Mutex
+	remotes map[string]any
+	started map[string]int
+	running sync.WaitGroup
+}
+
+func (s *fakeSSH) start(argv []string) (*machines.Proc, error) {
+	if len(argv) < 3 || argv[0] != "ssh" || argv[len(argv)-3] != "--" {
+		s.t.Errorf("not an ssh command: %q", argv)
+	}
+	name := argv[len(argv)-2]
+	s.mu.Lock()
+	s.started[name]++
+	remote := s.remotes[name]
+	s.mu.Unlock()
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	errR, errW := io.Pipe()
+	done := make(chan error, 1)
+	var once sync.Once
+	kill := func() {
+		once.Do(func() {
+			inR.CloseWithError(io.EOF)
+			inW.Close()
+		})
+	}
+	s.running.Add(1)
+	go func() {
+		defer s.running.Done()
+		var err error
+		switch r := remote.(type) {
+		case *fixture:
+			d := r.d
+			d.Stdin, d.Stdout, d.Stderr = inR, outW, errW
+			if code := RunMultiCall("claude-profile", []string{"global-monitor", "--report"}, d); code != 0 {
+				err = errors.New("exit status 1")
+			}
+		case string:
+			if r == "refused" {
+				io.WriteString(errW, "ssh: connect to host "+name+" port 22: Connection refused\n")
+				err = errors.New("exit status 255")
+			} else {
+				io.Copy(io.Discard, inR) // until it is killed
+			}
+		default:
+			io.WriteString(errW, "ssh: Could not resolve hostname "+name+"\n")
+			err = errors.New("exit status 255")
+		}
+		errW.Close()
+		outW.Close()
+		done <- err
+	}()
+	return &machines.Proc{Stdin: inW, Stdout: outR, Stderr: errR, Wait: func() error { return <-done }, Kill: kill}, nil
+}
+
+func withSSH(t *testing.T, f *fixture, remotes map[string]any) *fakeSSH {
+	s := &fakeSSH{t: t, remotes: remotes, started: map[string]int{}}
+	f.d.Pipe = s.start
+	t.Cleanup(func() {
+		done := make(chan struct{})
+		go func() { s.running.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Error("a machine's ssh was left running when global-monitor had ended")
+		}
+	})
+	return s
+}
+
+// One table: this machine first, then each machine under its heading, and
+// one that cannot be reached says why and stops nothing.
+func TestGlobalMonitorOnce(t *testing.T) {
+	f := monitorWorld(t)
+	withSSH(t, f, map[string]any{"big": otherMachine(t, "big", "remote-one"), "gone": "refused"})
+	if code := f.run("claude-profile", "global-monitor", "--once", "--sample", "0", "big", "gone"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	out := f.out.String()
+	lines := strings.Split(out, "\n")
+	if !strings.Contains(lines[0], "WHERE") || !strings.Contains(lines[0], "NAME") || lines[1] != "" {
+		t.Errorf("the table starts:\n%s", out)
+	}
+	at := func(s string) int {
+		i := strings.Index(out, s)
+		if i < 0 {
+			t.Errorf("the table has no %q:\n%s", s, out)
+		}
+		return i
+	}
+	order := []int{at(" testhost  (1 running, 1 busy"), at("running-one"), at(" big  (1 running, 1 busy"), at("remote-one"), at(" gone  (no answer since "), at("Connection refused; trying again)")}
+	for i := 1; i < len(order); i++ {
+		if order[i] < order[i-1] {
+			t.Errorf("out of order (%v):\n%s", order, out)
+		}
+	}
+	// Both have the profile work and the account b@example.com: twice.
+	if strings.Count(out, "work  (slice, 1 running)") != 2 || strings.Count(out, " b@example.com") != 2 {
+		t.Errorf("each machine's own rows:\n%s", out)
+	}
+	if f.errb.Len() != 0 {
+		t.Errorf("stderr: %q", f.errb)
+	}
+}
+
+// A machine that does not answer in time is shown as that, and the
+// others are not kept waiting longer.
+func TestGlobalMonitorTimeout(t *testing.T) {
+	f := monitorWorld(t)
+	withSSH(t, f, map[string]any{"slow": "silent", "big": otherMachine(t, "big", "remote-one")})
+	start := time.Now()
+	if code := f.run("claude-profile", "global-monitor", "--once", "--sample", "0", "--timeout", "300ms", "slow", "big"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("it took %v", took)
+	}
+	out := f.out.String()
+	for _, want := range []string{" slow  (no answer within 300ms)", "remote-one", "running-one"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the table has no %q:\n%s", want, out)
+		}
+	}
+}
+
+// With a time to measure rates over, a machine is asked twice, and its
+// second reading has rates.
+func TestGlobalMonitorSample(t *testing.T) {
+	f := monitorWorld(t)
+	withSSH(t, f, map[string]any{"big": otherMachine(t, "big", "remote-one")})
+	if code := f.run("claude-profile", "global-monitor", "--json", "--sample", "30ms", "big"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	var out struct {
+		Machines []struct {
+			Name    string
+			Reading struct {
+				Sessions []struct {
+					CPU *float64 `json:"cpu_percent"`
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(f.out.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range out.Machines {
+		if len(m.Reading.Sessions) != 1 || m.Reading.Sessions[0].CPU == nil {
+			t.Errorf("%s has no CPU rate: %+v", m.Name, m.Reading.Sessions)
+		}
+	}
+}
+
+func TestGlobalMonitorJSON(t *testing.T) {
+	f := monitorWorld(t)
+	withSSH(t, f, map[string]any{"big.example.net": otherMachine(t, "big", "remote-one"), "gone": "refused"})
+	f.write(filepath.Join(f.home, ".config", "claude-profile", "machines.json"), `{"machines": [{"name": "big", "ssh": "big.example.net"}, "gone"]}`, 0o644)
+	if code := f.run("claude-profile", "global-monitor", "--json", "--sample", "0"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	var out struct {
+		TakenAt  string           `json:"taken_at"`
+		Machines []map[string]any `json:"machines"`
+	}
+	if err := json.Unmarshal(f.out.Bytes(), &out); err != nil {
+		t.Fatalf("%v\n%s", err, f.out)
+	}
+	if out.TakenAt == "" || len(out.Machines) != 3 {
+		t.Fatalf("output: %s", f.out)
+	}
+	for _, m := range out.Machines {
+		for _, key := range []string{"name", "ssh", "local", "state", "since", "error", "host", "version", "full", "old", "received_at", "reading"} {
+			if _, ok := m[key]; !ok {
+				t.Errorf("%v has no %q", m["name"], key)
+			}
+		}
+	}
+	local, big, gone := out.Machines[0], out.Machines[1], out.Machines[2]
+	if local["name"] != "testhost" || local["local"] != true || local["state"] != "local" || local["ssh"] != "" || local["reading"] == nil || local["full"] != true {
+		t.Errorf("this machine: %v", local)
+	}
+	if big["name"] != "big" || big["ssh"] != "big.example.net" || big["local"] != false || big["state"] != "connected" || big["host"] != "big" || big["old"] != false || big["received_at"] == nil {
+		t.Errorf("big: %v", big)
+	}
+	s := big["reading"].(map[string]any)["sessions"].([]any)[0].(map[string]any)
+	if s["label"] != "remote-one" || s["own_scope"] != true {
+		t.Errorf("big's session: %v", s)
+	}
+	if gone["state"] != "lost" || gone["reading"] != nil || gone["received_at"] != nil || !strings.Contains(gone["error"].(string), "Connection refused") {
+		t.Errorf("gone: %v", gone)
+	}
+}
+
+func TestGlobalMonitorHTML(t *testing.T) {
+	f := monitorWorld(t)
+	withSSH(t, f, map[string]any{"big": otherMachine(t, "big", "remote-one")})
+	if code := f.run("claude-profile", "global-monitor", "--html", "--output", "-", "--sample", "0", "big"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	out := f.out.String()
+	for _, want := range []string{"<!DOCTYPE html>", `class="machine`, "testhost  (1 running", "big  (1 running", "running-one", "remote-one",
+		"<title>claude global-monitor: 2 machines, 2 answering, 2 running, 2 busy", "claude-profile global-monitor", "2 machines, 2 answering"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the page has no %q", want)
+		}
+	}
+	// Written to its own file, and opened, like the monitor's.
+	if code := f.run("claude-profile", "global-monitor", "--html", "--sample", "0", "big"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	path := filepath.Join(f.home, ".local", "state", "claude-profile", "global-monitor.html")
+	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o600 || f.out.String() != path+"\n" {
+		t.Errorf("the page's file: %v, stdout %q", err, f.out)
+	}
+	if got := opened(f); len(got) != 1 || got[0] != path {
+		t.Errorf("xdg-open was run on %q", got)
+	}
+}
+
+// The machines are machines.json's, unless some are named; this machine
+// is never there twice; and with none at all it is this machine alone.
+func TestGlobalMonitorMachines(t *testing.T) {
+	f := monitorWorld(t)
+	ssh := withSSH(t, f, map[string]any{"big": otherMachine(t, "big", "remote-one"), "other": otherMachine(t, "other", "other-one"),
+		"alias": otherMachine(t, "testhost.example.net", "myself-again")})
+	run := func(args ...string) string {
+		t.Helper()
+		if code := f.run("claude-profile", append([]string{"global-monitor", "--once", "--sample", "0"}, args...)...); code != exitOK {
+			t.Fatalf("%v: exit %d: %s", args, code, f.errb)
+		}
+		return f.out.String()
+	}
+	// None: this machine alone.
+	if out := run(); !strings.Contains(out, " testhost  (1 running") || strings.Count(out, "running-one") != 1 {
+		t.Errorf("with no machines:\n%s", out)
+	}
+	f.write(filepath.Join(f.home, ".config", "claude-profile", "machines.json"), `{"machines": ["testhost", "big", "localhost", "alias"]}`, 0o644)
+	out := run()
+	if !strings.Contains(out, "remote-one") || strings.Count(out, " testhost  (") != 1 || strings.Contains(out, "localhost") || strings.Contains(out, "alias") || strings.Contains(out, "myself-again") {
+		t.Errorf("from machines.json:\n%s", out)
+	}
+	ssh.mu.Lock()
+	if ssh.started["testhost"] != 0 || ssh.started["localhost"] != 0 || ssh.started["big"] == 0 {
+		t.Errorf("ssh was started for %v", ssh.started)
+	}
+	ssh.mu.Unlock()
+	// Named: in the file's place.
+	if out := run("other"); !strings.Contains(out, "other-one") || strings.Contains(out, "remote-one") {
+		t.Errorf("with a machine named:\n%s", out)
+	}
+	// Without this machine, nothing is left out for being it.
+	if out := run("--no-local", "alias"); !strings.Contains(out, "myself-again") || strings.Contains(out, " testhost  (") {
+		t.Errorf("--no-local:\n%s", out)
+	}
+}
+
+func TestGlobalMonitorUsage(t *testing.T) {
+	f := monitorWorld(t)
+	withSSH(t, f, map[string]any{})
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"global-monitor", "--once", "--no-local"}, "--no-local leaves no machine"},
+		{[]string{"global-monitor", "--once", "a", "a"}, `"a" is given twice`},
+		{[]string{"global-monitor", "--once", "a b"}, "a space"},
+		{[]string{"global-monitor", "--once", "a", "--", "-oProxyCommand=x"}, "starts with -"},
+		{[]string{"global-monitor", "--once", "--json"}, "give one"},
+		{[]string{"global-monitor", "--once", "--output", "x"}, "--output goes with --html"},
+		{[]string{"global-monitor", "--once", "--listen", "127.0.0.1:0"}, "--listen goes with --serve"},
+		{[]string{"global-monitor", "--once", "--no-open"}, "--no-open goes with --html or --serve"},
+		{[]string{"global-monitor", "--timeout", "1s"}, "--timeout goes with --once, --json or --html"},
+		{[]string{"global-monitor", "--serve", "--timeout", "1s"}, "--timeout goes with --once, --json or --html"},
+		{[]string{"global-monitor", "--serve", "--sample", "1s"}, "--sample goes with --once, --json or --html"},
+		{[]string{"global-monitor", "--once", "--timeout", "-1s"}, "must not be negative"},
+		{[]string{"global-monitor", "--once", "--sample", "-1s"}, "must not be negative"},
+		// Stdin is not a terminal, as under go test.
+		{[]string{"global-monitor"}, "use claude-profile global-monitor --once"},
+	} {
+		if code := f.run("claude-profile", tc.args...); code != exitUsage || !strings.Contains(f.errb.String(), tc.want) {
+			t.Errorf("%v: exit %d, stderr %q", tc.args, code, f.errb)
+		}
+	}
+	// A machines.json that cannot be read is an error that names it.
+	path := filepath.Join(f.home, ".config", "claude-profile", "machines.json")
+	f.write(path, `{"machines": [{"name": "a", "port": 22}]}`, 0o644)
+	if code := f.run("claude-profile", "global-monitor", "--once"); code != exitFail || !strings.Contains(f.errb.String(), path) || !strings.Contains(f.errb.String(), "port") {
+		t.Errorf("a bad machines.json: exit %d, stderr %q", code, f.errb)
+	}
+}

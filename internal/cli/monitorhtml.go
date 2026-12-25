@@ -96,8 +96,14 @@ func openInBrowser(d Deps, path string) error {
 // opened. output is --output: "" for the state directory's monitor.html,
 // "-" for standard output, which opens nothing.
 func monitorHTML(d Deps, w *world, snap monitor.Snapshot, order []string, output string, noOpen bool) int {
+	return writePage(d, monitorPage(w, snap, order, true), monitorHTMLPath(d.Env, w.home), output, noOpen)
+}
+
+// writePage writes p as a page and opens it: to output, or to path when
+// output is "", or to standard output, opening nothing, when it is "-".
+func writePage(d Deps, p page.Page, path, output string, noOpen bool) int {
 	var b bytes.Buffer
-	if err := page.Render(&b, monitorPage(w, snap, order, true)); err != nil {
+	if err := page.Render(&b, p); err != nil {
 		return fail(d, err)
 	}
 	if output == "-" {
@@ -106,9 +112,8 @@ func monitorHTML(d Deps, w *world, snap monitor.Snapshot, order []string, output
 		}
 		return exitOK
 	}
-	path := output
-	if path == "" {
-		path = monitorHTMLPath(d.Env, w.home)
+	if output != "" {
+		path = output
 	}
 	path, err := filepath.Abs(path)
 	if err != nil {

@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -14,6 +16,7 @@ import (
 	"github.com/mithro/go-claude-profile/internal/colour"
 	"github.com/mithro/go-claude-profile/internal/machines"
 	"github.com/mithro/go-claude-profile/internal/monitor"
+	"github.com/mithro/go-claude-profile/internal/monitor/page"
 	"github.com/mithro/go-claude-profile/internal/usage"
 )
 
@@ -212,7 +215,322 @@ func pipeProgram(argv []string) (*machines.Proc, error) {
 	return &machines.Proc{Stdin: stdin, Stdout: stdout, Stderr: stderr, Wait: wait, Kill: kill}, nil
 }
 
+// fleet is the machines of one global-monitor: this machine, when it is
+// shown, and a link to each of the others.
+type fleet struct {
+	host    string
+	local   bool
+	entries []machines.Entry
+	links   []*machines.Link
+	// changed has something in it when a link has changed since it was
+	// last emptied.
+	changed chan struct{}
+}
+
+// newFleet starts a link to each of entries, less the ones that are this
+// machine while this machine is shown. onChange is called, from a link's
+// goroutine, when a link's state or reading changes; nil for nobody.
+func newFleet(d Deps, entries []machines.Entry, local bool, onChange func()) *fleet {
+	f := &fleet{local: local, changed: make(chan struct{}, 1)}
+	if d.Hostname != nil {
+		f.host = d.Hostname()
+	}
+	start := d.Pipe
+	if start == nil {
+		start = func([]string) (*machines.Proc, error) { return nil, errors.New("this claude-profile cannot start ssh") }
+	}
+	notify := func() {
+		select {
+		case f.changed <- struct{}{}:
+		default:
+		}
+		if onChange != nil {
+			onChange()
+		}
+	}
+	for _, e := range entries {
+		if local && machines.IsThisMachine(e, f.host) {
+			continue // shown already, read here
+		}
+		o := machines.Options{Start: start, Changed: notify, Version: Version}
+		if local {
+			o.LocalHost = f.host
+		}
+		f.entries = append(f.entries, e)
+		f.links = append(f.links, machines.NewLink(e, o))
+	}
+	return f
+}
+
+// name is what this machine is shown as.
+func (f *fleet) name() string {
+	if f.host == "" {
+		return "this machine"
+	}
+	return f.host
+}
+
+// localMachine is this machine with a reading of it.
+func (f *fleet) localMachine(w *world, snap monitor.Snapshot, full bool) *monitor.Machine {
+	return &monitor.Machine{Name: f.name(), State: monitor.MachineLocal, Host: f.host, Snap: &snap, Full: full, Received: time.Now(), Colours: w.accountColours(snap)}
+}
+
+// list is every machine as it is now: local first, when there is one,
+// then the links', less those that turned out to be this machine. ssh
+// goes with it: what ssh is given for each, "" for this machine.
+func (f *fleet) list(local *monitor.Machine) (ms []monitor.Machine, ssh []string) {
+	if local != nil {
+		ms, ssh = append(ms, *local), append(ssh, "")
+	}
+	for i, l := range f.links {
+		if l.Self() {
+			continue
+		}
+		ms, ssh = append(ms, l.Machine()), append(ssh, f.entries[i].SSH)
+	}
+	return ms, ssh
+}
+
+// read asks every machine for a reading.
+func (f *fleet) read() {
+	for _, l := range f.links {
+		l.Read()
+	}
+}
+
+// close ends every link, all at once, and returns when they have ended.
+func (f *fleet) close() {
+	var wg sync.WaitGroup
+	for _, l := range f.links {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			l.Close()
+		}()
+	}
+	wg.Wait()
+}
+
+// await waits, until deadline at most, for each machine's reading: its
+// full one, and when sample is more than nothing, the one asked for that
+// long after it, whose rates are over that time. A machine whose link is
+// lost is not waited for: it says why. It returns the names of those
+// that had not answered by the deadline.
+func (f *fleet) await(deadline time.Time, sample time.Duration) map[string]bool {
+	type progress struct {
+		phase int // 0: its full reading is awaited; 1: the time to measure over; 2: its second reading
+		at    time.Time
+		n     int
+		done  bool
+	}
+	ps := make([]progress, len(f.links))
+	for {
+		now, waiting := time.Now(), false
+		for i, l := range f.links {
+			p := &ps[i]
+			if p.done {
+				continue
+			}
+			m := l.Machine()
+			switch {
+			case l.Self(), m.State == monitor.MachineLost:
+				p.done = true
+			case p.phase == 0 && m.Snap != nil && m.Full:
+				if sample <= 0 {
+					p.done = true
+				} else {
+					p.phase, p.at = 1, now.Add(sample)
+				}
+			case p.phase == 1 && !now.Before(p.at):
+				p.phase, p.n = 2, l.Readings()
+				l.Read()
+			case p.phase == 2 && l.Readings() > p.n:
+				p.done = true
+			}
+			waiting = waiting || !p.done
+		}
+		if !waiting {
+			return nil
+		}
+		if !now.Before(deadline) {
+			late := map[string]bool{}
+			for i, p := range ps {
+				// One with its first reading is shown with that.
+				if !p.done && p.phase == 0 {
+					late[f.entries[i].Name] = true
+				}
+			}
+			return late
+		}
+		select {
+		case <-f.changed:
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+// machinesPage is several machines as the page draws them.
+func machinesPage(ms []monitor.Machine, order []string, now time.Time) page.Page {
+	totals, n, answering := monitor.MachineTotals(ms)
+	p := page.Page{Rows: monitor.MachineRows(ms), Order: order, Title: monitor.MachinesTitle(ms), Heading: toolName + " global-monitor",
+		Machines: fmt.Sprintf("%d machines, %d answering", n, answering), Totals: totals, TakenAt: now, Colours: map[string]page.Colour{}, Full: true}
+	for _, m := range ms {
+		if !m.Current() {
+			continue
+		}
+		outdated, _ := m.Snap.OldVersions()
+		p.Outdated += outdated
+		p.Full = p.Full && m.Full
+		// An account's colour is its machine's config's; where two
+		// machines differ, the first shown has it.
+		for account, c := range m.Colours {
+			if _, ok := p.Colours[account]; !ok {
+				p.Colours[account] = page.Colour{Light: c.Light, Dark: c.Dark}
+			}
+		}
+	}
+	return p
+}
+
+// globalMachine is one machine of global-monitor --json. Every key is
+// always present.
+type globalMachine struct {
+	Name       string          `json:"name"`
+	SSH        string          `json:"ssh"`
+	Local      bool            `json:"local"`
+	State      string          `json:"state"`
+	Since      *time.Time      `json:"since"`
+	Error      string          `json:"error"`
+	Host       string          `json:"host"`
+	Version    string          `json:"version"`
+	Full       bool            `json:"full"`
+	Old        bool            `json:"old"`
+	ReceivedAt *time.Time      `json:"received_at"`
+	Reading    *monitor.Report `json:"reading"`
+}
+
+type globalOutput struct {
+	TakenAt  time.Time       `json:"taken_at"`
+	Machines []globalMachine `json:"machines"`
+}
+
+func globalJSON(ms []monitor.Machine, ssh []string, now time.Time) globalOutput {
+	out := globalOutput{TakenAt: now, Machines: []globalMachine{}}
+	for i, m := range ms {
+		g := globalMachine{Name: m.Name, SSH: ssh[i], Local: m.Local(), State: m.State, Error: m.Error, Host: m.Host, Version: m.Version, Full: m.Full, Old: m.Old}
+		if g.Local {
+			g.Version = Version
+		} else if g.Version == "" && m.State == monitor.MachineConnected {
+			g.Version = Version // the same as this one's, which a link does not repeat
+		}
+		if !m.Since.IsZero() {
+			g.Since = &m.Since
+		}
+		if m.Snap != nil {
+			g.ReceivedAt, g.Reading = &m.Received, &monitor.Report{Snapshot: *m.Snap}
+		}
+		out.Machines = append(out.Machines, g)
+	}
+	return out
+}
+
 // globalMonitor is every form of global-monitor but --report.
 func globalMonitor(d Deps, g globalFlags) int {
-	return fail(d, errors.New("global-monitor is not built yet"))
+	modes := 0
+	for _, on := range []bool{g.asJSON, g.once, g.asHTML, g.serve} {
+		if on {
+			modes++
+		}
+	}
+	oneShot := g.asJSON || g.once || g.asHTML
+	switch {
+	case modes > 1:
+		return fail(d, usage.Errorf("--once, --json, --html and --serve are four ways to show readings: give one"))
+	case g.given["output"] && !g.asHTML:
+		return fail(d, usage.Errorf("--output goes with --html"))
+	case g.given["listen"] && !g.serve:
+		return fail(d, usage.Errorf("--listen goes with --serve"))
+	case g.noOpen && !g.asHTML && !g.serve:
+		return fail(d, usage.Errorf("--no-open goes with --html or --serve"))
+	case g.given["timeout"] && !oneShot:
+		return fail(d, usage.Errorf("--timeout goes with --once, --json or --html: the screen and --serve wait for no machine"))
+	case g.given["sample"] && !oneShot:
+		return fail(d, usage.Errorf("--sample goes with --once, --json or --html: the screen's and --serve's rates are over the time between two readings"))
+	case g.timeout < 0:
+		return fail(d, usage.Errorf("--timeout must not be negative"))
+	case g.sample < 0:
+		return fail(d, usage.Errorf("--sample must not be negative"))
+	}
+	w, err := load(d)
+	if err != nil {
+		return fail(d, err)
+	}
+	path := machines.Path(d.Env, w.home)
+	file, err := machines.Load(path)
+	if err != nil {
+		return fail(d, err)
+	}
+	entries, err := machines.Pick(file, g.machines)
+	if err != nil {
+		return fail(d, usage.Errorf("%v", err))
+	}
+	if g.noLocal && len(entries) == 0 {
+		return fail(d, usage.Errorf("--no-local leaves no machine to show: name one, or list them in %s", path))
+	}
+	statePath := monitorStatePath(d.Env, w.home)
+	switch {
+	case g.serve:
+		return globalServe(d, w, g, entries, statePath)
+	case !oneShot:
+		return globalScreen(d, w, g, entries, statePath)
+	}
+	start := time.Now()
+	fl := newFleet(d, entries, !g.noLocal, nil)
+	defer fl.close()
+	// This machine as monitor reads it, while the links connect.
+	var local *monitor.Machine
+	if !g.noLocal {
+		read := monitorReader(d, w)
+		if g.sample > 0 {
+			read(true)
+			monitorSleep(g.sample)
+		}
+		local = fl.localMachine(w, read(false), true)
+	}
+	late := fl.await(start.Add(g.timeout), g.sample)
+	ms, ssh := fl.list(local)
+	for i := range ms {
+		if late[ms[i].Name] && ms[i].Snap == nil && ms[i].Error == "" {
+			ms[i].Error = "no answer within " + g.timeout.String()
+		}
+	}
+	now := time.Now()
+	switch {
+	case g.asJSON:
+		data, err := json.MarshalIndent(globalJSON(ms, ssh, now), "", "  ")
+		if err != nil {
+			return fail(d, err)
+		}
+		fmt.Fprintln(d.Stdout, string(data))
+	case g.asHTML:
+		return writePage(d, machinesPage(ms, shownColumns(loadMonitorColumns(statePath)), now), filepath.Join(filepath.Dir(statePath), "global-monitor.html"), g.output, g.noOpen)
+	default:
+		printTable(d, monitor.MachineRows(ms), statePath)
+	}
+	return exitOK
+}
+
+// globalScreen is global-monitor's terminal screen.
+func globalScreen(d Deps, w *world, g globalFlags, entries []machines.Entry, statePath string) int {
+	tty, why := pickerTerminal(d)
+	if tty == nil {
+		return fail(d, usage.Errorf("the monitor's screen cannot open (%s): use %s global-monitor --once for one reading as a table, or --json", why, toolName))
+	}
+	tty.Close()
+	return fail(d, errors.New("global-monitor's screen is not built yet"))
+}
+
+// globalServe is global-monitor --serve.
+func globalServe(d Deps, w *world, g globalFlags, entries []machines.Entry, statePath string) int {
+	return fail(d, errors.New("global-monitor --serve is not built yet"))
 }

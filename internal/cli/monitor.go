@@ -111,9 +111,17 @@ func cmdMonitor(args []string, d Deps) int {
 		fmt.Fprintln(d.Stdout, string(data))
 		return exitOK
 	}
-	// The columns the screen was left with: as many as fit a terminal,
-	// and all of them when not on one (a pipe, a file).
-	rows := monitor.Rows(snap)
+	printTable(d, monitor.Rows(snap), statePath)
+	if note := snap.RestartNote(); note != "" {
+		fmt.Fprintln(d.Stdout, "\n"+note+".")
+	}
+	return exitOK
+}
+
+// printTable prints rows as a table: the heading, then a line each. The
+// columns are the ones the screen was left with: as many as fit a
+// terminal, and all of them when not on one (a pipe, a file).
+func printTable(d Deps, rows []monitor.Row, statePath string) {
 	v := monitor.View{Order: shownColumns(loadMonitorColumns(statePath)), Where: monitor.WhereWidth(rows)}
 	v.Width = v.FullWidth()
 	if f, ok := d.Stdout.(interface{ Fd() uintptr }); ok {
@@ -125,10 +133,6 @@ func cmdMonitor(args []string, d Deps) int {
 	for _, row := range rows {
 		fmt.Fprintln(d.Stdout, strings.TrimRight(row.Text(v), " "))
 	}
-	if note := snap.RestartNote(); note != "" {
-		fmt.Fprintln(d.Stdout, "\n"+note+".")
-	}
-	return exitOK
 }
 
 // monitorReader is what makes this machine's readings, each one's rates
