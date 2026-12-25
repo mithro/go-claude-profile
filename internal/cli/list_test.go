@@ -14,7 +14,7 @@ func TestListJSON(t *testing.T) {
 	f.profile("work", "c@example.com")
 	f.profile("fresh", "")
 	f.config(`{"accounts": ["w@example.com"], "profiles": {"work": {"account": "w@example.com"}},
-		"configs": {"work": {"from": "clean", "settings": {"model": "opus"}}, "base": {"from": "~/base"}, "lean": {"from": "work"}}}`)
+		"configs": {"work": {"plugins": ["a@b"]}, "base": {}, "lean": {}}}`)
 	if got := f.run("claude-profile", "list", "--json"); got != exitOK {
 		t.Fatalf("exit %d: %s", got, f.errb)
 	}
@@ -39,10 +39,8 @@ func TestListJSON(t *testing.T) {
 	if out.Profiles[1].LoggedIn {
 		t.Error("fresh is logged in")
 	}
-	// The two built in, then config.json's by name; a directory is given
-	// whole.
-	want := []configOut{{Name: "default", From: "default"}, {Name: "clean", From: "clean"},
-		{Name: "base", From: f.home + "/base"}, {Name: "lean", From: "work"}, {Name: "work", From: "clean"}}
+	// The one built in, then the configuration's by name.
+	want := []configOut{{Name: "clean"}, {Name: "base"}, {Name: "lean"}, {Name: "work"}}
 	if !reflect.DeepEqual(out.Configs, want) {
 		t.Errorf("configs = %+v, want %+v", out.Configs, want)
 	}
@@ -57,15 +55,15 @@ func TestListText(t *testing.T) {
 	if !strings.Contains(f.out.String(), "me@example.com\n  default ") || strings.Contains(f.out.String(), "new profile") {
 		t.Errorf("list = %q", f.out.String())
 	}
-	// The configs come last: the two built in, then config.json's.
-	if want := "not logged in\nconfigs\n  default          from default\n  clean            from clean\n"; !strings.HasSuffix(f.out.String(), want) {
+	// The configs come last: the one built in, then the configuration's.
+	if want := "not logged in\nconfigs\n  clean            nothing managed\n"; !strings.HasSuffix(f.out.String(), want) {
 		t.Errorf("list = %q, want it to end %q", f.out.String(), want)
 	}
-	f.config(`{"configs": {"lean": {"from": "~/base", "settings": {"model": "opus"}}}}`)
+	f.config(`{"configs": {"lean": {"plugins": ["a@b"], "exact": true}, "plain": {}}}`)
 	if got := f.run("claude-profile", "list"); got != exitOK {
 		t.Fatalf("exit %d: %s", got, f.errb)
 	}
-	if want := "  clean            from clean\n  lean             from ~/base\n"; !strings.HasSuffix(f.out.String(), want) {
+	if want := "  clean            nothing managed\n  lean             1 plugin, exact\n  plain            its settings files\n"; !strings.HasSuffix(f.out.String(), want) {
 		t.Errorf("list = %q, want it to end %q", f.out.String(), want)
 	}
 }
@@ -105,13 +103,13 @@ func TestListJSONKeys(t *testing.T) {
 	if got := keys(profs[1].(map[string]any)); !reflect.DeepEqual(got, withExpected) {
 		t.Errorf("work profile keys = %q, want %q", got, withExpected)
 	}
-	// configs is always there, and never empty: the two built in.
+	// configs is always there, and never empty: the one built in.
 	cfgs := out["configs"].([]any)
-	if len(cfgs) != 2 {
-		t.Fatalf("configs = %v, want the two built in", cfgs)
+	if len(cfgs) != 1 {
+		t.Fatalf("configs = %v, want the one built in", cfgs)
 	}
 	for _, c := range cfgs {
-		if got, want := keys(c.(map[string]any)), []string{"from", "name"}; !reflect.DeepEqual(got, want) {
+		if got, want := keys(c.(map[string]any)), []string{"name"}; !reflect.DeepEqual(got, want) {
 			t.Errorf("config keys = %q, want %q", got, want)
 		}
 	}

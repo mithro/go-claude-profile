@@ -22,6 +22,7 @@ const (
 	Account
 	Session
 	Chrome
+	ListedFile // a file that a profile's lists name, as they write it
 	File
 	Dir
 	Words
@@ -80,7 +81,7 @@ type Cmd struct {
 }
 
 // Source gives the names of a kind that change: profiles, configs,
-// accounts, sessions and Chromes.
+// accounts, sessions, Chromes and listed files.
 type Source interface {
 	Names(k Kind) []string
 }

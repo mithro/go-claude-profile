@@ -162,7 +162,7 @@ func TestChoose(t *testing.T) {
 		w.shows["3"] = "Type=wayland\nDisplay=\nActive=yes\n"
 		_, _, err := w.h.Choose(config.DisplayAuto, -1)
 		var nd *NoDesktop
-		if !errors.As(err, &nd) || !strings.Contains(err.Error(), "display.mode to auto or vnc") {
+		if !errors.As(err, &nd) || !strings.Contains(err.Error(), "set display.mode to auto or vnc in config.local.json") {
 			t.Errorf("%v", err)
 		}
 	})

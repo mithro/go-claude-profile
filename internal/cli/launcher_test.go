@@ -170,6 +170,7 @@ func TestInsideSliceExecsClaudeDirectly(t *testing.T) {
 
 func TestNewProfile(t *testing.T) {
 	f := newFixture(t)
+	f.layer("config.base.json", `{"default_config": "clean"}`)
 	f.profile("default", "me@example.com")
 	var loginArgv []string
 	f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
@@ -195,6 +196,7 @@ func TestNewProfile(t *testing.T) {
 
 func TestNewProfileLoginFails(t *testing.T) {
 	f := newFixture(t)
+	f.layer("config.base.json", `{"default_config": "clean"}`)
 	f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		return errors.New("exit status 1")
 	}

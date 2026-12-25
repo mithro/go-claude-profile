@@ -38,7 +38,7 @@ You can make as many profiles as you like, and call them what you like
   settings, plugins and sessions beside those of your profiles, and starts
   nothing in it. See [What `~/.claude` is for](#what-claude-is-for).
 
-In lists, commands and `config.json`, `~/.claude` goes by the name
+In lists, commands and the configuration, `~/.claude` goes by the name
 `default`. That name is never an account's default profile: see
 [The name `default`](#the-name-default).
 
@@ -89,10 +89,10 @@ cleaned and no plugin is updated. Run it again after adding a profile or a confi
 are not set up and which are out of date, and `setup status` says the same
 of the links.
 
-**The launcher symlinks.** In `link_dir` (`~/bin` unless `config.json`
+**The launcher symlinks.** In `link_dir` (`~/bin` unless the configuration
 says otherwise; it is made if there is a link to put in it) `setup
 install` makes one symlink to claude-profile per profile and per config in
-`config.json`, named `claude-XXX`: run under that name, the program is
+the configuration, named `claude-XXX`: run under that name, the program is
 Claude in the profile XXX (see [Usage](#usage)). A config's link is
 how its profile gets made the first time. `link_dir` must be on `PATH` for
 the names to be typed as commands. A profile or config named as an address
@@ -102,7 +102,7 @@ while the profile or config is there.
 
 - No link is made for [`~/.claude`](#what-claude-is-for) (nothing is
   started there), for a name in `ignore_profiles`, or for the
-  two built-in configs `default` and `clean` (unless there is a profile
+  built-in config `clean` (unless there is a profile
   called `clean`). None is ever named `claude-chrome` or starts
   `claude-chrome-` (the other program, and its release files), so a
   profile or a config called `chrome` or `chrome-x` has no link:
@@ -179,7 +179,7 @@ Appending, as above, does that, unless such a line is added later.
   profile picker) or `claude-profile run` instead.
 
 `doctor`'s "claude command" line says what `claude` runs. When it is not
-claude-profile that is a warning, and a failure if `config.json` sets
+claude-profile that is a warning, and a failure if the configuration sets
 `session_limits` or `slice_limits`, which then do not take effect.
 
 ### Tab completion
@@ -189,7 +189,7 @@ bash completes the commands, their flags and the names they take:
 - `claude-profile`: its commands and their flags, and the profiles,
   configs, accounts, sessions (IDs and names) and Chromes the arguments
   name, read when Tab is pressed.
-- `claude-chrome`: its commands and flags, and the Chromes `config.json`
+- `claude-chrome`: its commands and flags, and the Chromes the configuration
   names.
 - The launchers `claude`, `cc` and `claude-XXX`: Claude Code's own
   commands, flags and the values some of them take (`--model`,
@@ -266,27 +266,28 @@ make build      # ./claude-profile and ./claude-chrome
 | `claude-profile run [--profile P] [--window here \| new] [--] [claude args]` | Launch Claude; with `--window new`, in a new tmux window. When the picker is shown, `--window` is where it starts sessions until Tab says otherwise. |
 | `claude-profile sessions [--profile P] [--state S] [--limit N] [--json]` | The sessions of every profile (or one): running, suspended and past. `--state` is `active` (running and suspended, the default), `running`, `suspended`, `past` or `all`; `--limit` is how many past ones per profile (10; 0 for all). In the last column, `~` is before a title Claude Code generated: the session has no name of its own. |
 | `claude-profile monitor [--once \| --json] [--sample DURATION]` | What every running session and Chrome uses, against its limits, with its Claude Code version, remote control, Chrome and tmux window: see [The monitor](#the-monitor). Bare, a screen that is read again every 5 s while its terminal has the focus and every 15 minutes while it has not; `--once` prints one reading as a table and `--json` as JSON, with CPU rates measured over `--sample` (1 s; 0 for none). |
-| `claude-profile show [--json] PROFILE` | One profile: its account, sessions, Chromes, remote control, settings file, plugins, skills, MCP servers, and its claude.ai connectors (`on` or `denied`) and synced plugins (see [claude.ai connectors and synced plugins](#claudeai-connectors-and-synced-plugins)). |
+| `claude-profile show [--json \| --expected \| --expected-global] PROFILE` | One profile: its account, sessions, Chromes, remote control, settings file, plugins, skills, MCP servers, and its claude.ai connectors (`on` or `denied`) and synced plugins (see [claude.ai connectors and synced plugins](#claudeai-connectors-and-synced-plugins)). With `--expected`, the `settings.json` keys its settings files give, merged, as JSON, and with `--expected-global` the `.claude.json` keys (see [What a profile should have](#what-a-profile-should-have-show---expected)). |
 | `claude-profile inventory [--json] [PROFILE...]` | Every profile's plugins, MCP servers, claude.ai connectors and skills (or those of the profiles named), each against the profile's [config](#configs): one row per thing, one column per profile, a mark and the version in each cell; `✗` exactly where `doctor` reports a difference, and every other difference it reports under "Settings and files". It reads files only, and starts no `claude`. Exit 0 even when a profile differs from its config (`doctor` is the check that fails). See [What each profile has](#what-each-profile-has). |
 | `claude-profile resume [--window here \| new] <session-uuid \| session-name \| generated-title>` | Resume a session in the profile that owns it, from the directory it was started in. A session that is running is refused, with where it runs. A session that is suspended is resumed where it waits: Enter is sent to its `claude-resume` placeholder in its tmux pane (no claude-suspend needed, no Claude started), after checking the pane still runs the placeholder; it says `resumed NAME`, or on stderr why not (exit 1). A name is one given with `/rename` or `--name`; when no session has that name, it is tried against the titles Claude Code generated (see [below](#names-and-generated-titles)). |
 | `claude-profile goto <session-uuid \| session-name \| generated-title \| pid>` | Go to the tmux window a running or suspended session is in. A name is one given with `/rename` or `--name`, else a generated title, as for `resume`; only the running and suspended sessions' titles are tried. |
 | `claude-profile suspend <session-uuid \| session-name \| generated-title \| pid>` | Suspend a running session in its tmux pane, through go-tmux-saver's `claude-suspend` (which must be on `PATH`). It prints `suspended <session>`; it exits 1 with claude-suspend's reason on stderr when the session is busy, waiting, has a draft or a dialog open, or is not in a tmux pane, and when its profile is the one reserved for Claude Desktop. Just before claude-suspend runs, the session is found again: if it no longer runs, or runs as another process (it was restarted), nothing is suspended and the reason says so; if claude-suspend reports it suspended another session than this one, it exits 1 with `the pane held another session: suspended <id>, not <session>`. The screens' `z`, `R` and `m` do the same, so a session shown seconds ago that has since ended never has another one in its pane suspended in its place. |
 | `claude-profile restart <session-uuid \| session-name \| generated-title \| pid>` | As `suspend`, and the session starts again at once (`claude-suspend --restart`), picking up the installed Claude Code and the profile's current settings. Prints `restarted <session>`. |
-| `claude-profile limits <session-uuid \| session-name \| generated-title \| pid> [PROPERTY=VALUE…]` | A running session's own limits, live. Bare, it prints the five it can be given (`MemoryHigh`, `MemoryMax`, `MemorySwapMax`, `CPUQuota`, `TasksMax`) as in force on its scope, beside its profile's slice's. With pairs it sets them on its scope with `systemctl --user set-property --runtime` until the session ends (they are not kept: the next session starts with `session_limits` again), and prints `limits of <session>: K=V …`. A value is a size with `K`, `M`, `G` or `T` (`2g` is `2G`; a bare number is refused, as it would be bytes: `MemoryMax=5` would stop Claude at once), a whole percentage for `CPUQuota` (`150%` is one and a half CPUs), a whole number for `TasksMax`, or `infinity` (`max` is read as `infinity`); nothing with a space in it (`2 G`, `150 %`). Each has a floor: `MemoryHigh` and `MemoryMax` at least `64M`, `TasksMax` at least `16`, `CPUQuota` at least `1%`; `MemorySwapMax` may be `0` (no swap). A refusal names the form expected and the floor. The slices' own limits in `config.json` are read as before. A session with no scope of its own is refused, exit 1, with why: one started outside claude-profile, one started from inside another session (its scope is shared), and one that was started inside a scope by a process still in it (`its scope is <scope>, which it was started inside (by PID <pid> <name>); limits there would apply to that too`: a tmux server started from another Claude puts the sessions in its panes in that Claude's scope). Its own is a scope that none of the processes above it (its parent, the parent's parent, and so on) is in, whatever systemd named it; what it starts itself, and what it leaves running behind it, do not count; a pair that is not `PROPERTY=VALUE`, an unknown property or a value that does not parse is a usage error, exit 2. A value above the slice's is set, and has no effect beyond the slice's, which holds for all of the profile's sessions together. |
-| `claude-profile chrome PROFILE [CHROME]` | Show a profile's Chromes, or make CHROME its default (edits `config.json`). |
-| `claude-profile colour ACCOUNT [VALUE] [--light HEX] [--dark HEX] [--xterm N]`<br>`claude-profile colour ACCOUNT --next`<br>`claude-profile colour [ACCOUNT] --show [--json]`<br>`claude-profile colour`<br>`claude-profile colour ACCOUNT --clear` | Set, show or remove an account's colour (edits `config.json`). VALUE is one hex value or one xterm number, from which the other values are made, or a colour's name (`green`), which gives all three; `--next` gives the first named colour no other account has; with none, at a terminal, the colour is chosen from a list. `color` is the same command. See [Setting an account's colour](#setting-an-accounts-colour). |
+| `claude-profile limits <session-uuid \| session-name \| generated-title \| pid> [PROPERTY=VALUE…]` | A running session's own limits, live. Bare, it prints the five it can be given (`MemoryHigh`, `MemoryMax`, `MemorySwapMax`, `CPUQuota`, `TasksMax`) as in force on its scope, beside its profile's slice's. With pairs it sets them on its scope with `systemctl --user set-property --runtime` until the session ends (they are not kept: the next session starts with `session_limits` again), and prints `limits of <session>: K=V …`. A value is a size with `K`, `M`, `G` or `T` (`2g` is `2G`; a bare number is refused, as it would be bytes: `MemoryMax=5` would stop Claude at once), a whole percentage for `CPUQuota` (`150%` is one and a half CPUs), a whole number for `TasksMax`, or `infinity` (`max` is read as `infinity`); nothing with a space in it (`2 G`, `150 %`). Each has a floor: `MemoryHigh` and `MemoryMax` at least `64M`, `TasksMax` at least `16`, `CPUQuota` at least `1%`; `MemorySwapMax` may be `0` (no swap). A refusal names the form expected and the floor. The slices' own limits in the [configuration](#configuration) are read as before. A session with no scope of its own is refused, exit 1, with why: one started outside claude-profile, one started from inside another session (its scope is shared), and one that was started inside a scope by a process still in it (`its scope is <scope>, which it was started inside (by PID <pid> <name>); limits there would apply to that too`: a tmux server started from another Claude puts the sessions in its panes in that Claude's scope). Its own is a scope that none of the processes above it (its parent, the parent's parent, and so on) is in, whatever systemd named it; what it starts itself, and what it leaves running behind it, do not count; a pair that is not `PROPERTY=VALUE`, an unknown property or a value that does not parse is a usage error, exit 2. A value above the slice's is set, and has no effect beyond the slice's, which holds for all of the profile's sessions together. |
+| `claude-profile chrome PROFILE [CHROME]` | Show a profile's Chromes, or make CHROME its default (edits `config.local.json`). |
+| `claude-profile colour ACCOUNT [VALUE] [--light HEX] [--dark HEX] [--xterm N]`<br>`claude-profile colour ACCOUNT --next`<br>`claude-profile colour [ACCOUNT] --show [--json]`<br>`claude-profile colour`<br>`claude-profile colour ACCOUNT --clear` | Set, show or remove an account's colour (edits `config.local.json`). VALUE is one hex value or one xterm number, from which the other values are made, or a colour's name (`green`), which gives all three; `--next` gives the first named colour no other account has; with none, at a terminal, the colour is chosen from a list. `color` is the same command. See [Setting an account's colour](#setting-an-accounts-colour). |
 | `claude-profile settings [--path] PROFILE` | Open the profile's `settings.json` in `$VISUAL` or `$EDITOR` (split into words as a shell would, so a path with a space may be quoted; no shell is run); `--path` prints where it is. |
-| `claude-profile list [--json]` | Accounts, profiles and their config directories, then the [configs](#configs) a profile can be made from (the two built in, then `config.json`'s), each with its base. Warns on stderr when limits set in `config.json` cannot take effect (the slice units are not set up, or `claude` is not claude-profile); the output and exit status are unchanged. |
+| `claude-profile list [--json]` | Accounts, profiles and their config directories, then the [configs](#configs) a profile can be made from (the built-in `clean`, then the configuration's), each with what it has besides its settings files. Warns on stderr when limits set in the configuration cannot take effect (the slice units are not set up, or `claude` is not claude-profile); the output and exit status are unchanged. |
 | `claude-profile which [--json] <session-uuid \| session-name \| pid>` | The profile, config directory and account that own a session or a running Claude. |
 | `claude-profile migrate [--move \| --copy] [--to P] [--from P] [--allow-limited-retention] [--dry-run] [--json] [session-uuid \| session-name]` | Move a session to another profile (never into `~/.claude`), or fork it there; with no session, choose it and whatever else was not given in a full-screen picker, or, where that cannot open, a usage error (exit 2) that says what to give (see [Migrating a session](#migrating-a-session)). |
 | `claude-profile move [--to P] [--from P] [--allow-limited-retention] [--dry-run] [--json] [session-uuid \| session-name]`<br>`claude-profile copy [--to P] [--from P] [--allow-limited-retention] [--dry-run] [--json] [session-uuid \| session-name]` | `migrate --move` and `migrate --copy`, under shorter names. They take every other flag of `migrate`, and neither `--move` nor `--copy`. |
-| `claude-profile new [--account EMAIL] [--config NAME] NAME` | Create `~/.claude-NAME`, give it a config (the one named NAME when there is one, in `config.json` or the built-in `clean`, else the one named after its account, `--account` or `profiles.NAME.account`, else the built-in `default`, a copy of what `~/.claude` has, unless `--config` names another: see [Configs](#configs)) and run Claude's own login in it, for `--account`, else for the account `config.json` already gives the profile (`profiles.NAME.account`), else for the config's `account`. If the login ends in another account than that one (compared without case), `new` logs it out again (`claude auth logout`), records nothing, adds no MCP server or plugin and exits 1, naming both accounts and how to finish the profile: see [Configs](#configs). An `--account` that is not an email address, or a config that does not exist, is a usage error. |
-| `claude-profile apply [--config NAME] [--dry-run] PROFILE` | Bring a profile to its config, or to `--config NAME`, which is then recorded for it. `--dry-run` prints what would change, with the diffs, and changes nothing (exit 1 when there is something to do). A profile with no config recorded is given one only when it is logged in to the account it is for (exit 1 otherwise). See [Configs](#configs). |
+| `claude-profile new [--account EMAIL] [--config NAME] NAME` | Create `~/.claude-NAME`, give it a config (the one named NAME when there is one, the built-in `clean` included, else the one named after its account, `--account` or `profiles.NAME.account`, else the one `default_config` names, unless `--config` names another; with none of these a usage error: see [Configs](#configs)) and run Claude's own login in it, for `--account`, else for the account the configuration already gives the profile (`profiles.NAME.account`), else for the config's `account`. If the login ends in another account than that one (compared without case), `new` logs it out again (`claude auth logout`), records nothing, adds no MCP server or plugin and exits 1, naming both accounts and how to finish the profile: see [Configs](#configs). An `--account` that is not an email address, or a config that does not exist, is a usage error. |
+| `claude-profile apply [--config NAME] [--dry-run] PROFILE` | Set what a profile's settings files and config give, and change no other setting; with `--config NAME`, those of that config, which is then recorded for it. `--dry-run` prints what would change, with the diffs, and changes nothing (exit 1 when there is something to do). A profile with no config recorded is changed only when it is logged in to the account it is for (exit 1 otherwise). See [Setting the managed keys](#setting-the-managed-keys-apply). |
+| `claude-profile import [--file PATH] [--for PROFILE] [--drift] PROFILE [KEY...]` | Copy the values PROFILE has now of the KEYs (`settings:model`, `global:mcpServers.NAME`), or with `--drift` of every managed key it has otherwise than its settings files say, into the last of its settings files, or the listed one `--file` names; with `--for`, into another profile's. Prints the file and the keys, never a value. See [Copying a value into the files](#copying-a-value-into-the-files-import). |
 | `claude-profile plugins update [--dry-run] [-v] [PROFILE...]` | Update the plugins of the profiles named, or of every profile but `~/.claude`: refresh the marketplaces, compare each plugin's copy with the marketplace's, update one with a new version, and reinstall one whose files changed without a new version. One line per plugin changed; `-v` also lists the ones left as they are, and why. `--dry-run` compares with the marketplaces as last fetched, and fetches and changes nothing. Exit 1 when anything failed. See [Updating plugins](#updating-plugins). |
 | `claude-profile remote status [--json] --unit UNIT PROFILE`<br>`claude-profile remote watchdog --unit UNIT [--strikes N] [--probe HOST:PORT] PROFILE`<br>`claude-profile remote refresh --unit UNIT [--force-after DURATION] PROFILE` | Look after the Remote Control server (`claude remote-control`) that the systemd user unit UNIT runs in PROFILE: say what it is doing, restart it when it holds no connection while the network is up, and bring its profile and its Claude Code up to date. For timers; claude-profile installs neither them nor the unit. See [A Remote Control server](#a-remote-control-server). |
 | `claude-profile setup install \| status \| uninstall` | Per-user files: slice units, the plugins update timer, the temp-dir cleanup rule, one `claude-XXX` launcher symlink per profile and per config in `link_dir`, and a bash completion file for each link (see [Once per user on each host](#once-per-user-on-each-host)). |
 | `claude-profile completion bash` | Print the bash completion script (see [Tab completion](#tab-completion)). Not listed by `help`. |
-| `claude-profile doctor [--configs=fail\|warn\|skip]` | Check that launching will work, that each profile matches its config (see [Configs](#configs); `--configs=warn` reports a difference without failing, `skip` leaves the check out), that `config.json` loads, that `setup install`'s files are there and current ("not set up" or "out of date"), that the plugins update timer runs (a note, only when a profile has plugins), the plugins whose reinstall failed (a note), that `claude` runs claude-profile (see [above](#make-claude-run-claude-profile)), and that each account Chrome matches its profiles' accounts (a purpose Chrome of another account is a note: it names the purpose; with a warning for a Chrome whose account is neither in `accounts` nor logged in to any profile); it notes each running session on an old or deleted Claude Code (see [Sessions on an old Claude Code](#sessions-on-an-old-claude-code)). |
+| `claude-profile doctor [--configs=fail\|warn\|skip]` | Check that launching will work, that each profile matches its config and settings files (see [Checking](#checking-doctor); `--configs=warn` reports a difference without failing, `skip` leaves the check out), that the configuration loads and no `config.json` of an older version is left, that `setup install`'s files are there and current ("not set up" or "out of date"), that the plugins update timer runs (a note, only when a profile has plugins), the plugins whose reinstall failed (a note), that `claude` runs claude-profile (see [above](#make-claude-run-claude-profile)), and that each account Chrome matches its profiles' accounts (a purpose Chrome of another account is a note: it names the purpose; with a warning for a Chrome whose account is neither in `accounts` nor logged in to any profile); it notes each running session on an old or deleted Claude Code (see [Sessions on an old Claude Code](#sessions-on-an-old-claude-code)). |
 
 **The name the program is run as says what it is.** The package installs
 it as `claude-profile`; the other names are symlinks to it.
@@ -314,10 +315,10 @@ XXX is anything a profile can be called, an address included
   arguments go to Claude as they are, and if the session is in another
   profile it is Claude that says it has none. (`claude --resume ID` and
   `claude-profile resume ID` are the ones that find the profile.)
-- **No profile XXX, and a config XXX** (in `config.json`, or the built-in
+- **No profile XXX, and a config XXX** (in the configuration, or the built-in
   `clean`): at a terminal it says so in one line, makes the profile as
   `claude-profile new XXX` does (the config XXX, Claude's own login for
-  the config's `account`, both recorded in `config.json`), and then starts
+  the config's `account`, both recorded in `config.local.json`), and then starts
   Claude in it with the arguments given. If the profile is not made (the
   login fails, is abandoned or ends in another account than the config's,
   or a step of the config fails) nothing is
@@ -337,7 +338,7 @@ XXX is anything a profile can be called, an address included
   the account `profiles.XXX.account` or the config XXX names, when one
   does: `--claudeai --email ACCOUNT`), then `claude-profile apply --config
   XXX XXX` (`apply` refuses a profile that is not logged in), which
-  records `profiles.XXX.config` in `config.json`; recording that by hand
+  records `profiles.XXX.config` in `config.local.json`; recording that by hand
   stops the warning too. Only the login recorded in `.claude.json`
   (`oauthAccount`) counts, so a profile that authenticates another way
   is warned of until its config is recorded. A `.claude.json` that
@@ -352,7 +353,7 @@ XXX is anything a profile can be called, an address included
   remove it and run `claude-profile new XXX` (or `claude-XXX`) again.
 - **Neither a profile nor a config XXX**: a usage error (exit 2) that
   says so and lists the profiles and the configs. Nothing is made, even
-  when `config.json` gives XXX an account (`profiles.XXX.account`) that
+  when the configuration gives XXX an account (`profiles.XXX.account`) that
   has a config of its own: `claude-XXX` makes a profile only from the
   config XXX. `claude-profile new XXX` uses the account's config.
 - `claude-default` would be Claude in `~/.claude`, which
@@ -459,10 +460,10 @@ a full-screen picker:
   `~/.claude-me@example.org`, the address as the row shows it. An account
   with none has the row all the same, dim, saying `+ create`: Enter there creates it, as
   `claude-profile new --account me@example.org me@example.org` does
-  (from the config named after it when there is one, else the built-in
-  `default`: see [Configs](#configs)), logs it in to the account and
+  (from the config named after it when there is one, else the one
+  `default_config` names, else one you choose: see [Configs](#configs)), logs it in to the account and
   starts a session in it. Every listed account has the row (logged in to some profile, or in
-  `accounts` in `config.json`), except one whose address cannot be a
+  `accounts` in the configuration), except one whose address cannot be a
   profile's name (one with an upper-case letter, a `+` or a `_`, or one
   that starts with `profile`, which is reserved), one in `ignore_profiles`, and one for
   which a profile of that name exists logged in to another account or to
@@ -502,7 +503,7 @@ a full-screen picker:
 | `s` | Open the profile's `settings.json` in `$VISUAL` or `$EDITOR`; the picker comes back when the editor closes. |
 | `c` | Choose the profile's default Chrome. One logged in as another account than the profile is shown in yellow, and choosing it says so. |
 | `p` | The profile's plugins (on, off, installed), skills, MCP servers, marketplaces, claude.ai connectors (on or denied) and whether plugins synced from claude.ai are on. |
-| `+` | A new profile under the account the cursor is in: type its name, choose its [config](#configs) (the cursor starts on the config named after the profile when there is one, the built-in `clean` included, else on the one named after the account, else on the built-in `default`, the first: where `new --account ACCOUNT NAME` without `--config` lands; Esc goes back to the name), and Claude's login runs, for the account. A name that cannot be used is refused there, with the reason. When part of the config fails, the failures are printed and no session is started. A login into another account than the one the profile is for is refused as `new` refuses it (logged out again, nothing recorded or added, no session, exit 1). |
+| `+` | A new profile under the account the cursor is in: type its name, choose its [config](#configs) (the cursor starts on the config named after the profile when there is one, the built-in `clean` included, else on the one named after the account, else on the one `default_config` names, which is what `new --account ACCOUNT NAME` without `--config` takes; with none of them, on `clean`, the first; Esc goes back to the name), and Claude's login runs, for the account. A name that cannot be used is refused there, with the reason. When part of the config fails, the failures are printed and no session is started. A login into another account than the one the profile is for is refused as `new` refuses it (logged out again, nothing recorded or added, no session, exit 1). |
 | `?` | Every key, and what each symbol means. |
 | `/` | Filter the sessions. |
 | Tab | Start sessions in this window, or in a new tmux window (remembered). |
@@ -713,11 +714,11 @@ claude-profile settings work                  # edit ~/.claude-work/settings.jso
   is no title. A generated title changes as the session goes on, so what
   matched yesterday may not today: give a session a name to keep one.
   `which`, `migrate` and `run -- --resume` take a name or an ID only.
-- `chrome PROFILE CHROME` edits `config.json`: it puts the Chrome first in
+- `chrome PROFILE CHROME` edits `config.local.json`: it puts the Chrome first in
   `profiles.<profile>.chromes`, keeps every other key in the file's own
   order, and checks that the result loads, and loads with that Chrome
   first, before replacing the file (by a rename, so a crash leaves the
-  old file or the new one; a `config.json` that is a symlink stays one).
+  old file or the new one; a `config.local.json` that is a symlink stays one).
   A file with the same key twice in one object is refused: fix it by
   hand. The layout is normalised (two-space indentation), and the file's
   first key becomes the `_comment` that says who writes the file (see
@@ -783,7 +784,7 @@ profile](#an-accounts-default-profile) first and marked `⌂`), each account's C
 - **A session's row** is its own scope: CPU as a rate (100% is one whole
   CPU), memory now against `MemoryMax`, the most memory it has held
   (`PEAK`), and its threads (`TASKS`). The limits are read from the
-  kernel, so they are the ones in force, not the ones in `config.json`.
+  kernel, so they are the ones in force, not the ones in the configuration.
 - **A limit of `-`** is none: on a slice without one, and on a session
   that is not in a scope claude-profile made (one started as plain
   `claude`, or by Claude Desktop: every session of `~/.claude`). Such a
@@ -820,7 +821,7 @@ profile](#an-accounts-default-profile) first and marked `⌂`), each account's C
 - **`CHROME`** is the Chrome the session may drive, from claude-chrome's
   grant: `✓work` when it has selected it, ` work` when it may and has
   not; `·` for none.
-- **A Chrome's row** (`◇`) is a Chrome named in `config.json` that is
+- **A Chrome's row** (`◇`) is a Chrome named in the configuration that is
   running, or that a session may drive: whether it runs, its CPU, memory
   and threads (its scope's when nothing else runs in that scope, else its
   processes'), and how many
@@ -1339,12 +1340,12 @@ made with (`~/.claude-me@example.org` or `~/.claude-me-example-org`), and
 either spelling finds it: `run --profile`, `claude-XXX`, an inherited
 `CLAUDE_PROFILE`, `show`, `apply`, `settings`, `chrome`, `migrate --from`
 and `--to`, `sessions --profile`, and the keys of `profiles`,
-`extra_profiles` and the names in `ignore_profiles` in `config.json`.
+`extra_profiles` and the names in `ignore_profiles` in the configuration.
 Shown or recorded (`list`, the JSON, the `CLAUDE_PROFILE` Claude is given,
 the slice, what was used last), the name is the one on disk. Configs are
-the same: `new --config`, `apply --config`, `profiles.<name>.config`, a
-config's `from`, and the config named after a profile or its account take
-either spelling, and what is recorded is the name `config.json` has.
+the same: `new --config`, `apply --config`, `profiles.<name>.config`,
+and the config named after a profile or its account take
+either spelling, and what is recorded is the name the configuration has.
 
 - Only the whole dashed form counts: `me-example.org` is neither.
 - A name with dots and no `@` (`platform.example.com`) is not an address:
@@ -1360,7 +1361,7 @@ either spelling, and what is recorded is the name `config.json` has.
   warning, and neither is an account's default profile until one is gone.
 - `new` makes the directory in the spelling typed, and refuses a name
   whose other spelling is on disk ("already exists as …").
-- In `config.json`, one name under both spellings among the keys of
+- In the configuration, one name under both spellings among the keys of
   `profiles`, `configs` or `extra_profiles` is a load error that names
   both keys.
 - A profile's account is read from `oauthAccount.emailAddress` in its
@@ -1375,7 +1376,7 @@ The profile that has an account's name, and is logged in to that account,
 is the account's default profile. For me@example.com that is
 `me@example.com`, in `~/.claude-me@example.com`; its [dashed
 spelling](#two-spellings-of-an-address), `me-example-com`, does as well.
-Nothing in `config.json` says which profile it is: the name and the login
+Nothing in the configuration says which profile it is: the name and the login
 do.
 
 - **Starting it:** by its name, as any profile: `claude-profile run
@@ -1389,8 +1390,7 @@ do.
 - **Making it:** Enter on the picker's row `⌂me@example.com + create`, or
   `claude-profile new --account me@example.com me@example.com`. It starts
   with the [config](#configs) named after the account when there is one,
-  else with a copy of what `~/.claude` has (the built-in config
-  `default`).
+  else with the one `default_config` names.
 - **Nothing falls back to it.** A launch that does not say which profile
   asks, or is an error (only a [help or version
   request](#how-the-profile-is-chosen) does neither): it does not take the
@@ -1421,7 +1421,8 @@ profile of it.
   used; [`default`](#the-name-default) is the name `~/.claude` has in
   commands): `run --profile default`; `resume`, and `run -- --resume`, of a
   session only `~/.claude` holds; `migrate --to default`; `chrome default
-  CHROME`; `settings default`; `apply default`.
+  CHROME`; `settings default`; `apply default`; `show --expected default`;
+  `import --for default`.
 - **Ignored:** an inherited `CLAUDE_PROFILE=default` (a session Claude
   Desktop or a bare `claude` started). The picker asks instead, or,
   where it cannot open, the launch is a usage error that says so.
@@ -1440,6 +1441,9 @@ profile of it.
   note that says so, with its account. `chrome default` and `settings
   --path default` print what is set. The JSON of `list`, `which` and
   `show` says `"reserved": true`.
+- **Not managed:** `doctor` does not compare it with any [settings
+  files](#configs), and no config is made from it. `import --for PROFILE
+  default KEY` reads a value from it, for another profile's files.
 - **The one change made in it:** `migrate --move --from default` (or
   `move --from default`) takes a session out, removing it from `~/.claude`
   once the copy is verified.
@@ -1451,9 +1455,9 @@ What is reserved is the directory, so other ways to it are closed too:
   it, or to the home directory itself (whose `.claude.json` is Claude
   Desktop's) is reserved under its own name: an `extra_profiles` entry, or
   a `~/.claude-<name>` that is a link.
-- `~/.claude` cannot be given a config: `config.json` is rejected with
-  `profiles.default.config` in it (the directory is what configs are made
-  from).
+- `~/.claude` cannot be given a config or settings files: a configuration
+  with `config`, `settings_files`, `global_files` or `claude_md` under
+  `profiles.default` is rejected.
 - `migrate` refuses a destination profile whose `projects`, another of
   the directories it copies into, or `history.jsonl` is a link into
   `~/.claude`.
@@ -1479,10 +1483,12 @@ profile](#an-accounts-default-profile), which has the account's name:
 | a profile in `list`, `sessions`, `inventory`, the picker and the monitor; in the JSON output, `profile`, and the `name` of a profile | `~/.claude` |
 | `--profile default`, `--from default`, `show default`, `claude-default`, `CLAUDE_PROFILE=default` | `~/.claude` |
 | `"default": true` on a profile in `list --json` | this profile is `~/.claude` |
-| `"from": "default"` in a config | made from what `~/.claude` has |
-| the config `default` (`--config default`, `"config": "default"`, and under `configs` in `list` and `list --json`) | the built-in config that is a copy of what `~/.claude` has, and no more: see [Configs](#configs) |
+| PROFILE in `import --for work default settings:model` | `~/.claude`, which the value is read from |
 
-The name is part of what scripts and `config.json` files rely on, so it
+No config is called `default`: `--config default` is an error, and so is a
+config of that name in the configuration.
+
+The name is part of what scripts and configuration files rely on, so it
 stays as it is. Used as a plain word on this page, "default" keeps its
 ordinary meaning: the value when none is given, or the Chrome a profile
 uses first.
@@ -1490,106 +1496,302 @@ uses first.
 ## Configs
 
 A config is what a new profile starts with, and what the profile is
-checked against afterwards. Two are built in:
+checked against afterwards. It is a name (`base`, `work`), a directory of
+settings files with that name, and a few keys in the
+[configuration](#configuration).
 
-- **`default`**: what `~/.claude` has ([not what an account's default
-  profile has](#the-name-default)). The new profile gets its own copy
-  of `settings.json` and of `CLAUDE.md` (never a link: Claude Code
-  rewrites `settings.json`, and a shared file would make one profile's
-  `/model` every profile's), a link for each entry of `skills/`,
-  `agents/`, `commands/` and `output-styles/` (not `skills/synced`), the
-  same MCP servers, and the same plugins, installed.
-- **`clean`**: nothing but the status line of `~/.claude/settings.json`.
+claude-profile **manages** a key of a profile's `settings.json` or
+`.claude.json` when one of the profile's settings files names it, and only
+then. `doctor` says which managed keys are not as the files have them, and
+from which file each value comes; `apply` sets them. What the files do not
+name is the profile's own: a `/theme` or an "always allow" answer in a
+session stays, and `doctor` does not fail on it.
 
-With any config, a new profile does not show Claude Code's first-run
-screens again when `~/.claude` has been through them: see
-[First run and trusted folders](#first-run-and-trusted-folders).
+Everything is in `~/.config/claude-profile/`. The smallest set of files
+that manages something is these three, of which the first is part of the
+configuration.
 
-Others are written in `config.json`, each a base plus changes:
+`config.base.json`:
+
+```json
+{
+  "default_config": "base",
+  "configs": {
+    "base": {}
+  }
+}
+```
+
+`configs/base/settings.base.json`, a `settings.json` with only the keys to
+manage:
+
+```json
+{
+  "model": "opus",
+  "cleanupPeriodDays": 365,
+  "permissions": { "allow": ["Bash(git status:*)"] }
+}
+```
+
+`configs/base/claude.base.json`, the same for `.claude.json`:
+
+```json
+{
+  "mcpServers": {
+    "playwright": { "type": "http", "url": "http://127.0.0.1:26271/mcp" }
+  }
+}
+```
+
+With them, this makes `~/.claude-work`, gives it those settings and that
+MCP server, and logs it in:
+
+```
+claude-profile new --account work@example.com work
+```
+
+`claude-profile list` shows the configs there are. One is built in:
+**`clean`**, which has no files and manages no setting. (The [first
+run](#first-run-and-trusted-folders) is still marked as done, and a profile
+can [list files of its own](#the-settings-files) with it.)
+
+**`~/.claude` is not managed**, and is not what any config is made from:
+it is [reserved for Claude Desktop](#what-claude-is-for). `doctor` does
+not check it and nothing changes it. To take a value from it, see
+[`import`](#copying-a-value-into-the-files-import).
+
+### The settings files
+
+Each profile has a list of files for `settings.json`, a list of files for
+`.claude.json`, and one file for `CLAUDE.md`. Unless its entry in the
+configuration says otherwise they are these, with the name of the
+profile's config for CONFIG (`base` when none is recorded for it) and the
+profile's own name for PROFILE:
+
+| For | Files, in order |
+|---|---|
+| `settings.json` | `configs/CONFIG/settings.base.json`<br>`configs/CONFIG/settings.host.json`<br>`configs/CONFIG/settings.local.json`<br>`profiles/PROFILE/settings.base.json`<br>`profiles/PROFILE/settings.host.json`<br>`profiles/PROFILE/settings.local.json` |
+| `.claude.json` | the same six with `claude` for `settings`: `configs/CONFIG/claude.base.json` and so on |
+| `CLAUDE.md` | `configs/CONFIG/CLAUDE.md` |
+
+The names are a convention: `base` for what is the same on every host,
+`host` for this host's, `local` for what is only on this machine and in no
+repository. The first two can be links into a dotfiles repository. A value
+with a token in it belongs in a `local` file.
+
+- **A file that is not there is skipped.** Most of the six usually are
+  not.
+- **A link that leads nowhere is an error**, and so is a file that is not
+  one JSON object: `doctor` fails for the profile, and `apply` changes
+  nothing in it. The message names the file. A directory above a listed
+  file that is a link to nothing is the same error, and names the link.
+- `profiles/PROFILE` is found under [either spelling of an
+  address](#two-spellings-of-an-address): the directory that is there,
+  else the spelling the configuration has. **Both directories there is an
+  error** (`profiles/me@example.org` and `profiles/me-example-org`):
+  `doctor` fails for the profile, naming both and saying to remove or
+  merge one, and `apply`, `show --expected` and `import` refuse it.
+- **With the config `clean` there is no built-in list**: not the files of
+  `profiles/PROFILE` either. To give such a profile files, list them in its
+  entry.
+- A profile whose config is `work` gets the files of `configs/work`, and
+  **not** those of `configs/base` as well. To share a file, link it
+  (`configs/work/settings.base.json` → `../base/settings.base.json`), or
+  list it.
+- **The profile `rc`** (the [Remote Control
+  server's](#a-remote-control-server)) with no config recorded gets the files
+  of `configs/rc`, not those of `configs/base`.
+
+**A list of your own** goes in the profile's entry, and takes the place of
+the whole built-in one:
+
+```json
+"profiles": {
+  "review": {
+    "settings_files": ["configs/base/settings.base.json",
+                       "~/src/review/settings.json",
+                       "profiles/review/settings.local.json"],
+    "global_files": [],
+    "claude_md": "~/src/review/CLAUDE.md"
+  }
+}
+```
+
+| Key of `profiles.<name>` | Meaning |
+|---|---|
+| `settings_files` | The files for `settings.json`, in order. |
+| `global_files` | The files for `.claude.json`, in order: see [below](#the-keys-of-claudejson). |
+| `claude_md` | The one file for `CLAUDE.md`. `""`: none. |
+
+A path is relative to `~/.config/claude-profile/`, absolute, or starts
+with `~/`. It is used as it is written: no name is filled in. `[]` is a
+list with no files. A key left out has the built-in value (none with
+`clean`), whatever the other two say.
+
+`CLAUDE.md` is managed only when its file is there, and then the profile
+has a copy of it. Otherwise the profile's `CLAUDE.md` is its own.
+
+### How the files are merged
+
+The files are read in order, and a later one goes over an earlier one. How
+depends on what the key means:
+
+| Rule | Keys | What a later file does |
+|---|---|---|
+| by entry | `env`, `enabledPlugins`, `extraKnownMarketplaces`, `modelSettings` (by model, then by setting), `sandbox`, `permissions`, `hooks` (by event); `mcpServers` in `.claude.json` | Adds an entry, or changes one. The others stay. |
+| set | `permissions.allow`, `.deny`, `.ask` and `.additionalDirectories`, `deniedMcpServers`, `allowedMcpServers`, `enabledMcpjsonServers`, `disabledMcpjsonServers`, and the list of each event of `hooks` | Adds members. It cannot take one out. |
+| replace | every other key (`model`, `statusLine`, `permissions.defaultMode`, …), and each entry of `env`, `enabledPlugins`, `extraKnownMarketplaces` and `mcpServers` | Gives the whole value. |
+
+So a profile that differs from its config in one thing has a file with
+that one thing in it. This `profiles/work/settings.local.json` changes one
+key, adds one variable and one permission, and leaves the rest:
+
+```json
+{
+  "cleanupPeriodDays": 30,
+  "env": { "EDITOR": "vi" },
+  "permissions": { "allow": ["Bash(ls:*)"] }
+}
+```
+
+**A set is "contains at least".** `doctor` fails when the profile lacks a
+member the files give. A member the profile has beyond those is its own,
+and stays. (The denials of claude.ai connectors are the one exception: see
+[claude.ai connectors and synced
+plugins](#claudeai-connectors-and-synced-plugins).)
+
+**A key has three states**, and `null` is the third:
+
+| The files say | `doctor` | `apply` |
+|---|---|---|
+| a value | fails when it is missing or different | sets it |
+| nothing | does not look at it | leaves it |
+| `null` | fails when the profile has it | removes it |
+
+`null` works wherever a key can be named: `"model": null`, `"env":
+{"EDITOR": null}`, `"mcpServers": {"playwright": null}`. A later file can
+give a value over a `null`, and a `null` over a value. It cannot make a key
+unmanaged again that an earlier file names. A `null` inside a list that is
+a set is an error.
+
+**Nothing remembers what an earlier `apply` did.** When the files stop
+naming a key, it is the profile's own from then on and keeps its last
+value. To have it gone, give it as `null`, or take it out by hand.
+
+### The keys of `.claude.json`
+
+`.claude.json` is Claude Code's own file, with the account and the state in
+it. The files for it (`claude.base.json` and the others, `global_files`)
+may name:
+
+- `mcpServers`: the MCP servers of every project (user scope), by name.
+  Each is a definition as Claude Code writes it, or `null`.
+- Any other top-level key whose value is a string, a number, `true`,
+  `false` or `null` (`theme`, `editorMode`).
+
+Anything else is an error that names the key: `projects`, `oauthAccount`,
+`userID`, the marks of the [first run](#first-run-and-trusted-folders)
+(`hasCompletedOnboarding`, `lastOnboardingVersion`), and any other object
+or list. For folders to trust, use the config's `trusted_folders`.
+
+**No value of a key these files can name is ever printed**, by any command,
+nor the definition of an MCP server, nor a value under `env` in
+`settings.json`: each can be a token. The key is named, and where a value would be shown it says
+`(not shown)`.
+
+### What a config has besides files
+
+These keys are in `configs.<name>` in the configuration. All can be left
+out (`"base": {}`).
 
 ```json
 "configs": {
-  "work":        { "from": "default", "settings": { "model": "opus" },
-                   "account": "me@example.com" },
-  "bare-review": { "from": "clean",
-                   "plugins": ["code-review@claude-plugins-official"] }
+  "base": {},
+  "work": { "account": "work@example.com",
+            "links": { "skills/notes": "~/src/skills/notes" } },
+  "bare-review": { "plugins": ["code-review@claude-plugins-official"] }
 }
 ```
 
 | Key | Meaning |
 |---|---|
-| `from` | Required. `clean`, a profile's name ([`default` is `~/.claude`](#the-name-default); an account's default profile is `me@example.com`), or a directory (absolute, or starting `~/`). |
-| `settings` | Top-level `settings.json` keys laid over the base's. A value replaces the base's whole; `null` removes the key. `enabledPlugins` and `extraKnownMarketplaces` are merged entry by entry. |
-| `plugins` | `name@marketplace` entries switched on, after `settings`. |
-| `claude_md` | A file whose content becomes the profile's `CLAUDE.md` instead of the base's. |
-| `links` | A path inside the profile → the path it links to, added to the links the base gives. |
+| `plugins` | `name@marketplace` entries switched on. A settings file that names the same plugin in `enabledPlugins` has the last word. |
+| `links` | A path inside the profile → the path it links to: absolute, or starting `~/`. The path it links to must be there. |
 | `claude_ai` | What the profile's claude.ai account brings into it: see [claude.ai connectors and synced plugins](#claudeai-connectors-and-synced-plugins). Left out, all of it, as Claude Code has it. |
 | `exact` | `true`: the config is all its profiles have; `apply` removes MCP servers and user-scope plugins it does not give, and `doctor` fails on them. See [Exact configs](#exact-configs). Left out or `false`: they are left alone. |
 | `trusted_folders` | Folders the config's profiles trust without Claude Code asking, for example `["~/local"]`: **such a folder's own hooks, settings and MCP servers are used, and they can run commands as you**. Each absolute, or starting `~/`. Left out: none, and Claude Code asks, as it does by itself. Read [First run and trusted folders](#first-run-and-trusted-folders) before using it. |
-| `account` | The address `new` asks Claude's login for when `--account` is not given and `config.json` does not already give the new profile an account (`profiles.<name>.account`, which then is the one asked for); it is recorded as `profiles.<name>.account` for the new profile. It is not part of what a profile is compared with: `apply` and `doctor`'s config check ignore it. `doctor`'s account check compares the account a profile is logged in as with `profiles.<name>.account`, as for any profile. |
+| `account` | The address `new` asks Claude's login for when `--account` is not given and the configuration does not already give the new profile an account (`profiles.<name>.account`, which then is the one asked for); it is recorded as `profiles.<name>.account` for the new profile. It is not part of what a profile is compared with: `apply` and `doctor`'s config check ignore it. `doctor`'s account check compares the account a profile is logged in as with `profiles.<name>.account`, as for any profile. |
+
+A config takes none of them from another config. A profile with no config
+recorded has those of `configs.base`, when there is one.
 
 A config's name is one a profile can have (`work`, `platform.example.com`,
 `me@example.com`, and
 neither `tmp` nor a name that starts with `profile`, which are reserved: see
-[Profiles and accounts](#profiles-and-accounts)), and **the config named
-after a profile is that profile's config**: `new work` without `--config`
-gives the profile the config `work` when there is one. **Then the config
-named after its account**: when there is no config of the profile's
-name, a profile made for an account (`--account`, else
-`profiles.<name>.account` in `config.json`; in the picker, the account
-whose "+ new profile" it was) gets the config with the account's address
-when there is one, written exactly as the account is. Else it gets
-the built-in `default`. The built-in configs count: `new clean` gives the
-profile `clean` the config `clean` (no new profile can be called
-`default`). The picker's chooser starts on the same config, and the
-picker's row of an account's default profile that is not there yet
-(`+ create`) uses it. `--config NAME` names another.
-`claude-XXX` makes a missing profile XXX only from the config XXX (see
-`claude-XXX` under [Usage](#usage)): never from its account's. With the example above,
-`claude-profile new work` makes `~/.claude-work` from `~/.claude` with the
-model set, logs it in as `me@example.com`, and records both:
-`"profiles": {"work": {"config": "work", "account": "me@example.com"}}`.
+[Profiles and accounts](#profiles-and-accounts)), but not `default`, which
+[is `~/.claude`](#the-name-default), nor `clean`.
+
+**Which config a new profile gets**, when `--config NAME` does not say:
+
+1. the config with the profile's name (`clean` too);
+2. the config with the address of the account it is made for
+   (`--account`, else `profiles.<name>.account`; in the picker, the
+   account whose "+ new profile" it was);
+3. the one `default_config` names.
+
+With none of the three, `new` is a usage error that lists the configs. The
+picker's chooser starts on the same config, and the picker's row of an
+account's default profile that is not there yet (`+ create`) uses it; with
+none of the three, one is chosen there. `claude-XXX` makes a missing
+profile XXX only from the config XXX (see `claude-XXX` under
+[Usage](#usage)): never from its account's or `default_config`.
 A profile and a config with the same name is the normal case; nothing is
-refused for it. `claude-profile list` shows the configs there are.
+refused for it.
 
-Nothing else is taken from a base: no credentials, no history, no
-sessions. A base is only read. Where a profile shares a directory with
-its base through a link (a hand-made `~/.claude-x/skills` →
-`~/.claude/skills`), nothing is made, replaced or removed through that
-link: `doctor` and `apply` say the directory is not the profile's own.
-The same holds for `plugins/` (and anything directly in it),
-`.claude.json` and `.credentials.json`: where one is a link, Claude Code
-is not asked to install plugins or add MCP servers there. A hard link is
-not noticed.
-A config cannot be made from the profile it is given to.
+### Making a profile: `new`
 
-**What `new` does.** It works the config out (an error stops it before
-anything is made), writes the files and links, runs the login, then
+`new` works the config out (an error stops it before
+anything is made), writes the files and links, runs the login, records the
+config as `profiles.<name>.config`, then
 marks the first run as done and the config's folders as trusted (see
-[First run and trusted folders](#first-run-and-trusted-folders)), then
+[First run and trusted folders](#first-run-and-trusted-folders)) and sets
+the other managed keys of `.claude.json`, then
 asks Claude Code itself to add the MCP servers (`claude mcp add-json`,
 the definition on stdin: it can hold a token), the marketplaces and the
-plugins (`claude plugin marketplace add`, `claude plugin install`).
-A marketplace's source comes from `extraKnownMarketplaces`, else from
-the base's `plugins/known_marketplaces.json`. A plugin from Claude
+plugins (`claude plugin marketplace add`, `claude plugin install`). A step
+that fails is printed and the rest carry on; `new` then exits 1 and names
+the `apply` command that retries.
+
+**Plugins.** One that the files or the config switch on is installed. The
+source of its marketplace comes from `extraKnownMarketplaces` in the
+settings files:
+
+```json
+{
+  "enabledPlugins": { "notes@mine": true },
+  "extraKnownMarketplaces": {
+    "mine": { "source": { "source": "github", "repo": "me/plugins" } }
+  }
+}
+```
+
+A plugin from Claude
 Code's plugin directory (`NAME@anthropic-plugin-directory`) needs
-neither: it is installed as it is, since Claude Code finds that
+none: it is installed as it is, since Claude Code finds that
 marketplace itself. A plugin synced from the account (`NAME@synced`) is
 left out, with a note. Any other plugin
-whose marketplace has neither, or has a source `claude plugin
+whose marketplace has no source there, or has one `claude plugin
 marketplace add` cannot be given (one pinned to a branch or a
-subdirectory, or of another kind), is not installed either: that is a
+subdirectory, or of another kind), is not installed: that is a
 failed step, which says what mends it (list the marketplace under
-`extraKnownMarketplaces` in the config's `settings`, or for the
-built-in `default` in `~/.claude/settings.json`; or add it to the
+`extraKnownMarketplaces` in one of the settings files, or add it to the
 profile by hand: a marketplace the profile knows is installed from),
-and `doctor` reports the plugin. A step that fails is
-printed and the rest carry on; `new` then exits 1 and names the `apply`
-command that retries. The config is recorded as `profiles.<name>.config`.
+and `doctor` reports the plugin.
+
 **The login.** Before it starts, `new` names the account to sign in
 with: `Logging in profile work (~/.claude-work) as work@example.com:
 sign in with that account.`, or, when it has none (no `--account`,
-nothing in `config.json` or the config), `…: no account is set for it;
+nothing in the configuration or the config), `…: no account is set for it;
 the one you sign in with becomes its account.` The login is Claude
 Code's own (`claude auth login --claudeai [--email ACCOUNT]`), with its
 output on the terminal. Where stdin is a terminal, the code it asks for
@@ -1621,7 +1823,7 @@ job (the login, then `apply --config`).
 If the login ends in another account than the one asked for (`--account`,
 the picker's account, `profiles.<name>.account` or the config's
 `account`; compared without case), nothing after the login is done:
-nothing is recorded in `config.json`, no MCP server, marketplace or
+nothing is recorded in `config.local.json`, no MCP server, marketplace or
 plugin is added, no session starts, and `new` exits 1. The owner's
 words: "After completing a login for a profile, the tool should
 validate it actually logged into the right account." The wrong login is
@@ -1630,7 +1832,7 @@ directory, and the directory is left with what Claude Code and the
 config wrote. For example:
 
 ```
-claude-profile: profile work logged in as me@example.com, not work@example.com, the account it is for: it is logged out again, nothing is recorded in config.json and its config's MCP servers and plugins are not added; ~/.claude-work is left as it is: log it in with CLAUDE_CONFIG_DIR=~/.claude-work claude auth login --claudeai --email work@example.com, then finish its config with claude-profile apply --config work work
+claude-profile: profile work logged in as me@example.com, not work@example.com, the account it is for: it is logged out again, nothing is recorded in config.local.json and its config's MCP servers and plugins are not added; ~/.claude-work is left as it is: log it in with CLAUDE_CONFIG_DIR=~/.claude-work claude auth login --claudeai --email work@example.com, then finish its config with claude-profile apply --config work work
 ```
 
 (The message gives the full path.) If the logout fails, or exits 0 with
@@ -1651,66 +1853,249 @@ does, the config's account. A profile whose config is already recorded
 is not compared by `apply` (`doctor` and every launch compare it with
 `profiles.<name>.account`).
 
-**`doctor` compares** every profile that has a recorded config with what
-the config gives *now* (the base is read as it is today), and fails on any
-difference: a `settings.json` key (compared as JSON, key order ignored),
+### Checking: `doctor`
+
+`doctor` checks every profile but `~/.claude` and those in
+`ignore_profiles`, whether or not a config is recorded for it. The files
+are read as they are now. It fails on any
+difference: a managed key of `settings.json` (compared as JSON, key order
+ignored) or of `.claude.json`,
 `CLAUDE.md`, a link, a plugin switched on and not installed, an MCP
 server, a claude.ai connector the config does not allow and the profile
 does not deny, a first run not marked as done where `~/.claude` has had
-it, a folder the config trusts and the profile does not. A difference of at most 20 lines is shown as a diff (`-` the
-profile's, `+` the config's); a longer one as its counts:
+it, a folder the config trusts and the profile does not. After a `/model
+haiku` in `work`, and with its MCP server gone:
 
 ```
-FAIL  profile work config (default): 1 difference; to mend, run claude-profile apply work (…)
-      settings.json model: differs
-        -"sonnet"
+$ claude-profile doctor
+…
+FAIL  profile work config (base): 2 differences; to mend, run claude-profile apply work (…)
+      settings.json model: differs (from configs/base/settings.base.json)
+        -"haiku"
         +"opus"
+      MCP server playwright: missing (from configs/base/claude.base.json)
 ```
 
-So a `/model` in either the base or the profile fails `doctor` until
-`apply` is run, or the difference is written into the config's
-`settings`. MCP server definitions and the values under `env` in
-`settings.json` are never printed (they can hold tokens), and numbers
-are compared by value (`1.0` is `1`). No `settings.json` is the same as
-an empty one. A server the
-profile has and the config does not is a `note`, not a failure, unless
-the config is [exact](#exact-configs): then it fails, and so does a
-plugin installed at user scope that the config does not switch on. A profile
-with no recorded config (every profile made before configs, or by hand) is
-not checked, and `doctor` says so in a `note`, with the config it already
-matches or, when it matches none, the nearest:
+The name in brackets is the file the expected value comes from; for a
+plugin or a connector it can be the config itself (`config work:
+plugins`). What a difference can be:
 
-```
-note  profile work has no config recorded, so it is not checked: it matches default; record that with claude-profile apply --config default work
-```
+| It says | Means |
+|---|---|
+| `missing` | The files give a value, and the profile has none. |
+| `differs` | The profile has another value. |
+| `present, and must be absent` | The files give `null`. |
+| `lacks a member` | A list that is a set is without this member. |
+| `differs from the config's` | An MCP server has another definition. |
+| `not in the config`, `installed, and not in the config` | An MCP server, or a plugin, that an [exact](#exact-configs) config does not give. |
+| `switched on, and not installed` | A plugin. |
+| `not allowed by the config, and not denied: …` | A claude.ai connector the profile gets and should not. |
+| `denied, and the config allows it` | A claude.ai connector the profile should get and does not. |
+| `missing (a link to …)`, `leads to …, not …`, `leads nowhere: …`, `not a link (…)` | A link of the config. |
+| `a link to …, not a copy` | `settings.json` or `CLAUDE.md`. |
+| `…: not a JSON object: …; apply does not replace it: mend it, or remove it, by hand` | `settings.json` does not parse. `apply` refuses the profile until it does. |
+| `…: a key is there twice: "…"; apply does not replace it: …` | `settings.json` has that key twice at its top. `apply` refuses the profile until one is taken out. |
 
-Where it matches several, they are all named and the choice is yours. A
-profile that is not logged in is only said to be so (`apply` refuses
-it). `apply --config NAME` gives it one; where the profile matches, that
-changes nothing but `config.json`. A note never fails `doctor`, and
-`--configs=skip` leaves these out too.
+A difference of at most 20 lines is shown as a diff (`-` the
+profile's, `+` the files'); a longer one as its counts. Values that
+[are not shown](#the-keys-of-claudejson) have none. Numbers
+are compared by value (`1.0` is `1`), and no `settings.json` is the same as
+an empty one. A `settings.json` that is a link, or that is not a JSON
+object, is a difference of its own when anything in it is managed.
+
+It fails too when the configuration gives a config or a list of files to a
+profile that is not there (`the profile does not exist`): make the profile,
+or take its entry out.
+
+These are notes, and never fail `doctor`:
+
+- An MCP server the profile has and the files do not name, unless the
+  config is [exact](#exact-configs): then it fails, and so does a
+  plugin installed at user scope that the config does not switch on.
+- A profile with nothing to check: no config is recorded for it, there is
+  no `configs.base`, and none of its files is there (`none of its settings
+  files exists, so nothing is checked`).
+- A profile that is not logged in. It is not checked, because `apply`
+  would refuse it.
+
+`--configs=warn` reports differences without failing, and `--configs=skip`
+leaves all of this out.
 
 A plugin switched on whose marketplace `apply` cannot add (see
-[What `new` does](#configs)) is not sent to `apply`: its line says
+[Making a profile](#making-a-profile-new)) is not sent to `apply`: its line says
 what mends it.
 
 ```
 FAIL  profile work config (code): 1 difference, which apply cannot mend: see below
-      plugin tool@market: switched on, and not installed: no source is known for its marketplace market, so apply cannot install it; list market under extraKnownMarketplaces in the config's settings
+      plugin tool@market: switched on, and not installed: no source is known for its marketplace market, so apply cannot install it; list market under extraKnownMarketplaces in one of the profile's settings files
 ```
 
-**`apply` mends.** It replaces `settings.json` and `CLAUDE.md` (the old
-file is kept beside it as `<name>.before-apply`), corrects links, removes
-links in `skills/`, `agents/`, `commands/` and `output-styles/` that the
-config no longer gives, marks the first run as done and the config's
-folders as trusted, adds missing MCP servers (one that differs is
-removed and added again) and installs missing plugins. It never replaces
+### Setting the managed keys: `apply`
+
+```
+claude-profile apply --dry-run work    # what it would do, with the diffs; changes nothing
+claude-profile apply work
+```
+
+`apply` does this, and changes nothing else:
+
+- **`settings.json`**: sets the managed keys and removes those given as
+  `null`. Every other key keeps its value. When there is something to
+  change the file is written anew, with its keys sorted, and the old one
+  is kept beside it as `settings.json.before-apply`. What is not changed
+  is written in the text it had, but for the spacing: a number as it is
+  spelled (`1.0`, `1E2`), a string with its escapes, the keys inside a
+  value in their order. That holds for the keys nobody manages, for the
+  entries nobody manages of `env`, `permissions` and the other objects
+  merged by entry, and for the members a set already had. It keeps its mode,
+  unless the files give a value under `env`, which may be a token: the file
+  written is then for you alone to read (0600), and so is the old one. A
+  link is replaced by a copy. A file that is there and is **not one JSON
+  object** (a typo, text after the object, nothing in it at all), or has
+  **one key twice** at its top, is never replaced: `apply` refuses the profile, with `--dry-run` too, names the
+  file and says to mend it or remove it by hand. Nothing in the profile is
+  changed and no copy is kept; `doctor` reports it as a difference `apply`
+  cannot mend. A file that is not there, or holds `{}`, is filled.
+- **`CLAUDE.md`**, when it is managed: replaced, and the old one kept as
+  `CLAUDE.md.before-apply`.
+- **Links** of the config that are missing or lead elsewhere. A link the
+  configuration no longer gives is left where it is: remove it by hand.
+- **`.claude.json`**: marks the first run as done and the config's
+  folders as trusted, and sets the managed keys, one by one (see [How
+  `.claude.json` is changed](#first-run-and-trusted-folders)).
+- **MCP servers**, through Claude Code's own commands: adds a missing one;
+  one that differs is removed and added again. One given as `null` is
+  removed, after its definition is kept in `mcp-servers.before-apply.json`
+  in the profile (mode 0600); the line names the file that gives the `null`.
+- **Plugins**: installs the missing ones. One the files do not mention
+  stays as it is, unless the config is [exact](#exact-configs).
+
+If a session writes `settings.json` at the same moment, that file is left
+as the session wrote it, the other steps are done, and `apply` exits 1 and
+says `run apply again`. Running sessions are not restarted: most settings
+are read when a session starts.
+
+It never replaces
 a regular file or directory where a link belongs (it says so and exits
-1), and refuses `~/.claude` and a profile that is not logged in. Extra MCP
-servers are left alone. A plugin the config does not switch on loses its
-`enabledPlugins` entry with the rest of `settings.json`; its installed
-files stay. For an [exact](#exact-configs) config, both are removed
-instead. A `settings.json` keeps its mode.
+1). It makes, replaces and removes nothing through a directory of the
+profile that is itself a link to somewhere else (a hand-made
+`~/.claude-x/skills` → `~/src/skills`): `doctor` and `apply` say that the
+directory is not the profile's own. The same holds for `plugins/` (and
+anything directly in it), `.claude.json` and `.credentials.json`: where one
+is a link, Claude Code is not asked to install plugins or to add or remove
+MCP servers there. A hard link is not noticed.
+
+It refuses `~/.claude`, a profile that is not logged in, and a profile
+[with nothing to check](#checking-doctor). `apply --config NAME` brings the
+profile to another config and records that one; without it, nothing is
+recorded.
+
+### What a profile should have: `show --expected`
+
+`show --expected` prints the managed keys of `settings.json` with the
+values the files give, all merged, and changes nothing. With the
+`profiles/work/settings.local.json` [above](#how-the-files-are-merged):
+
+```
+$ claude-profile show --expected work
+{
+  "cleanupPeriodDays": 30,
+  "env": {
+    "EDITOR": "(not shown)"
+  },
+  "model": "opus",
+  "permissions": {
+    "allow": [
+      "Bash(git status:*)",
+      "Bash(ls:*)"
+    ]
+  }
+}
+```
+
+`show --expected-global` prints those of `.claude.json`: names only, as no
+value of it is shown.
+
+```
+$ claude-profile show --expected-global work
+{
+  "mcpServers": {
+    "playwright": "(not shown)"
+  }
+}
+```
+
+A key that must be absent is shown as `null`. The denials of claude.ai
+connectors that `apply` works out are not in it.
+
+### Copying a value into the files: `import`
+
+`import` goes the other way from `apply`: it copies the value a profile has
+now into one of its settings files, so that what was set in a session is
+kept.
+
+```
+claude-profile import work settings:model
+claude-profile import work settings:env.EDITOR global:mcpServers.scratch
+claude-profile import --file configs/base/settings.base.json work settings:permissions.allow
+claude-profile import --drift work
+claude-profile import --for work default settings:model
+```
+
+- **A KEY** is `settings:` or `global:` (for `.claude.json`) and the names
+  down to the key, with dots between them. A dot that is part of a name is
+  written `\.`:
+
+  ```
+  claude-profile import work 'global:mcpServers.my\.server'
+  ```
+
+- **The file** is the last one of the profile's list
+  (`profiles/work/settings.local.json`), made if it is not there. `--file`
+  names another one of the list; a file that is not in it is refused.
+- **`--drift`** takes, in place of KEYs, every managed key the profile has
+  another value of, or has and must not. For what the profile lacks there
+  is nothing to copy: it says so, and `apply` puts that back.
+- **`--for OTHER`** writes to the files of the profile OTHER. That is the
+  way to take a value from `~/.claude` (`default`), which has no files. It
+  does not go with `--drift`.
+
+It prints the file and the keys, and never a value:
+
+```
+$ claude-profile import work settings:model
+profiles/work/settings.local.json: settings:model
+```
+
+What it writes:
+
+- **It merges**, by [the same rules](#how-the-files-are-merged): what the
+  file has beside the key stays, and a list that is a set gets the members
+  it lacks. (To take a member out, edit the file.)
+- **Only the keys imported change in the file.** Everything else in it
+  keeps its bytes: the order of the keys, the spacing, how the other
+  values are written. A file that is a link into a git checkout gets a
+  diff of the key and no more. A new key goes after the last one of its
+  object, and a new member after the last of its list. A value the file
+  has already is not written again. A file that is not there yet, or
+  holds `{}`, is written with its keys sorted.
+- **A value that is one thing is copied whole.** Asked for a part of one
+  (`settings:statusLine.command`), it copies all of `settings:statusLine`
+  and says so. A key below a list that is a set is refused: import the
+  list.
+- **A `null`** in the profile's file is not copied where it would say
+  "must be absent" in a settings file. Each one left out is named.
+- **A later file wins.** When one after the file written gives another
+  value, a warning names it: what was imported has no effect until that is
+  changed.
+- **Tokens.** For a value under `env`, or anything of `.claude.json`, a new
+  file is made with mode 0600, and one that others could read is changed to
+  0600, which is said. When the file is reached through a link, to a
+  repository say, its mode stays and a warning says to check it before it
+  is committed.
+- **Never into a profile.** It writes nothing in `~/.claude`, in any
+  `~/.claude-<name>` directory or an `extra_profiles` one, nor
+  `~/.claude.json`, even when a list names a file there.
 
 ### First run and trusted folders
 
@@ -1721,9 +2106,9 @@ nothing there**.
 
 **The first run.** Without `hasCompletedOnboarding`, Claude Code's first
 launch asks for the theme and shows its security note. With any config,
-the built-in ones too, the profile is marked as having been through them
-when `~/.claude.json` says that you have been through them in `~/.claude`
-(whatever the config is made from). When it does not say so, nothing is
+the built-in one too, the profile is marked as having been through them
+when `~/.claude.json` says that you have been through them in `~/.claude`.
+When it does not say so, nothing is
 marked or reported, and Claude Code shows the screens.
 
 **Trusted folders.** Claude Code asks "Is this a project you created or
@@ -1732,7 +2117,7 @@ profile. A config can answer it beforehand:
 
 ```json
 "configs": {
-  "work": { "from": "default", "trusted_folders": ["~/local", "~/src/tool"] }
+  "work": { "trusted_folders": ["~/local", "~/src/tool"] }
 }
 ```
 
@@ -1774,7 +2159,8 @@ next `apply` would otherwise put the trust back), then set
 the `.claude.json` of each profile, with no session of it running.
 
 **How `.claude.json` is changed.** It is Claude Code's file and holds
-your account, so only those values are set, and every other byte stays
+your account, so only those values and the
+[managed keys](#the-keys-of-claudejson) are set, and every other byte stays
 as it is. It is written as Claude Code writes it, so sessions of the
 profile may be running: under Claude Code's own lock
 (the directory `.claude.json.lock`), to a file beside it that is renamed
@@ -1783,9 +2169,6 @@ writes the file at the same moment, it is tried again for up to 15
 seconds; then the step fails, and `apply` retries it. Where it is a link,
 nothing is written and each change is a failure. Its contents are never
 printed.
-
-`configs.<name>.trusted_folders` is a new key: a claude-profile older
-than this rejects a `config.json` that holds it.
 
 ### claude.ai connectors and synced plugins
 
@@ -1796,8 +2179,7 @@ config's `claude_ai` limits that for its profiles:
 
 ```json
 "configs": {
-  "writing": { "from": "default",
-               "claude_ai": { "connectors": ["Claude Docs", "Google Drive"],
+  "writing": { "claude_ai": { "connectors": ["Claude Docs", "Google Drive"],
                               "synced_plugins": false } }
 }
 ```
@@ -1807,12 +2189,12 @@ config's `claude_ai` limits that for its profiles:
 | `connectors` | The connectors the profiles get, by the name Claude Code shows after `claude.ai ` (`"Gmail"`; `"claude.ai Gmail"` is taken as the same). Every other connector of the account is denied. `[]`: none. Left out: every connector, as today. |
 | `synced_plugins` | Written to the profile's `settings.json` as `syncClaudeAiPlugins`. `false` stops Claude Code syncing the account's plugins into the profile. Left out: not written (Claude Code syncs them). |
 
-Any other key in `claude_ai` is an error, as elsewhere in `config.json`.
-A config that has no `claude_ai` (the built-in `default` and `clean`
+Any other key in `claude_ai` is an error, as elsewhere in the
+configuration. A config that has no `claude_ai` (the built-in `clean`
 included) changes nothing about either.
 
 **How a connector is denied.** The account's list of connectors is kept
-on claude.ai, not in `config.json`, so the allow list is turned into
+on claude.ai, not in the configuration, so the allow list is turned into
 denials when `apply` (and `new`, after the login) runs. It asks Claude
 Code which connectors the account has, with `claude mcp list`:
 
@@ -1845,11 +2227,20 @@ Claude Code does. A connector denied once stays denied: Claude Code does
 not list a denied one, so the denials already in the profile's
 `settings.json` count as connectors of the account, and so do those
 Claude Code has connected to in the profile before
-(`claudeAiMcpEverConnected` in its `.claude.json`). The list is, in
-order: the entries the base and the config's `settings.deniedMcpServers`
-give (it must then be a list), as they are; the profile's own entries
-that are not a claude.ai connector's (another server's, a URL's), which
-are kept; then the connectors' denials.
+(`claudeAiMcpEverConnected` in its `.claude.json`).
+
+`deniedMcpServers` is a [set](#how-the-files-are-merged): the profile's
+own entries that are not a claude.ai connector's (another server's, a
+URL's) stay, and those the settings files give are added. For the
+connectors it is exact both ways:
+
+- A connector the list allows and the profile denies is a difference, and
+  `apply` takes that denial out.
+- **A denial in a settings file wins** over the list: a connector that a
+  file denies stays denied when the config allows it.
+- `"deniedMcpServers": null` in a settings file together with a config that
+  names its connectors is an error: the one says that there must be no
+  denials, and the other needs them.
 
 If Claude Code cannot be asked, or its answer cannot be read (it lists
 no server and does not say there is none, a `claude.ai` line is not
@@ -1865,13 +2256,12 @@ config gives now fails the check like any other key, with the diff. A
 connector of the account that the config does not allow and the profile
 does not deny yet, one added on claude.ai since the last `apply`, is a
 failure of its own: a session started in the profile gets it, which is
-what the list is there to stop. `apply` mends it.
+what the list is there to stop. It is said once, as the connector's, and
+not a second time as the entry `deniedMcpServers` lacks. `apply` mends it.
 
 ```
-FAIL  profile writing config (writing): 2 differences; to mend, run claude-profile apply writing (…)
-      settings.json deniedMcpServers: differs
-      …
-      claude.ai connector Gmail: not allowed by the config, and not denied: a session gets it (new on claude.ai since the last apply?)
+FAIL  profile writing config (writing): 1 difference; to mend, run claude-profile apply writing (…)
+      claude.ai connector Gmail: not allowed by the config, and not denied: a session gets it (new on claude.ai since the last apply?) (from config writing: claude_ai)
 ```
 
 A connector the config allows that the account does not have (a name
@@ -1887,24 +2277,23 @@ plugins are on. They read the profile's files and run no program, so a
 connector the account has and no session has connected to yet is not
 listed, and one taken off on claude.ai stays listed until it is denied.
 
-`configs.<name>.claude_ai` is a new key: a claude-profile older than this
-rejects a `config.json` that holds it.
-
 ### Exact configs
 
-By default a config says what its profiles have, and `apply` adds what
-is missing; an MCP server or a plugin a profile has beyond that is left
+By default a config and its files say what its profiles have, and `apply`
+adds what is missing; an MCP server or a plugin a profile has beyond that is left
 alone. A config with `"exact": true` is all its profiles have:
 
 ```json
 "configs": {
-  "review": { "from": "clean", "exact": true,
+  "review": { "exact": true,
               "plugins": ["code-review@claude-plugins-official"] }
 }
 ```
 
 For its profiles, `doctor` fails on an extra, and `apply` removes it
-through Claude Code's own commands:
+through Claude Code's own commands ("the config gives" means here: the
+profile's settings files or the config itself). Keys of `settings.json`
+that no file names are left alone, exact or not.
 
 - **An MCP server** in the profile's `.claude.json` (user scope) that
   the config does not give: `claude mcp remove --scope user NAME`.
@@ -1956,20 +2345,14 @@ through a link: where `.claude.json` or `.credentials.json` is a link,
 no server is removed, and where `plugins/` (or an entry of it) is, no
 plugin is uninstalled; each is a failure instead.
 
-`configs.<name>.exact` is a new key: a claude-profile older than this
-rejects a `config.json` that holds it.
-
-`configs` in this meaning, `configs.<name>.account` and
-`profiles.<name>.config` are new keys: a claude-profile older than this
-rejects a `config.json` that holds them, and `new` always writes the last
-(and, with it, `_comment`). Before this version a config was called a
+Until December 2026 a config was called a
 setup (`setups`, `profiles.<name>.setup`, `--setup`, `doctor --setups`),
 and `configs` held launch presets: see [Upgrading](#upgrading-launch-presets-and-setups).
 
 ### What each profile has
 
 `claude-profile inventory` shows, in one table, what every profile has
-and how it stands against its config: one row per plugin, MCP server,
+and how it stands against its config and settings files: one row per plugin, MCP server,
 claude.ai connector or skill, one column per profile.
 `inventory PROFILE...` shows only the profiles named, in that order; a
 name that is no profile's is a usage error (exit 2).
@@ -2018,16 +2401,15 @@ mcp list`; see below).** The marks are taken from the same comparison
 `doctor` makes, so the two agree: a profile `doctor` fails has at least
 one `✗`, and one it passes has none. The `✗` total can be more than the
 number of differences `doctor` counts: one difference about a link
-(`skills/<group>`, or `skills` itself) marks every skill under it, and
-one about `deniedMcpServers` every connector it is about.
+(`skills/<group>`, or `skills` itself) marks every skill under it.
 
 | Cell | Means |
 |---|---|
-| `✓ 1.6.0` | It has it, and `doctor` finds nothing wrong with it: what its config gives, or something the config does not govern (a skill directory of the profile's own, a synced skill); or the profile has no config. |
-| `✗` | `doctor` reports a difference: the config gives it and the profile lacks it, has it set otherwise (a plugin switched off, or on where the config has it off or does not mention it), defines it otherwise, links it elsewhere, or has not installed it; a connector that is on and that the config does not allow, or that the profile's `deniedMcpServers` denies and its config's does not (or the other way round); or, under an [exact config](#exact-configs), an extra plugin or MCP server. |
+| `✓ 1.6.0` | It has it, and `doctor` finds nothing wrong with it: what its config gives, or something the config does not govern (a skill directory of the profile's own, a synced skill, a plugin no settings file names); or nothing is managed in the profile. |
+| `✗` | `doctor` reports a difference: the config gives it and the profile lacks it, has it set otherwise (a plugin switched off, or on where the config has it off), defines it otherwise, links it elsewhere, or has not installed it; the settings files give it as `null` and the profile has it; a connector that is on and that the config does not allow or a settings file denies, or that is denied and that the config allows; or, under an [exact config](#exact-configs), an extra plugin or MCP server. |
 | `+ stdio` | The config does not give it, and `doctor` only notes it: an MCP server under a config that is not exact, or a plugin from the plugin directory under an exact one. |
 | `- 1.0.0` | Installed (a plugin) or known (a connector, denied or off) and switched off, and `doctor` finds nothing wrong. |
-| `! not installed` | Switched on and not installed, where `doctor` does not count it: the profile has no config, or the plugin is synced from the account (`NAME@synced`). |
+| `! not installed` | Switched on and not installed, where `doctor` does not count it: no settings file names the plugin, or it is synced from the account (`NAME@synced`). |
 | empty | It neither has it nor is given it, or it is off and not installed. A row with no mark in any column is left out (`--json` still lists the thing). |
 
 After the mark: a plugin's installed version (or `not installed`), an
@@ -2042,7 +2424,7 @@ whatever the case of the name), then skills (the entries of the
 profile's own `skills` directory, then those Claude Code syncs from the
 account under `skills/synced`, by name), then **Settings and files**:
 every other difference `doctor` reports, by `doctor`'s name for it (a
-key of `settings.json`, `deniedMcpServers` only when entries that are no
+key of `settings.json` or of `.claude.json`, `deniedMcpServers` only when entries that are no
 connector's differ too, `CLAUDE.md`, a link in `agents`, `commands`,
 `output-styles` or elsewhere, a hidden entry of `skills` such as
 `.trash`, `settings.json` being a link, the first run not marked as done,
@@ -2051,11 +2433,12 @@ a folder the config trusts and the profile does not), with what it is (`missing`
 has such a difference. A skill that comes with a plugin is not a row:
 `--json` gives each plugin's skills.
 
-The header gives each profile's name, and under it the config it is
-checked against: `—` when none is recorded, and the config's name with
-`(unchecked)` when it cannot be checked (its base is gone, it is made
-from the profile itself, or the profile is Claude Desktop's): a warning
-says why. A profile that is not checked has no `✗` and no `+`. Under the
+The header gives each profile's name, and under it the config recorded for
+it, or `settings files` when none is recorded and it is checked all the
+same: `—` when nothing is managed in it, and the config's name with
+`(unchecked)` when it is not checked (it is not logged in, a settings file
+cannot be read, or a link of the config leads nowhere; with no config
+recorded that is `—` too): a warning says why. A profile that is not checked has no `✗` and no `+`. Under the
 rows are the totals of each mark for each profile, and the legend.
 
 Marks are coloured (✓ green, ✗ red, + and ! yellow) when the output is
@@ -2065,8 +2448,8 @@ the terminal's own width), the headers are cut to fit with `…`, never
 the cells and never wrapped. When the width is not known (the output is
 not a terminal and `COLUMNS` is not set), nothing is cut.
 
-Nothing is run to find this out. A config is worked out from its base as
-it is now, as `doctor` does. The claude.ai connectors are those Claude
+Nothing is run to find this out. The settings files are read as they are
+now, as `doctor` does. The claude.ai connectors are those Claude
 Code last recorded in the profile (the ones it has connected to there,
 and the ones its settings deny), where `doctor` also asks Claude Code
 (`claude mcp list`): a connector added on claude.ai since Claude Code
@@ -2304,8 +2687,13 @@ network is up. Run it every few minutes.
 **`remote refresh`** keeps the profile and the server current. Run it
 hourly, after whatever installs a new Claude Code.
 
-1. The profile is brought to its config, as `claude-profile apply
-   PROFILE` does (skipped for a profile with no config recorded).
+1. The profile is brought to its config and [settings
+   files](#the-settings-files), as `claude-profile apply PROFILE` does,
+   whether or not a config is recorded for it (skipped when nothing is
+   managed in it). With none recorded, a profile called `rc` gets the files
+   of `configs/rc`, and none of `configs/base`; any other gets those of
+   `configs/base`, so record a config of its own for one that is not to have
+   them.
 2. Its plugins are updated, as `claude-profile plugins update PROFILE`
    does. Sessions started after this get both.
 3. A server that is out of date is restarted: at once when all of its
@@ -2335,10 +2723,46 @@ meanwhile.)
 
 ## Configuration
 
-`~/.config/claude-profile/config.json` (or under `$XDG_CONFIG_HOME`). It is
-optional; unknown keys are an error.
+The configuration is three files in `~/.config/claude-profile/` (or under
+`$XDG_CONFIG_HOME`), read in this order and merged:
 
-You, claude-profile and claude-chrome write the file. Every command that
+| File | For |
+|---|---|
+| `config.base.json` | What is the same on every host. It can be a link into a dotfiles repository. |
+| `config.host.json` | What is this host's. It can be such a link too. |
+| `config.local.json` | What is only on this machine. **This is the one the commands write**; they only read the other two. |
+
+Each is optional, and a file that is not there is skipped. A link that
+leads nowhere is an error, and so is an unknown key. How a later file goes
+over an earlier one:
+
+| Keys | Merged |
+|---|---|
+| `profiles`, `configs`, `chromes`, `extra_profiles`, `display`, the limits, and a config's `links` | By name, and inside each profile, config and Chrome by key. |
+| `ignore_profiles`, and a config's `plugins` and `trusted_folders` | Together: the lists' members, each once. |
+| `accounts` | Together, by address: a later file's entry for the same address takes the earlier one's place. |
+| every other key, `settings_files`, `global_files`, `claude_ai` and a profile's `chromes` among them | The later value is the whole value. |
+
+`null` in a later file for a key in the table below, `_comment` apart, gives
+it its default again (`"session_limits": null`, `"tmp_dir": null`,
+`profiles.<name>.config`). It does not take away one entry whose name is
+yours: one limit in `session_limits`, one link, one extra profile, one
+config or one Chrome. A limit, a link, an extra profile or a Chrome given as
+`null` is an error, and a config is left with nothing in it. To take such an
+entry away, an extra profile among them, leave it out of every file.
+
+What is wrong with one file's text or keys is an error that names that file; what is
+wrong with the three merged names the directory and the files:
+
+```
+claude-profile: /home/me/.config/claude-profile: config.base.json and config.local.json together: default_config: no config named "nosuch" (configs: clean, base)
+```
+
+`config.json`, the one file there was before, is not read: see [Upgrading:
+configs are settings files](#upgrading-configs-are-settings-files).
+
+You, claude-profile and claude-chrome write `config.local.json`. Every
+command that
 writes it (`chrome PROFILE CHROME`, the picker's `c`, `colour ACCOUNT` with a
 colour or `--clear`, `new`, the picker's "+ new", `apply`, and
 `claude-chrome start` when it adds a purpose Chrome) makes this
@@ -2370,7 +2794,7 @@ and a new purpose Chrome in `chromes` (`claude-chrome start`, which adds
 `chromes.<name>` for the session's account and changes or removes none:
 see [A purpose Chrome of your own account](#a-purpose-chrome-of-your-own-account)).
 Every other key in the table below, `_comment` apart, is set
-by editing the file, and that is the
+by editing a file, `config.local.json` or one of the other two, and that is the
 normal way to set it (the rest of `chromes` too: issue #10). A key that
 gains a command joins the four above. A hand edit is
 kept: the commands keep every key they find, and `claude-profile doctor`
@@ -2384,33 +2808,34 @@ the command wrote.
 {
   "accounts": ["me@example.com", "claude@example.com", "claude@example.org"],
   "ignore_profiles": ["old"],
+  "default_config": "base",
   "profiles": {
     "west-corp": {"account": "claude@example.org", "config": "west-corp",
                   "slice_limits": {"MemoryMax": "24G"}}
   },
   "configs": {
-    "west-corp": {
-      "from": "default",
-      "account": "claude@example.org",
-      "settings": {"model": "opus", "env": {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet"}}
-    }
+    "base": {},
+    "west-corp": {"account": "claude@example.org", "trusted_folders": ["~/west-corp"]}
   }
 }
 ```
 
 | Key | Meaning | Default |
 |---|---|---|
-| `_comment` | The note on who writes the file. A string; its text is ignored. Top level only. Written first, with the text above, by every command that writes the file. | none |
+| `_comment` | The note on who writes the file. A string; its text is ignored. Top level only. Written first, with the text above, by every command that writes `config.local.json`. | none |
 | `accounts` | Accounts the picker and `list` always show, even with no profile. Each entry is an email, or `{"email", "color"}` (see below); `colour ACCOUNT` writes the `color`. | none |
 | `claude_path` | The real `claude` binary. | the first `claude` on `PATH`, else `~/.local/bin/claude` or `~/.claude/local/claude` (where Claude Code installs itself), that isn't claude-profile |
 | `tmp_dir` | Claude's temp directory (`CLAUDE_CODE_TMPDIR`, `TMPDIR`). Must be on disk, and `<tmp_dir>/claude-<uid>` at most 44 bytes. | `~/.claude-tmp` |
 | `link_dir` | Where `setup install` makes the `claude-XXX` launcher symlinks, one per profile and per config. Made if it is not there and there is a link to make. Put it on `PATH`. | `~/bin` |
 | `ignore_profiles` | Discovered profiles to hide. | none |
-| `extra_profiles` | Profiles outside `~/.claude-*`: name → directory. | none |
+| `extra_profiles` | Profiles outside `~/.claude-*`: name → directory, absolute or starting with `~/` (a relative or an empty one is an error). | none |
 | `session_limits` | Limits for every session's scope. | `MemoryHigh=6G`, `MemoryMax=8G`, `MemorySwapMax=2G`, `TasksMax=4096` |
 | `profiles.<name>.account` | The account this profile should be logged into; a mismatch is a warning (a launch) or a failure (`doctor`), and `new` refuses a login into another. | none |
-| `profiles.<name>.config` | The [config](#configs) the profile was made from; `doctor` compares the profile with it. Written by `new` and `apply`. Not for `default` (`~/.claude`). | none (not checked) |
-| `configs.<name>` | A [config](#configs): `from` (required), `settings`, `plugins`, `claude_md`, `links`, `claude_ai` (`connectors`, `synced_plugins`), `exact`, `trusted_folders`, `account`. The name is one a profile can have. | `default` and `clean` are built in |
+| `default_config` | The [config](#configs) a new profile starts with when there is none with its name or its account's address. | none (`new` needs `--config`) |
+| `profiles.<name>.config` | The [config](#configs) the profile was made from; `doctor` compares the profile with it. Written by `new` and `apply --config`. Not for `default` (`~/.claude`). | none (the files of `configs/base` are used; for `rc`, those of `configs/rc`) |
+| `profiles.<name>.settings_files`<br>`profiles.<name>.global_files` | The profile's [settings files](#the-settings-files) for `settings.json` and for `.claude.json`, in order. Not for `default`. | the six built in |
+| `profiles.<name>.claude_md` | The file the profile's `CLAUDE.md` is a copy of; `""` for none. Not for `default`. | `configs/CONFIG/CLAUDE.md` |
+| `configs.<name>` | A [config](#configs): `plugins`, `links`, `claude_ai` (`connectors`, `synced_plugins`), `exact`, `trusted_folders`, `account`. The name is one a profile can have. | `clean` is built in |
 | `profiles.<name>.slice_limits` | Limits for all of the profile's sessions together. | none |
 | `profiles.<name>.session_limits` | Per-session overrides for this profile. | none |
 | `profiles.<name>.chromes` | The Chromes this profile's sessions may use, by name; the first is the default. Each must exist in `chromes`; a Chrome may be listed by several profiles. `claude-profile chrome` and the picker's `c` write this key. | none |
@@ -2433,7 +2858,7 @@ Both programs read the XDG base-directory variables the same way:
 
 | Variable | Without it | What is there |
 |---|---|---|
-| `XDG_CONFIG_HOME` | `~/.config` | `claude-profile/config.json`, the slice units (`systemd/user/`), the temp directory's rule (`user-tmpfiles.d/`); where `claude-chrome list` looks, the user's own Chrome (`google-chrome/`) and whether Chrome Remote Desktop is set up (`chrome-remote-desktop/`, only read) |
+| `XDG_CONFIG_HOME` | `~/.config` | `claude-profile/` (the three `config.*.json` files, `configs/` and `profiles/`), the slice units (`systemd/user/`), the temp directory's rule (`user-tmpfiles.d/`); where `claude-chrome list` looks, the user's own Chrome (`google-chrome/`) and whether Chrome Remote Desktop is set up (`chrome-remote-desktop/`, only read) |
 | `XDG_STATE_HOME` | `~/.local/state` | `claude-profile/last.json` |
 | `XDG_DATA_HOME` | `~/.local/share` | claude-chrome's themes (`claude-chrome/themes/`) |
 | `XDG_RUNTIME_DIR` | `~/.cache` for claude-chrome's records | claude-chrome's records (`nested-chrome/`, `nested-chrome-sessions/`, `claude-chrome/`); the session bus (`bus`) when `DBUS_SESSION_BUS_ADDRESS` is unset; the display manager's `gdm/Xauthority` (only read) |
@@ -2518,8 +2943,8 @@ claude-profile does not read the variable.
     or whose `light` or `dark` is `#767676`, is an error that names the
     account, for example `accounts[1].color (claude@example.com): xterm:
     243 is reserved for accounts without a configured colour`. Like any
-    other error in `config.json`, it stops every command of
-    `claude-profile` and `claude-chrome` that needs the file, until it is
+    other error in the configuration, it stops every command of
+    `claude-profile` and `claude-chrome` that needs it, until it is
     mended: choose another colour, or remove `color`. `claude-profile
     colour` refuses it before it writes anything.
   - A purpose Chrome's own `color` is not checked against it.
@@ -2532,24 +2957,26 @@ claude-profile does not read the variable.
   lower-case letters, digits and dashes, starting with a letter or digit
   (`tmp` is allowed). Its user-data-dir is derived from the name: `~/.config/chrome-nested-<name>` for an account
   Chrome, `~/.config/chrome-purpose-<name>` for a purpose Chrome.
-- **Upgrading.** An older `claude-profile` rejects a `config.json` that uses these
-  keys, so install the new package on a host before its file gains them.
+- **Upgrading.** A `claude-profile` older than a key rejects a file that uses
+  it, so install the new package on a host before its files gain it. (One
+  from before the three files does not read them at all, only the old
+  `config.json`.)
   `claude-profile doctor` names a key it doesn't know: a newer
   claude-profile's key, one an older version had and this one has not
   (see [Upgrading: launch presets and setups](#upgrading-launch-presets-and-setups)),
   or a typo.
 - **Upgrading: names with `@`.** A `claude-profile` from before a
   profile's name could be an address does not list
-  `~/.claude-me@example.com`, and rejects a `config.json` that names such a
+  `~/.claude-me@example.com`, and rejects a file that names such a
   profile (`invalid profile name "me@example.com"`). `new` writes the
   profile's name there
-  (`profiles.<name>.config`), so a `config.json` shared between hosts needs
+  (`profiles.<name>.config`), so a file shared between hosts needs
   the new package on all of them before the first such profile is made.
 - <a id="upgrading-names-with-a-dot"></a>**Upgrading: names with a dot and no `@`.** A `claude-profile` from
   before such names (issue #90) does not list
   `~/.claude-platform.example.com`, and rejects with an invalid-name
-  error a `config.json` that names such a profile or config (for a
-  profile, `a dot is only allowed in an email address`), so a `config.json` shared between hosts needs the new package on all of
+  error a file that names such a profile or config (for a
+  profile, `a dot is only allowed in an email address`), so a file shared between hosts needs the new package on all of
   them before the first such profile or config is made. The new one finds
   a copy such as `~/.claude-work.bak` as a profile (see
   [Profiles and accounts](#profiles-and-accounts)).
@@ -2557,7 +2984,7 @@ claude-profile does not read the variable.
   than the key rejects a file that has it (`unknown field "_comment"`),
   and every command that writes the file adds it. So a host must not go
   back to an older package once a newer one has written the file, and
-  a `config.json` shared between hosts (a dotfiles repository) needs the
+  a file shared between hosts (a dotfiles repository) needs the
   new package on all of them first. To go back, delete the `_comment`
   line.
 
@@ -2690,7 +3117,7 @@ pictures of each in a terminal, see
   account that is not in `accounts` is added at the end, and the command
   says so; that includes one that is in no profile at all, which the
   picker and `list` then show. Setting the colour the account already has
-  writes nothing. With no `config.json` the command makes one.
+  writes nothing. With no `config.local.json` the command makes one.
 - **What is printed.** On stdout the email and the three values, each
   with a swatch when stdout is a terminal and `NO_COLOR` is not set (the
   two hex values only where `COLORTERM` is `truecolor` or `24bit`: any
@@ -2718,30 +3145,157 @@ pictures of each in a terminal, see
     are about 4 away and are allowed. When it is the `dark` the command
     made that is refused (`5e5e5e` makes `#767676`; 59, 240 and 241 make
     one near it), the message says to give one with `--dark`. Only the
-    command refuses these: a `config.json` written by hand is refused the
+    command refuses these: a configuration written by hand is refused the
     reserved values alone;
   - an ACCOUNT that is not an email address (a profile's name gets the
     account to give instead);
   - `--show` or `--clear` with a colour or with each other, and `--json`
     without `--show`;
-  - a `config.json` that does not load.
+  - a configuration that does not load.
+
+### Upgrading: configs are settings files
+
+**`config.json` is no longer read**, by any command. The configuration is
+now [three files](#configuration), and a config's settings are [files of
+their own](#configs). No command converts the old file: write the new ones
+by hand, once on each host. Until the old file is gone, `doctor` fails with
+one line that says so. While none of the three is there, everything runs on
+the defaults, and the commands that read the configuration warn of it on
+stderr. An older claude-profile reads only `config.json`, so
+upgrade a host first and then change its files over.
+
+| In the old `config.json` | Now |
+|---|---|
+| the top-level keys, `profiles`, and a config's `plugins`, `links`, `claude_ai`, `exact`, `trusted_folders` and `account` | The same keys, in `config.local.json` (or in `config.base.json` and `config.host.json`). |
+| a config's `settings` | `configs/NAME/settings.base.json`. A `null` there now means "must be absent" and not "leave this key out". |
+| a config's `claude_md` | `configs/NAME/CLAUDE.md`, or `profiles.<name>.claude_md`. |
+| a config's `from` | Gone: no config is made from a profile or from another config. What `~/.claude` gave its configs goes into the files of a config called `base`; a profile that needs the files of two configs [lists them](#the-settings-files). |
+| the built-in config `default` | Gone, and no config can have that name. Use `base`, named by `default_config`. |
+
+For example, this was the old file, on a host whose `~/.claude` has a model,
+a status line, one MCP server, a `CLAUDE.md` and a skill:
+
+```
+{
+  "accounts": ["me@example.com"],
+  "profiles": {
+    "home": { "config": "default" },
+    "work": { "config": "work", "account": "work@example.com" }
+  },
+  "configs": {
+    "work": { "from": "default", "account": "work@example.com",
+              "settings": { "model": "opus", "env": { "EDITOR": "vi" } } }
+  }
+}
+```
+
+1. What the configs took from `~/.claude` becomes the config `base`. Copy
+   from `~/.claude/settings.json` the keys that every profile is to have,
+   and no others, into `configs/base/settings.base.json`:
+
+   ```json
+   {
+     "model": "sonnet",
+     "statusLine": { "type": "command", "command": "~/bin/statusline" }
+   }
+   ```
+
+   Copy the `mcpServers` of `~/.claude.json` into
+   `configs/base/claude.base.json` (into `claude.local.json` beside it, with
+   mode 0600, when a definition holds a token):
+
+   ```json
+   {
+     "mcpServers": {
+       "playwright": { "type": "http", "url": "http://127.0.0.1:26271/mcp" }
+     }
+   }
+   ```
+
+   Copy `~/.claude/CLAUDE.md` to `configs/base/CLAUDE.md`. Each entry of
+   `skills/`, `agents/`, `commands/` and `output-styles/` that the profiles
+   are to have becomes one of the config's `links`, below. A marketplace
+   that only `~/.claude/plugins/known_marketplaces.json` has goes under
+   `extraKnownMarketplaces` in the settings file.
+
+2. The config's own `settings` go into `configs/work/settings.base.json`:
+
+   ```json
+   {
+     "model": "opus",
+     "env": { "EDITOR": "vi" }
+   }
+   ```
+
+3. The rest goes into `config.local.json`. `home` had the config `default`
+   and now has `base`. `work` was `default` and more, so it lists the files
+   of `base` first and then its own; `links` are not shared between configs,
+   so both have them. Each list ends with a file of the profile's own, which
+   is the one `import` writes:
+
+   ```json
+   {
+     "accounts": ["me@example.com"],
+     "default_config": "base",
+     "profiles": {
+       "home": { "config": "base" },
+       "work": {
+         "config": "work",
+         "account": "work@example.com",
+         "settings_files": ["configs/base/settings.base.json",
+                            "configs/work/settings.base.json",
+                            "profiles/work/settings.local.json"],
+         "global_files": ["configs/base/claude.base.json",
+                          "configs/base/claude.local.json",
+                          "profiles/work/claude.local.json"],
+         "claude_md": "configs/base/CLAUDE.md"
+       }
+     },
+     "configs": {
+       "base": { "links": { "skills/notes": "~/.claude/skills/notes" } },
+       "work": { "links": { "skills/notes": "~/.claude/skills/notes" },
+                 "account": "work@example.com" }
+     }
+   }
+   ```
+
+4. Remove `config.json`, then look at what each profile should have, and at
+   what would change in it, before anything does:
+
+   ```
+   claude-profile show --expected work
+   claude-profile doctor
+   claude-profile apply --dry-run work
+   claude-profile import work settings:cleanupPeriodDays    # keep a value the profile has
+   claude-profile apply work
+   ```
+
+What behaves differently:
+
+- `apply` no longer replaces `settings.json` whole: it sets the keys the
+  files name and leaves the rest. Something an earlier `apply` put there,
+  a link included, stays until a file gives it as `null` or you remove it.
+- `doctor` checks profiles with no config recorded too, against the files
+  of `configs/base` (of `configs/rc` for the profile `rc`).
+- `list --json` gives each of `configs` as `{"name"}`; it had `from` too.
 
 ### Upgrading: launch presets and setups
 
 This version removes launch presets, and calls a setup a config. Nothing
-is converted, and no old name is still read: **a `config.json` written
-for an earlier version that has `setups`, `profiles.<name>.setup`, or
-`configs` with launch presets in it is refused**, by every
-`claude-profile` command that reads it (exit 2; `doctor` reports it as a
-failed check) and by every `claude-chrome` command that reads it (exit
-1). The message is the one for any unknown key, naming the first one
+is converted, and no old name is still read. The old `config.json`, where
+they were, is [not read at all](#upgrading-configs-are-settings-files).
+**Copied into one of the three files, `setups`, `profiles.<name>.setup` and
+`configs` with launch presets in it are refused**, by every
+`claude-profile` command that reads the configuration (exit 2; `doctor`
+reports it as a failed check) and by every `claude-chrome` command that
+reads it (exit 1). The message is the one for any unknown key, naming the first one
 found, for example:
 
 ```
-claude-profile: /home/me/.config/claude-profile/config.json: json: unknown field "profile"
+claude-profile: /home/me/.config/claude-profile/config.local.json: json: unknown field "profile"
 ```
 
-Edit the file by hand:
+So change them as you copy them over:
 
 - **Setups.** Rename the key `setups` to `configs`, and each
   `profiles.<name>.setup` to `profiles.<name>.config`. Their content is
@@ -2755,9 +3309,9 @@ Edit the file by hand:
   | A preset's key | Now |
   |---|---|
   | `profile` | Nothing to write. Name the profile when launching: `claude-NAME`, or `claude-profile run --profile NAME`. |
-  | `args` (such as `--model opus`) | `settings` in the profile's config (`"settings": {"model": "opus"}`), or the profile's own `settings.json`; or give the arguments when launching. |
-  | `env` | `settings.env` in the profile's config, or the `env` of the profile's `settings.json`: Claude Code applies it. |
-  | `env_default`, `require_env`, `path_prepend` | Nothing replaces them. `PATH` for Claude's tools can be set in `settings.env`; a variable a session needs is set by whoever starts it. |
+  | `args` (such as `--model opus`) | One of the profile's [settings files](#the-settings-files) (`{"model": "opus"}`), or the profile's own `settings.json`; or give the arguments when launching. |
+  | `env` | `env` in one of the profile's settings files, or the `env` of the profile's `settings.json`: Claude Code applies it. |
+  | `env_default`, `require_env`, `path_prepend` | Nothing replaces them. `PATH` for Claude's tools can be set in the same `env`; a variable a session needs is set by whoever starts it. |
   | `session_limits` | `profiles.<name>.session_limits`. |
   | `name_arg` (removed earlier) | Nothing: name a session as with `claude`, `--name NAME`. It no longer has a message of its own. |
 
@@ -2767,7 +3321,7 @@ Edit the file by hand:
   an outer preset's variables from a new launch (a launch now passes its
   environment on, and sets only what is listed under
   [For other tools](#for-other-tools)); the presets in `list --json`'s
-  `configs`, which now lists configs, each `{"name", "from"}` where a
+  `configs`, which now lists configs, each `{"name"}` where a
   preset was `{"name", "profile"}`; what `last.json` remembered of a
   preset (ignored). A session that an older version started with a
   preset keeps that preset's variables (`CLAUDE_PROFILE_CONFIG`,
@@ -2796,14 +3350,15 @@ Edit the file by hand:
   prefix (`cw`), or to `claude-` and the profile's name.
 - **No name starts with `profile`.** Such names are reserved now, as
   `tmp` is, for a profile and for a config (`profile`, `profile-x`,
-  `profiles`): `config.json` with one under `profiles`, `configs` or
+  `profiles`): a configuration with one under `profiles`, `configs` or
   `extra_profiles` is refused (exit 2, naming the key and the name), and
   a directory `~/.claude-profile…` is no longer a profile (`doctor`
   notes each one that holds `.claude.json` or `.credentials.json`). For
   one that exists, either:
   - **Keep the directory where it is**, under a name a profile can
     have: `{"extra_profiles": {"px": "~/.claude-profile-x"}}` makes it
-    the profile `px`. Nothing in it moves: only `config.json` changes.
+    the profile `px`. Nothing in it moves: only the configuration changes
+    (`config.local.json`, say).
   - **Rename it**: move the directory (`mv ~/.claude-profile-x
     ~/.claude-NAME`, with no session running in it), then:
     - Claude Code records absolute paths inside the profile
@@ -2816,13 +3371,12 @@ Edit the file by hand:
       `$XDG_CONFIG_HOME` when it is set; a dash is written `\x2d`),
       stays behind, and is harmless.
 
-  Either way, rename the profile in `config.json` by hand wherever it
+  Either way, rename the profile by hand in the [configuration](#configuration) (each of
+  the three files that has it) wherever it
   is named: as a key (`profiles`, `configs`, `extra_profiles`) and as a
-  value (`profiles.*.config`, `configs.*.from`, `ignore_profiles`). The
-  profiles made from a config whose `from` is that profile have links
-  into its directory (in `skills/`, `agents/`, `commands/`,
-  `output-styles/`): after a rename, `claude-profile apply` on each
-  brings them to the new place. Scripts that set `CLAUDE_PROFILE` to the
+  value (`profiles.*.config`, `ignore_profiles`), and in the `links` of
+  a config that lead into its directory: after a rename, `claude-profile
+  apply` on each of the config's profiles brings those to the new place. Scripts that set `CLAUDE_PROFILE` to the
   old name, or `CLAUDE_CONFIG_DIR` to the old directory, need changing
   too.
 - **`claude-profile…` is the tool.** A file or link to claude-profile
@@ -2916,11 +3470,9 @@ Edit the file by hand:
     `chromes` always, and `expected_account` and `note` only when
     non-empty.
   - `configs` are the [configs](#configs) a profile can be made from:
-    the two built in (`default`, `clean`) first, then `config.json`'s by
-    name, so the list is never empty. Each is `{"name", "from"}`, both
-    always present; `from` is the base (`clean`, a profile's name, or a
-    directory, written whole). Before launch presets were removed this
-    list held them, each `{"name", "profile"}`.
+    the built-in `clean` first, then the configuration's by
+    name, so the list is never empty. Each is `{"name"}`. Before launch
+    presets were removed this list held them, each `{"name", "profile"}`.
   - Each Chrome has `name`, `kind` (`account` or `purpose`), `account`,
     `dir` (its user-data-dir), `color` (a purpose Chrome's own colour, else
     its account's), `profile_name` (the Chrome profile name
@@ -2973,7 +3525,7 @@ Edit the file by hand:
   Each of `profiles` has `profile`, `account`, `unit` (the slice),
   `present` (the slice exists now), `sessions` (how many run in the
   profile), `suspended` (how many of its sessions are suspended) and the same usage keys and `limits` for the slice as a whole.
-  Each of `chromes` is a Chrome `config.json` names: `name`, `account`,
+  Each of `chromes` is a Chrome the configuration names: `name`, `account`,
   `user_data_dir`, `running`, `pid` (0 when not running), `scope`,
   `usage_from` (`""` when not running), the same usage keys as a session, `sessions` (how many
   running sessions may drive it) and `selected` (how many of them have
@@ -3047,9 +3599,10 @@ Edit the file by hand:
   `missing` (the config gives it and the profile lacks it), `differs`
   (set, defined or linked otherwise, or a connector the config does not
   allow), `extra` (the profile has it and the config does not give it;
-  a failure under an exact config and for a link, a note for an MCP
+  a failure under an exact config and for what the settings files give as
+  `null`, a note for an MCP
   server, nothing for a skill directory of the profile's own) or
-  `unchecked` (no config, or one that cannot be checked).
+  `unchecked` (nothing is managed, or it cannot be checked).
   - Each of `plugins` is `{"id", "marketplace", "version", "state",
     "installed", "config", "skills"}`: `state` is `show --json`'s
     (`enabled`, `disabled`, `installed`), or `absent` for one the config
@@ -3071,7 +3624,8 @@ Edit the file by hand:
     is where the link leads (`""` for a `dir`).
   - Each of `other_differences` is `{"kind", "name", "what"}`, a
     difference `doctor` reports that is about none of the above: `kind`
-    is `settings`, `CLAUDE.md` or `link`, `name` is `doctor`'s name for it
+    is `settings`, `global` (a key of `.claude.json`), `CLAUDE.md`, `link`,
+    `first-run` or `trust`, `name` is `doctor`'s name for it
     (`settings.json model`, `agents/helper.md`), and `what` is
     `doctor`'s words for it.
 - `claude-profile remote status --json --unit UNIT PROFILE` prints one
@@ -3132,7 +3686,7 @@ Code drives through the Claude in Chrome extension. Finding them:
 ### Running Chromes
 
 `claude-chrome` also starts, checks and stops the Chromes named under
-`chromes` in config.json, and guards which browser a session drives. It
+`chromes` in the [configuration](#configuration), and guards which browser a session drives. It
 replaces the dot-claude nested-chrome plugin's `nested_chrome.py`, and reads
 and writes the same records, so it can take over the Python's Chromes (see
 "Moving from nested_chrome.py" below). Going back is not as simple.
@@ -3140,11 +3694,11 @@ and writes the same records, so it can take over the Python's Chromes (see
 | Command | What it does |
 |---|---|
 | `claude-chrome start [NAME]` | Makes NAME (default: the first of `CLAUDE_CHROMES`, else the session's account Chrome) run and work, grants it to the calling session and prints `deviceId=...`. Exit 0 ready, 1 refused (the message names the fix), 2 NEEDS USER. |
-| `claude-chrome start --purpose PURPOSE [--hosts HOST,...] [--home URL]` | The same for the purpose Chrome the session's account has for PURPOSE, which is added to config.json when the account has none (below). |
+| `claude-chrome start --purpose PURPOSE [--hosts HOST,...] [--home URL]` | The same for the purpose Chrome the session's account has for PURPOSE, which is added to config.local.json when the account has none (below). |
 | `claude-chrome status [NAME]` | The nested display, and each Chrome's process, scope, `deviceId`, `theme: ok\|missing` (`missing (seed colour)` after `start --seed-colour`), host limit, whether this session holds a grant for it, and `profile="..."`, the Chrome profile name `start` gives it. |
 | `claude-chrome check [NAME]` | Validates a running Chrome again and refreshes the grant. |
 | `claude-chrome stop NAME` | Closes the Chrome as its X button does (pages run their unload handlers), then stops what is left. The nested display stays. |
-| `claude-chrome close-chrome [--dir DIR] NAME PID` | What the logout guard unit runs: closes NAME if it is still PID. With `--dir` (as the guard passes it) it needs no config.json entry. |
+| `claude-chrome close-chrome [--dir DIR] NAME PID` | What the logout guard unit runs: closes NAME if it is still PID. With `--dir` (as the guard passes it) it needs no entry in the configuration. |
 | `claude-chrome adopt DIR NAME [--device ID]` | Moves an existing user-data-dir in as the purpose Chrome NAME (moved, not copied: a login used by two copies breaks). |
 | `claude-chrome setup NAME [--forget]` | Shows a running Chrome's setup pages again; `--forget` relearns its `deviceId` after the extension was reinstalled. |
 | `claude-chrome x NAME -- COMMAND...` | Runs COMMAND on the nested display with NAME in front, with the terminal's stdin, stdout and stderr; exits with COMMAND's status. |
@@ -3384,7 +3938,7 @@ claude-chrome start discord              # or: claude-chrome start --purpose dis
   Two accounts' Chromes for one purpose are two browsers with two
   user-data-dirs and two logins to the site.
 - **Added when missing.** When the session's account has no Chrome for the
-  purpose, `start` adds one to `chromes` in config.json and says so
+  purpose, `start` adds one to `chromes` in config.local.json and says so
   (`added discord-claude-example-com to chromes in …`), then starts it. It
   is empty, like every purpose Chrome, so the first start ends in NEEDS
   USER (exit 2): sign its Claude extension in to the session's account and
@@ -3393,7 +3947,7 @@ claude-chrome start discord              # or: claude-chrome start --purpose dis
     for the purpose (the one named, else the first by name), so it has the
     same host limit. `--hosts a.com,b.com` and `--home URL` (only with
     `--purpose`) give its own; they apply only when it is added, and are
-    refused for a Chrome that exists, whose settings are config.json's.
+    refused for a Chrome that exists, whose settings are the configuration's.
     With no such Chrome and no flags it has no host limit and no home.
   - Its `color` is not copied: it has its account's colour, so the two
     accounts' Chromes can be told apart. Its Chrome profile is named after
@@ -3414,7 +3968,7 @@ claude-chrome start discord              # or: claude-chrome start --purpose dis
     add it once, and the second is treated as for a Chrome that exists.
     (claude-profile's commands and your editor do not take that lock: see
     [Configuration](#configuration).) A `hosts` or
-    `home` that config.json would not accept is refused and nothing is
+    `home` that the configuration would not accept is refused and nothing is
     written.
 - **`CLAUDE_CHROMES` still decides.** In a session whose profile lists its
   Chromes, the account's own Chrome for a purpose may be started when the
@@ -3427,7 +3981,7 @@ claude-chrome start discord              # or: claude-chrome start --purpose dis
   `chrome PROFILE CHROME` note a profile that lists another account's
   purpose Chrome, and fail or warn only for an account Chrome.
 - **Upgrading.** A `claude-chrome` or `claude-profile` from before this
-  rejects a config.json in which two Chromes have the same `purpose`
+  rejects a configuration in which two Chromes have the same `purpose`
   (`purpose "discord" is used by both …; there is one Chrome per
   purpose`), so install the new package on every host that shares the
   file before a second account's Chrome is added.
@@ -3549,7 +4103,7 @@ claude-chrome cdp work-dev eval --url-match '^https://portal\.example\.com/' --a
 claude-chrome cdp work-dev eval --tab 3D51... -- '-1 * 2'   # an expression starting with -
 ```
 
-- **Opt-in, per Chrome, in config.json.** The setting is part of the
+- **Opt-in, per Chrome, in the configuration** (`config.local.json`, say)**.** The setting is part of the
   Chrome's setup, like its host limit: every session that uses the Chrome
   sees the same one, and a change needs the Chrome restarted (`stop`, then
   `start`); until then `start` refuses to reuse it. A CDP Chrome is never
@@ -3734,7 +4288,8 @@ The entries:
 #### Moving from nested_chrome.py
 
 claude-chrome finds a Chrome the Python version made by its directory, so
-config.json has to describe each one exactly:
+the [configuration](#configuration) (`config.local.json`, say) has to
+describe each one exactly:
 
 - **Names equal the directory suffixes.** `~/.config/chrome-nested-<name>`
   is the account Chrome `<name>`, a second instance included

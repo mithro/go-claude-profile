@@ -35,20 +35,33 @@ const applyUsage = "apply [--config NAME] [--dry-run] PROFILE"
 // shortDiff is the longest diff doctor prints whole.
 const shortDiff = 20
 
-// resolveConfig works out what the config named name gives a profile now. An
-// unknown name is the caller's mistake.
-func (w *world) resolveConfig(name string) (*configs.Expected, error) {
-	if m := w.cfg.Ambiguous(name); m != nil {
-		return nil, usage.Errorf("%q could be config %s: name one of them", name, strings.Join(m, " or "))
+// resolveFor works out what the profile called name should hold now, were
+// its config configName ("" for the one recorded, if any). An unknown config
+// is the caller's mistake. Nothing is worked out for a profile reserved for
+// Claude Desktop, so that nothing can be compared with it or written to it,
+// whatever the caller has checked.
+func (w *world) resolveFor(name, configName string) (*configs.Expected, error) {
+	if p, ok := profile.Find(w.profiles, name); name == "default" || ok && p.Reserved() {
+		return nil, usage.Errorf("profile %s is %s, and is not managed", name, profile.ReservedNote)
 	}
-	if _, ok := w.cfg.ConfigNamed(name); !ok {
-		return nil, usage.Errorf("no config named %q (configs: %s)", name, strings.Join(w.cfg.ConfigNames(), ", "))
+	if configName != "" {
+		if m := w.cfg.Ambiguous(configName); m != nil {
+			return nil, usage.Errorf("%q could be config %s: name one of them", configName, strings.Join(m, " or "))
+		}
+		if _, ok := w.cfg.ConfigNamed(configName); !ok {
+			return nil, usage.Errorf("no config named %q (configs: %s)", configName, strings.Join(w.cfg.ConfigNames(), ", "))
+		}
 	}
-	lookup := func(name string) (configs.Dir, bool) {
-		p, ok := profile.Find(w.profiles, name)
-		return configs.Dir{Path: p.Dir, GlobalJSON: p.GlobalJSON(w.home)}, ok
+	return configs.Resolve(w.cfg, w.home, name, configName)
+}
+
+// whatOf is what a profile is compared with, for a message: its config, or
+// with none ("") the settings files it lists.
+func whatOf(configName string) string {
+	if configName == "" {
+		return "its settings files"
 	}
-	return configs.Resolve(w.cfg, w.home, lookup, name)
+	return "config " + configName
 }
 
 func dirOf(w *world, p profile.Profile) configs.Dir {
@@ -112,7 +125,7 @@ func accountConnectors(d Deps, w *world, dir configs.Dir, e *configs.Expected) (
 	if trusted, err := configs.TrustedAbove(e, dir, w.cfg.TmpDir); err != nil {
 		return nil, fmt.Errorf("not asked: whether the profile trusts the temp directory %s cannot be told: %w", w.cfg.TmpDir, err)
 	} else if trusted != "" {
-		return nil, fmt.Errorf("not asked: the profile trusts %s, which holds the temp directory %s that claude mcp list is run in, so it would start the profile's own MCP servers; set tmp_dir in config.json to a directory outside it", trusted, w.cfg.TmpDir)
+		return nil, fmt.Errorf("not asked: the profile trusts %s, which holds the temp directory %s that claude mcp list is run in, so it would start the profile's own MCP servers; set tmp_dir in config.local.json to a directory outside it", trusted, w.cfg.TmpDir)
 	}
 	empty, err := os.MkdirTemp(w.cfg.TmpDir, "connectors-")
 	if err != nil {
@@ -166,10 +179,12 @@ type applied struct {
 }
 
 // applyConfig makes the profile in dir what e expects: the files and links
-// first, then the first run and the trusted folders in its .claude.json, then the MCP servers, marketplaces and plugins through Claude
-// Code's own commands, removing the servers and plugins an exact config
-// does not give. Each change is a line on d.Stderr. With dryRun nothing is
-// changed, and each file's diff is printed whole.
+// first, then the first run, the trusted folders and the plain keys in its
+// .claude.json, then the MCP servers, marketplaces and plugins through
+// Claude Code's own commands, removing the servers that must be absent, and
+// the servers and plugins an exact config does not give. Each change is a
+// line on d.Stderr. With dryRun nothing is changed, and each file's diff is
+// printed whole.
 func applyConfig(d Deps, w *world, dir configs.Dir, e *configs.Expected, dryRun bool) (applied, error) {
 	var res applied
 	say := func(format string, a ...any) {
@@ -185,23 +200,32 @@ func applyConfig(d Deps, w *world, dir configs.Dir, e *configs.Expected, dryRun 
 	if unknown != "" {
 		res.failures = append(res.failures, unknown)
 	}
+	changedUnder := false
 	changes, err := configs.ApplyFiles(e, dir.Path, dryRun)
 	for _, c := range changes {
 		res.changes++
 		say("%s: %s", c.Path, c.What)
 		if dryRun {
 			printDiff(d.Stderr, "    ", c.Have, c.Want, -1)
+			if c.Hidden {
+				say("  a value under env changes: (not shown)")
+			}
 		}
 	}
-	switch {
-	case errors.Is(err, configs.ErrInTheWay):
-		res.failures = append(res.failures, err.Error()+" (nothing is made or replaced there: move it away, or make the directory the profile's own)")
-	case err != nil:
-		return res, err
+	for _, err := range joined(err) {
+		switch {
+		case errors.Is(err, configs.ErrInTheWay):
+			res.failures = append(res.failures, err.Error()+" (nothing is made or replaced there: move it away, or make the directory the profile's own)")
+		case errors.Is(err, configs.ErrChangedUnder):
+			changedUnder = true
+			res.failures = append(res.failures, err.Error())
+		default:
+			return res, err
+		}
 	}
 
-	// The two things Claude Code has no command for. The commands below
-	// rewrite .claude.json too, and keep what they find in it.
+	// What Claude Code has no command for. The commands below rewrite
+	// .claude.json too, and keep what they find in it.
 	marks, err := configs.ApplyGlobal(e, dir, dryRun)
 	for _, c := range marks {
 		res.changes++
@@ -259,6 +283,9 @@ func applyConfig(d Deps, w *world, dir configs.Dir, e *configs.Expected, dryRun 
 	sharedFile := sharedFiles(dir)
 	shared := sharedFile != ""
 	for _, name := range slices.Sorted(maps.Keys(e.MCP)) {
+		if e.MCP[name] == nil {
+			continue // it must be absent: removed below
+		}
 		got, ok := have[name]
 		if ok && configs.Equal(got, e.MCP[name]) {
 			continue
@@ -278,35 +305,37 @@ func applyConfig(d Deps, w *world, dir configs.Dir, e *configs.Expected, dryRun 
 		}
 		run("MCP server "+name+": added", bytes.NewReader(def), name, "mcp", "add-json", "--scope", "user", name, "-")
 	}
-	// An exact config's extras go: the user-scope servers of .claude.json
-	// only. A claude.ai connector is not among them (claude_ai governs
-	// those), nor a project's server.
+	// The servers that must be absent go, and an exact config's extras: the
+	// user-scope servers of .claude.json only. A claude.ai connector is not
+	// among them (claude_ai governs those), nor a project's server.
 	// Each definition is kept first, in a 0600 file of the profile's, so
 	// that a server can be put back; it is never printed (it can hold a
 	// token). A dry run keeps nothing.
-	if e.Exact {
-		extra := map[string]any{}
-		for name, def := range have {
-			if _, given := e.MCP[name]; !given {
-				extra[name] = def
-			}
+	gone := map[string]any{}
+	for name, def := range have {
+		if want, given := e.MCP[name]; given && want == nil || !given && e.Exact {
+			gone[name] = def
 		}
-		kept, keepErr := filepath.Join(dir.Path, configs.MCPKeptFile), error(nil)
-		if len(extra) > 0 && !shared && !dryRun {
-			kept, keepErr = configs.KeepMCP(dir.Path, extra)
-		}
-		for _, name := range slices.Sorted(maps.Keys(extra)) {
-			switch {
-			case shared:
-				res.changes++
-				res.failures = append(res.failures, fmt.Sprintf("MCP server %s: not removed, %s is a link to a file other profiles use", name, sharedFile))
-			case keepErr != nil:
-				res.changes++
-				res.failures = append(res.failures, fmt.Sprintf("MCP server %s: not removed, its definition could not be kept first: %v", name, keepErr))
-			default:
-				run("MCP server "+name+": removed, the config does not give it; its definition is kept in "+kept+" (claude mcp add-json --scope user "+name+" puts it back from there)",
-					nil, name, "mcp", "remove", "--scope", "user", name)
+	}
+	kept, keepErr := filepath.Join(dir.Path, configs.MCPKeptFile), error(nil)
+	if len(gone) > 0 && !shared && !dryRun {
+		kept, keepErr = configs.KeepMCP(dir.Path, gone)
+	}
+	for _, name := range slices.Sorted(maps.Keys(gone)) {
+		switch {
+		case shared:
+			res.changes++
+			res.failures = append(res.failures, fmt.Sprintf("MCP server %s: not removed, %s is a link to a file other profiles use", name, sharedFile))
+		case keepErr != nil:
+			res.changes++
+			res.failures = append(res.failures, fmt.Sprintf("MCP server %s: not removed, its definition could not be kept first: %v", name, keepErr))
+		default:
+			why := "the config does not give it"
+			if _, given := e.MCP[name]; given {
+				why = e.Global.Source([]string{"mcpServers", name}) + " gives it as null"
 			}
+			run("MCP server "+name+": removed, "+why+"; its definition is kept in "+kept+" (claude mcp add-json --scope user "+name+" puts it back from there)",
+				nil, name, "mcp", "remove", "--scope", "user", name)
 		}
 	}
 
@@ -382,22 +411,40 @@ func applyConfig(d Deps, w *world, dir configs.Dir, e *configs.Expected, dryRun 
 				nil, p.ID, "plugin", "uninstall", p.ID, "--scope", "user", "--keep-data")
 		}
 	}
-	if dryRun {
+	// A settings.json the first pass left alone is left to the next apply,
+	// which keeps the file it replaces.
+	if dryRun || changedUnder {
 		return res, nil
 	}
-	// Claude Code's commands write settings.json themselves. What they
-	// write is what the config expects (the marketplace and the plugin's
-	// entry); if one wrote anything else, the file is put right again.
-	// Nothing is kept of what this pass replaces: the file the first pass
-	// kept is the user's own.
+	// Claude Code's commands write settings.json themselves. If one changed
+	// a managed key, that key is put right again. Nothing is kept of what
+	// this pass replaces: the file the first pass kept is the user's own.
 	again, err := configs.Reapply(e, dir.Path)
 	for _, c := range again {
 		say("%s: %s, after Claude Code changed it", c.Path, c.What)
 	}
-	if err != nil && !errors.Is(err, configs.ErrInTheWay) {
-		return res, err
+	for _, err := range joined(err) {
+		switch {
+		case errors.Is(err, configs.ErrInTheWay): // said already
+		case errors.Is(err, configs.ErrChangedUnder):
+			res.failures = append(res.failures, err.Error())
+		default:
+			return res, err
+		}
 	}
 	return res, nil
+}
+
+// joined is the errors errors.Join made err of, err itself when it is one
+// alone, and none for nil.
+func joined(err error) []error {
+	if j, ok := err.(interface{ Unwrap() []error }); ok {
+		return j.Unwrap()
+	}
+	if err == nil {
+		return nil
+	}
+	return []error{err}
 }
 
 // printDiff prints the line diff of have against want, each line after
@@ -437,33 +484,32 @@ func cmdApply(args []string, d Deps) int {
 	if err != nil {
 		return fail(d, err)
 	}
-	// Either spelling of the profile's entry in config.json, and of a
-	// config's name: recorded as config.json has it.
+	if p.Reserved() {
+		return fail(d, w.reserved(p, "changes nothing"))
+	}
+	// Either spelling of the profile's entry in the configuration, and of a
+	// config's name: recorded as the configuration has it. With no config
+	// named and none recorded, name is "": the profile is brought to the
+	// files it lists, and nothing is recorded.
 	recorded := w.cfg.ProfileConf(p.Name).Config
 	name := cmp.Or(w.cfg.ConfigKey(*configName), recorded)
-	// The account the profile is for, as new works it out: config.json's
-	// for the profile, else the config's.
-	tmpl, _ := w.cfg.ConfigNamed(name)
+	// The account the profile is for, as new works it out: the
+	// configuration's for the profile, else the config's.
+	tmpl, _ := w.cfg.ConfigNamed(cmp.Or(name, w.cfg.ListsFor(p.Name, "").Config))
 	account := cmp.Or(w.cfg.ProfileConf(p.Name).Account, tmpl.Account)
-	switch {
-	case p.Reserved():
-		return fail(d, w.reserved(p, "changes nothing"))
-	case p.Account == "":
+	if p.Account == "" {
 		login := "claude auth login"
 		if account != "" {
 			login += " --claudeai --email " + account
 		}
 		return fail(d, usage.Errorf("profile %s is not logged in: log it in first (CLAUDE_CONFIG_DIR=%s %s)", p.Name, p.Dir, login))
 	}
-	if name == "" {
-		return fail(d, usage.Errorf("profile %s has no config recorded: name one with --config (configs: %s)", p.Name, strings.Join(w.cfg.ConfigNames(), ", ")))
-	}
-	e, err := w.resolveConfig(name)
+	e, err := w.resolveFor(p.Name, name)
 	if err != nil {
 		return fail(d, err)
 	}
-	if ownBase(e, p) {
-		return fail(d, usage.Errorf("config %s is made from profile %s itself: a profile cannot be brought to its own state", name, p.Name))
+	if e.Unmanaged {
+		return fail(d, usage.Errorf("profile %s has no config recorded: name one with --config (configs: %s)", p.Name, strings.Join(w.cfg.ConfigNames(), ", ")))
 	}
 	// A profile with no config recorded is one new may have left, and
 	// apply is how it is finished: in the right account only, as new
@@ -478,20 +524,21 @@ func cmdApply(args []string, d Deps) int {
 	if *dryRun {
 		verb = "What would bring"
 	}
-	fmt.Fprintf(d.Stderr, "%s profile %s to config %s:\n", verb, p.Name, name)
+	what := whatOf(e.Config)
+	fmt.Fprintf(d.Stderr, "%s profile %s to %s:\n", verb, p.Name, what)
 	res, err := applyConfig(d, w, dirOf(w, p), e, *dryRun)
 	if err != nil {
 		return fail(d, err)
 	}
 	if *dryRun {
 		if res.changes == 0 && len(res.failures) == 0 {
-			fmt.Fprintf(d.Stdout, "profile %s matches config %s: nothing to do\n", p.Name, name)
+			fmt.Fprintf(d.Stdout, "profile %s matches %s: nothing to do\n", p.Name, what)
 			return exitOK
 		}
 		for _, f := range res.failures {
 			fmt.Fprintf(d.Stderr, "  cannot be done: %s\n", term.Printable(f))
 		}
-		fmt.Fprintf(d.Stdout, "profile %s does not match config %s: %s (nothing was changed)\n", p.Name, name, countOf(res.changes, "change"))
+		fmt.Fprintf(d.Stdout, "profile %s does not match %s: %s (nothing was changed)\n", p.Name, what, countOf(res.changes, "change"))
 		return exitFail
 	}
 	if recorded != name {
@@ -508,28 +555,28 @@ func cmdApply(args []string, d Deps) int {
 			return fail(d, fmt.Errorf("profile %s was changed, but its config could not be recorded: %w", p.Name, err))
 		}
 	}
-	code := reportApplied(d, p.Name, name, res)
+	code := reportApplied(d, p.Name, what, res)
 	if code == exitOK {
 		recordProfile(d, w, p.Name, "")
 	}
 	return code
 }
 
-// reportApplied prints how bringing a profile to a config went, and gives
-// the exit status.
-func reportApplied(d Deps, name, configName string, res applied) int {
+// reportApplied prints how bringing a profile to what (whatOf) went, and
+// gives the exit status.
+func reportApplied(d Deps, name, what string, res applied) int {
 	if len(res.failures) > 0 {
 		for _, f := range res.failures {
 			fmt.Fprintf(d.Stderr, "  FAILED: %s\n", term.Printable(f))
 		}
-		fmt.Fprintf(d.Stderr, "%s: profile %s does not match config %s yet (%s); when the cause is mended, run: %s apply %s\n",
-			toolName, name, configName, countOf(len(res.failures), "failure"), toolName, name)
+		fmt.Fprintf(d.Stderr, "%s: profile %s does not match %s yet (%s); when the cause is mended, run: %s apply %s\n",
+			toolName, name, what, countOf(len(res.failures), "failure"), toolName, name)
 		return exitFail
 	}
 	if res.changes == 0 {
-		fmt.Fprintf(d.Stdout, "profile %s matches config %s: nothing to do\n", name, configName)
+		fmt.Fprintf(d.Stdout, "profile %s matches %s: nothing to do\n", name, what)
 	} else {
-		fmt.Fprintf(d.Stdout, "profile %s now matches config %s (%s)\n", name, configName, countOf(res.changes, "change"))
+		fmt.Fprintf(d.Stdout, "profile %s now matches %s (%s)\n", name, what, countOf(res.changes, "change"))
 	}
 	return exitOK
 }
@@ -576,17 +623,6 @@ func isLink(path string) bool {
 	return err == nil && fi.Mode()&os.ModeSymlink != 0
 }
 
-// ownBase reports whether the config is made from the profile's own
-// directory.
-func ownBase(e *configs.Expected, p profile.Profile) bool {
-	if e.Base == "" {
-		return false
-	}
-	base, err1 := filepath.EvalSymlinks(e.Base)
-	dir, err2 := filepath.EvalSymlinks(p.Dir)
-	return err1 == nil && err2 == nil && base == dir
-}
-
 func countOf(n int, word string) string {
 	if n == 1 {
 		return "1 " + word
@@ -619,7 +655,6 @@ func removeApplied(dir string, e *configs.Expected) {
 			dirs = append(dirs, sub)
 		}
 	}
-	dirs = append(dirs, configs.LinkDirs...)
 	slices.SortFunc(dirs, func(a, b string) int { return len(b) - len(a) })
 	for _, sub := range slices.Compact(dirs) {
 		os.Remove(filepath.Join(dir, sub))
@@ -632,9 +667,6 @@ func onlyApplied(dir string, e *configs.Expected) bool {
 	ours := map[string]bool{"settings.json": true, "CLAUDE.md": true}
 	for link := range e.Links {
 		ours[strings.Split(link, "/")[0]] = true
-	}
-	for _, sub := range configs.LinkDirs {
-		ours[sub] = true
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -663,228 +695,180 @@ func ownDirs(dir, rel string) bool {
 	return true
 }
 
-// doctorConfigs checks every profile with a recorded config against it, and
-// reports the profiles that have none. mode is fail, warn or skip; it
-// returns whether a check failed.
+// doctorConfigs checks every profile that is logged in against its config
+// and the settings files it lists, whether or not it has a config recorded;
+// the profile reserved for Claude Desktop is not looked at. mode is fail, warn or skip;
+// it returns whether a check failed.
 func doctorConfigs(d Deps, w *world, mode string) (failed bool) {
 	if mode == "skip" {
 		return false
 	}
+	names := map[string]bool{}
+	for _, p := range w.profiles {
+		names[p.Name] = !p.Reserved()
+	}
+	for name, conf := range w.cfg.Profiles {
+		if conf.Config == "" && conf.SettingsFiles == nil && conf.GlobalFiles == nil && conf.ClaudeMD == nil || w.cfg.Ignores(name) {
+			continue
+		}
+		// One that is there is checked under its name on disk. One that is
+		// not, or is reserved, has something recorded that has no effect.
+		if p, ok := profile.Find(w.profiles, name); !ok || p.Reserved() {
+			names[name] = true
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(names)) {
+		if names[name] && doctorProfile(d, w, name, mode) {
+			failed = true
+		}
+	}
+	return failed
+}
+
+// notLoggedIn is why doctor and inventory do not check a profile that is
+// not logged in.
+const notLoggedIn = "it is not logged in, so it is not checked; it can be applied only once it is logged in"
+
+// doctorProfile is doctorConfigs for one profile.
+func doctorProfile(d Deps, w *world, name, mode string) (failed bool) {
 	label := "FAIL"
 	if mode == "warn" {
 		label = "warn"
 	}
-	for _, name := range slices.Sorted(maps.Keys(w.cfg.Profiles)) {
-		configName := w.cfg.ProfileConf(name).Config
-		if configName == "" {
-			continue
-		}
-		check := fmt.Sprintf("profile %s config (%s)", name, configName)
-		bad := func(format string, a ...any) {
-			failed = failed || mode == "fail"
-			fmt.Fprintf(d.Stdout, "%s  %s: %s\n", label, check, term.Printable(fmt.Sprintf(format, a...)))
-		}
-		p, ok := profile.Find(w.profiles, name)
-		switch {
-		case !ok:
-			bad("the profile does not exist")
-			continue
-		case p.Reserved():
-			bad("the profile is %s, and has no config", profile.ReservedNote)
-			continue
-		}
-		e, err := w.resolveConfig(configName)
-		if err != nil {
-			bad("%v", err)
-			continue
-		}
-		if ownBase(e, p) {
-			bad("the config is made from this profile itself; give it another with %s apply --config NAME %s", toolName, name)
-			continue
-		}
-		e, unknown, err := forProfile(d, w, dirOf(w, p), e)
-		if err != nil {
-			bad("%v", err)
-			continue
-		}
-		if unknown != "" {
-			fmt.Fprintf(d.Stdout, "note  profile %s: %s\n", name, term.Printable(unknown))
-		}
-		diffs, err := configs.Diff(e, dirOf(w, p))
-		if err != nil {
-			bad("%v", err)
-			continue
-		}
-		var wrong, extra []configs.Difference
-		for _, diff := range diffs {
-			if diff.Mismatch() {
-				wrong = append(wrong, diff)
-			} else {
-				extra = append(extra, diff)
-			}
-		}
-		// apply mends every difference but a plugin it cannot install,
-		// whose line says what does.
-		cannot := 0
-		for _, diff := range wrong {
-			if diff.Kind == configs.KindPluginUnreachable {
-				cannot++
-			}
-		}
-		switch {
-		case len(wrong) == 0:
-			fmt.Fprintf(d.Stdout, "ok    %s\n", check)
-		case cannot == len(wrong):
-			bad("%s, which apply cannot mend: see below", countOf(len(wrong), "difference"))
-		case cannot > 0:
-			bad("%s; to mend, run %s apply %s (%s apply --dry-run %s shows what it would do), which cannot mend %d of them: see below",
-				countOf(len(wrong), "difference"), toolName, name, toolName, name, cannot)
-		default:
-			bad("%s; to mend, run %s apply %s (%s apply --dry-run %s shows what it would do)",
-				countOf(len(wrong), "difference"), toolName, name, toolName, name)
-		}
-		for _, diff := range wrong {
-			fmt.Fprintf(d.Stdout, "      %s\n", term.Printable(diff.Name()+": "+diff.What))
-			printDiff(d.Stdout, "        ", diff.Have, diff.Want, shortDiff)
-		}
-		for _, diff := range extra {
-			fmt.Fprintf(d.Stdout, "note  profile %s: %s\n", name, term.Printable(diff.Name()+" is "+diff.What))
+	check := fmt.Sprintf("profile %s settings files", name)
+	if c := w.cfg.ListsFor(name, "").Config; c != "" {
+		check = fmt.Sprintf("profile %s config (%s)", name, c)
+	}
+	bad := func(format string, a ...any) {
+		failed = mode == "fail"
+		fmt.Fprintf(d.Stdout, "%s  %s: %s\n", label, check, term.Printable(fmt.Sprintf(format, a...)))
+	}
+	note := func(format string, a ...any) {
+		fmt.Fprintf(d.Stdout, "note  profile %s: %s\n", name, term.Printable(fmt.Sprintf(format, a...)))
+	}
+	p, ok := profile.Find(w.profiles, name)
+	switch {
+	case !ok:
+		bad("the profile does not exist")
+		return failed
+	case p.Reserved():
+		bad("the profile is %s, and has no config", profile.ReservedNote)
+		return failed
+	case p.Account == "":
+		// apply refuses it, so there is no command to give yet.
+		note("%s", notLoggedIn)
+		return failed
+	}
+	e, err := w.resolveFor(name, "")
+	if err != nil {
+		// The line names the profile already.
+		bad("%s", strings.TrimPrefix(err.Error(), "profile "+name+": "))
+		return failed
+	}
+	if e.Unmanaged {
+		note("none of its settings files exists, so nothing is checked")
+		return failed
+	}
+	e, unknown, err := forProfile(d, w, dirOf(w, p), e)
+	if err != nil {
+		bad("%v", err)
+		return failed
+	}
+	if unknown != "" {
+		note("%s", unknown)
+	}
+	diffs, err := configs.Diff(e, dirOf(w, p))
+	if err != nil {
+		bad("%v", err)
+		return failed
+	}
+	var wrong, extra []configs.Difference
+	for _, diff := range diffs {
+		if diff.Mismatch() {
+			wrong = append(wrong, diff)
+		} else {
+			extra = append(extra, diff)
 		}
 	}
-	doctorNoConfig(d, w)
+	// apply mends every difference but a plugin it cannot install and a
+	// settings.json it cannot read, whose lines say what does.
+	cannot := 0
+	for _, diff := range wrong {
+		if diff.Kind == configs.KindPluginUnreachable || diff.ByHand {
+			cannot++
+		}
+	}
+	switch {
+	case len(wrong) == 0:
+		fmt.Fprintf(d.Stdout, "ok    %s\n", check)
+	case cannot == len(wrong):
+		bad("%s, which apply cannot mend: see below", countOf(len(wrong), "difference"))
+	case cannot > 0:
+		bad("%s; to mend, run %s apply %s (%s apply --dry-run %s shows what it would do), which cannot mend %d of them: see below",
+			countOf(len(wrong), "difference"), toolName, name, toolName, name, cannot)
+	default:
+		bad("%s; to mend, run %s apply %s (%s apply --dry-run %s shows what it would do)",
+			countOf(len(wrong), "difference"), toolName, name, toolName, name)
+	}
+	// from is the file the expected value is in, where there is one.
+	from := func(diff configs.Difference) string {
+		if diff.Source == "" {
+			return ""
+		}
+		return " (from " + diff.Source + ")"
+	}
+	for _, diff := range wrong {
+		fmt.Fprintf(d.Stdout, "      %s\n", term.Printable(diff.Name()+": "+diff.What+from(diff)))
+		printDiff(d.Stdout, "        ", diff.Have, diff.Want, shortDiff)
+	}
+	for _, diff := range extra {
+		note("%s is %s%s", diff.Name(), diff.What, from(diff))
+	}
 	return failed
 }
 
-// doctorNoConfig reports each profile that has no recorded config (every one
-// made before configs, or by hand): the config it already matches, which one
-// command then records with nothing changed, or else the nearest. These
-// are notes whatever the mode: nothing says what such a profile should
-// hold, so nothing is wrong with it.
-func doctorNoConfig(d Deps, w *world) {
-	// Each config is worked out once, not once for each profile.
-	type resolved struct {
-		name string
-		e    *configs.Expected
-	}
-	var all []resolved
-	for _, name := range w.cfg.ConfigNames() { // default, clean, then config.json's
-		if e, err := w.resolveConfig(name); err == nil {
-			all = append(all, resolved{name, e})
-		}
-	}
-	for _, p := range w.profiles {
-		if p.Reserved() || w.cfg.ProfileConf(p.Name).Config != "" {
-			continue
-		}
-		note := func(format string, a ...any) {
-			fmt.Fprintf(d.Stdout, "note  profile %s has no config recorded, so it is not checked: %s\n",
-				p.Name, term.Printable(fmt.Sprintf(format, a...)))
-		}
-		if p.Account == "" {
-			// apply refuses it, so there is no command to give yet.
-			note("it is not logged in, and can be given one only when it is")
-			continue
-		}
-		var matches []string
-		nearest, fewest := "", 0
-		var failed error
-		for _, s := range all {
-			if ownBase(s.e, p) {
-				continue
-			}
-			// Claude Code is not asked here: only the connectors the
-			// profile has connected to before or denies are known.
-			e, err := s.e.ForProfile(dirOf(w, p), nil)
-			if err != nil {
-				failed = err
-				continue
-			}
-			diffs, err := configs.Diff(e, dirOf(w, p))
-			if err != nil {
-				failed = err
-				continue
-			}
-			wrong := 0
-			for _, diff := range diffs {
-				if diff.Mismatch() {
-					wrong++
-				}
-			}
-			switch {
-			case wrong == 0:
-				matches = append(matches, s.name)
-			case nearest == "" || wrong < fewest:
-				nearest, fewest = s.name, wrong
-			}
-		}
-		switch {
-		case len(matches) == 1:
-			note("it matches %s; record that with %s apply --config %s %s", matches[0], toolName, matches[0], p.Name)
-		case len(matches) > 1:
-			// Which one it should follow from here on is the user's to say.
-			note("it matches %s; record the one it is to keep to with %s apply --config NAME %s",
-				strings.Join(matches, " and "), toolName, p.Name)
-		case nearest != "":
-			note("it matches none, and is nearest to %s (%s); %s apply --dry-run --config %s %s shows them",
-				nearest, countOf(fewest, "difference"), toolName, nearest, p.Name)
-		case failed != nil:
-			note("it cannot be compared with a config: %v", failed)
-		default:
-			note("give it one with %s apply --config NAME %s", toolName, p.Name)
-		}
-	}
-}
-
-// pickerConfigs is what the picker offers a new profile: default first,
-// then clean, then config.json's by name, each with what it is.
+// pickerConfigs is what the picker offers a new profile: clean, then the
+// configuration's configs by name, each with what it carries.
 func pickerConfigs(w *world) []tui.Config {
-	out := []tui.Config{
-		{Name: config.ConfigDefault, About: "your usual: what ~/.claude has"},
-		{Name: config.ConfigClean, About: "nothing but the status line"},
-	}
+	var out []tui.Config
 	for _, name := range w.cfg.ConfigNames() {
-		s, ok := w.cfg.Configs[name]
-		if !ok {
-			continue // a built-in, listed above
-		}
-		from := s.From
-		if s.FromDir() {
-			from = w.tilde(s.From)
-		}
-		about := "from " + from
-		var with []string
-		if n := len(s.Settings); n > 0 {
-			with = append(with, countOf(n, "setting"))
-		}
-		if n := len(s.Plugins); n > 0 {
-			with = append(with, countOf(n, "plugin"))
-		}
-		if s.ClaudeMD != "" {
-			with = append(with, "its own CLAUDE.md")
-		}
-		if n := len(s.Links); n > 0 {
-			with = append(with, countOf(n, "link"))
-		}
-		if c := s.ClaudeAI; c != nil && c.Connectors != nil {
-			if n := len(*c.Connectors); n > 0 {
-				with = append(with, countOf(n, "claude.ai connector"))
-			} else {
-				with = append(with, "no claude.ai connectors")
-			}
-		}
-		if c := s.ClaudeAI; c != nil && c.SyncedPlugins != nil && !*c.SyncedPlugins {
-			with = append(with, "no synced plugins")
-		}
-		if n := len(s.TrustedFolders); n > 0 {
-			with = append(with, countOf(n, "trusted folder"))
-		}
-		if len(with) > 0 {
-			about += ", with " + strings.Join(with, ", ")
-		}
-		if s.Exact {
-			about += ", exact"
-		}
-		out = append(out, tui.Config{Name: name, About: about})
+		out = append(out, tui.Config{Name: name, About: aboutConfig(w, name)})
 	}
 	return out
+}
+
+// aboutConfig says in a few words what the config called name gives a
+// profile beside its settings files.
+func aboutConfig(w *world, name string) string {
+	s, ok := w.cfg.Configs[name]
+	if !ok {
+		return "nothing managed" // clean, the built-in one
+	}
+	var with []string
+	if n := len(s.Plugins); n > 0 {
+		with = append(with, countOf(n, "plugin"))
+	}
+	if n := len(s.Links); n > 0 {
+		with = append(with, countOf(n, "link"))
+	}
+	if c := s.ClaudeAI; c != nil && c.Connectors != nil {
+		if n := len(*c.Connectors); n > 0 {
+			with = append(with, countOf(n, "claude.ai connector"))
+		} else {
+			with = append(with, "no claude.ai connectors")
+		}
+	}
+	if c := s.ClaudeAI; c != nil && c.SyncedPlugins != nil && !*c.SyncedPlugins {
+		with = append(with, "no synced plugins")
+	}
+	if n := len(s.TrustedFolders); n > 0 {
+		with = append(with, countOf(n, "trusted folder"))
+	}
+	if s.Exact {
+		with = append(with, "exact")
+	}
+	if len(with) == 0 {
+		return "its settings files"
+	}
+	return strings.Join(with, ", ")
 }

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -46,16 +47,12 @@ func aboutGlobal(t *testing.T, e *Expected, dir Dir) []string {
 
 func resolveIn(t *testing.T, home, config, name string) *Expected {
 	t.Helper()
-	e, err := Resolve(loadConfig(t, home, config), home, noProfiles, name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return e
+	return resolve(t, loadConfig(t, home, config), home, "work", name)
 }
 
-// The mark follows ~/.claude, whatever the config is made from: the person
+// The mark follows ~/.claude, whatever the config is: the person
 // has seen the screens or has not.
-func TestFirstRunFollowsTheBase(t *testing.T) {
+func TestFirstRunFollowsTheDefaultProfile(t *testing.T) {
 	for text, want := range map[string]bool{
 		`{"hasCompletedOnboarding": true}`:   true,
 		`{"hasCompletedOnboarding": false}`:  false,
@@ -65,13 +62,12 @@ func TestFirstRunFollowsTheBase(t *testing.T) {
 	} {
 		home := newHome(t)
 		mkdir(t, filepath.Join(home, ".claude"))
-		mkdir(t, filepath.Join(home, "base"))
 		if text != "" {
 			write(t, filepath.Join(home, ".claude.json"), text)
 		}
 		dir := profileWith(t, home, `{"oauthAccount": {}}`)
-		for _, name := range []string{"default", "clean", "dir"} {
-			e := resolveIn(t, home, `{"configs": {"dir": {"from": "~/base"}}}`, name)
+		for _, name := range []string{"clean", "own"} {
+			e := resolveIn(t, home, `{"configs": {"own": {}}}`, name)
 			got := aboutGlobal(t, e, dir)
 			if e.FirstRunDone != want || (len(got) == 1) != want {
 				t.Errorf("%s from %q: %v, %q", name, text, e.FirstRunDone, got)
@@ -84,8 +80,8 @@ func TestFirstRunFollowsTheBase(t *testing.T) {
 }
 
 // A ~/.claude.json that cannot be read says nothing of the first run, and
-// does not stop a config that takes nothing else from it.
-func TestFirstRunWithABrokenBaseFile(t *testing.T) {
+// does not stop anything: nothing else is taken from it.
+func TestFirstRunWithABrokenDefaultFile(t *testing.T) {
 	home := newHome(t)
 	write(t, filepath.Join(home, ".claude.json"), `[1]`)
 	if e := resolveIn(t, home, `{}`, "clean"); e.FirstRunDone || !hasNote(e, "first run") {
@@ -115,7 +111,7 @@ func TestTrustedFoldersAreResolved(t *testing.T) {
 		"~/file/in":         "file/in",
 	} {
 		want = filepath.Join(home, want)
-		e := resolveIn(t, home, `{"configs": {"w": {"from": "clean", "trusted_folders": ["`+folder+`", "`+want+`"]}}}`, "w")
+		e := resolveIn(t, home, `{"configs": {"w": {"trusted_folders": ["`+folder+`", "`+want+`"]}}}`, "w")
 		if !slices.Equal(e.Trusted, []string{want}) || len(e.Notes) > 0 {
 			t.Errorf("%s: %q %q, want %s", folder, e.Trusted, e.Notes, want)
 		}
@@ -137,8 +133,8 @@ func TestTrustedFolderThatCannotBeFollowed(t *testing.T) {
 	home := newHome(t)
 	symlink(t, "b", filepath.Join(home, "a"))
 	symlink(t, "a", filepath.Join(home, "b"))
-	cfg := loadConfig(t, home, `{"configs": {"w": {"from": "clean", "trusted_folders": ["~/a/x"]}}}`)
-	if _, err := Resolve(cfg, home, noProfiles, "w"); err == nil || !strings.Contains(err.Error(), "trusted_folders: "+home+"/a/x") {
+	cfg := loadConfig(t, home, `{"configs": {"w": {"trusted_folders": ["~/a/x"]}}}`)
+	if _, err := Resolve(cfg, home, "work", "w"); err == nil || !strings.Contains(err.Error(), "trusted_folders: "+home+"/a/x") {
 		t.Errorf("%v", err)
 	}
 }
@@ -196,8 +192,8 @@ func TestTrustedFolderThatLeadsToTheHomeFolder(t *testing.T) {
 	for _, tc := range []struct{ home, folder string }{
 		{home, "~/self"}, {home, "~/top"}, {home, "~/up"}, {home, "~/roundabout"}, {home, alias}, {alias, home}, {alias, filepath.Dir(home)},
 	} {
-		cfg := loadConfig(t, tc.home, `{"configs": {"w": {"from": "clean", "trusted_folders": ["`+tc.folder+`"]}}}`)
-		if _, err := Resolve(cfg, tc.home, noProfiles, "w"); err == nil || !strings.Contains(err.Error(), "home folder") {
+		cfg := loadConfig(t, tc.home, `{"configs": {"w": {"trusted_folders": ["`+tc.folder+`"]}}}`)
+		if _, err := Resolve(cfg, tc.home, "work", "w"); err == nil || !strings.Contains(err.Error(), "home folder") {
 			t.Errorf("home %s, %s: %v", tc.home, tc.folder, err)
 		}
 	}
@@ -210,7 +206,7 @@ func TestOtherTrustIsNotReported(t *testing.T) {
 	mkdir(t, filepath.Join(home, "a"))
 	dir := profileWith(t, home, `{"projects": {"/other": {"hasTrustDialogAccepted": true}, "`+home+`/a": {"hasTrustDialogAccepted": true}}}`)
 	for _, list := range []string{"", `, "trusted_folders": []`, `, "trusted_folders": ["~/a"]`} {
-		e := resolveIn(t, home, `{"configs": {"w": {"from": "clean", "exact": true`+list+`}}}`, "w")
+		e := resolveIn(t, home, `{"configs": {"w": {"exact": true`+list+`}}}`, "w")
 		if got := aboutGlobal(t, e, dir); len(got) > 0 {
 			t.Errorf("%s: %q", list, got)
 		}
@@ -504,5 +500,206 @@ func TestApplyGlobalGivesUpOnAFileThatKeepsChanging(t *testing.T) {
 	}
 	if read(t, dir.GlobalJSON) != text || exists(dir.GlobalJSON+".lock") {
 		t.Error("written, or the lock is left")
+	}
+}
+
+// One top-level member changes, and no other byte: numbers stay as they
+// are written, and so do the layout and the final newline.
+func TestSetValueTouchesNothingElse(t *testing.T) {
+	const obj = "{\n  \"userID\": \"u\",\n  \"theme\": \"light\",\n  \"n\": 1.0\n}\n"
+	for _, tc := range []struct{ obj, key, value, want string }{
+		{obj, "theme", `"dark"`, "{\n  \"userID\": \"u\",\n  \"theme\": \"dark\",\n  \"n\": 1.0\n}\n"},
+		{obj, "autoUpdates", `false`, "{\n  \"userID\": \"u\",\n  \"theme\": \"light\",\n  \"n\": 1.0,\n  \"autoUpdates\": false\n}\n"},
+		{"{\n\t\"n\": 1.0\n}", "x", `1e2`, "{\n\t\"n\": 1.0,\n\t\"x\": 1e2\n}"},
+		{`{}`, "x", `1`, `{"x": 1}`},
+		{`{"x":null , "y":2}`, "x", `true`, `{"x":true , "y":2}`},
+		{`{"x":{"y":[1.0]},"y":2}`, "x", `"s"`, `{"x":"s","y":2}`},
+		// Only the top level counts, and a name may be written with escapes.
+		{`{"in":{"x":1},"\u0078":2}`, "x", `3`, `{"in":{"x":1},"\u0078":3}`},
+		// Of a key that is there twice, the last counts.
+		{`{"x":1,"x":2}`, "x", `3`, `{"x":1,"x":3}`},
+	} {
+		if got, err := setValue([]byte(tc.obj), tc.key, []byte(tc.value)); err != nil || string(got) != tc.want {
+			t.Errorf("%s: %s = %s: %v\ngot  %s\nwant %s", tc.obj, tc.key, tc.value, err, got, tc.want)
+		}
+	}
+	for _, tc := range []struct{ obj, key, want string }{
+		{obj, "theme", "{\n  \"userID\": \"u\",\n  \"n\": 1.0\n}\n"},
+		{obj, "userID", "{\n  \"theme\": \"light\",\n  \"n\": 1.0\n}\n"},
+		{obj, "n", "{\n  \"userID\": \"u\",\n  \"theme\": \"light\"\n}\n"},
+		{obj, "absent", obj},
+		{`{}`, "x", `{}`},
+		{`{"x":1}`, "x", `{}`},
+		{` { "x" : null } `, "x", ` { } `},
+		{`{"a":1.0 , "x":"}, \"x\"" , "b":1e-400}`, "x", `{"a":1.0 , "b":1e-400}`},
+		{`{"in":{"x":1},"\u0078":[1, {"x": 2}]}`, "x", `{"in":{"x":1}}`},
+		// Every one of a key that is there more than once goes: an earlier
+		// one would count again.
+		{`{"x":1,"a":1.0,"x":2,"x":3,"b":2}`, "x", `{"a":1.0,"b":2}`},
+		{`{"x":1,"x":2}`, "x", `{}`},
+	} {
+		if got, err := removeKey([]byte(tc.obj), tc.key); err != nil || string(got) != tc.want {
+			t.Errorf("%s without %s: %v\ngot  %s\nwant %s", tc.obj, tc.key, err, got, tc.want)
+		}
+	}
+	for _, bad := range []string{``, `[]`, `{"a":1`, `{"a":`, `{"x":1,`, `{"a" 1}`} {
+		if got, err := setValue([]byte(bad), "x", []byte("1")); err == nil {
+			t.Errorf("setValue of %q: %s", bad, got)
+		}
+		if got, err := removeKey([]byte(bad), "x"); err == nil {
+			t.Errorf("removeKey of %q: %s", bad, got)
+		}
+	}
+}
+
+// scalarFiles gives work's config a value for one key of .claude.json, and
+// says of another that it must be absent.
+func scalarFiles() map[string]string {
+	return map[string]string{
+		"config.local.json":             noPlugins["config.local.json"],
+		"configs/base/claude.base.json": `{"theme": "dark<é", "autoUpdates": null, "dotted.name": 2.50}`,
+	}
+}
+
+// A managed key of .claude.json is set, one that must be absent is removed,
+// and every other byte stays, the login's among them.
+func TestApplyGlobalScalars(t *testing.T) {
+	const (
+		login = "  \"oauthAccount\": {\"emailAddress\": \"w@example.com\",   \"n\": 1.0},\n"
+		was   = "{\n  \"theme\": \"light\",\n  \"autoUpdates\": true,\n" + login + "  \"last\": 0.10\n}\n"
+		want  = "{\n  \"theme\": \"dark<é\",\n" + login + "  \"last\": 0.10,\n  \"dotted.name\": 2.50\n}\n"
+		file  = "configs/base/claude.base.json"
+	)
+	e, dir := workProfile(t, scalarFiles(), "", was)
+	diffs := about(t, e, dir, KindGlobal, KindMCP)
+	expect(t, diffs,
+		Difference{Kind: KindGlobal, Key: "autoUpdates", What: "present, and must be absent", Source: file},
+		Difference{Kind: KindGlobal, Key: `dotted\.name`, What: "missing", Source: file},
+		Difference{Kind: KindGlobal, Key: "theme", What: "differs", Source: file})
+	for _, d := range diffs {
+		if !d.Mismatch() || d.Name() != ".claude.json "+d.Key {
+			t.Errorf("%q, a mismatch: %v", d.Name(), d.Mismatch())
+		}
+	}
+	planned, err := ApplyGlobal(e, dir, true)
+	if err != nil || len(planned) != 3 || read(t, dir.GlobalJSON) != was {
+		t.Fatalf("dry run: %v %v", planned, err)
+	}
+	changes, err := ApplyGlobal(e, dir, false)
+	if err != nil || len(changes) != 3 {
+		t.Fatalf("%v %v", changes, err)
+	}
+	if got := read(t, dir.GlobalJSON); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	expect(t, about(t, e, dir, KindGlobal))
+	if again, err := ApplyGlobal(e, dir, false); err != nil || len(again) > 0 {
+		t.Errorf("again: %v %v", again, err)
+	}
+}
+
+// The MCP servers are not the scalar writer's, whatever is there for them.
+func TestApplyGlobalLeavesServersAlone(t *testing.T) {
+	for _, global := range []string{`{}`, `{"mcpServers": {"gone": {"command": "s3cret"}}}`, `{"mcpServers": 1}`} {
+		e, dir := workProfile(t, noPlugins, "", global)
+		expect(t, about(t, e, dir, KindGlobal))
+		if changes, err := ApplyGlobal(e, dir, false); err != nil || len(changes) > 0 || read(t, dir.GlobalJSON) != global {
+			t.Errorf("%s: %v %v", global, changes, err)
+		}
+	}
+}
+
+// What Claude Code writes between the reading and the rename is kept, and
+// the managed keys are set in it.
+func TestApplyGlobalScalarsSeeAnotherWrite(t *testing.T) {
+	e, dir := workProfile(t, scalarFiles(), "", `{"theme":"light","autoUpdates":true}`)
+	n := 0
+	beforeGlobalRename = func() {
+		if n++; n == 1 {
+			write(t, dir.GlobalJSON, `{"theirs":1.0,"autoUpdates":false}`)
+		}
+	}
+	defer func() { beforeGlobalRename = func() {} }()
+	if _, err := ApplyGlobal(e, dir, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, dir.GlobalJSON); n != 2 || got != `{"theirs":1.0,"dotted.name": 2.50,"theme": "dark<é"}` {
+		t.Errorf("%d: %s", n, got)
+	}
+}
+
+// A .claude.json that is a link is another profile's too: nothing is set or
+// removed in it.
+func TestApplyGlobalSharedFile(t *testing.T) {
+	const text = `{"theme": "light", "autoUpdates": true}`
+	e, dir := workProfile(t, scalarFiles(), "", "")
+	other := filepath.Join(filepath.Dir(dir.Path), "other.json")
+	write(t, other, text)
+	symlink(t, other, dir.GlobalJSON)
+	for _, dryRun := range []bool{true, false} {
+		if changes, err := ApplyGlobal(e, dir, dryRun); !errors.Is(err, ErrSharedFile) || len(changes) != 3 {
+			t.Errorf("dry run %v: %v %v", dryRun, changes, err)
+		}
+	}
+	if got := read(t, other); got != text {
+		t.Errorf("written through the link: %s", got)
+	}
+	if fi, err := os.Lstat(dir.GlobalJSON); err != nil || fi.Mode()&fs.ModeSymlink == 0 {
+		t.Errorf("the link was replaced: %v %v", fi, err)
+	}
+}
+
+// RealPath goes through a path as the kernel does: a .. is up from where a
+// link leads, and what is not there does not end it.
+func TestRealPath(t *testing.T) {
+	home := newHome(t) // with no link in it
+	mkdir(t, filepath.Join(home, "d", "sub"))
+	mkdir(t, filepath.Join(home, "e"))
+	write(t, filepath.Join(home, "d", "file"), "")
+	for link, target := range map[string]string{
+		"tofile":   "d/file",
+		"ls":       "d/sub",
+		"abs":      filepath.Join(home, "d", "sub"),
+		"gone":     "no/such",
+		"dl":       "missing",
+		"through":  "dl/a/../b",
+		"up":       "ls/../unreal",
+		"e/chain":  "../e/chain2",
+		"e/chain2": "../ls/../file",
+		"loop":     "loop2",
+		"loop2":    "./loop",
+	} {
+		if err := os.Symlink(target, filepath.Join(home, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for path, want := range map[string]string{
+		"d/file":           "d/file",
+		"d/./sub//":        "d/sub",
+		"d/sub/..":         "d",
+		"":                 "",
+		"tofile":           "d/file",
+		"ls/x":             "d/sub/x",
+		"ls/../file":       "d/file",
+		"abs/../x":         "d/x",
+		"gone":             "no/such",
+		"dl/x/y":           "missing/x/y",
+		"dl/../x":          "x",
+		"through/c":        "missing/b/c",
+		"up":               "d/unreal",
+		"e/chain":          "d/file",
+		"none/a/./b":       "none/a/b",
+		"none/a/../../d/x": "d/x",
+	} {
+		// Not filepath.Join, which would take the .. out.
+		got, err := RealPath(home + "/" + path)
+		if err != nil || got != filepath.Join(home, want) {
+			t.Errorf("RealPath of %s is %s (%v), want %s", path, got, err, want)
+		}
+	}
+	for _, path := range []string{"loop", "loop/x"} {
+		if got, err := RealPath(home + "/" + path); !errors.Is(err, syscall.ELOOP) {
+			t.Errorf("RealPath of %s is %s (%v), want a loop", path, got, err)
+		}
 	}
 }

@@ -306,7 +306,7 @@ func (l *Launcher) report(c Chrome, st *state.State, dev string) error {
 		}
 	}
 	if old, changed := prep.HomeChanged(l.Proc.Args(st.Chrome), c.C.Home); changed {
-		l.warn("%s was started with home %s, and config.json now says %s; it opens the new one when it is next "+
+		l.warn("%s was started with home %s, and the configuration now says %s; it opens the new one when it is next "+
 			"started (claude-chrome stop %s, then start)", c.Name, orNone(old), orNone(c.C.Home), c.Name)
 	}
 	th := l.themeStatus(c)

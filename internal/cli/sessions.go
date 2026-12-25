@@ -16,6 +16,7 @@ import (
 	"github.com/mithro/go-claude-profile/internal/colour"
 	"github.com/mithro/go-claude-profile/internal/config"
 	"github.com/mithro/go-claude-profile/internal/inventory"
+	"github.com/mithro/go-claude-profile/internal/layers"
 	"github.com/mithro/go-claude-profile/internal/profile"
 	"github.com/mithro/go-claude-profile/internal/resume"
 	"github.com/mithro/go-claude-profile/internal/sessions"
@@ -28,7 +29,7 @@ import (
 // use without it.
 func init() {
 	register(command{"sessions", "running, suspended and past sessions: sessions [--profile P] [--state S] [--limit N] [--json]", cmdSessions})
-	register(command{"show", "one profile's Chrome, remote control, plugins, skills and MCP servers: show [--json] PROFILE", cmdShow})
+	register(command{"show", "one profile's Chrome, remote control, plugins, skills and MCP servers: show [--json | --expected | --expected-global] PROFILE", cmdShow})
 	register(command{"chrome", "show or set a profile's default Chrome: chrome PROFILE [CHROME]", cmdChrome})
 	register(command{"settings", "open a profile's settings.json in $EDITOR: settings [--path] PROFILE", cmdSettings})
 	register(command{"resume", "resume a session in its profile, from its directory, by ID, name or generated title: resume [--window here|new] SESSION", cmdResume})
@@ -216,11 +217,16 @@ func cmdShow(args []string, d Deps) int {
 	fs := flag.NewFlagSet("show", flag.ContinueOnError)
 	fs.SetOutput(d.Stderr)
 	asJSON := fs.Bool("json", false, "print JSON")
+	expected := fs.Bool("expected", false, "print the settings.json keys the profile is managed to have, as JSON")
+	expectedGlobal := fs.Bool("expected-global", false, "print the .claude.json keys the profile is managed to have, as JSON")
 	if code, ok := parseFlags(fs, args); !ok {
 		return code
 	}
 	if fs.NArg() != 1 {
-		return fail(d, usage.Errorf("usage: %s show [--json] PROFILE", toolName))
+		return fail(d, usage.Errorf("usage: %s show [--json | --expected | --expected-global] PROFILE", toolName))
+	}
+	if *expected && *expectedGlobal || *asJSON && (*expected || *expectedGlobal) {
+		return fail(d, usage.Errorf("--json, --expected and --expected-global do not go together"))
 	}
 	w, err := load(d)
 	if err != nil {
@@ -229,6 +235,12 @@ func cmdShow(args []string, d Deps) int {
 	p, err := w.lookup(fs.Arg(0))
 	if err != nil {
 		return fail(d, err)
+	}
+	switch {
+	case *expected:
+		return showExpected(d, w, p.Name, layers.Settings)
+	case *expectedGlobal:
+		return showExpected(d, w, p.Name, layers.Global)
 	}
 	installed := installedVersion(d, w, d.Env)
 	counts := sessions.Scan(w.profiles, d.ProcRoot, d.panes()).Count(p.Name, installed)
@@ -354,7 +366,7 @@ func cmdChrome(args []string, d Deps) int {
 			return fail(d, w.reserved(p, "sets no Chrome"))
 		}
 		if _, ok := w.cfg.Chromes[args[1]]; !ok {
-			return fail(d, usage.Errorf("no Chrome named %q in config.json (chromes: %s)", args[1], cmp.Or(strings.Join(w.cfg.ChromeNames(), ", "), "none")))
+			return fail(d, usage.Errorf("no Chrome named %q in the configuration (chromes: %s)", args[1], cmp.Or(strings.Join(w.cfg.ChromeNames(), ", "), "none")))
 		}
 		if has := w.cfg.ProfileChromes(p.Name); len(has) > 0 && has[0] == args[1] {
 			fmt.Fprintf(d.Stderr, "%s is already the default Chrome of %s.\n", args[1], p.Name)
@@ -378,7 +390,7 @@ func cmdChrome(args []string, d Deps) int {
 	running := runningChromes(d, w)
 	chromes := w.cfg.ProfileChromes(p.Name)
 	if len(chromes) == 0 {
-		fmt.Fprintf(d.Stdout, "%s has no Chrome set (chromes in config.json: %s)\n", p.Name, cmp.Or(strings.Join(w.cfg.ChromeNames(), ", "), "none"))
+		fmt.Fprintf(d.Stdout, "%s has no Chrome set (chromes in the configuration: %s)\n", p.Name, cmp.Or(strings.Join(w.cfg.ChromeNames(), ", "), "none"))
 		return exitOK
 	}
 	for i, n := range chromes {

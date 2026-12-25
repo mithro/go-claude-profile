@@ -313,3 +313,30 @@ func TestOwnRowsAtEverySize(t *testing.T) {
 		}
 	}
 }
+
+// With no config the profile starts with, Enter on the account's own
+// profile asks for one, starting on the first; Esc there goes back to the
+// list, as no name was asked for.
+func TestOwnProfileAsksForAConfigWhenThereIsNone(t *testing.T) {
+	own := func() *Model {
+		m := ownModel("")
+		m.Configs = []Config{{Name: "clean"}, {Name: "lean"}}
+		m.StartConfig = func(name, account string) string { return "" }
+		press(m, term.KeyUp)
+		return m
+	}
+	m := own()
+	if s := screen(m); !strings.Contains(s, "choose its config") {
+		t.Errorf("the pane does not say a config is asked for:\n%s", s)
+	}
+	if act := press(m, term.KeyEnter); act.Kind != ActNone || m.mode != modeConfig || m.ssel != 0 {
+		t.Fatalf("Enter: %+v, mode %d, on %d", act, m.mode, m.ssel)
+	}
+	if act := press(m, term.KeyDown, term.KeyEnter); act.Kind != ActNewProfile || act.Name != "me@example.com" || act.Account != "me@example.com" || act.Config != "lean" {
+		t.Errorf("Enter in the chooser: %+v", act)
+	}
+	m = own()
+	if press(m, term.KeyEnter, term.KeyEsc); m.mode != modeMain {
+		t.Errorf("Esc in the chooser: mode %d", m.mode)
+	}
+}

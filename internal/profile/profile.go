@@ -302,8 +302,12 @@ func otherSpellingDir(home, name string) string {
 func OtherSpellingDir(home, name string) string { return otherSpellingDir(home, name) }
 
 // realPath is p with symlinks resolved as far as it exists: the part that
-// does not exist yet is kept as it is written.
+// does not exist yet is kept as it is written. A relative path starts at the
+// working directory, so that it is compared as the place it is.
 func realPath(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		p = abs
+	}
 	p = filepath.Clean(p)
 	rest := ""
 	for at := p; ; {

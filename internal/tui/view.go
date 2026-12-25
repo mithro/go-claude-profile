@@ -711,8 +711,8 @@ func (m *Model) rightPane(w, rows int) []string {
 		text := "Press Enter and type a name. Claude's own login then runs in the new profile, and a session starts in it. " +
 			"Nothing is copied from other profiles."
 		if len(m.Configs) > 0 {
-			text = "Press Enter, type a name, and choose what the profile starts with: your usual config, a clean one, " +
-				"or one from config.json. Claude's own login then runs in the new profile, and a session starts in it. " +
+			text = "Press Enter, type a name, and choose the profile's config: clean, which manages nothing, " +
+				"or one of the configuration's. Claude's own login then runs in the new profile, and a session starts in it. " +
 				"No login, history or session is copied from other profiles."
 		}
 		for _, l := range wrap(text, w-2) {
@@ -843,6 +843,8 @@ func (m *Model) makePane(r Row, w, rows int) []string {
 	from := ""
 	if c := m.startConfig(r.Profile, r.Account); c != "" {
 		from = ", from the config " + c
+	} else if len(m.Configs) > 0 {
+		from = " and choose its config"
 	}
 	para("Press Enter to create it"+from+". Claude's own login then runs in it, for "+r.Account+
 		", and a session starts in it. No login, history or session is copied from other profiles.", dim)
@@ -1177,8 +1179,8 @@ func (m *Model) chromePane(w, rows int) []string {
 	out := []string{m.titleLine(w, ": default Chrome"), strings.Repeat(" ", w)}
 	if len(m.Chromes) == 0 {
 		out = append(out,
-			dim(term.Fit(" config.json has no Chromes. Add one under \"chromes\" (see the README,", w)),
-			dim(term.Fit(" \"Colours and Chromes\"), then choose it here.", w)))
+			dim(term.Fit(" The configuration has no Chromes. Add one under \"chromes\" (see the", w)),
+			dim(term.Fit(" README, \"Colours and Chromes\"), then choose it here.", w)))
 		return pad(out, w, rows)
 	}
 	// name, state and what it is to this profile always; its kind and its
@@ -1248,7 +1250,7 @@ func (m *Model) chromePane(w, rows int) []string {
 	}
 	out = append(out, dim(term.Fit(more, w)),
 		dim(term.Fit(" Enter puts it first in the profile's list", w)),
-		dim(term.Fit(" in config.json. To remove one, or to set", w)),
-		dim(term.Fit(" none, edit that file.", w)))
+		dim(term.Fit(" in config.local.json. To remove one, or to", w)),
+		dim(term.Fit(" set none, edit that file.", w)))
 	return pad(out, w, rows)
 }

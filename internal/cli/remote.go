@@ -541,7 +541,7 @@ func (r *remoteServer) watchdog(strikes int, probe string) int {
 	return exitOK
 }
 
-// refresh brings the profile to its config, updates its plugins, and
+// refresh brings the profile to its settings files, updates its plugins, and
 // starts the server again when it runs an old Claude Code: at once when
 // every session it started is idle, and once it has been out of date for
 // forceAfter whatever they are doing.
@@ -550,8 +550,10 @@ func (r *remoteServer) refresh(forceAfter time.Duration) int {
 		return exitOK
 	}
 	failed := false
-	// A profile with no config recorded has nothing to be brought to.
-	if r.w.cfg.ProfileConf(r.p.Name).Config != "" {
+	// What doctor checks is applied, with a config recorded or without. With
+	// nothing managed there is nothing to bring the profile to; when what it
+	// should hold cannot be worked out, apply says why, and changes nothing.
+	if e, err := r.w.resolveFor(r.p.Name, ""); err != nil || !e.Unmanaged {
 		if cmdApply([]string{r.p.Name}, r.d) != exitOK {
 			failed = true
 		}

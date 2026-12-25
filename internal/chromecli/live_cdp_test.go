@@ -19,7 +19,7 @@ import (
 // about:blank is loaded.
 func TestLiveCDP(t *testing.T) {
 	w := newLive(t)
-	cfg := filepath.Join(w.env["HOME"], ".config", "claude-profile", "config.json")
+	cfg := filepath.Join(w.env["HOME"], ".config", "claude-profile", "config.local.json")
 	if err := os.WriteFile(cfg, []byte(`{"chromes": {"live": {"account": "`+liveAccount+`", "cdp": true}}, "display": {"mode": "xephyr"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -86,9 +86,9 @@ func (f *File) ProfileKey(name string) string {
 }
 
 // ConfigKey is the name of config.json's config that name is, in either
-// spelling; name itself when it is a built-in one or none.
+// spelling; name itself when it is the built-in one or none.
 func (f *File) ConfigKey(name string) string {
-	if name == ConfigDefault || name == ConfigClean {
+	if name == ConfigClean {
 		return name
 	}
 	if key, ok, _ := Lookup(slices.Collect(maps.Keys(f.Configs)), name); ok {

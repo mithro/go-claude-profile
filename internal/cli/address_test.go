@@ -93,6 +93,7 @@ func TestLaunchProfileNamedAfterAccount(t *testing.T) {
 // it is.
 func TestNewProfileNamedAfterAccount(t *testing.T) {
 	f := newFixture(t)
+	f.layer("config.base.json", `{"default_config": "clean"}`)
 	f.profile("default", "desktop@example.com")
 	f.config(`{"link_dir": "~/bin"}`)
 	f.fakeLogin()

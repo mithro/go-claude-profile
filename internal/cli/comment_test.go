@@ -14,7 +14,7 @@ import (
 // writes it, as every write leaves it.
 func (f *fixture) commentFirst() bool {
 	f.t.Helper()
-	data, err := os.ReadFile(filepath.Join(f.home, ".config", "claude-profile", "config.json"))
+	data, err := os.ReadFile(filepath.Join(f.home, ".config", "claude-profile", "config.local.json"))
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -36,7 +36,7 @@ func TestChromeCommandWritesTheComment(t *testing.T) {
 			t.Fatalf("%s: exit %d: %s", body, code, f.errb)
 		}
 		if !f.commentFirst() {
-			data, _ := os.ReadFile(filepath.Join(f.home, ".config", "claude-profile", "config.json"))
+			data, _ := os.ReadFile(filepath.Join(f.home, ".config", "claude-profile", "config.local.json"))
 			t.Errorf("%s became:\n%s", body, data)
 		}
 		// The file with the comment is one the next command reads.
@@ -50,14 +50,14 @@ func TestChromeCommandWritesTheComment(t *testing.T) {
 // is none: that file has the note too. So does one `apply` writes.
 func TestNewAndApplyWriteTheComment(t *testing.T) {
 	f, _, _ := configsFixture(t)
-	path := filepath.Join(f.home, ".config", "claude-profile", "config.json")
+	path := filepath.Join(f.home, ".config", "claude-profile", "config.local.json")
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
 	if code := f.run("claude-profile", "new", "fresh"); code != exitOK {
 		t.Fatalf("new: exit %d: %s", code, f.errb)
 	}
-	if got := f.recordedConfig("fresh"); got != "default" || !f.commentFirst() {
+	if got := f.recordedConfig("fresh"); got != "base" || !f.commentFirst() {
 		data, _ := os.ReadFile(path)
 		t.Errorf("after new (config %q):\n%s", got, data)
 	}
@@ -65,7 +65,7 @@ func TestNewAndApplyWriteTheComment(t *testing.T) {
 	// apply, on a file written by hand without the comment.
 	work := f.profile("work", "w@example.com")
 	f.write(filepath.Join(work, "settings.json"), `{}`, 0o644)
-	f.config(`{"profiles": {"fresh": {"config": "default"}}}`)
+	f.config(`{"profiles": {"fresh": {"config": "base"}}}`)
 	if code := f.run("claude-profile", "apply", "--config", "clean", "work"); code != exitOK {
 		t.Fatalf("apply: exit %d: %s", code, f.errb)
 	}

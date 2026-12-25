@@ -79,7 +79,7 @@ func Build(r Request) (Plan, error) {
 	}
 
 	if r.Profile.Mismatch() {
-		plan.Warnings = append(plan.Warnings, fmt.Sprintf("profile %s is logged in as %s, but config.json expects %s",
+		plan.Warnings = append(plan.Warnings, fmt.Sprintf("profile %s is logged in as %s, but the configuration expects %s",
 			r.Profile.Name, r.Profile.Account, r.Profile.Expected))
 	}
 	claudeArgv := append([]string{r.Claude}, r.Args...)
@@ -127,7 +127,7 @@ func ResolveClaude(configured, pathEnv, home, self string) (string, error) {
 		}
 		where += " or at " + strings.Join(tried, " or ")
 	}
-	return "", fmt.Errorf("no claude other than claude-profile itself %s (set claude_path in config.json)", where)
+	return "", fmt.Errorf("no claude other than claude-profile itself %s (set claude_path in config.local.json)", where)
 }
 
 // IsSelf says whether a path, symlinks resolved, is claude-profile: self

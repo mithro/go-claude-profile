@@ -16,6 +16,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -95,6 +96,10 @@ type Deps struct {
 	Dial func(addr string, timeout time.Duration) error
 	// Now is the time. nil: the clock's.
 	Now func() time.Time
+	// oldFile has load warn, once in a run, of an old configuration file
+	// that is the only one (config.File.OldFileWarning): RunMultiCall sets
+	// it. nil: no warning is given.
+	oldFile *sync.Once
 }
 
 // OSDeps returns the real process's dependencies.
@@ -172,7 +177,7 @@ func envMap(environ []string) map[string]string {
 // launcher: of the profile XXX as claude-XXX, and of the profile it works
 // out under any other name (claude, cc).
 func RunMultiCall(argv0 string, args []string, d Deps) int {
-	d.Argv0 = argv0
+	d.Argv0, d.oldFile = argv0, &sync.Once{}
 	if name := filepath.Base(argv0); !launch.IsToolName(name) {
 		return runLauncher(name, args, d)
 	}
@@ -275,6 +280,9 @@ func load(d Deps) (*world, error) {
 	cfg, err := config.Load(config.Path(d.Env, home), home)
 	if err != nil {
 		return nil, configError{usage.Errorf("%v", err), err}
+	}
+	if warning := cfg.OldFileWarning(); warning != "" && d.oldFile != nil {
+		d.oldFile.Do(func() { warn(d, "%s", warning) })
 	}
 	ps, err := profile.Discover(home, cfg)
 	if err != nil {

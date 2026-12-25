@@ -32,8 +32,8 @@ const colourHelp = "usage: " + toolName + " colour ACCOUNT [VALUE] [--light HEX]
 	"       " + toolName + " colour ACCOUNT --clear\n" + `
 Sets the colour of an account (its email): the colour of its heading in the
 picker and in list, of the status line, and of its Chromes' theme. It is
-written to config.json, as the "color" of the account's entry in "accounts".
-"color" is the same command.
+written to config.local.json, as the "color" of the account's entry in
+"accounts". "color" is the same command.
 
 A colour has three values: light and dark (#rrggbb, for light and for dark
 backgrounds) and xterm (an xterm-256 number, 16 to 255, for terminals).
@@ -159,7 +159,7 @@ func cmdColour(args []string, d Deps) int {
 			return writeJSON(d, accounts)
 		}
 		if len(accounts) == 0 {
-			fmt.Fprintf(d.Stderr, "There are no accounts: no profile is logged in, and config.json has none in accounts.\n")
+			fmt.Fprintf(d.Stderr, "There are no accounts: no profile is logged in, and the configuration has none in accounts.\n")
 		}
 		for i, a := range accounts {
 			if i > 0 {
@@ -186,7 +186,7 @@ func cmdColour(args []string, d Deps) int {
 		return exitOK
 	case *clear:
 		if acct.current == nil {
-			fmt.Fprintf(d.Stderr, "%s has no colour in config.json: nothing was changed.\n", acct.email)
+			fmt.Fprintf(d.Stderr, "%s has no colour in the configuration: nothing was changed.\n", acct.email)
 			return exitOK
 		}
 		if err := config.ClearAccountColour(path, w.home, acct.email); err != nil {
@@ -553,7 +553,7 @@ palette:
 // showColour prints what --show says of an account: where its colour is
 // from, the colour's name when it is a named one, and its values.
 func showColour(d Deps, a accountOut) {
-	head := "colour from config.json"
+	head := "colour from the configuration"
 	if a.ColorSource != config.ColourFromConfig {
 		head = "no colour set; this is the colour reserved for accounts without one"
 	}

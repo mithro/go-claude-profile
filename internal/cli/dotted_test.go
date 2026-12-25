@@ -21,6 +21,7 @@ const (
 // starts Claude in the profile.
 func TestNewDottedProfileAndItsLauncher(t *testing.T) {
 	f := newFixture(t)
+	f.layer("config.base.json", `{"default_config": "clean"}`)
 	f.profile("default", "desktop@example.com")
 	f.profile("platform", "other@example.com") // a name the dotted one starts with
 	f.config(`{"link_dir": "~/bin"}`)

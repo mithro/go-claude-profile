@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -428,13 +429,64 @@ func TestRemoteRefreshNotLoggedIn(t *testing.T) {
 // refresh brings the profile to its config before it looks at the server.
 func TestRemoteRefreshAppliesTheConfig(t *testing.T) {
 	w := newRemoteWorld(t, "2.1.346", "2.1.346", "idle")
-	w.config(`{"configs": {"minimal": {"from": "clean", "settings": {"model": "opus"}}}, "profiles": {"rc": {"config": "minimal"}}}`)
+	w.config(`{"configs": {"minimal": {}}, "profiles": {"rc": {"config": "minimal"}}}`)
+	w.layer("configs/minimal/settings.base.json", `{"model": "opus"}`)
 	if code := w.remote("refresh", "--unit", remoteUnit, "rc"); code != exitOK {
 		t.Fatalf("exit %d: %s", code, w.errb)
 	}
 	data, err := os.ReadFile(filepath.Join(w.dir, "settings.json"))
 	if err != nil || !strings.Contains(string(data), `"opus"`) {
 		t.Errorf("settings.json after refresh: %q, %v", data, err)
+	}
+}
+
+// A profile with no config recorded is brought to the files it lists, as
+// doctor checks it; one with nothing managed is left as it is, and a file
+// that cannot be used fails the run.
+func TestRemoteRefreshWithNoConfigRecorded(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.346", "idle")
+	path := filepath.Join(w.dir, "settings.json")
+	if code := w.remote("refresh", "--unit", remoteUnit, "rc"); code != exitOK || strings.Contains(w.errb.String(), "config") {
+		t.Errorf("nothing managed: exit %d: %s", code, w.errb)
+	}
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Errorf("nothing managed: settings.json: %v", err)
+	}
+	w.layer("configs/rc/settings.base.json", `{"model": "opus"}`)
+	if code := w.remote("refresh", "--unit", remoteUnit, "rc"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, w.errb)
+	}
+	if got := readJSON(t, path)["model"]; got != "opus" {
+		t.Errorf("model = %v", got)
+	}
+	w.layer("configs/rc/settings.base.json", `{"model": `)
+	if code := w.remote("refresh", "--unit", remoteUnit, "rc"); code != exitFail || !strings.Contains(w.errb.String(), "configs/rc/settings.base.json") {
+		t.Errorf("a broken file: exit %d: %s", code, w.errb)
+	}
+}
+
+// The files of configs/base are not the Remote Control profile's: with only
+// those there, doctor has nothing to check it against and refresh nothing to
+// apply, whatever the other profiles get.
+func TestRemoteRefreshAppliesNothingOfBase(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.346", "idle")
+	w.profile("work", "w@example.com")
+	w.layer("configs/base/settings.base.json", `{"model": "opus"}`)
+	w.layer("configs/base/claude.base.json", `{"theme": "dark"}`)
+	w.layer("configs/base/CLAUDE.md", "Be brief.\n")
+	w.run("claude-profile", "doctor")
+	if want := "note  profile rc: none of its settings files exists, so nothing is checked\n"; !strings.Contains(w.out.String(), want) {
+		t.Errorf("doctor does not say %q:\n%s", want, w.out)
+	}
+	if want := "FAIL  profile work settings files"; !strings.Contains(w.out.String(), want) {
+		t.Errorf("doctor does not say %q:\n%s", want, w.out)
+	}
+	before := w.tree(w.dir)
+	if code := w.remote("refresh", "--unit", remoteUnit, "rc"); code != exitOK || strings.Contains(w.errb.String(), "settings files") {
+		t.Errorf("refresh: exit %d: %s", code, w.errb)
+	}
+	if after := w.tree(w.dir); !maps.Equal(before, after) {
+		t.Errorf("refresh changed the profile:\nbefore %q\n after %q", before, after)
 	}
 }
 
@@ -809,7 +861,8 @@ func TestRemoteRefreshForgetsTheVersionOnceUpToDate(t *testing.T) {
 func TestRemoteRefreshGoesOnAfterAFailedStep(t *testing.T) {
 	w := newRemoteWorld(t, "2.1.346", "2.1.339", "idle")
 	// settings.json cannot be written (it is a directory): apply fails.
-	w.config(`{"configs": {"minimal": {"from": "clean", "settings": {"model": "opus"}}}, "profiles": {"rc": {"config": "minimal"}}}`)
+	w.config(`{"configs": {"minimal": {}}, "profiles": {"rc": {"config": "minimal"}}}`)
+	w.layer("configs/minimal/settings.base.json", `{"model": "opus"}`)
 	if err := os.MkdirAll(filepath.Join(w.dir, "settings.json", "in-the-way"), 0o755); err != nil {
 		t.Fatal(err)
 	}

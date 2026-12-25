@@ -190,7 +190,7 @@ func TestBuildMismatchWarning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(plan.Warnings) != 1 || !strings.Contains(plan.Warnings[0], "logged in as w@example.com") {
+	if len(plan.Warnings) != 1 || plan.Warnings[0] != "profile west-corp is logged in as w@example.com, but the configuration expects other@example.com" {
 		t.Errorf("Warnings = %q", plan.Warnings)
 	}
 }
@@ -388,7 +388,7 @@ func TestResolveClaudeSkipsHardLink(t *testing.T) {
 		t.Errorf("ResolveClaude(configured hard link) err = %v, want one naming claude-profile itself", err)
 	}
 	_, err := ResolveClaude("", bin, "", self)
-	if err == nil || err.Error() != "no claude other than claude-profile itself on PATH (set claude_path in config.json)" {
+	if err == nil || err.Error() != "no claude other than claude-profile itself on PATH (set claude_path in config.local.json)" {
 		t.Errorf("ResolveClaude with only claude-profile on PATH err = %v", err)
 	}
 }

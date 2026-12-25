@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/mithro/go-claude-profile/internal/config"
+	"github.com/mithro/go-claude-profile/internal/layers"
 )
 
 // The keys of .claude.json a config sets. Claude Code (2.1.346) shows the
@@ -50,7 +51,7 @@ func trusts(global map[string]any, folder string) bool {
 
 // firstRun takes from the default profile's .claude.json whether the person
 // has been through Claude Code's first-run screens. Nobody else can say it
-// for them, so it is that file whatever the config is made from.
+// for them, so it is that file whatever files the profile lists.
 func (e *Expected) firstRun(globalJSON string) {
 	global, err := readObject(globalJSON)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -68,11 +69,11 @@ func (e *Expected) firstRun(globalJSON string) {
 // no telling where it leads.
 func (e *Expected) trusted(folders []string, home string) error {
 	homes := []string{home}
-	if real, err := realPath(home); err == nil {
+	if real, err := RealPath(home); err == nil {
 		homes = append(homes, real)
 	}
 	for _, folder := range folders {
-		real, err := realPath(folder)
+		real, err := RealPath(folder)
 		if err != nil {
 			return fmt.Errorf("config %s: trusted_folders: %s cannot be followed: %w", e.Config, folder, err)
 		}
@@ -89,14 +90,14 @@ func (e *Expected) trusted(folders []string, home string) error {
 	return nil
 }
 
-// maxLinks is how many links realPath follows, as many as the C library's
+// maxLinks is how many links RealPath follows, as many as the C library's
 // realpath allows: more are taken for a loop.
 const maxLinks = 40
 
-// realPath is the absolute path with every link in it followed, those that
+// RealPath is the absolute path with every link in it followed, those that
 // lead to something that is not there included. What is not there is kept
 // as it is written: it is what the path will be once it is made.
-func realPath(path string) (string, error) {
+func RealPath(path string) (string, error) {
 	at, links := "/", 0
 	for rest := strings.Split(path, "/"); len(rest) > 0; {
 		part := rest[0]
@@ -143,7 +144,7 @@ func TrustedAbove(e *Expected, dir Dir, path string) (string, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", err
 	}
-	at, err := realPath(path)
+	at, err := RealPath(path)
 	if err != nil {
 		return "", err
 	}
@@ -157,10 +158,31 @@ func TrustedAbove(e *Expected, dir Dir, path string) (string, error) {
 	}
 }
 
-// globalDiffs is what a .claude.json object lacks of what the config has
-// in it. Trust the profile has for any other folder is its own, and is not
-// mentioned.
+// globalDrifts is where a .claude.json object does not have a managed
+// top-level key as the listed files give it. The MCP servers are not among
+// them: Claude Code's own commands change those.
+func globalDrifts(e *Expected, global map[string]any) []layers.Drift {
+	if e.Global == nil {
+		return nil
+	}
+	return slices.DeleteFunc(layers.Diff(e.Global, global), func(d layers.Drift) bool { return d.Path[0] == keyServers })
+}
+
+// globalDiffs is how a .claude.json object differs from what is expected of
+// it: the marks it lacks (markDiffs), then its managed keys (globalDrifts).
 func globalDiffs(e *Expected, global map[string]any) []Difference {
+	out := markDiffs(e, global)
+	for _, d := range globalDrifts(e, global) {
+		// No value of .claude.json is shown (layers.Secret).
+		out = append(out, Difference{Kind: KindGlobal, Key: layers.Key(d.Path), What: d.What, Source: d.Source, Drift: d.What, Path: d.Path})
+	}
+	return out
+}
+
+// markDiffs is what a .claude.json object lacks of the first run marked as
+// done and the folders the config has trusted. Trust the profile has for
+// any other folder is its own, and is not mentioned.
+func markDiffs(e *Expected, global map[string]any) []Difference {
 	var out []Difference
 	if e.FirstRunDone && !onboarded(global) {
 		out = append(out, Difference{Kind: KindFirstRun, Key: keyOnboarded, What: "missing (the first launch asks for the theme and shows the security note)"})
@@ -178,13 +200,14 @@ func globalDiffs(e *Expected, global map[string]any) []Difference {
 var ErrSharedFile = errors.New("a link to a file other profiles use")
 
 // ApplyGlobal marks the first run as done in the profile's .claude.json,
-// and the config's folders as trusted there, as far as they are not yet,
+// and the config's folders as trusted there, and sets or removes the
+// managed keys other than the MCP servers, as far as that is not so yet,
 // and returns what it changed. With dryRun it changes nothing and returns
 // what it would change. The file is Claude Code's and holds the account:
-// nothing but those values changes in it, down to the byte, and no text of
-// it is in what is returned. It is written as Claude Code writes it: under
-// its lock, beside the file and renamed over it. One that is not there is
-// not made.
+// nothing but those keys changes in it, down to the byte, and no value of
+// theirs is in what is returned. It is written as Claude Code writes it:
+// under its lock, beside the file and renamed over it. One that is not there
+// is not made.
 func ApplyGlobal(e *Expected, dir Dir, dryRun bool) ([]Change, error) {
 	global, err := readObject(dir.GlobalJSON)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -192,9 +215,16 @@ func ApplyGlobal(e *Expected, dir Dir, dryRun bool) ([]Change, error) {
 	}
 	var out []Change
 	for _, d := range globalDiffs(e, global) {
-		what := "the first run marked as done (" + keyOnboarded + ")"
-		if d.Kind == KindTrust {
+		var what string
+		switch {
+		case d.Kind == KindFirstRun:
+			what = "the first run marked as done (" + keyOnboarded + ")"
+		case d.Kind == KindTrust:
 			what = "the folder " + d.Key + " recorded as trusted"
+		case d.What == layers.Present:
+			what = d.Key + " removed, which " + d.Source + " gives as null"
+		default:
+			what = d.Key + " set as " + d.Source + " gives it"
 		}
 		out = append(out, Change{Path: ".claude.json", What: what})
 	}
@@ -244,8 +274,8 @@ var (
 	afterGlobalLock    = func() {}
 )
 
-// writeGlobal reads the .claude.json at path, sets what e has in it that is
-// missing, and replaces it, if it is still the file that was read and held
+// writeGlobal reads the .claude.json at path, makes what e has in it as it
+// should be, and replaces it, if it is still the file that was read and held
 // says the lock is still this program's.
 func writeGlobal(e *Expected, path string, held func() bool) error {
 	was, err := os.Lstat(path)
@@ -261,7 +291,7 @@ func writeGlobal(e *Expected, path string, held func() bool) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
-	for _, d := range globalDiffs(e, global) {
+	for _, d := range markDiffs(e, global) {
 		keys := []string{keyOnboarded}
 		if d.Kind == KindTrust {
 			keys = []string{keyProjects, d.Key, keyTrusted}
@@ -270,10 +300,22 @@ func writeGlobal(e *Expected, path string, held func() bool) error {
 			return fmt.Errorf("%s: %w", path, err)
 		}
 	}
+	for _, d := range globalDrifts(e, global) {
+		// The drift does not hold the value: it is a secret one.
+		key := d.Path[0]
+		if want := e.Global.Values[key]; want == nil {
+			data, err = removeKey(data, key)
+		} else {
+			data, err = setValue(data, key, compact(want))
+		}
+		if err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+	}
 	if global, err = wholeObject(data); err != nil || len(globalDiffs(e, global)) > 0 {
 		return fmt.Errorf("%s could not be changed as meant, so nothing was written", path)
 	}
-	return replaceIf(path, data, false, func() error {
+	return replaceIf(path, data, newMode, false, false, func() error {
 		beforeGlobalRename()
 		now, err := os.Lstat(path)
 		switch {
@@ -302,68 +344,128 @@ func wholeObject(data []byte) (map[string]any, error) {
 	return v, nil
 }
 
-// setTrue gives the JSON object obj with the value at keys, one inside the
-// other, true: every other byte stays as it is. What is not there is added
-// after the object's last key. A value on the way that is null counts as
-// not there; one that is anything else but an object is an error.
-func setTrue(obj []byte, keys []string) ([]byte, error) {
+// member is one member of a JSON object's text: its name, and where the
+// name starts, and its value starts and ends.
+type member struct {
+	key              string
+	name, start, end int
+}
+
+// members are the members of the JSON object obj, in the order they are
+// written, one that is there twice included. open is just after its opening
+// brace.
+func members(obj []byte) (open int, all []member, err error) {
 	dec := json.NewDecoder(bytes.NewReader(obj))
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
-		return nil, errNotObject
+		return 0, nil, errNotObject
 	}
-	open := int(dec.InputOffset())
-	end, n := open, 0     // after the last value, or the brace
-	start, stop := -1, -1 // the value of keys[0]: the last, if there are two
-	for dec.More() {
+	open = int(dec.InputOffset())
+	for at := open; dec.More(); {
+		// Only white space and a comma are before the name.
+		name := at + bytes.IndexByte(obj[at:], '"')
 		key, err := dec.Token()
 		if err != nil {
-			return nil, err
+			return 0, nil, err
 		}
 		var raw json.RawMessage
 		if err := dec.Decode(&raw); err != nil {
-			return nil, err
+			return 0, nil, err
 		}
-		end, n = int(dec.InputOffset()), n+1
-		if key == keys[0] {
-			start, stop = end-len(raw), end
-		}
+		at = int(dec.InputOffset())
+		all = append(all, member{key: key.(string), name: name, start: at - len(raw), end: at})
+	}
+	if _, err := dec.Token(); err != nil {
+		return 0, nil, errNotObject // cut short
+	}
+	return open, all, nil
+}
+
+// setTrue gives the JSON object obj with the value at keys, one inside the
+// other, true (setAt).
+func setTrue(obj []byte, keys []string) ([]byte, error) {
+	return setAt(obj, keys, []byte("true"))
+}
+
+// setValue gives the JSON object obj with its member key as value, which is
+// JSON (setAt).
+func setValue(obj []byte, key string, value []byte) ([]byte, error) {
+	return setAt(obj, []string{key}, value)
+}
+
+// setAt gives the JSON object obj with value at keys, one inside the other:
+// every other byte stays as it is. What is not there is added after the
+// object's last key. A value on the way that is null counts as not there;
+// one that is anything else but an object is an error.
+func setAt(obj []byte, keys []string, value []byte) ([]byte, error) {
+	open, all, err := members(obj)
+	if err != nil {
+		return nil, err
 	}
 	splice := func(from, to int, text []byte) []byte {
 		return slices.Concat(obj[:from], text, obj[to:])
 	}
-	if start >= 0 && string(obj[start:stop]) != "null" {
-		if len(keys) == 1 {
-			return splice(start, stop, []byte("true")), nil
+	// The last, if there are two.
+	var had *member
+	for i := range all {
+		if all[i].key == keys[0] {
+			had = &all[i]
 		}
-		inner, err := setTrue(obj[start:stop], keys[1:])
+	}
+	if had != nil && len(keys) > 1 && string(obj[had.start:had.end]) != "null" {
+		inner, err := setAt(obj[had.start:had.end], keys[1:], value)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", keys[0], err)
 		}
-		return splice(start, stop, inner), nil
+		return splice(had.start, had.end, inner), nil
 	}
-	val := []byte("true")
 	for _, key := range slices.Backward(keys[1:]) {
-		val = slices.Concat([]byte("{"), quoted(key), []byte(": "), val, []byte("}"))
+		value = slices.Concat([]byte("{"), compact(key), []byte(": "), value, []byte("}"))
 	}
-	if start >= 0 {
-		return splice(start, stop, val), nil
+	if had != nil {
+		return splice(had.start, had.end, value), nil
 	}
 	// Laid out as the first key is.
 	space := obj[open : open+len(obj[open:])-len(bytes.TrimLeft(obj[open:], " \t\r\n"))]
-	text := slices.Concat(quoted(keys[0]), []byte(": "), val)
-	if n > 0 {
-		text = slices.Concat([]byte(","), space, text)
+	text, end := slices.Concat(compact(keys[0]), []byte(": "), value), open
+	if len(all) > 0 {
+		text, end = slices.Concat([]byte(","), space, text), all[len(all)-1].end
 	}
 	return splice(end, end, text), nil
 }
 
-// quoted is s as a JSON string, as Claude Code writes one: < > and & as
-// they are.
-func quoted(s string) []byte {
+// removeKey gives the JSON object obj without its member key, and without
+// the comma and the white space that set the member apart: every other byte
+// stays as it is. Every one goes of a key that is there more than once, as
+// an earlier one would count again.
+func removeKey(obj []byte, key string) ([]byte, error) {
+	for {
+		open, all, err := members(obj)
+		if err != nil {
+			return nil, err
+		}
+		i := slices.IndexFunc(all, func(m member) bool { return m.key == key })
+		var from, to int
+		switch {
+		case i < 0:
+			return obj, nil
+		case i > 0:
+			from, to = all[i-1].end, all[i].end
+		case len(all) > 1:
+			from, to = all[0].name, all[1].name
+		default:
+			from, to = open, all[0].end
+		}
+		obj = slices.Concat(obj[:from], obj[to:])
+	}
+}
+
+// compact is the scalar v as JSON, as Claude Code writes one: < > and & as
+// they are, and a number as it was written.
+func compact(v any) []byte {
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
-	_ = enc.Encode(s)
+	_ = enc.Encode(v)
 	return bytes.TrimSuffix(b.Bytes(), []byte("\n"))
 }
 

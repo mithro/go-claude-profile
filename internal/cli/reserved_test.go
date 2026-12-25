@@ -559,7 +559,7 @@ func TestChromeCommandOnTheReservedProfile(t *testing.T) {
 	const cfg = `{"chromes": {"one": {"account": "me@example.com"}, "two": {"account": "me@example.com"}},
 		"profiles": {"default": {"chromes": ["two"]}}, "link_dir": "/x"}`
 	f.config(cfg)
-	path := filepath.Join(f.home, ".config", "claude-profile", "config.json")
+	path := filepath.Join(f.home, ".config", "claude-profile", "config.local.json")
 	before := f.desktop()
 	// A Chrome that is the default's already, one that is not, and one that
 	// does not exist: nothing is set.
@@ -723,7 +723,7 @@ func TestListAndShowTextSayReserved(t *testing.T) {
 	if code := f.run("claude-profile", "list"); code != exitOK {
 		t.Fatalf("exit %d: %s", code, f.errb)
 	}
-	want := fmt.Sprintf("c@example.com\n  work             %s\nme@example.com\n  default          %s  (reserved for Claude Desktop)\nnot logged in\nconfigs\n  default          from default\n  clean            from clean\n", work, def)
+	want := fmt.Sprintf("c@example.com\n  work             %s\nme@example.com\n  default          %s  (reserved for Claude Desktop)\nnot logged in\nconfigs\n  clean            nothing managed\n", work, def)
 	if f.out.String() != want {
 		t.Errorf("list:\n got %q\nwant %q", f.out.String(), want)
 	}
@@ -813,6 +813,37 @@ func TestAProfileInsideTheReservedDirectoryIsReserved(t *testing.T) {
 			if code := f.run("claude-profile", "list", "--json"); code != exitOK ||
 				strings.Count(f.out.String(), `"reserved": true`) != 2 {
 				t.Errorf("list --json: exit %d, want default and %s reserved:\n%s", code, name, f.out)
+			}
+		})
+	}
+}
+
+// An extra_profiles entry with no whole path is no profile: run in the home
+// folder, one would be Claude Desktop's own files under another name.
+func TestAnExtraProfileWithNoWholePathIsRefused(t *testing.T) {
+	for _, dir := range []string{`null`, `""`, `"."`, `"far/.."`} {
+		t.Run(dir, func(t *testing.T) {
+			f, _ := reservedFixture(t)
+			f.layer("profiles/px/settings.base.json", `{"model": "opus"}`)
+			f.layer("profiles/px/claude.base.json", `{"theme": "dark", "mcpServers": {"srv": {"command": "srv"}}}`)
+			f.config(`{"extra_profiles": {"px": ` + dir + `}}`)
+			t.Chdir(f.home)
+			before := f.tree(f.home)
+			for _, args := range [][]string{{"apply", "px"}, {"list"}, {"run", "--profile", "px"}} {
+				if code := f.run("claude-profile", args...); code != exitUsage || !strings.Contains(f.errb.String(), "extra_profiles.px: ") {
+					t.Errorf("%q: exit %d, want %d and the entry's name: %s", args, code, exitUsage, f.errb)
+				}
+			}
+			if code := f.run("claude-profile", "doctor"); code != exitFail || !strings.Contains(f.out.String(), "extra_profiles.px: ") {
+				t.Errorf("doctor: exit %d:\n%s", code, f.out)
+			}
+			if len(f.runs) != 0 || len(f.execs) != 0 {
+				t.Errorf("ran %q, started %+v", f.runs, f.execs)
+			}
+			// Everything in the home folder: ~/.claude.json byte for byte,
+			// and no settings.json beside it.
+			if !maps.Equal(before, f.tree(f.home)) {
+				t.Error("something in the home folder changed")
 			}
 		})
 	}

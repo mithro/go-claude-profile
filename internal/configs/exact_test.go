@@ -20,13 +20,9 @@ func exactFixture(t *testing.T) fixture {
 func TestResolveExact(t *testing.T) {
 	home := newHome(t)
 	makeBase(t, home, pluginSettings)
-	cfg := loadConfig(t, home, `{"configs": {"strict": {"from": "default", "exact": true}, "loose": {"from": "default"}}}`)
-	for name, want := range map[string]bool{"strict": true, "loose": false, "default": false, "clean": false} {
-		e, err := Resolve(cfg, home, noProfiles, name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if e.Exact != want {
+	cfg := loadConfig(t, home, `{"configs": {"strict": {"exact": true}, "loose": {}}}`)
+	for name, want := range map[string]bool{"strict": true, "loose": false, "base": false, "clean": false} {
+		if e := resolve(t, cfg, home, "work", name); e.Exact != want {
 			t.Errorf("%s: Exact = %v, want %v", name, e.Exact, want)
 		}
 	}

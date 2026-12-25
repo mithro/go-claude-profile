@@ -41,17 +41,18 @@ func cmdDoctor(args []string, d Deps) int {
 	if !slices.Contains([]string{"fail", "warn", "skip"}, *configsMode) {
 		return fail(d, usage.Errorf("--configs is fail, warn or skip, not %q", *configsMode))
 	}
+	d.oldFile = nil // a check of its own, below, says it
 	w, err := load(d)
 	var cerr configError
 	switch {
 	case errors.As(err, &cerr):
-		// A config.json this binary cannot read is a failed check. An
+		// A configuration this binary cannot read is a failed check. An
 		// unknown key means the file was written for a newer claude-profile,
 		// or for an older one that had a key this one has not (the launch
 		// presets and "setups": Upgrading in the README), or is a typo.
-		fmt.Fprintf(d.Stdout, "FAIL  config.json: %v\n", err)
+		fmt.Fprintf(d.Stdout, "FAIL  configuration: %v\n", err)
 		if key, ok := config.UnknownField(err); ok {
-			fmt.Fprintf(d.Stdout, "      config.json uses a key this %s (%s) doesn't know (%q): "+
+			fmt.Fprintf(d.Stdout, "      the configuration uses a key this %s (%s) doesn't know (%q): "+
 				"a newer %s's key, one an older version had (the README's Upgrading section says what replaced it), or a typo; "+
 				"upgrade the package or fix the key\n", toolName, Version, key, toolName)
 		}
@@ -124,6 +125,9 @@ func cmdDoctor(args []string, d Deps) int {
 			w.tilde(f.Dir), f.Reason)
 	}
 	noteOldVersions(d, w)
+	if old := w.cfg.OldFile; old != "" {
+		check(old+" is no longer read", errors.New("move what it holds into config.local.json and settings files (see Configs in the README), then remove it"))
+	}
 	if doctorConfigs(d, w, *configsMode) {
 		failed = true
 	}

@@ -161,7 +161,7 @@ func TestConfigOfAnOlderVersionIsRefused(t *testing.T) {
 			f.profile("work", "w@example.com")
 			f.d.Env["CLAUDE_PROFILE"] = "work"
 			f.config(tc.body)
-			path := filepath.Join(f.home, ".config", "claude-profile", "config.json")
+			path := filepath.Join(f.home, ".config", "claude-profile", "config.local.json")
 			msg := path + `: json: unknown field "` + tc.key + `"`
 			want := "claude-profile: " + msg + "\n"
 			for _, argv := range [][]string{{"claude-ac", "issues"}, {"claude-profile", "run", "--profile", "work"}, {"claude-profile", "list"},
@@ -173,9 +173,9 @@ func TestConfigOfAnOlderVersionIsRefused(t *testing.T) {
 					t.Errorf("%q: started %+v, ran %q", argv, f.execs, f.runs)
 				}
 			}
-			// doctor reports a config.json it cannot load as one of its
+			// doctor reports a configuration it cannot load as one of its
 			// checks, and says the key may be an older version's.
-			if got := f.run("claude-profile", "doctor"); got != exitFail || !strings.Contains(f.out.String(), "FAIL  config.json: "+msg+"\n") ||
+			if got := f.run("claude-profile", "doctor"); got != exitFail || !strings.Contains(f.out.String(), "FAIL  configuration: "+msg+"\n") ||
 				!strings.Contains(f.out.String(), `doesn't know ("`+tc.key+`"): a newer claude-profile's key, one an older version had (the README's Upgrading section`) {
 				t.Errorf("doctor: exit %d, stdout %q", got, f.out.String())
 			}
@@ -224,6 +224,7 @@ func TestFlagsOfOlderVersionsAreRefused(t *testing.T) {
 func bareFixture(t *testing.T) *fixture {
 	t.Helper()
 	f := newFixture(t)
+	f.layer("config.base.json", `{"default_config": "clean"}`)
 	f.profile("home", "me@example.com")
 	f.profile("work", "w@example.com")
 	f.d.Env["CLAUDE_PROFILE"] = "home"

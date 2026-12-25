@@ -110,7 +110,7 @@ func TestCompleteBrokenConfig(t *testing.T) {
 		t.Errorf("names with a broken config: %q", f.out)
 	}
 	f.run("claude-profile", "__complete", "--", "claude-profile", "show", "--")
-	if f.out.String() != "--json\n" {
+	if f.out.String() != "--expected\n--expected-global\n--json\n" {
 		t.Errorf("flags with a broken config: %q", f.out)
 	}
 	if f.errb.Len() != 0 {

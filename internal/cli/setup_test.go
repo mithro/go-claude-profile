@@ -28,7 +28,7 @@ func TestSetupInstallStatusUninstall(t *testing.T) {
 	f.profile("work", "c@example.com")
 	f.profile("home", "h@example.com")
 	f.profile("me@example.com", "me@example.com")
-	f.config(`{"link_dir": "~/bin", "configs": {"proj": {"from": "clean"}, "work": {"from": "clean"}}}`)
+	f.config(`{"link_dir": "~/bin", "configs": {"proj": {}, "work": {}}}`)
 	// What is in link_dir already. Its own: claude-w, which names nothing
 	// now (an earlier version made it for a launch preset), claude-work
 	// and claude-clean, which someone made for the built-in config. Not
@@ -255,7 +255,7 @@ func TestSetupInstallMakesNoLinkFor(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.config(`{"link_dir": "~/sub/bin", "ignore_profiles": ["old"], "extra_profiles": {"alias": "` + filepath.Join(f.root, "alias") + `"},
-		"configs": {"old": {"from": "clean"}, "alias": {"from": "clean"}, "chrome": {"from": "clean"}}}`)
+		"configs": {"old": {}, "alias": {}, "chrome": {}}}`)
 	if code := f.run("claude-profile", "setup", "install"); code != exitOK {
 		t.Fatalf("install: exit %d: %s%s", code, f.out, f.errb)
 	}
@@ -504,7 +504,7 @@ func TestSetupInstallLinksBothSpellings(t *testing.T) {
 	f.profile("default", "d@example.com")
 	f.profile("me-example-org", "me@example.org")
 	f.profile("work", "w@example.com")
-	f.config(`{"link_dir": "~/bin", "configs": {"cfg@example.net": {"from": "clean"}}}`)
+	f.config(`{"link_dir": "~/bin", "configs": {"cfg@example.net": {}}}`)
 	if code := f.run("claude-profile", "setup", "install"); code != exitOK {
 		t.Fatalf("install: exit %d: %s%s", code, f.out, f.errb)
 	}

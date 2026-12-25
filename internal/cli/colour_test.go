@@ -15,7 +15,7 @@ import (
 )
 
 func (f *fixture) configPath() string {
-	return filepath.Join(f.home, ".config", "claude-profile", "config.json")
+	return filepath.Join(f.home, ".config", "claude-profile", "config.local.json")
 }
 
 // configText is config.json as it is, "" when there is none.
@@ -104,7 +104,7 @@ func TestColourSetsFromOneValue(t *testing.T) {
 			if f.out.String() != wantOut {
 				t.Errorf("stdout %q, want %q", f.out, wantOut)
 			}
-			for _, want := range []string{"Written to ~/.config/claude-profile/config.json.", "The picker and list show it at once, the status line within half a minute (it caches the answer).\n",
+			for _, want := range []string{"Written to ~/.config/claude-profile/config.local.json.", "The picker and list show it at once, the status line within half a minute (it caches the answer).\n",
 				"A Chrome (this account's: one) takes it at its next start", "(claude-chrome stop NAME, then claude-chrome start NAME; other\nsessions may be using it).\n"} {
 				if !strings.Contains(f.errb.String(), want) {
 					t.Errorf("stderr lacks %q: %s", want, f.errb)
@@ -242,7 +242,7 @@ func TestColourShow(t *testing.T) {
 	f := colourFixture(t)
 	before := f.configText()
 	if code := f.run("claude-profile", "colour", "other@example.com", "--show"); code != exitOK ||
-		f.out.String() != "Other@example.com: colour from config.json\n  xterm  208    \n  light  #eb6834\n  dark   #f07a4a\n" || f.errb.Len() != 0 {
+		f.out.String() != "Other@example.com: colour from the configuration\n  xterm  208    \n  light  #eb6834\n  dark   #f07a4a\n" || f.errb.Len() != 0 {
 		t.Errorf("a configured account: %d %q %q", code, f.out, f.errb)
 	}
 	if code := f.run("claude-profile", "colour", "--show", "me@example.com"); code != exitOK ||
@@ -303,7 +303,7 @@ func TestColourClear(t *testing.T) {
 	}
 	// Nothing to clear: said, and nothing is written.
 	for _, email := range []string{"other@example.com", "me@example.com", "w@example.com", "nobody@example.com"} {
-		if code := f.run("claude-profile", "colour", "--clear", email); code != exitOK || !strings.Contains(f.errb.String(), "has no colour in config.json: nothing was changed.") || f.out.Len() != 0 {
+		if code := f.run("claude-profile", "colour", "--clear", email); code != exitOK || !strings.Contains(f.errb.String(), "has no colour in the configuration: nothing was changed.") || f.out.Len() != 0 {
 			t.Errorf("--clear %s again: %d %q %q", email, code, f.out, f.errb)
 		}
 		if after := f.configText(); after != text {
@@ -681,7 +681,7 @@ func TestColourShowNamesTheColour(t *testing.T) {
 		t.Errorf("set: %q", got)
 	}
 	if code := f.run("claude-profile", "colour", "me@example.com", "--show"); code != exitOK ||
-		f.out.String() != "me@example.com: colour from config.json\n  name   steel-blue\n  xterm  110    \n  light  #3b475e\n  dark   #bac7e3\n" {
+		f.out.String() != "me@example.com: colour from the configuration\n  name   steel-blue\n  xterm  110    \n  light  #3b475e\n  dark   #bac7e3\n" {
 		t.Errorf("--show: %d %q", code, f.out)
 	}
 	if code := f.run("claude-profile", "colour", "me@example.com", "--show", "--json"); code != exitOK || !strings.Contains(f.out.String(), `"color_name": "steel-blue"`) {
@@ -733,7 +733,7 @@ func TestColourShowEveryAccount(t *testing.T) {
 		want = append(want, f.out.String())
 	}
 	text := strings.Join(want, "\n")
-	if !strings.Contains(text, "me@example.com: colour from config.json\n  name   green\n") || !strings.Contains(text, "no colour set") {
+	if !strings.Contains(text, "me@example.com: colour from the configuration\n  name   green\n") || !strings.Contains(text, "no colour set") {
 		t.Fatalf("the accounts one by one: %q", text)
 	}
 	for _, args := range [][]string{{"--show"}, nil, {"--"}, {"--show", "--"}} {
@@ -756,7 +756,10 @@ func TestColourShowEveryAccount(t *testing.T) {
 
 	// No accounts at all: said, and an empty list.
 	e := newFixture(t)
-	if code := e.run("claude-profile", "colour", "--show"); code != exitOK || e.out.Len() != 0 || !strings.Contains(e.errb.String(), "There are no accounts") {
+	if code := e.run("claude-profile", "colour", "--help"); code != exitOK || !strings.Contains(e.out.String()+e.errb.String(), "written to config.local.json, as the \"color\"") {
+		t.Errorf("the help does not name the file written: %d %q %q", code, e.out, e.errb)
+	}
+	if code := e.run("claude-profile", "colour", "--show"); code != exitOK || e.out.Len() != 0 || !strings.Contains(e.errb.String(), "There are no accounts: no profile is logged in, and the configuration has none in accounts.\n") {
 		t.Errorf("no accounts: %d %q %q", code, e.out, e.errb)
 	}
 	if code := e.run("claude-profile", "colour", "--show", "--json"); code != exitOK || strings.TrimSpace(e.out.String()) != "[]" {

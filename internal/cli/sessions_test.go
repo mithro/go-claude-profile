@@ -250,8 +250,11 @@ func TestChromeCommand(t *testing.T) {
 	f := newFixture(t)
 	f.profile("work", "b@example.com")
 	f.config(`{"chromes": {"one": {"account": "b@example.com"}, "two": {"account": "b@example.com"}}, "link_dir": "/x"}`)
-	if code := f.run("claude-profile", "chrome", "work"); code != exitOK || !strings.Contains(f.out.String(), "work has no Chrome set (chromes in config.json: one, two)") {
+	if code := f.run("claude-profile", "chrome", "work"); code != exitOK || !strings.Contains(f.out.String(), "work has no Chrome set (chromes in the configuration: one, two)") {
 		t.Errorf("no Chrome yet: %d %q", code, f.out)
+	}
+	if code := f.run("claude-profile", "chrome", "work", "nope"); code != exitUsage || !strings.Contains(f.errb.String(), `no Chrome named "nope" in the configuration (chromes: one, two)`) {
+		t.Errorf("no such Chrome: %d %q", code, f.errb)
 	}
 	if code := f.run("claude-profile", "chrome", "work", "two"); code != exitOK {
 		t.Fatalf("set: %d %s", code, f.errb)
@@ -263,7 +266,7 @@ func TestChromeCommand(t *testing.T) {
 		t.Errorf("after setting: %d %q", code, f.out)
 	}
 	// Choosing the default again changes nothing, the file included.
-	path := filepath.Join(f.home, ".config", "claude-profile", "config.json")
+	path := filepath.Join(f.home, ".config", "claude-profile", "config.local.json")
 	before, _ := os.ReadFile(path)
 	if err := os.WriteFile(path, append(before, '\n'), 0o644); err != nil {
 		t.Fatal(err)
@@ -283,7 +286,7 @@ func TestChromeCommand(t *testing.T) {
 			t.Errorf("chrome %v: exit %d (%s)", bad, code, f.errb)
 		}
 	}
-	data, _ := os.ReadFile(filepath.Join(f.home, ".config", "claude-profile", "config.json"))
+	data, _ := os.ReadFile(filepath.Join(f.home, ".config", "claude-profile", "config.local.json"))
 	if !strings.Contains(string(data), `"link_dir": "/x"`) {
 		t.Errorf("the rest of config.json was lost:\n%s", data)
 	}
@@ -882,7 +885,7 @@ func TestCreateProfileUnderAnAccountThatIsNoEmail(t *testing.T) {
 	f.d.Run = func(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		return errors.New("login stopped here")
 	}
-	err = createProfile(f.d, w, "fresh", "work", "default")
+	err = createProfile(f.d, w, "fresh", "work", "clean")
 	if err == nil || strings.Contains(err.Error(), "not an email address") || !strings.Contains(err.Error(), "login") {
 		t.Errorf("err = %v, want the login's own failure", err)
 	}

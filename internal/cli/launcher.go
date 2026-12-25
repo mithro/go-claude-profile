@@ -99,7 +99,7 @@ func runLauncher(name string, args []string, d Deps) int {
 		// given one (--account, the picker's group), which is not recorded:
 		// profiles.<name>.account under either spelling of the name.
 		account := cmp.Or(w.cfg.ProfileConf(xxx).Account, tmpl.Account)
-		configName := w.cfg.ConfigKey(xxx) // as config.json spells it
+		configName := w.cfg.ConfigKey(xxx) // as the configuration spells it
 		if p.Account == "" {
 			// What making it leaves when the login fails after Claude
 			// wrote its own files: a profile nobody is logged in to, with
@@ -109,7 +109,7 @@ func runLauncher(name string, args []string, d Deps) int {
 			// login either way: doctor says why. Only oauthAccount is
 			// read, so a profile that authenticates another way (an API
 			// key) looks the same: recording its config stops the warning.
-			warn(d, "profile %s looks unfinished (it is not logged in, and no config is recorded for it): %s (which records profiles.%s.config in config.json; recording it there by hand also stops this warning)",
+			warn(d, "profile %s looks unfinished (it is not logged in, and no config is recorded for it): %s (which records profiles.%s.config in config.local.json; recording it there by hand also stops this warning)",
 				p.Name, howToFinish(p.Dir, configName, p.Name, account), p.Name)
 		} else if wrong := wrongLogin(p, account); wrong != "" {
 			// What new leaves when the logout after a login into the
@@ -129,7 +129,7 @@ func runLauncher(name string, args []string, d Deps) int {
 // log anyone in. After it w holds the new profile.
 func makeNamedProfile(d Deps, w *world, launcher, name string, args []string) error {
 	if w.cfg.Ignores(name) {
-		return usage.Errorf("run as %s: profile %q is in ignore_profiles in config.json", launcher, name)
+		return usage.Errorf("run as %s: profile %q is in ignore_profiles", launcher, name)
 	}
 	if _, ok := w.cfg.ConfigNamed(name); !ok {
 		names := strings.Join(profileNames(usableProfiles(w.profiles)), ", ")
@@ -641,7 +641,7 @@ func cmdNew(args []string, d Deps) int {
 	fs := flag.NewFlagSet("new", flag.ContinueOnError)
 	fs.SetOutput(d.Stderr)
 	account := fs.String("account", "", "the account (email) to log in as")
-	configName := fs.String("config", "", "what the profile starts with: default, clean, or a config in config.json (without it: the config named NAME, clean included, else the one named after its account, else default)")
+	configName := fs.String("config", "", "the config the profile is given: clean, or one of the configuration's (without it: the config named NAME, clean included, else the one named after its account, else default_config)")
 	if code, ok := parseFlags(fs, args); !ok {
 		return code
 	}
@@ -661,7 +661,7 @@ func cmdNew(args []string, d Deps) int {
 		return fail(d, err)
 	}
 	// The picker's "+ new profile" is not checked: its account is one
-	// config.json names, in whatever form it has there.
+	// the configuration names, in whatever form it has there.
 	if *account != "" && !config.ValidAddress(*account) {
 		return fail(d, usage.Errorf("%q is not an email address (--account EMAIL)", *account))
 	}
@@ -692,7 +692,7 @@ func checkNewProfile(w *world, name string) error {
 			name, w.tilde(other), toolName, name)
 	}
 	if w.cfg.Ignores(name) {
-		return usage.Errorf("profile %q is in ignore_profiles in config.json", name)
+		return usage.Errorf("profile %q is in ignore_profiles", name)
 	}
 	dir := filepath.Join(w.home, ".claude-"+name)
 	if _, err := os.Lstat(dir); err == nil {
@@ -711,10 +711,10 @@ func checkNewProfile(w *world, name string) error {
 // It gives the profile the config named configName: the files and links
 // before the login, so that a failure leaves the least behind, and the MCP
 // servers and plugins after it. With no configName it is the config that
-// has the profile's name (a built-in one too), else the one that has its
-// account's address, else the default one (config.StartingConfig). With
-// no account the login is asked for the one
-// config.json already gives the profile (profiles.<name>.account), else
+// has the profile's name (clean too), else the one that has its account's
+// address, else default_config (config.StartingConfig); with none of them
+// it is a usage error. With no account the login is asked for the one the
+// configuration already gives the profile (profiles.<name>.account), else
 // for the config's, which is then recorded as the profile's. A login into
 // another account than the one asked for is an error: wrongAccount.
 // errConfigIncomplete in the error means the profile was
@@ -724,22 +724,30 @@ func createProfile(d Deps, w *world, name, account, configName string) error {
 		return err
 	}
 	if configName == "" {
-		// The built-in configs count, as in the picker's chooser: clean
-		// is the config of a profile called clean. (default cannot be a
-		// profile's name: checkNewProfile.) The account is the one the
-		// login is to be for, as it is known before the config is read:
-		// --account, else profiles.<name>.account.
+		// The built-in config counts, as in the picker's chooser: clean
+		// is the config of a profile called clean. The account is the one
+		// the login is to be for, as it is known before the config is
+		// read: --account, else profiles.<name>.account.
 		configName = w.cfg.StartingConfig(name, cmp.Or(account, w.cfg.ProfileConf(name).Account))
 	}
-	// Either spelling of a config's name: recorded as config.json has it.
+	if configName == "" {
+		return usage.Errorf("no config for profile %s: name one with --config (configs: %s), or set default_config", name, strings.Join(w.cfg.ConfigNames(), ", "))
+	}
+	// Either spelling of a config's name: recorded as the configuration has
+	// it.
 	configName = w.cfg.ConfigKey(configName)
 	// The whole config is worked out before anything is made.
-	e, err := w.resolveConfig(configName)
+	e, err := w.resolveFor(name, configName)
 	if err != nil {
 		return err
 	}
+	// So is what only applying it to a profile would find wrong.
+	dir := filepath.Join(w.home, ".claude-"+name)
+	if _, err := e.ForProfile(configs.Dir{Path: dir, GlobalJSON: filepath.Join(dir, ".claude.json")}, nil); err != nil {
+		return fmt.Errorf("profile %s: %w", name, err)
+	}
 	// record is the account to write down as the profile's: the config's,
-	// and not one the caller asked for. The one config.json already gives
+	// and not one the caller asked for. The one the configuration gives
 	// the profile comes before the config's (it is what doctor compares
 	// the login with) and is written down already.
 	record := ""
@@ -754,8 +762,7 @@ func createProfile(d Deps, w *world, name, account, configName string) error {
 	if err != nil {
 		return err
 	}
-	dir, err := profile.Create(w.home, name)
-	if err != nil {
+	if dir, err = profile.Create(w.home, name); err != nil {
 		return err
 	}
 	finish := howToFinish(dir, configName, name, account)
@@ -828,13 +835,13 @@ func createProfile(d Deps, w *world, name, account, configName string) error {
 // wrongAccount is the end of a new whose login went to another account than
 // the one expected (the owner, 8 December 2026: "After completing a login
 // for a profile, the tool should validate it actually logged into the right
-// account."). Nothing after the login is done: no config.json record, no
+// account."). Nothing after the login is done: no config.local.json record, no
 // MCP servers or plugins, no session. The login is undone with Claude's own
 // logout, in the same directory; the directory stays, as after any login
 // that wrote Claude's files, and the error says what finishes it.
 func wrongAccount(d Deps, claude string, env map[string]string, name, dir, got, account, finish string) error {
 	what := fmt.Sprintf("profile %s logged in as %s, not %s, the account it is for", name, term.Printable(got), account)
-	kept := "nothing is recorded in config.json and its config's MCP servers and plugins are not added"
+	kept := "nothing is recorded in config.local.json and its config's MCP servers and plugins are not added"
 	failed := func(why string) error {
 		return fmt.Errorf("%s: %s, but logging it out %s: log it out yourself with CLAUDE_CONFIG_DIR=%s claude auth logout; %s is left as it is: %s",
 			what, kept, why, dir, dir, finish)
@@ -871,13 +878,18 @@ func wrongLogin(p profile.Profile, account string) string {
 // howToFinish says what finishes a profile that was made in dir and not
 // logged in: new says it of the profile it leaves, and a launcher named
 // after that profile says it again. account is the one the login is for,
-// "" for none.
+// "" for none; configName is "" for a profile that is brought to its
+// settings files with no config recorded.
 func howToFinish(dir, configName, name, account string) string {
+	apply := toolName + " apply "
+	if configName != "" {
+		apply += "--config " + configName + " "
+	}
 	login := "claude auth login"
 	if account != "" {
 		login += " --claudeai --email " + account
 	}
-	return fmt.Sprintf("log it in with CLAUDE_CONFIG_DIR=%s %s, then finish its config with %s apply --config %s %s", dir, login, toolName, configName, name)
+	return fmt.Sprintf("log it in with CLAUDE_CONFIG_DIR=%s %s, then finish its config with %s%s", dir, login, apply, name)
 }
 
 // errConfigIncomplete marks a profile that was made, with part of its config

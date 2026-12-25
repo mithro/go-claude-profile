@@ -92,7 +92,7 @@ func TestLauncherRefusalExitsOne(t *testing.T) {
 func TestCustomizeAndStatus(t *testing.T) {
 	f := newFixture(t)
 	f.launchDeps("")
-	f.write(filepath.Join(f.home, ".config", "claude-profile", "config.json"),
+	f.write(filepath.Join(f.home, ".config", "claude-profile", "config.local.json"),
 		`{"chromes": {"work": {"account": "a@example.com"}}}`)
 	called := false
 	f.d.Launch.Customize = func(l *launcher.Launcher) { called = true }
@@ -110,7 +110,7 @@ func TestCustomizeAndStatus(t *testing.T) {
 func TestConfigWithTheManagedComment(t *testing.T) {
 	f := newFixture(t)
 	f.launchDeps("")
-	path := filepath.Join(f.home, ".config", "claude-profile", "config.json")
+	path := filepath.Join(f.home, ".config", "claude-profile", "config.local.json")
 	f.write(path, `{"_comment": `+strconv.Quote(config.ManagedComment)+`, "chromes": {"work": {"account": "a@example.com"}}}`)
 	if code := Run([]string{"status"}, f.d); code != 0 || !strings.Contains(f.out.String(), "work stopped deviceId=- (not made yet)") {
 		t.Errorf("%d %s %s", code, f.out.String(), f.errb.String())
@@ -127,7 +127,7 @@ func TestConfigWithTheManagedComment(t *testing.T) {
 func TestReservedColourInConfig(t *testing.T) {
 	f := newFixture(t)
 	f.launchDeps("")
-	f.write(filepath.Join(f.home, ".config", "claude-profile", "config.json"),
+	f.write(filepath.Join(f.home, ".config", "claude-profile", "config.local.json"),
 		`{"accounts": [{"email": "grey@example.com", "color": {"light": "#585858", "dark": "#767676", "xterm": 243}}],
 		"chromes": {"work": {"account": "grey@example.com"}}}`)
 	// A config error is a plain failure here, as every other one is: 2
@@ -157,7 +157,7 @@ func TestInterspersed(t *testing.T) {
 func TestCloseChromeDirWithoutConfig(t *testing.T) {
 	f := newFixture(t)
 	f.launchDeps("")
-	f.write(filepath.Join(f.home, ".config", "claude-profile", "config.json"), "{broken")
+	f.write(filepath.Join(f.home, ".config", "claude-profile", "config.local.json"), "{broken")
 	if code := Run([]string{"close-chrome", "work", "123"}, f.d); code != 1 {
 		t.Errorf("without --dir: %d", code)
 	}
@@ -224,7 +224,7 @@ func TestDoctorCommand(t *testing.T) {
 	f := newFixture(t)
 	f.launchDeps("")
 	f.d.Env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=/fake/bus"
-	f.write(filepath.Join(f.home, ".config", "claude-profile", "config.json"), `{"display": {"mode": "vnc"}, "nope": 1}`)
+	f.write(filepath.Join(f.home, ".config", "claude-profile", "config.local.json"), `{"display": {"mode": "vnc"}, "nope": 1}`)
 	e := systest.New(t)
 	e.Missing = []string{"Xtigervnc"}
 	f.d.Launch.Customize = func(l *launcher.Launcher) { l.Exec, l.Disp.Exec = e, e }
@@ -286,7 +286,7 @@ func TestRelativeRuntimeOverrideIsRefused(t *testing.T) {
 				f.launchDeps("")
 				real := filepath.Join(f.home, "real")
 				f.d.Env[state.RuntimeEnv], f.d.Env["XDG_RUNTIME_DIR"] = rel, real
-				f.write(filepath.Join(f.home, ".config", "claude-profile", "config.json"), cfg)
+				f.write(filepath.Join(f.home, ".config", "claude-profile", "config.local.json"), cfg)
 				f.d.Launch.Customize = func(l *launcher.Launcher) { t.Errorf("%v: a launcher was built", args) }
 				code := Run(args, f.d)
 				msg := f.errb.String()

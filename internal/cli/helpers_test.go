@@ -162,7 +162,20 @@ func (f *fixture) profile(name, email string) string {
 
 func (f *fixture) config(body string) {
 	f.t.Helper()
-	f.write(filepath.Join(f.home, ".config", "claude-profile", "config.json"), body, 0o644)
+	f.write(filepath.Join(f.home, ".config", "claude-profile", "config.local.json"), body, 0o644)
+}
+
+// layerPath is the path of a file in the config directory, given relative to
+// it.
+func (f *fixture) layerPath(path string) string {
+	return filepath.Join(f.home, ".config", "claude-profile", path)
+}
+
+// layer writes a file under the config directory: a settings file a profile
+// lists, say.
+func (f *fixture) layer(path, body string) {
+	f.t.Helper()
+	f.write(f.layerPath(path), body, 0o644)
 }
 
 func (f *fixture) run(argv0 string, args ...string) int {

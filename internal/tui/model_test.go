@@ -496,6 +496,9 @@ func TestChromeChooser(t *testing.T) {
 		!regexp.MustCompile(`disc\s+`+symStopped+` stopped may use\s+purpose\s+a@example.com`).MatchString(s) {
 		t.Errorf("chooser:\n%s", s)
 	}
+	if !regexp.MustCompile(`in config\.local\.json\. To remove one, or to\s.*\n.*set none, edit that file\.`).MatchString(s) {
+		t.Errorf("the chooser does not say which file it writes:\n%s", s)
+	}
 	act := press(m, term.KeyDown, term.KeyEnter)
 	if act.Kind != ActSetChrome || act.Profile != "default" || act.Chrome != "disc" || !act.Stays() {
 		t.Errorf("choose: %+v", act)
@@ -509,7 +512,7 @@ func TestChromeChooser(t *testing.T) {
 	m = testModel("")
 	m.Chromes = nil
 	press(m, '2', 'c')
-	if s := screen(m); !strings.Contains(s, "config.json has no Chromes") {
+	if s := screen(m); !strings.Contains(s, "The configuration has no Chromes") {
 		t.Errorf("no Chromes:\n%s", s)
 	}
 	if act := press(m, term.KeyEnter); act.Kind != ActNone {

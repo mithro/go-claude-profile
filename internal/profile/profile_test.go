@@ -211,6 +211,40 @@ func TestInDesktop(t *testing.T) {
 	}
 }
 
+// A relative path starts at the working directory, so one that lands on
+// Claude Desktop's files from there is as reserved as the whole path.
+func TestInDesktopOfARelativePath(t *testing.T) {
+	home := t.TempDir()
+	mkfile(t, filepath.Join(home, ".claude", "sub", "x"), "")
+	mkfile(t, filepath.Join(home, "far", "x"), "")
+	for _, c := range []struct {
+		cwd, path string
+		in        bool
+	}{
+		{home, "", true},
+		{home, ".", true},
+		{home, ".claude", true},
+		{home, ".claude/not/yet", true},
+		{home, "far", false},
+		{filepath.Join(home, "far"), "..", true},
+		{filepath.Join(home, "far"), "../.claude/sub", true},
+		{filepath.Join(home, "far"), ".", false},
+		{filepath.Join(home, ".claude"), "sub", true},
+	} {
+		t.Chdir(c.cwd)
+		if got := InDesktop(home, c.path); got != c.in {
+			t.Errorf("in %s: InDesktop(%q) = %v, want %v", c.cwd, c.path, got, c.in)
+		}
+		ps, err := Discover(home, &config.File{ExtraProfiles: map[string]string{"px": c.path}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p, ok := Find(ps, "px"); !ok || p.Reserved() != c.in {
+			t.Errorf("in %s: the profile in %q: Reserved() = %v, want %v", c.cwd, c.path, p.Reserved(), c.in)
+		}
+	}
+}
+
 // TestDiscoverNamedAfterAccount: a directory named with its account's
 // address is a profile, and so is one with a dot in its name (issue #90),
 // a copy such as ~/.claude-work.bak included; what merely looks like one

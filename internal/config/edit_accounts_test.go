@@ -150,7 +150,7 @@ func TestClearAccountColour(t *testing.T) {
 func TestSetAccountColourAddsTheAccount(t *testing.T) {
 	const entry = "    {\n      \"email\": \"me@example.com\",\n      \"color\": {\n        \"light\": \"#d75f00\",\n        \"dark\": \"#dd7726\",\n        \"xterm\": 166\n      }\n    }\n"
 	home := t.TempDir()
-	path := filepath.Join(home, ".config", "claude-profile", "config.json")
+	path := filepath.Join(home, ".config", "claude-profile", "config.local.json")
 	if err := SetAccountColour(path, home, " me@example.com ", orange); err != nil {
 		t.Fatal(err)
 	}
@@ -223,14 +223,14 @@ func TestSetAccountColourRefusals(t *testing.T) {
 
 func TestSetAccountColourWritesThroughASymlink(t *testing.T) {
 	home := t.TempDir()
-	real := filepath.Join(home, "dotfiles", "config.json")
+	real := filepath.Join(home, "dotfiles", "config.local.json")
 	if err := os.MkdirAll(filepath.Dir(real), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(real, []byte(`{"accounts": ["a@example.com"]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(home, ".config", "claude-profile", "config.json")
+	path := filepath.Join(home, ".config", "claude-profile", "config.local.json")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}

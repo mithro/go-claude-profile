@@ -63,7 +63,7 @@ func TestSameName(t *testing.T) {
 // configs and ignore_profiles.
 func TestLookupsTakeEitherSpelling(t *testing.T) {
 	f, err := Load(writeConfig(t, `{"profiles": {"me@example.org": {"account": "me@example.org", "config": "work-example-com"}},
-		"configs": {"work-example-com": {"from": "clean"}, "a@b.c": {"from": "clean"}, "a.b@c": {"from": "clean"}},
+		"configs": {"work-example-com": {}, "a@b.c": {}, "a.b@c": {}},
 		"ignore_profiles": ["old@example.org"]}`), "/home/u")
 	if err != nil {
 		t.Fatal(err)
@@ -115,7 +115,7 @@ func TestLookupsTakeEitherSpelling(t *testing.T) {
 func TestLoadRejectsBothSpellings(t *testing.T) {
 	for what, body := range map[string]string{
 		"profiles":       `{"profiles": {"me@example.org": {}, "me-example-org": {}}}`,
-		"configs":        `{"configs": {"me@example.org": {"from": "clean"}, "me-example-org": {"from": "clean"}}}`,
+		"configs":        `{"configs": {"me@example.org": {}, "me-example-org": {}}}`,
 		"extra_profiles": `{"extra_profiles": {"me@example.org": "/a", "me-example-org": "/b"}}`,
 	} {
 		_, err := Load(writeConfig(t, body), "/home/u")
@@ -130,7 +130,7 @@ func TestLoadRejectsBothSpellings(t *testing.T) {
 	// A dotted name without an @ and its dashed look-alike are two names
 	// (issue #90), as profiles and as configs, each found as itself.
 	f, err := Load(writeConfig(t, `{"profiles": {"platform.wafer.space": {"config": "a.b"}, "platform-wafer-space": {"config": "a-b"}},
-		"configs": {"a.b": {"from": "clean"}, "a-b": {"from": "default"}}}`), "/home/u")
+		"configs": {"a.b": {}, "a-b": {}}}`), "/home/u")
 	if err != nil {
 		t.Fatalf("a dotted name and its dashed look-alike: %v", err)
 	}
