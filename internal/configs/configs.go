@@ -320,25 +320,35 @@ var errNotObject = errors.New("not a JSON object")
 // Equal compares two decoded JSON values, as layers.Equal does.
 func Equal(a, b any) bool { return layers.Equal(a, b) }
 
-// secretKeys are the keys of settings.json whose values are not shown in a
-// diff: they can hold tokens.
-var secretKeys = []string{keyEnv}
+// notShown stands in a diff for a value that may be a token.
+const notShown = "(not shown)"
 
-// shownObject is settings as they are put in a diff: without the values
-// that can hold tokens.
+// shownObject is settings as they are put in a diff: without the values that
+// can hold tokens, which layers.Secret tells.
 func shownObject(settings map[string]any) map[string]any {
-	out := maps.Clone(orEmpty(settings))
-	for _, key := range secretKeys {
-		switch vars := out[key].(type) {
-		case nil:
-		case map[string]any:
+	return shownAt(nil, settings)
+}
+
+// shownAt is shownObject for the object at path, which is not secret. Of a
+// secret object the names are shown, and nothing of what they have.
+func shownAt(path []string, object map[string]any) map[string]any {
+	out := map[string]any{}
+	for name, v := range object {
+		at := append(slices.Clip(path), name)
+		entries, isObject := v.(map[string]any)
+		switch secret := layers.Secret(layers.Settings, at); {
+		case v == nil || !secret && !isObject:
+			out[name] = v
+		case !secret:
+			out[name] = shownAt(at, entries)
+		case isObject:
 			hidden := map[string]any{}
-			for name := range vars {
-				hidden[name] = "(not shown)"
+			for entry := range entries {
+				hidden[entry] = notShown
 			}
-			out[key] = hidden
+			out[name] = hidden
 		default:
-			out[key] = "(not shown)"
+			out[name] = notShown
 		}
 	}
 	return out
@@ -917,13 +927,6 @@ func applySettings(e *Expected, path string, dryRun, keep bool) (*Change, error)
 // file: give the path the link leads to.
 func WriteSettings(path string, values map[string]any, fresh fs.FileMode) error {
 	return replaceIf(path, pretty(values), fresh, false, false, func() error { return nil })
-}
-
-func orEmpty(m map[string]any) map[string]any {
-	if m == nil {
-		return map[string]any{}
-	}
-	return m
 }
 
 // replace writes data to path through a temporary file beside it. With

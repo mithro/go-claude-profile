@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/mithro/go-claude-profile/internal/layers"
 )
 
 // expectedFixture has a profile, work, with the config base, whose two
@@ -45,6 +47,34 @@ func TestShowExpected(t *testing.T) {
 	f := expectedFixture(t,
 		`{"model": "opus", "env": {"TOKEN": "s3cret", "GONE": null}, "permissions": {"allow": ["A"]}}`, `{}`)
 	f.shows("--expected", `{"model": "opus", "env": {"TOKEN": "(not shown)", "GONE": null}, "permissions": {"allow": ["A"]}}`)
+}
+
+// An env entry that is an object is hidden whole: the names in it may be
+// secret too.
+func TestShowExpectedEnvEntryIsAnObject(t *testing.T) {
+	f := expectedFixture(t, `{"env": {"TOKEN": {"s3cret-name": "s3cret", "b": ["s3cret"]}, "EMPTY": {}}}`, `{}`)
+	f.shows("--expected", `{"env": {"TOKEN": "(not shown)", "EMPTY": "(not shown)"}}`)
+}
+
+// An env that is no object never gets as far as being shown: the files are
+// refused, and the error has no value in it.
+func TestShowExpectedEnvIsNotAnObject(t *testing.T) {
+	f := expectedFixture(t, `{"env": "s3cret"}`, `{}`)
+	code := f.run("claude-profile", "show", "--expected", "work")
+	if code != exitFail || f.out.Len() != 0 || !strings.Contains(f.errb.String(), "env") || strings.Contains(f.errb.String(), "s3cret") {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, f.out, f.errb)
+	}
+	// Were it to, it would be hidden.
+	if got := redact(layers.Settings, []string{"env"}, "s3cret"); got != notShown {
+		t.Errorf("redact gives %v", got)
+	}
+}
+
+// A dot in an MCP server's name is part of the name, not a way into the
+// definition.
+func TestShowExpectedServerWithADot(t *testing.T) {
+	f := expectedFixture(t, `{}`, `{"mcpServers": {"my.server": {"command": "s3cret", "env": {"TOKEN": "s3cret"}}, "env.x": {"url": "s3cret"}}}`)
+	f.shows("--expected-global", `{"mcpServers": {"my.server": "(not shown)", "env.x": "(not shown)"}}`)
 }
 
 // The output is indented, in key order, ends in a newline and escapes no

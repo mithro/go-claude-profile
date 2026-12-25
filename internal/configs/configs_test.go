@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/mithro/go-claude-profile/internal/config"
+	"github.com/mithro/go-claude-profile/internal/layers"
 )
 
 // ---- helpers ----
@@ -1799,6 +1800,50 @@ func TestShownHidesEnv(t *testing.T) {
 	if strings.Contains(got, "sekrit") || !strings.Contains(got, `"env": "(not shown)"`) || !strings.Contains(got, "opus") {
 		t.Errorf("shownObject = %s", got)
 	}
+}
+
+// What is shown of the settings, for every form an env can have: its names,
+// and whatever is not under it as it is.
+func TestShownObject(t *testing.T) {
+	for in, want := range map[string]string{
+		`{"env": {"A": "s", "B": {"c": "s"}, "C": null, "D": ["s"]}}`: `{"env": {"A": "(not shown)", "B": "(not shown)", "C": "(not shown)", "D": "(not shown)"}}`,
+		`{"env": {}}`:    `{"env": {}}`,
+		`{"env": null}`:  `{"env": null}`,
+		`{"env": ["s"]}`: `{"env": "(not shown)"}`,
+		`{}`:             `{}`,
+		`{"sandbox": {"env": {"A": "x"}, "gone": null}, "ratio": 1.50, "list": [{"env": 1}]}`: `{"sandbox": {"env": {"A": "x"}, "gone": null}, "ratio": 1.50, "list": [{"env": 1}]}`,
+	} {
+		have := object(t, in)
+		if got, want := string(pretty(shownObject(have))), string(pretty(object(t, want))); got != want {
+			t.Errorf("%s is shown as\n%swant\n%s", in, got, want)
+		}
+		if !reflect.DeepEqual(have, object(t, in)) {
+			t.Errorf("%s was changed: %v", in, have)
+		}
+	}
+	if got := string(pretty(shownObject(nil))); got != "{}\n" {
+		t.Errorf("no settings are shown as %q", got)
+	}
+}
+
+// Which keys are hidden is for layers.Secret to say, and nothing else.
+func TestShownObjectHidesWhatIsSecret(t *testing.T) {
+	const settings = `{"env": {"A": 1}, "model": 1, "sandbox": {"network": {"x": 1}}, "hooks": {"Stop": [1]}, "permissions": {"allow": [1]}}`
+	var walk func(path []string, have, shown map[string]any)
+	walk = func(path []string, have, shown map[string]any) {
+		for name, v := range have {
+			at := append(slices.Clone(path), name)
+			if object, ok := v.(map[string]any); ok {
+				walk(at, object, shown[name].(map[string]any))
+				continue
+			}
+			if hidden := shown[name] == "(not shown)"; hidden != layers.Secret(layers.Settings, at) {
+				t.Errorf("%q: hidden %v, secret %v", at, hidden, !hidden)
+			}
+		}
+	}
+	have := object(t, settings)
+	walk(nil, have, shownObject(have))
 }
 
 // A directory named CLAUDE.md is in the way: not moved, not replaced.
