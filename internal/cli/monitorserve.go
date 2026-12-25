@@ -257,6 +257,16 @@ func removeDeadOpenPages(dir, procRoot string) {
 // monitorServe is monitor --serve: the page on a loopback address, behind
 // a token that is new each time, until SIGINT or SIGTERM.
 func monitorServe(d Deps, w *world, read func(noTranscripts bool) monitor.Snapshot, statePath, listen string, noOpen bool) int {
+	return servePage(d, statePath, listen, noOpen, read, func(snap monitor.Snapshot, full bool) page.Page {
+		// The columns as the screen was last left with them, which may
+		// be since the server started.
+		return monitorPage(w, snap, shownColumns(loadMonitorColumns(statePath)), full)
+	})
+}
+
+// servePage serves the page that pageOf makes of each reading read makes:
+// monitor's of this machine, or global-monitor's of several.
+func servePage(d Deps, statePath, listen string, noOpen bool, read func(noTranscripts bool) monitor.Snapshot, pageOf func(snap monitor.Snapshot, full bool) page.Page) int {
 	if err := loopbackListen(listen); err != nil {
 		return fail(d, err)
 	}
@@ -276,9 +286,7 @@ func monitorServe(d Deps, w *world, read func(noTranscripts bool) monitor.Snapsh
 	period := monitorFast
 	handler := &monitorServer{token: token, period: period, now: time.Now, read: read,
 		page: func(snap monitor.Snapshot, full bool) page.Page {
-			// The columns as the screen was last left with them, which
-			// may be since the server started.
-			p := monitorPage(w, snap, shownColumns(loadMonitorColumns(statePath)), full)
+			p := pageOf(snap, full)
 			p.Served, p.Period = true, period
 			return p
 		}}

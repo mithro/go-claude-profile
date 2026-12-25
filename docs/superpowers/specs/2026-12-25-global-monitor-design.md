@@ -275,8 +275,10 @@ One for each remote machine, each on its own: none waits for another.
   say `on <machine>: this screen only looks; act on it there`.
 - A machine's reading arriving redraws the screen; the cursor stays on
   what it was on (the rows' keys).
-- The terminal's title and the tmux window's name say `claude
-  global-monitor`.
+- The terminal's title says `claude global-monitor: …`, with the
+  machines' figures. In tmux the window is named `claude monitor`, as
+  the monitor's is, and given its name back the same way. *(Builder's
+  call, while building: one name to know a monitor's window by.)*
 
 ### The page
 

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -323,5 +324,87 @@ func TestGlobalMonitorUsage(t *testing.T) {
 	f.write(path, `{"machines": [{"name": "a", "port": 22}]}`, 0o644)
 	if code := f.run("claude-profile", "global-monitor", "--once"); code != exitFail || !strings.Contains(f.errb.String(), path) || !strings.Contains(f.errb.String(), "port") {
 		t.Errorf("a bad machines.json: exit %d, stderr %q", code, f.errb)
+	}
+}
+
+// The screen shows every machine's sessions, a machine's reading coming
+// when it comes, and on q ends every link.
+func TestGlobalMonitorScreen(t *testing.T) {
+	f := monitorWorld(t)
+	ssh := withSSH(t, f, map[string]any{"big": otherMachine(t, "big", "remote-one"), "gone": "refused"})
+	p := openTerminal(t)
+	d := f.pickerDeps(p)
+	done := make(chan int, 1)
+	go func() { done <- RunMultiCall("claude-profile", []string{"global-monitor", "big", "gone"}, d) }()
+	stop := make(chan struct{})
+	defer close(stop)
+	for _, want := range []string{"running-one", "remote-one", "big  (1 running", "Connection refused"} {
+		if !p.shown(want, stop) {
+			t.Fatalf("the screen never showed %q:\n%q", want, p.screen())
+		}
+	}
+	if _, err := p.master.WriteString("q"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case code := <-done:
+		if code != exitOK {
+			t.Fatalf("exit %d: %s", code, f.errb)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("q did not end global-monitor")
+	}
+	if !p.shown(pickerGone, stop) {
+		t.Fatalf("the screen was not given back")
+	}
+	screen := p.screen()
+	for _, want := range []string{"claude-profile global-monitor", "testhost  (1 running", "\x1b]2;claude global-monitor: 3 machines"} {
+		if !strings.Contains(screen, want) {
+			t.Errorf("the screen never showed %q", want)
+		}
+	}
+	// Every ssh it started has ended (withSSH's cleanup waits for that).
+	ssh.mu.Lock()
+	if ssh.started["big"] == 0 || ssh.started["gone"] == 0 {
+		t.Errorf("ssh was started for %v", ssh.started)
+	}
+	ssh.mu.Unlock()
+}
+
+// The served page has every machine, a machine's rows as soon as its
+// reading has come.
+func TestGlobalMonitorServe(t *testing.T) {
+	f := monitorWorld(t)
+	withSSH(t, f, map[string]any{"big": otherMachine(t, "big", "remote-one"), "gone": "refused"})
+	var body, table string
+	code := servingCommand(t, f, "global-monitor", func(u string) {
+		get := func(u string) string {
+			resp, err := http.Get(u)
+			if err != nil {
+				t.Errorf("GET: %v", err)
+				return ""
+			}
+			defer resp.Body.Close()
+			data, _ := io.ReadAll(resp.Body)
+			return string(data)
+		}
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			table = get(u + "table")
+			if strings.Contains(table, "remote-one") && strings.Contains(table, "running-one") && strings.Contains(table, "Connection refused") {
+				break
+			}
+		}
+		body = get(u)
+	}, "--no-open", "big", "gone")
+	if code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	for _, want := range []string{"remote-one", "running-one", `class="machine`, "big  (1 running", "testhost  (1 running", "gone  (no answer since", "claude-profile global-monitor", "3 machines, 2 answering"} {
+		if !strings.Contains(table, want) {
+			t.Errorf("the table has no %q", want)
+		}
+	}
+	if !strings.Contains(body, `fetch("table"`) || !strings.Contains(body, "<title>claude global-monitor: 3 machines") {
+		t.Errorf("the page is not a served page of the machines")
 	}
 }

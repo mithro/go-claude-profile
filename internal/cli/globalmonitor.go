@@ -17,6 +17,7 @@ import (
 	"github.com/mithro/go-claude-profile/internal/machines"
 	"github.com/mithro/go-claude-profile/internal/monitor"
 	"github.com/mithro/go-claude-profile/internal/monitor/page"
+	"github.com/mithro/go-claude-profile/internal/tui"
 	"github.com/mithro/go-claude-profile/internal/usage"
 )
 
@@ -520,17 +521,86 @@ func globalMonitor(d Deps, g globalFlags) int {
 	return exitOK
 }
 
-// globalScreen is global-monitor's terminal screen.
+// globalScreen is global-monitor's terminal screen: monitor's, fed with
+// the machines. This machine is read by the screen's timer, and each
+// reading of it asks the other machines for theirs; what a link has to
+// say (it connected, its reading came, it is lost) is shown when it says
+// it.
 func globalScreen(d Deps, w *world, g globalFlags, entries []machines.Entry, statePath string) int {
-	tty, why := pickerTerminal(d)
-	if tty == nil {
-		return fail(d, usage.Errorf("the monitor's screen cannot open (%s): use %s global-monitor --once for one reading as a table, or --json", why, toolName))
+	local := !g.noLocal
+	var fl *fleet
+	var mu sync.Mutex
+	var here *monitor.Machine // this machine's last reading
+	message := func() tui.MsgMachines {
+		mu.Lock()
+		l := here
+		mu.Unlock()
+		ms, _ := fl.list(l)
+		msg := tui.MsgMachines{Machines: ms, At: time.Now(), Full: true}
+		for _, m := range ms {
+			msg.Full = msg.Full && (!m.Current() || m.Full)
+		}
+		return msg
 	}
-	tty.Close()
-	return fail(d, errors.New("global-monitor's screen is not built yet"))
+	read := monitorReader(d, w)
+	return runMonitorScreen(d, w, statePath, screenFeed{command: "global-monitor",
+		setup: func(m *tui.Monitor) func() {
+			// Only now: the screen can open, so the links are worth making.
+			fl = newFleet(d, entries, local, nil)
+			if local {
+				m.Local = fl.name()
+			}
+			return fl.close
+		},
+		reading: func(noTranscripts bool) any {
+			if local {
+				snap := read(noTranscripts)
+				mu.Lock()
+				// One without the transcripts does not take a full one's place.
+				if !noTranscripts || here == nil || !here.Full {
+					here = fl.localMachine(w, snap, !noTranscripts)
+				}
+				mu.Unlock()
+			}
+			fl.read()
+			return message()
+		},
+		also: func(send func(any) bool, done <-chan struct{}) {
+			for {
+				select {
+				case <-fl.changed:
+					if !send(message()) {
+						return
+					}
+				case <-done:
+					return
+				}
+			}
+		}})
 }
 
-// globalServe is global-monitor --serve.
+// globalServe is global-monitor --serve: monitor's server, its page the
+// machines'. A fetch that makes a reading of this machine asks the others
+// for theirs; the page is answered with what there is, so a machine's
+// reading shows one fetch later.
 func globalServe(d Deps, w *world, g globalFlags, entries []machines.Entry, statePath string) int {
-	return fail(d, errors.New("global-monitor --serve is not built yet"))
+	local := !g.noLocal
+	fl := newFleet(d, entries, local, nil)
+	defer fl.close()
+	localRead := monitorReader(d, w)
+	read := func(noTranscripts bool) monitor.Snapshot {
+		fl.read()
+		if !local {
+			return monitor.Snapshot{TakenAt: time.Now()}
+		}
+		return localRead(noTranscripts)
+	}
+	return servePage(d, statePath, g.listen, g.noOpen, read, func(snap monitor.Snapshot, full bool) page.Page {
+		var here *monitor.Machine
+		if local {
+			here = fl.localMachine(w, snap, full)
+		}
+		ms, _ := fl.list(here)
+		return machinesPage(ms, shownColumns(loadMonitorColumns(statePath)), time.Now())
+	})
 }
