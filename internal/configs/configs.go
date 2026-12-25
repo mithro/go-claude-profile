@@ -127,7 +127,10 @@ type Expected struct {
 // configName ("" for the one recorded): the files its lists name are read as
 // they are at this moment. home is the home directory.
 func Resolve(cfg *config.File, home, profile, configName string) (*Expected, error) {
-	lists := cfg.ListsFor(profile, configName)
+	lists, err := cfg.CheckedListsFor(profile, configName)
+	if err != nil {
+		return nil, fmt.Errorf("profile %s: %w", profile, err)
+	}
 	// A recorded config is there, or the configuration would not load.
 	if configName != "" && lists.Config == "" {
 		return nil, fmt.Errorf("no config named %q (configs: %s)", configName, strings.Join(cfg.ConfigNames(), ", "))

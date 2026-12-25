@@ -1583,10 +1583,14 @@ with a token in it belongs in a `local` file.
   not.
 - **A link that leads nowhere is an error**, and so is a file that is not
   one JSON object: `doctor` fails for the profile, and `apply` changes
-  nothing in it. The message names the file.
+  nothing in it. The message names the file. A directory above a listed
+  file that is a link to nothing is the same error, and names the link.
 - `profiles/PROFILE` is found under [either spelling of an
   address](#two-spellings-of-an-address): the directory that is there,
-  else the spelling the configuration has.
+  else the spelling the configuration has. **Both directories there is an
+  error** (`profiles/me@example.org` and `profiles/me-example-org`):
+  `doctor` fails for the profile, naming both and saying to remove or
+  merge one, and `apply`, `show --expected` and `import` refuse it.
 - **With the config `clean` there is no built-in list**: not the files of
   `profiles/PROFILE` either. To give such a profile files, list them in its
   entry.

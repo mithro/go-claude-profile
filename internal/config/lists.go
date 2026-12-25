@@ -32,8 +32,30 @@ type Lists struct {
 // the one recorded). The profile's own lists if its entry has them, else
 // the six built-in ones. The config "clean" has no built-in ones. Both
 // spellings of an address's profile give the same built-in ones
-// (profileDirName), but for one with both directories and no entry.
+// (profileDirName), but for one with both directories and no entry: that
+// CheckedListsFor refuses, and whoever reads the files asks it.
 func (f *File) ListsFor(profile, configName string) Lists {
+	l, _ := f.lists(profile, configName)
+	return l
+}
+
+// CheckedListsFor is ListsFor for reading the files of the lists. It is an
+// error when a built-in list names the profile's directory under profiles/
+// and that is there under both spellings of the profile's name: nothing can
+// tell which is meant, and the files of the other would be skipped without
+// a word. The same is refused of a profile's own directory (profile.Twin).
+func (f *File) CheckedListsFor(profile, configName string) (Lists, error) {
+	l, twins := f.lists(profile, configName)
+	if twins != nil {
+		return Lists{}, fmt.Errorf("profiles/%s and profiles/%s are the same profile's files under the two spellings of its name: remove or merge one", twins[0], twins[1])
+	}
+	return l, nil
+}
+
+// lists is ListsFor, and the two directories under profiles/ that are the
+// two spellings of the profile's name when a built-in list is of them; nil
+// when there are not two, or no list names them.
+func (f *File) lists(profile, configName string) (l Lists, twins []string) {
 	p := f.ProfileConf(profile)
 	if configName == "" {
 		configName = p.Config
@@ -47,12 +69,14 @@ func (f *File) ListsFor(profile, configName string) Lists {
 	// As the file spells it: the config's directory has one name.
 	configName = f.ConfigKey(configName)
 
-	var l Lists
 	if _, ok := f.ConfigNamed(configName); ok {
 		l.Config = configName
 	}
 	if configName != ConfigClean {
 		dir := f.profileDirName(profile)
+		if p.SettingsFiles == nil || p.GlobalFiles == nil {
+			twins = twinNames(f.profileDirs(profile))
+		}
 		l.Settings = builtInList(configName, dir, "settings")
 		l.Global = builtInList(configName, dir, "claude")
 		l.ClaudeMD = configDir(configName) + "/CLAUDE.md"
@@ -68,7 +92,20 @@ func (f *File) ListsFor(profile, configName string) Lists {
 	if p.ClaudeMD != nil {
 		l.ClaudeMD = *p.ClaudeMD
 	}
-	return l
+	return l, twins
+}
+
+// twinNames is the first two of names that are the two spellings of one
+// name, or nil.
+func twinNames(names []string) []string {
+	for i, a := range names {
+		for _, b := range names[i+1:] {
+			if SameName(a, b) {
+				return []string{a, b}
+			}
+		}
+	}
+	return nil
 }
 
 // profileDirName is what the directory of profile is called under

@@ -322,3 +322,52 @@ func TestValidateLists(t *testing.T) {
 		})
 	}
 }
+
+// A profile with a directory under profiles/ in each spelling of its name
+// has no lists to check: nothing can tell which directory is meant, with an
+// entry or without, in whichever spelling it is asked for. ListsFor still
+// answers, for the callers that want the config's name alone.
+func TestCheckedListsTwoSpellingsOfADirectory(t *testing.T) {
+	const address, dashed = "u@example.com", "u-example-com"
+	for name, tc := range map[string]struct {
+		body string
+		dirs []string
+		bad  bool
+	}{
+		"both dirs":                     {`{}`, []string{address, dashed}, true},
+		"both dirs, an entry":           {`{"profiles": {"u@example.com": {}}}`, []string{address, dashed}, true},
+		"both dirs, one list written":   {`{"profiles": {"u@example.com": {"settings_files": []}}}`, []string{address, dashed}, true},
+		"both dirs, both lists written": {`{"profiles": {"u@example.com": {"settings_files": [], "global_files": ["x.json"]}}}`, []string{address, dashed}, false},
+		"both dirs, the config clean":   {`{"profiles": {"u@example.com": {"config": "clean"}}}`, []string{address, dashed}, false},
+		"one dir":                       {`{}`, []string{dashed}, false},
+		"another address's dir":         {`{}`, []string{address, "u.example@com"}, false},
+		"neither":                       {`{}`, nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path, home := configFiles(t, map[string]string{LocalFile: tc.body})
+			for _, dir := range tc.dirs {
+				if err := os.MkdirAll(filepath.Join(filepath.Dir(path), "profiles", dir), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f, err := Load(path, home)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, asked := range []string{address, dashed} {
+				l, err := f.CheckedListsFor(asked, "")
+				if !tc.bad {
+					if err != nil {
+						t.Errorf("CheckedListsFor(%s): %v", asked, err)
+					}
+					checkLists(t, l, f.ListsFor(asked, ""))
+					continue
+				}
+				const want = "profiles/u-example-com and profiles/u@example.com are the same profile's files under the two spellings of its name: remove or merge one"
+				if err == nil || err.Error() != want {
+					t.Errorf("CheckedListsFor(%s): err = %v, want %s", asked, err, want)
+				}
+			}
+		})
+	}
+}
