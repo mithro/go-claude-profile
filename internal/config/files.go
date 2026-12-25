@@ -41,16 +41,23 @@ func Path(env map[string]string, home string) string {
 // out, and none of the three gives the defaults. config.json is not read.
 func Load(path, home string) (*File, error) {
 	dir := filepath.Dir(path)
-	return load(filepath.Join(dir, BaseFile), filepath.Join(dir, HostFile), path, home)
+	return load(filepath.Join(dir, BaseFile), filepath.Join(dir, HostFile), path, path, home)
 }
 
 // load is Load with each of the three paths given, so that a change can be
-// judged with its new text read in the local file's place (edit).
-func load(base, host, local, home string) (*File, error) {
+// judged with its new text read in the local file's place (edit). localName
+// is the name errors give the local file: that of the file being changed,
+// not of the one its new text is in.
+func load(base, host, local, localName, home string) (*File, error) {
 	// The paths are whole, so there is no root for layers to add.
 	read, err := layers.Load("", home, []string{base, host, local})
 	if err != nil {
 		return nil, err
+	}
+	for i := range read {
+		if read[i].Name == local {
+			read[i].Name = localName
+		}
 	}
 	for _, l := range read {
 		// Each file by itself first: what is wrong with its keys or the

@@ -878,3 +878,23 @@ func TestEditThroughASymlinkReadsTheFilesBesideTheLink(t *testing.T) {
 		t.Errorf("the link's target:\n%s\nwant:\n%s", data, want)
 	}
 }
+
+// A change that is refused is reported of the local file under its own
+// name, not the temporary file the new text was judged in.
+func TestRefusedEditNamesTheLocalFile(t *testing.T) {
+	for what, base := range map[string]string{"alone": "", "with a base file": `{}`} {
+		files := map[string]string{LocalFile: `{}`}
+		if base != "" {
+			files[BaseFile] = base
+		}
+		path, home := configFiles(t, files)
+		err := SetProfileConfig(path, home, "Not A Profile", "clean")
+		want := path + ": profiles: "
+		if base != "" {
+			want = filepath.Dir(path) + ": config.base.json and config.local.json together: profiles: "
+		}
+		if err == nil || !strings.Contains(err.Error(), "nothing was written: "+want) {
+			t.Errorf("%s: err = %v, want it to have %q", what, err, want)
+		}
+	}
+}

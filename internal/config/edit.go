@@ -549,7 +549,7 @@ func edit(path, home string, change func(root *object, f *File) error, check fun
 		return err
 	}
 	dir := filepath.Dir(path)
-	after, err := load(filepath.Join(dir, BaseFile), filepath.Join(dir, HostFile), tmp.Name(), home)
+	after, err := load(filepath.Join(dir, BaseFile), filepath.Join(dir, HostFile), tmp.Name(), path, home)
 	if err != nil {
 		return fmt.Errorf("the change would leave a configuration that does not load, so nothing was written: %w", err)
 	}
