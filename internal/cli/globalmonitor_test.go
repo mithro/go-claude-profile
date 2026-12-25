@@ -147,14 +147,16 @@ func TestGlobalMonitorTimeout(t *testing.T) {
 	f := monitorWorld(t)
 	withSSH(t, f, map[string]any{"slow": "silent", "big": otherMachine(t, "big", "remote-one")})
 	start := time.Now()
-	if code := f.run("claude-profile", "global-monitor", "--once", "--sample", "0", "--timeout", "300ms", "slow", "big"); code != exitOK {
+	// Long enough for the machine that does answer to answer on a busy
+	// machine: at 300 ms it did not, in most of a hundred runs at once.
+	if code := f.run("claude-profile", "global-monitor", "--once", "--sample", "0", "--timeout", "3s", "slow", "big"); code != exitOK {
 		t.Fatalf("exit %d: %s", code, f.errb)
 	}
-	if took := time.Since(start); took > 5*time.Second {
-		t.Errorf("it took %v", took)
+	if took := time.Since(start); took < 3*time.Second || took > 20*time.Second {
+		t.Errorf("it took %v, with one machine that never answers and three seconds to wait", took)
 	}
 	out := f.out.String()
-	for _, want := range []string{" slow  (no answer within 300ms)", "remote-one", "running-one"} {
+	for _, want := range []string{" slow  (no answer within 3s)", "remote-one", "running-one"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the table has no %q:\n%s", want, out)
 		}
