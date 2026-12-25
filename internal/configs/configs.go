@@ -22,10 +22,6 @@ import (
 	"github.com/mithro/go-claude-profile/internal/layers"
 )
 
-// LinkDirs are the directories of a profile that hold what is linked into
-// it from elsewhere.
-var LinkDirs = []string{"skills", "agents", "commands", "output-styles"}
-
 // The keys of settings.json the plugins are worked out from.
 const (
 	keyPlugins      = "enabledPlugins"

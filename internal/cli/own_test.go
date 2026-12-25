@@ -127,12 +127,13 @@ func TestPickerRowsDesktopNotLoggedIn(t *testing.T) {
 
 // Enter on an account's own profile with no profile yet ("+ create") creates it as new
 // --account ADDRESS ADDRESS does, from the account's config, and starts a
-// session in it; the base is only read.
+// session in it.
 func TestPickerMakesTheAccountsOwnProfile(t *testing.T) {
 	f, c, _ := configsFixture(t)
 	c.account = "work@example.com" // the login goes to the account asked for
 	f.profile("work", "work@example.com")
-	f.config(`{"configs": {"work@example.com": {"from": "clean", "settings": {"model": "haiku"}}}}`)
+	f.config(`{"configs": {"work@example.com": {}}}`)
+	f.layer("configs/work@example.com/settings.base.json", `{"model": "haiku"}`)
 	before := f.desktop()
 	// The cursor starts on work; the row above it is work@example.com's
 	// own, with no profile yet ("+ create").
@@ -171,7 +172,7 @@ func TestPickerNewProfileStartsOnTheAccountsConfig(t *testing.T) {
 	f, c, _ := configsFixture(t)
 	c.account = "work@example.com" // the login goes to the account asked for
 	f.profile("work", "work@example.com")
-	f.config(`{"configs": {"work@example.com": {"from": "clean", "settings": {"model": "haiku"}}, "zzz": {"from": "clean"}}}`)
+	f.config(`{"configs": {"work@example.com": {}, "zzz": {}}}`)
 	before := f.desktop()
 	// From work, + is work@example.com's "+ new profile".
 	f.pickerRun("+side\r\r", "claude-profile")

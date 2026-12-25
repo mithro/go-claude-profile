@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const claudeAIConfig = `{"configs": {"work": {"from": "clean", "claude_ai": {"connectors": ["Claude Docs"], "synced_plugins": false}}}}`
+const claudeAIConfig = `{"configs": {"work": {"claude_ai": {"connectors": ["Claude Docs"], "synced_plugins": false}}}}`
 
 // deniedIn is the serverName of each deniedMcpServers entry of a profile's
 // settings.json.
@@ -79,8 +79,8 @@ func TestDoctorFailsOnANewConnector(t *testing.T) {
 	got := f.doctorLines()
 	for _, want := range []string{
 		"FAIL  profile work config (work): 2 differences; to mend, run claude-profile apply work",
-		"      settings.json deniedMcpServers: differs",
-		`+    "serverName": "claude.ai Google Calendar"`,
+		"      settings.json deniedMcpServers: lacks a member (from config work: claude_ai)",
+		`+  "serverName": "claude.ai Google Calendar"`,
 		"      claude.ai connector Google Calendar: not allowed by the config, and not denied: a session gets it (new on claude.ai since the last apply?)",
 	} {
 		if !strings.Contains(got, want) {
@@ -98,7 +98,7 @@ func TestDoctorFailsOnANewConnector(t *testing.T) {
 		t.Errorf("doctor after apply:\n got %s\nwant %s", got, want)
 	}
 	// Allowing one again takes its denial away.
-	f.config(`{"configs": {"work": {"from": "clean", "claude_ai": {"connectors": ["Claude Docs", "Gmail"], "synced_plugins": false}}}, "profiles": {"work": {"config": "work", "account": "new@example.com"}}}`)
+	f.config(`{"configs": {"work": {"claude_ai": {"connectors": ["Claude Docs", "Gmail"], "synced_plugins": false}}}, "profiles": {"work": {"config": "work", "account": "new@example.com"}}}`)
 	if code := f.run("claude-profile", "apply", "work"); code != exitOK {
 		t.Fatalf("apply: exit %d: %s", code, f.errb)
 	}
@@ -137,7 +137,7 @@ func TestConnectorsWhenClaudeCannotBeAsked(t *testing.T) {
 // A config that names no connectors does not ask Claude Code for them.
 func TestNoConnectorListNoMCPList(t *testing.T) {
 	f, c, _ := configsFixture(t)
-	f.config(`{"configs": {"work": {"from": "clean", "claude_ai": {"synced_plugins": false}}}}`)
+	f.config(`{"configs": {"work": {"claude_ai": {"synced_plugins": false}}}}`)
 	c.connectors = []string{"Gmail"}
 	if code := f.run("claude-profile", "new", "work"); code != exitOK {
 		t.Fatalf("exit %d: %s", code, f.errb)
@@ -219,7 +219,7 @@ func TestConnectorsWhenTheAnswerIsNoAnswer(t *testing.T) {
 			}
 		}, "not asked: the profile trusts HOME, which holds the temp directory HOME/.claude-tmp"},
 		"trusted by the config": {func(f *fixture, c *fakeClaude, dir string) {
-			f.config(`{"tmp_dir": "~/local/tmp", "profiles": {"work": {"config": "work"}}, "configs": {"work": {"from": "clean", "trusted_folders": ["~/local"],
+			f.config(`{"tmp_dir": "~/local/tmp", "profiles": {"work": {"config": "work"}}, "configs": {"work": {"trusted_folders": ["~/local"],
 				"claude_ai": {"connectors": ["Claude Docs"], "synced_plugins": false}}}}`)
 		}, "not asked: the profile trusts HOME/local, which holds the temp directory HOME/local/tmp"},
 	} {

@@ -89,7 +89,7 @@ func TestSetupSaysWhichNamesGetNoLink(t *testing.T) {
 	f := newFixture(t)
 	f.profile("default", "me@example.com")
 	f.profile("chrome-x", "c@example.com")
-	f.config(`{"configs": {"chrome": {"from": "clean"}}}`)
+	f.config(`{"configs": {"chrome": {}}}`)
 	bin := filepath.Join(f.home, "bin")
 	for _, command := range []string{"install", "status"} {
 		if code := f.run("claude-profile", "setup", command); code != exitOK {
@@ -220,7 +220,7 @@ func TestProfileIsAReservedWord(t *testing.T) {
 			// profile.
 			for key, body := range map[string]string{
 				"profiles":       `{"profiles": {"` + word + `": {}}}`,
-				"configs":        `{"configs": {"` + word + `": {"from": "clean"}}}`,
+				"configs":        `{"configs": {"` + word + `": {}}}`,
 				"extra_profiles": `{"extra_profiles": {"` + word + `": "/x"}}`,
 			} {
 				f.config(body)
@@ -229,7 +229,7 @@ func TestProfileIsAReservedWord(t *testing.T) {
 				}
 			}
 			if word == "profile" {
-				f.config(`{"configs": {"profile": {"from": "clean"}}}`)
+				f.config(`{"configs": {"profile": {}}}`)
 				if f.run("claude-profile", "list"); !strings.Contains(f.errb.String(), "configs: config name "+why) {
 					t.Errorf("stderr = %q", f.errb)
 				}

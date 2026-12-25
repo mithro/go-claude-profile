@@ -711,8 +711,8 @@ func (m *Model) rightPane(w, rows int) []string {
 		text := "Press Enter and type a name. Claude's own login then runs in the new profile, and a session starts in it. " +
 			"Nothing is copied from other profiles."
 		if len(m.Configs) > 0 {
-			text = "Press Enter, type a name, and choose what the profile starts with: your usual config, a clean one, " +
-				"or one from config.json. Claude's own login then runs in the new profile, and a session starts in it. " +
+			text = "Press Enter, type a name, and choose the profile's config: clean, which manages nothing, " +
+				"or one of the configuration's. Claude's own login then runs in the new profile, and a session starts in it. " +
 				"No login, history or session is copied from other profiles."
 		}
 		for _, l := range wrap(text, w-2) {
@@ -843,6 +843,8 @@ func (m *Model) makePane(r Row, w, rows int) []string {
 	from := ""
 	if c := m.startConfig(r.Profile, r.Account); c != "" {
 		from = ", from the config " + c
+	} else if len(m.Configs) > 0 {
+		from = " and choose its config"
 	}
 	para("Press Enter to create it"+from+". Claude's own login then runs in it, for "+r.Account+
 		", and a session starts in it. No login, history or session is copied from other profiles.", dim)

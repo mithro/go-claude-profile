@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"cmp"
 	"encoding/json"
 	"flag"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/mithro/go-claude-profile/internal/configs"
 	"github.com/mithro/go-claude-profile/internal/inventory"
+	"github.com/mithro/go-claude-profile/internal/layers"
 	"github.com/mithro/go-claude-profile/internal/profile"
 	"github.com/mithro/go-claude-profile/internal/term"
 )
@@ -230,26 +230,22 @@ func diffConfig(d configs.Difference) string {
 		switch d.What {
 		case "missing":
 			return cfgMissing
-		case "not in the config", "the config gives none":
+		case layers.Present:
 			return cfgExtra
 		}
 	case configs.KindLink:
-		switch {
-		case strings.HasPrefix(d.What, "missing"):
+		if strings.HasPrefix(d.What, "missing") {
 			return cfgMissing
-		case strings.HasPrefix(d.What, "a link the config does not give"):
-			return cfgExtra
 		}
 	}
 	return cfgDiffers
 }
 
 // profileInventory is what p has, each thing with doctor's verdict on it
-// against p's recorded config. It runs nothing: the config is worked out
-// from its base as it is now, and the claude.ai connectors are those
-// Claude Code last recorded (configs.ForProfile with none reported, as
-// doctor does for a profile with no config). A config that cannot be
-// checked leaves p unchecked, and a note says why.
+// against p's config and the settings files it lists. It runs nothing: the
+// claude.ai connectors are those Claude Code last recorded
+// (configs.ForProfile with none reported). A config or a file that cannot
+// be used leaves p unchecked, and a note says why.
 func profileInventory(w *world, p profile.Profile) invProfile {
 	inv := inventory.Read(p, w.home)
 	out := invProfile{Profile: p.Name, Account: p.Account, Config: w.cfg.ProfileConf(p.Name).Config,
@@ -260,13 +256,13 @@ func profileInventory(w *world, p profile.Profile) invProfile {
 	}
 	e, diffs, why := checkAgainst(w, p, out.Config)
 	if why != "" {
-		out.Notes = append(out.Notes, fmt.Sprintf("not checked against config %s: %s", out.Config, why))
+		out.Notes = append(out.Notes, fmt.Sprintf("not checked against %s: %s", whatOf(out.Config), why))
 	}
 	out.checked = e != nil
 	v := &verdicts{diffs: diffs, used: make([]bool, len(diffs))}
 	out.Plugins = pluginsAgainst(inv, e, v)
 	out.MCPServers = mcpAgainst(inv, e, v)
-	out.Connectors = connectorsAgainst(inv, p.Dir, e, v)
+	out.Connectors = connectorsAgainst(inv, e, v)
 	out.Skills = skillsAgainst(inv, p.Dir, e, v)
 	for i, d := range v.diffs {
 		if !v.used[i] && d.Mismatch() {
@@ -276,22 +272,23 @@ func profileInventory(w *world, p profile.Profile) invProfile {
 	return out
 }
 
-// checkAgainst is the config named name, for p, and doctor's differences
-// between them; nil and why not when p cannot be checked against it ("",
-// nil and "" for no config).
+// checkAgainst is what p should hold, by the config named name ("" for
+// none recorded) and the files p lists, and doctor's differences from it;
+// nil and why not when p cannot be checked (nil, nil and "" when nothing is
+// managed in it).
 func checkAgainst(w *world, p profile.Profile, name string) (*configs.Expected, []configs.Difference, string) {
-	if name == "" {
-		return nil, nil, ""
-	}
 	if p.Reserved() {
+		if name == "" {
+			return nil, nil, ""
+		}
 		return nil, nil, fmt.Sprintf("the profile is %s, and has no config", profile.ReservedNote)
 	}
-	e, err := w.resolveConfig(name)
+	e, err := w.resolveFor(p.Name, name)
 	if err != nil {
-		return nil, nil, err.Error()
+		return nil, nil, strings.TrimPrefix(err.Error(), "profile "+p.Name+": ")
 	}
-	if ownBase(e, p) {
-		return nil, nil, "the config is made from this profile itself"
+	if e.Unmanaged {
+		return nil, nil, ""
 	}
 	if e, err = e.ForProfile(dirOf(w, p), nil); err != nil {
 		return nil, nil, err.Error()
@@ -323,15 +320,16 @@ func pluginsAgainst(inv inventory.Inventory, e *configs.Expected, v *verdicts) [
 	for id := range have {
 		ids[id] = true
 	}
+	var want map[string]any // the plugins e names, on or off
 	if e != nil {
-		want, _ := e.Settings["enabledPlugins"].(map[string]any)
+		want, _ = e.Settings.Values["enabledPlugins"].(map[string]any)
 		for id := range want {
 			ids[id] = true
 		}
 	}
 	for _, d := range v.diffs {
-		if isPluginDiff(d) {
-			ids[cmp.Or(d.Entry, d.Key)] = true
+		if id := pluginOf(d); id != "" {
+			ids[id] = true
 		}
 	}
 	out := []invPlugin{}
@@ -345,9 +343,10 @@ func pluginsAgainst(inv inventory.Inventory, e *configs.Expected, v *verdicts) [
 		if pl.Path != "" {
 			o.Skills = append(o.Skills, inventory.Skills(filepath.Join(pl.Path, "skills"))...)
 		}
-		d, found, names := v.take(func(d configs.Difference) bool { return isPluginDiff(d) && cmp.Or(d.Entry, d.Key) == id })
+		d, found, names := v.take(func(d configs.Difference) bool { return pluginOf(d) == id })
 		o.diffs = names
 		on := has && pl.State == inventory.Enabled
+		_, named := want[id]
 		switch {
 		case found:
 			o.Config, o.mark = verdict(d)
@@ -367,21 +366,29 @@ func pluginsAgainst(inv inventory.Inventory, e *configs.Expected, v *verdicts) [
 			// Off and not installed: an entry with an empty cell.
 			o.Config = presence(e)
 		}
+		if on && !found && e != nil && !named {
+			// The profile's own, which doctor says nothing of.
+			o.Config = cfgExtra
+		}
 		out = append(out, o)
 	}
 	return out
 }
 
-// isPluginDiff reports whether d is about one plugin: its enabledPlugins
-// entry (Entry), or its install (Key).
-func isPluginDiff(d configs.Difference) bool {
+// pluginOf is the ID of the plugin d is about, by its enabledPlugins entry
+// or its install; "" when d is about no plugin.
+func pluginOf(d configs.Difference) string {
 	switch d.Kind {
 	case configs.KindSettings:
-		return d.Key == "enabledPlugins" && d.Entry != ""
+		// Key is a path, with the dots in a name escaped.
+		_, path, err := layers.ParseKey(layers.Settings.String() + ":" + d.Key)
+		if err == nil && len(path) == 2 && path[0] == "enabledPlugins" {
+			return path[1]
+		}
 	case configs.KindPlugin, configs.KindPluginUnreachable, configs.KindExtraPlugin:
-		return true
+		return d.Key
 	}
-	return false
+	return ""
 }
 
 // mcpAgainst is each user-scope MCP server the profile has or e gives.
@@ -395,8 +402,11 @@ func mcpAgainst(inv inventory.Inventory, e *configs.Expected, v *verdicts) []inv
 		names[name] = true
 	}
 	if e != nil {
-		for name := range e.MCP {
-			names[name] = true
+		for name, def := range e.MCP {
+			// One that must be absent (nil) and is has nothing to show.
+			if def != nil {
+				names[name] = true
+			}
 		}
 	}
 	out := []invMCP{}
@@ -423,51 +433,29 @@ func mcpAgainst(inv inventory.Inventory, e *configs.Expected, v *verdicts) []inv
 }
 
 // connectorsAgainst is each claude.ai connector Claude Code has recorded
-// for the profile, and each one its config's settings deny that the
-// profile neither has nor denies. A connector is ✗ when doctor fails it
-// (on, and neither allowed nor denied), and when the profile's
-// deniedMcpServers and its config's deny it differently (compared
-// without case): that difference is then the connectors' own, unless the
-// entries that are no connector's differ too, which leaves it under
-// Settings and files. One a config allows that the profile has no record
-// of is not listed: doctor does not count it either.
-func connectorsAgainst(inv inventory.Inventory, dir string, e *configs.Expected, v *verdicts) []invConnector {
-	var deniedHave, deniedWant []string
-	othersAlike := false
-	if e != nil {
-		have := readSettingsObject(filepath.Join(dir, "settings.json"))
-		deniedHave, deniedWant = configs.DeniedConnectors(have), configs.DeniedConnectors(e.Settings)
-		othersAlike = configs.Equal(notConnectorEntries(have["deniedMcpServers"]), notConnectorEntries(e.Settings["deniedMcpServers"]))
-	}
-	differs := func(name string) bool { return containsFold(deniedHave, name) != containsFold(deniedWant, name) }
+// for the profile, and each one e denies that the profile neither has nor
+// denies. A connector is ✗ when doctor reports it: on, and neither allowed
+// nor denied; denied, and allowed; or an entry of the managed
+// deniedMcpServers the profile's lacks. An entry the profile has beyond the
+// managed ones is its own, and no difference: those that name no connector
+// are not looked at. One a config allows that the profile has no record of
+// is not listed: doctor does not count it either.
+func connectorsAgainst(inv inventory.Inventory, e *configs.Expected, v *verdicts) []invConnector {
 	rows := slices.Clone(inv.ClaudeAI.Connectors)
-	for _, name := range deniedWant {
-		if !slices.ContainsFunc(rows, func(c inventory.Connector) bool { return strings.EqualFold(c.Name, name) }) {
-			rows = append(rows, inventory.Connector{Name: name, State: stateAbsent})
+	if e != nil {
+		for _, name := range configs.DeniedConnectors(e.Settings.Values) {
+			if !slices.ContainsFunc(rows, func(c inventory.Connector) bool { return strings.EqualFold(c.Name, name) }) {
+				rows = append(rows, inventory.Connector{Name: name, State: stateAbsent})
+			}
 		}
 	}
 	slices.SortFunc(rows, func(a, b inventory.Connector) int { return cmp.Compare(a.Name, b.Name) })
-	var settingsNames []string
-	if othersAlike && slices.ContainsFunc(rows, func(c inventory.Connector) bool { return differs(c.Name) }) {
-		_, _, settingsNames = v.take(func(d configs.Difference) bool {
-			return d.Kind == configs.KindSettings && d.Key == "deniedMcpServers" && d.Entry == ""
-		})
-	}
 	out := []invConnector{}
 	for _, c := range rows {
 		o := invConnector{Name: c.Name, State: c.State}
-		d, found, names := v.take(func(d configs.Difference) bool {
-			return (d.Kind == configs.KindConnector || d.Kind == configs.KindUnknownConnector) && strings.EqualFold(d.Key, c.Name)
-		})
+		d, found, names := v.take(func(d configs.Difference) bool { return strings.EqualFold(connectorOf(d), c.Name) })
 		o.diffs = names
-		if differs(c.Name) {
-			o.diffs = append(o.diffs, settingsNames...)
-		}
 		switch {
-		case found && d.Mismatch():
-			o.Config, o.mark = verdict(d)
-		case differs(c.Name):
-			o.Config, o.mark = cfgDiffers, markBad
 		case found:
 			o.Config, o.mark = verdict(d)
 		case c.State == inventory.ConnectorOn:
@@ -480,41 +468,26 @@ func connectorsAgainst(inv inventory.Inventory, dir string, e *configs.Expected,
 	return out
 }
 
-// readSettingsObject is the settings.json at path as configs reads it,
-// numbers kept as written; nil when it cannot be read.
-func readSettingsObject(path string) map[string]any {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil
-	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
-	var out map[string]any
-	if dec.Decode(&out) != nil {
-		return nil
-	}
-	return out
-}
-
-// notConnectorEntries is a deniedMcpServers list without the entries that
-// name a claude.ai connector.
-func notConnectorEntries(list any) []any {
-	out := []any{}
-	entries, _ := list.([]any)
-	for _, entry := range entries {
-		m, _ := entry.(map[string]any)
-		name, _ := m["serverName"].(string)
-		if rest, ok := strings.CutPrefix(name, "claude.ai "); ok && rest != "" {
-			continue
+// connectorOf is the claude.ai connector d is about: its own difference, or
+// that of the entry of deniedMcpServers that denies it; "" when d is about
+// none.
+func connectorOf(d configs.Difference) string {
+	switch d.Kind {
+	case configs.KindConnector, configs.KindUnknownConnector:
+		return d.Key
+	case configs.KindSettings:
+		if d.Key != "deniedMcpServers" || d.What != layers.Lacks {
+			return ""
 		}
-		out = append(out, entry)
+		var entry any
+		if json.Unmarshal(d.Want, &entry) != nil {
+			return ""
+		}
+		if names := configs.DeniedConnectors(map[string]any{d.Key: []any{entry}}); len(names) == 1 {
+			return names[0]
+		}
 	}
-	return out
-}
-
-// containsFold reports whether list holds name, compared without case.
-func containsFold(list []string, name string) bool {
-	return slices.ContainsFunc(list, func(s string) bool { return strings.EqualFold(s, name) })
+	return ""
 }
 
 // skillsAgainst is each skill in the profile's skills/ (dir) and each one
@@ -880,7 +853,7 @@ func renderInventory(w io.Writer, ps []invProfile, width int, colour bool) {
 		names[i] = term.Printable(p.Profile)
 		configNames[i] = "—"
 		if p.checked {
-			configNames[i] = term.Printable(p.Config)
+			configNames[i] = term.Printable(cmp.Or(p.Config, "settings files"))
 		} else if p.Config != "" {
 			configNames[i] = term.Printable(p.Config) + " (unchecked)"
 		}

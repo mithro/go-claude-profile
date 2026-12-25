@@ -13,20 +13,21 @@ import (
 )
 
 // inventoryFixture makes three profiles: work, checked against the config
-// lean (made from ~/base, which gives plugins, MCP servers, skill links
-// and an allow list of claude.ai connectors); personal, with no config;
+// lean (which gives plugins, MCP servers, links to the skills of ~/base and
+// an allow list of claude.ai connectors); personal, with nothing managed;
 // and bare, with nothing in it.
 func inventoryFixture(t *testing.T) *fixture {
 	t.Helper()
 	f := newFixture(t)
 	base := filepath.Join(f.home, "base")
-	f.write(filepath.Join(base, "settings.json"), `{"enabledPlugins": {"sp@mkt": true, "dis@mkt": true, "gone@mkt": true, "quiet@mkt": false}}`, 0o644)
-	f.write(filepath.Join(base, ".claude.json"), `{"mcpServers": {"srv": {"command": "srv"}, "srv2": {"command": "srv2"}, "srv3": {"command": "srv3"}}}`, 0o644)
+	f.layer("configs/lean/settings.base.json", `{"enabledPlugins": {"sp@mkt": true, "dis@mkt": true, "gone@mkt": true, "quiet@mkt": false}}`)
+	f.layer("configs/lean/claude.base.json", `{"mcpServers": {"srv": {"command": "srv"}, "srv2": {"command": "srv2"}, "srv3": {"command": "srv3"}}}`)
 	f.write(filepath.Join(base, "skills", "linked", "SKILL.md"), "x", 0o644)
 	f.write(filepath.Join(base, "skills", "linked2", "SKILL.md"), "x", 0o644)
 	// A hidden entry holds no skill: not a row, though the config links it.
 	f.write(filepath.Join(base, "skills", ".trash", "old", "SKILL.md"), "x", 0o644)
-	f.config(`{"configs": {"lean": {"from": "~/base", "claude_ai": {"connectors": ["Gmail", "Drive"]}}},
+	f.config(`{"configs": {"lean": {"links": {"skills/linked": "~/base/skills/linked", "skills/linked2": "~/base/skills/linked2", "skills/.trash": "~/base/skills/.trash"},
+		"claude_ai": {"connectors": ["Gmail", "Drive"]}}},
 		"profiles": {"work": {"config": "lean"}}}`)
 
 	work := f.profile("work", "work@example.org")
@@ -125,10 +126,11 @@ func TestInventoryColumns(t *testing.T) {
 	got := cells(t, out, "work", "personal", "bare")
 	want := map[string]map[string]string{
 		// Plugins.
-		"sp":    {"work": "✓ 1.6.0", "personal": "✓ 1.5.0", "bare": ""},
-		"dis":   {"work": "✗ 2.0", "personal": "", "bare": ""},
-		"gone":  {"work": "✗", "personal": "", "bare": ""},
-		"extra": {"work": "✗ 0.1", "personal": "", "bare": ""},
+		"sp":   {"work": "✓ 1.6.0", "personal": "✓ 1.5.0", "bare": ""},
+		"dis":  {"work": "✗ 2.0", "personal": "", "bare": ""},
+		"gone": {"work": "✗", "personal": "", "bare": ""},
+		// The profile's own, which doctor says nothing of.
+		"extra": {"work": "✓ 0.1", "personal": "", "bare": ""},
 		"idle":  {"work": "- 3", "personal": "", "bare": ""},
 		// Off and not installed: no mark, though doctor finds it as wanted.
 		"quiet": {"work": "", "personal": "", "bare": ""},
@@ -139,8 +141,7 @@ func TestInventoryColumns(t *testing.T) {
 		"mine": {"work": "+ stdio", "personal": "", "bare": ""},
 		// claude.ai connectors.
 		"Gmail": {"work": "✓", "personal": "", "bare": ""},
-		// Denied, though allowed: doctor reports deniedMcpServers, and
-		// the row carries it.
+		// Denied, though allowed: doctor fails it.
 		"Drive": {"work": "✗ denied", "personal": "- denied", "bare": ""},
 		// On, and not allowed: doctor fails it.
 		"Slack": {"work": "✗", "personal": "", "bare": ""},
@@ -168,7 +169,7 @@ func TestInventoryColumns(t *testing.T) {
 	if strings.Contains(out, "old") {
 		t.Errorf("a hidden entry's skill is a row:\n%s", out)
 	}
-	// The connectors' rows carry deniedMcpServers' difference; a plugin
+	// The connectors' rows carry deniedMcpServers' differences; a plugin
 	// off and not installed is in the JSON only.
 	if strings.Contains(out, "deniedMcpServers") || strings.Contains(out, "quiet") {
 		t.Errorf("a row too many:\n%s", out)
@@ -189,8 +190,8 @@ func TestInventoryColumns(t *testing.T) {
 	}
 	// The totals of each profile, under its column.
 	for mark, row := range map[string]map[string]string{
-		"✓": {"work": "6", "personal": "3", "bare": "0"},
-		"✗": {"work": "9", "personal": "0", "bare": "0"},
+		"✓": {"work": "7", "personal": "3", "bare": "0"},
+		"✗": {"work": "8", "personal": "0", "bare": "0"},
 		"+": {"work": "1", "personal": "0", "bare": "0"},
 		"-": {"work": "1", "personal": "1", "bare": "0"},
 		"!": {"work": "0", "personal": "0", "bare": "0"},
@@ -427,14 +428,14 @@ func TestInventoryConfigThatCannotBeWorkedOut(t *testing.T) {
 	f := newFixture(t)
 	dir := f.profile("work", "me@example.com")
 	f.write(filepath.Join(dir, "skills", "s", "SKILL.md"), "x", 0o644)
-	f.config(`{"configs": {"gone": {"from": "/nowhere/at/all"}}, "profiles": {"work": {"config": "gone"}}}`)
+	f.config(`{"configs": {"gone": {"links": {"skills": "/nowhere/at/all"}}}, "profiles": {"work": {"config": "gone"}}}`)
 	if code := f.run("claude-profile", "inventory"); code != exitOK {
 		t.Fatalf("exit %d: %s", code, f.errb)
 	}
 	if !strings.Contains(f.out.String(), "gone (unchecked)") || !strings.Contains(f.out.String(), "✓ dir") {
 		t.Errorf("not shown unchecked:\n%s", f.out)
 	}
-	if !strings.Contains(f.errb.String(), "warning: profile work: not checked against config gone: config gone: stat /nowhere/at/all") {
+	if !strings.Contains(f.errb.String(), "warning: profile work: not checked against config gone: config gone: the link skills would lead nowhere: stat /nowhere/at/all") {
 		t.Errorf("stderr: %s", f.errb)
 	}
 	if code := f.run("claude-profile", "inventory", "--json"); code != exitOK {
@@ -460,7 +461,7 @@ func TestInventorySkillsDirectoryLinked(t *testing.T) {
 	shared := filepath.Join(f.home, "shared-skills")
 	f.write(filepath.Join(shared, "one", "SKILL.md"), "x", 0o644)
 	f.write(filepath.Join(shared, "two", "SKILL.md"), "x", 0o644)
-	f.config(`{"configs": {"s": {"from": "clean", "links": {"skills": "~/shared-skills"}}}, "profiles": {"work": {"config": "s"}}}`)
+	f.config(`{"configs": {"s": {"links": {"skills": "~/shared-skills"}}}, "profiles": {"work": {"config": "s"}}}`)
 	dir := f.profile("work", "me@example.com")
 	if err := os.Symlink(shared, filepath.Join(dir, "skills")); err != nil {
 		t.Fatal(err)
@@ -493,13 +494,16 @@ func TestInventorySkillsDirectoryLinked(t *testing.T) {
 func TestInventoryAgreesWithDoctor(t *testing.T) {
 	f := newFixture(t)
 	base := filepath.Join(f.home, "base")
-	f.write(filepath.Join(base, "settings.json"), `{"model": "opus", "enabledPlugins": {"p@m": false}}`, 0o644)
-	f.write(filepath.Join(base, "CLAUDE.md"), "be brief\n", 0o644)
-	f.write(filepath.Join(base, ".claude.json"), `{"mcpServers": {"srv": {"command": "srv"}}}`, 0o644)
+	for _, name := range []string{"c", "tr", "lim"} {
+		f.layer("configs/"+name+"/settings.base.json", `{"model": "opus", "enabledPlugins": {"p@m": false}}`)
+		f.layer("configs/"+name+"/CLAUDE.md", "be brief\n")
+		f.layer("configs/"+name+"/claude.base.json", `{"mcpServers": {"srv": {"command": "srv"}}}`)
+	}
+	const links = `"links": {"agents/helper.md": "~/base/agents/helper.md", "skills/plan": "~/base/skills/plan"}`
 	f.write(filepath.Join(base, "agents", "helper.md"), "x", 0o644)
 	f.write(filepath.Join(base, "skills", "plan", "SKILL.md"), "x", 0o644)
 	f.write(filepath.Join(f.home, "elsewhere", "plan", "SKILL.md"), "x", 0o644)
-	f.config(`{"configs": {"c": {"from": "~/base"}, "tr": {"from": "~/base", "trusted_folders": ["~/elsewhere"]}, "lim": {"from": "~/base", "claude_ai": {"connectors": ["Gmail", "Google Drive"]}}},
+	f.config(`{"configs": {"c": {` + links + `}, "tr": {` + links + `, "trusted_folders": ["~/elsewhere"]}, "lim": {` + links + `, "claude_ai": {"connectors": ["Gmail", "Google Drive"]}}},
 		"profiles": {"good": {"config": "c"}, "model": {"config": "c"}, "claudemd": {"config": "c"}, "agent": {"config": "c"},
 		"plugin": {"config": "c"}, "skill": {"config": "c"}, "conn": {"config": "lim"}, "connok": {"config": "lim"},
 		"unmarked": {"config": "c"}, "untrusted": {"config": "tr"}}}`)
@@ -656,9 +660,8 @@ func TestInventoryAgreesWithDoctor(t *testing.T) {
 // extra.
 func TestInventoryExactConfig(t *testing.T) {
 	f := newFixture(t)
-	base := filepath.Join(f.home, "base")
-	f.write(filepath.Join(base, ".claude.json"), `{"mcpServers": {"srv": {"command": "srv"}}}`, 0o644)
-	f.config(`{"configs": {"x": {"from": "~/base", "exact": true}}, "profiles": {"work": {"config": "x"}}}`)
+	f.layer("configs/x/claude.base.json", `{"mcpServers": {"srv": {"command": "srv"}}}`)
+	f.config(`{"configs": {"x": {"exact": true}}, "profiles": {"work": {"config": "x"}}}`)
 	dir := f.profile("work", "me@example.com")
 	f.write(filepath.Join(dir, ".claude.json"), `{"oauthAccount": {"emailAddress": "me@example.com"},
 		"mcpServers": {"srv": {"command": "srv"}, "own": {"command": "own"}}}`, 0o644)
@@ -685,7 +688,7 @@ func TestInventorySkillsThroughASharedDirectory(t *testing.T) {
 	f := newFixture(t)
 	base := filepath.Join(f.home, "base")
 	f.write(filepath.Join(base, "skills", "x", "SKILL.md"), "x", 0o644)
-	f.config(`{"configs": {"c": {"from": "~/base"}}, "profiles": {"work": {"config": "c"}}}`)
+	f.config(`{"configs": {"c": {"links": {"skills/x": "~/base/skills/x"}}}, "profiles": {"work": {"config": "c"}}}`)
 	dir := f.profile("work", "me@example.com")
 	if err := os.Symlink(filepath.Join(base, "skills"), filepath.Join(dir, "skills")); err != nil {
 		t.Fatal(err)
@@ -704,10 +707,9 @@ func TestInventorySkillsThroughASharedDirectory(t *testing.T) {
 // all.
 func TestInventoryPluginsNotInstalled(t *testing.T) {
 	f := newFixture(t)
-	base := filepath.Join(f.home, "base")
-	f.write(filepath.Join(base, "settings.json"), `{"enabledPlugins": {"known@mkt": true, "p@synced": true},
-		"extraKnownMarketplaces": {"mkt": {"source": {"source": "github", "repo": "example/mkt"}}}}`, 0o644)
-	f.config(`{"configs": {"c": {"from": "~/base"}}, "profiles": {"work": {"config": "c"}}}`)
+	f.layer("configs/c/settings.base.json", `{"enabledPlugins": {"known@mkt": true, "p@synced": true},
+		"extraKnownMarketplaces": {"mkt": {"source": {"source": "github", "repo": "example/mkt"}}}}`)
+	f.config(`{"configs": {"c": {}}, "profiles": {"work": {"config": "c"}}}`)
 	work := f.profile("work", "me@example.com")
 	f.write(filepath.Join(work, "settings.json"), `{"enabledPlugins": {"known@mkt": true, "p@synced": true},
 		"extraKnownMarketplaces": {"mkt": {"source": {"source": "github", "repo": "example/mkt"}}}}`, 0o644)
@@ -788,5 +790,79 @@ func TestInventoryNoColour(t *testing.T) {
 	renderInventory(&b, ps, 0, true)
 	if !strings.Contains(b.String(), "\x1b[32m✓\x1b[0m") || !strings.Contains(b.String(), "\x1b[31m✗\x1b[0m") {
 		t.Errorf("not coloured: %q", b.String())
+	}
+}
+
+// The entries of deniedMcpServers that name no connector are the profile's
+// own unless a listed file gives them: then the list must have them, and
+// may have more. Each entry's difference is in one place, as doctor has it:
+// a connector's in its row, another's with the settings.
+func TestInventoryDeniedServers(t *testing.T) {
+	f := newFixture(t)
+	f.config(`{"configs": {"c": {"claude_ai": {"connectors": ["Gmail"]}}, "files": {}},
+		"profiles": {"own": {"config": "c"}, "lacks": {"config": "c"}, "file": {"config": "files"}, "filok": {"config": "files"}}}`)
+	f.layer("configs/c/settings.base.json", `{"deniedMcpServers": [{"serverName": "web"}]}`)
+	f.layer("configs/files/settings.base.json", `{"deniedMcpServers": [{"serverName": "claude.ai Drive"}]}`)
+	settings := map[string]string{
+		"own":   `{"deniedMcpServers": [{"serverName": "mine"}, {"serverName": "web"}, {"serverName": "claude.ai Slack"}]}`,
+		"lacks": `{"deniedMcpServers": [{"serverName": "mine"}, {"serverName": "claude.ai Slack"}]}`,
+		"file":  `{"deniedMcpServers": [{"serverName": "claude.ai Slack"}]}`,
+		"filok": `{"deniedMcpServers": [{"serverName": "claude.ai Slack"}, {"serverName": "claude.ai Drive"}]}`,
+	}
+	for name, body := range settings {
+		dir := f.profile(name, name+"@example.com")
+		f.write(filepath.Join(dir, "settings.json"), body, 0o644)
+		f.write(filepath.Join(dir, ".claude.json"), `{"oauthAccount": {"emailAddress": "`+name+`@example.com"}, "claudeAiMcpEverConnected": ["claude.ai Slack"]}`, 0o644)
+	}
+	if code := f.run("claude-profile", "inventory", "own", "lacks", "file", "filok"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	got := cells(t, f.out.String(), "own", "lacks", "file", "filok")
+	for row, want := range map[string]map[string]string{
+		"Slack":         {"own": "- denied", "lacks": "- denied", "file": "- denied", "filok": "- denied"},
+		"Drive":         {"own": "", "lacks": "", "file": "✗ absent", "filok": "- denied"},
+		"settings.json": {"own": "", "lacks": "✗ differs", "file": "", "filok": ""},
+	} {
+		for p, cell := range want {
+			if got[row][p] != cell {
+				t.Errorf("%s in %s: %q, want %q\n%s", row, p, got[row][p], cell, f.out)
+			}
+		}
+	}
+}
+
+// A profile with no config recorded is checked against the files it lists,
+// as doctor checks it; an MCP server and a plugin given as null are extra
+// where they are, and no row where they are not.
+func TestInventoryWithNoConfigRecorded(t *testing.T) {
+	f := newFixture(t)
+	f.layer("configs/base/settings.base.json", `{"model": "opus", "enabledPlugins": {"a.b@m": null, "c@m": null}}`)
+	f.layer("configs/base/claude.base.json", `{"mcpServers": {"gone": null, "never": null}}`)
+	dir := f.profile("work", "me@example.com")
+	f.write(filepath.Join(dir, "settings.json"), `{"model": "opus", "enabledPlugins": {"a.b@m": false}}`, 0o644)
+	f.write(filepath.Join(dir, ".claude.json"), `{"oauthAccount": {"emailAddress": "me@example.com"}, "mcpServers": {"gone": {"command": "x"}}}`, 0o644)
+	if code := f.run("claude-profile", "inventory", "--json"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, f.errb)
+	}
+	var out inventoryOutput
+	if err := json.Unmarshal(f.out.Bytes(), &out); err != nil || len(out.Profiles) != 1 {
+		t.Fatalf("%v\n%s", err, f.out)
+	}
+	p := out.Profiles[0]
+	if p.Config != "" || len(p.Notes) != 0 || len(p.OtherDifferences) != 0 {
+		t.Errorf("work: %+v", p)
+	}
+	if len(p.Plugins) != 1 || p.Plugins[0].ID != "a.b@m" || p.Plugins[0].Config != "extra" {
+		t.Errorf("plugins: %+v", p.Plugins)
+	}
+	if len(p.MCPServers) != 1 || p.MCPServers[0].Name != "gone" || p.MCPServers[0].Config != "extra" {
+		t.Errorf("servers: %+v", p.MCPServers)
+	}
+	f.run("claude-profile", "inventory")
+	if header := strings.Split(f.out.String(), "\n")[1]; !strings.Contains(header, "settings files") {
+		t.Errorf("the second header line: %q", header)
+	}
+	if got := cells(t, f.out.String(), "work"); got["gone"]["work"] != "✗ stdio" || got["✗"]["work"] != "2" {
+		t.Errorf("table:\n%s", f.out)
 	}
 }

@@ -224,6 +224,7 @@ func TestFlagsOfOlderVersionsAreRefused(t *testing.T) {
 func bareFixture(t *testing.T) *fixture {
 	t.Helper()
 	f := newFixture(t)
+	f.layer("config.base.json", `{"default_config": "clean"}`)
 	f.profile("home", "me@example.com")
 	f.profile("work", "w@example.com")
 	f.d.Env["CLAUDE_PROFILE"] = "home"

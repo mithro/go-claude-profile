@@ -428,7 +428,8 @@ func TestRemoteRefreshNotLoggedIn(t *testing.T) {
 // refresh brings the profile to its config before it looks at the server.
 func TestRemoteRefreshAppliesTheConfig(t *testing.T) {
 	w := newRemoteWorld(t, "2.1.346", "2.1.346", "idle")
-	w.config(`{"configs": {"minimal": {"from": "clean", "settings": {"model": "opus"}}}, "profiles": {"rc": {"config": "minimal"}}}`)
+	w.config(`{"configs": {"minimal": {}}, "profiles": {"rc": {"config": "minimal"}}}`)
+	w.layer("configs/minimal/settings.base.json", `{"model": "opus"}`)
 	if code := w.remote("refresh", "--unit", remoteUnit, "rc"); code != exitOK {
 		t.Fatalf("exit %d: %s", code, w.errb)
 	}
@@ -809,7 +810,8 @@ func TestRemoteRefreshForgetsTheVersionOnceUpToDate(t *testing.T) {
 func TestRemoteRefreshGoesOnAfterAFailedStep(t *testing.T) {
 	w := newRemoteWorld(t, "2.1.346", "2.1.339", "idle")
 	// settings.json cannot be written (it is a directory): apply fails.
-	w.config(`{"configs": {"minimal": {"from": "clean", "settings": {"model": "opus"}}}, "profiles": {"rc": {"config": "minimal"}}}`)
+	w.config(`{"configs": {"minimal": {}}, "profiles": {"rc": {"config": "minimal"}}}`)
+	w.layer("configs/minimal/settings.base.json", `{"model": "opus"}`)
 	if err := os.MkdirAll(filepath.Join(w.dir, "settings.json", "in-the-way"), 0o755); err != nil {
 		t.Fatal(err)
 	}

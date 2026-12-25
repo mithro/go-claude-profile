@@ -75,12 +75,10 @@ type profileOut struct {
 	Chromes         []string `json:"chromes"`
 }
 
-// configOut is one config a profile can be made from: the two built in
-// (default, clean), then config.json's by name. From is its base: clean, a
-// profile's name, or a directory.
+// configOut is one config a profile can be given: clean, the built-in one,
+// then the configuration's by name.
 type configOut struct {
 	Name string `json:"name"`
-	From string `json:"from"`
 }
 
 type chromeOut struct {
@@ -136,12 +134,10 @@ func cmdList(args []string, d Deps) int {
 			}
 		}
 	}
-	// What new and apply take as --config: the two built in, then
-	// config.json's.
+	// What new and apply take as --config, each with what it carries.
 	fmt.Fprintln(d.Stdout, "configs")
 	for _, n := range w.cfg.ConfigNames() {
-		t, _ := w.cfg.ConfigNamed(n)
-		fmt.Fprintf(d.Stdout, "  %-16s from %s\n", n, w.tilde(t.From))
+		fmt.Fprintf(d.Stdout, "  %-16s %s\n", n, aboutConfig(w, n))
 	}
 	return exitOK
 }
@@ -158,8 +154,7 @@ func buildList(w *world, procs []chromeproc.Process) listOutput {
 			ExpectedAccount: p.Expected, LoggedIn: p.Account != "", Note: p.Note, Chromes: w.cfg.ProfileChromes(p.Name)})
 	}
 	for _, n := range w.cfg.ConfigNames() {
-		t, _ := w.cfg.ConfigNamed(n)
-		out.Configs = append(out.Configs, configOut{Name: n, From: t.From})
+		out.Configs = append(out.Configs, configOut{Name: n})
 	}
 	for _, n := range w.cfg.ChromeNames() {
 		c := w.cfg.Chromes[n]

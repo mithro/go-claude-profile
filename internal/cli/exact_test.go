@@ -42,7 +42,8 @@ func installedIDs(t *testing.T, dir string) []string {
 // how to put a plugin back. Project-scope and synced plugins stay.
 func TestApplyExactRemovesExtras(t *testing.T) {
 	f, c, _ := configsFixture(t)
-	f.config(`{"configs": {"strict": {"from": "default", "exact": true}}}`)
+	f.config(`{"configs": {"strict": {` + baseLinks + `, "exact": true}}}`)
+	f.baseFiles("strict")
 	if code := f.run("claude-profile", "new", "--config", "strict", "fresh"); code != exitOK {
 		t.Fatalf("new: exit %d: %s", code, f.errb)
 	}
@@ -129,7 +130,7 @@ func TestApplyWithoutExactRemovesNothing(t *testing.T) {
 	}
 	dir := filepath.Join(f.home, ".claude-fresh")
 	extras(t, f, dir)
-	want := "ok    profile fresh config (default)\nnote  profile fresh: MCP server mine-only is not in the config"
+	want := "ok    profile fresh config (base)\nnote  profile fresh: MCP server mine-only is not in the config"
 	if got := f.doctorLines(); got != want {
 		t.Errorf("doctor:\n%s", got)
 	}
@@ -142,7 +143,8 @@ func TestApplyWithoutExactRemovesNothing(t *testing.T) {
 // A removal that fails is reported, the rest carry on, and apply exits 1.
 func TestApplyExactRemovalFails(t *testing.T) {
 	f, c, _ := configsFixture(t)
-	f.config(`{"configs": {"strict": {"from": "default", "exact": true}}}`)
+	f.config(`{"configs": {"strict": {` + baseLinks + `, "exact": true}}}`)
+	f.baseFiles("strict")
 	if code := f.run("claude-profile", "new", "--config", "strict", "fresh"); code != exitOK {
 		t.Fatalf("new: exit %d: %s", code, f.errb)
 	}
@@ -164,7 +166,7 @@ func TestApplyExactRemovalFails(t *testing.T) {
 func TestApplyExactRemovesNothingThroughALink(t *testing.T) {
 	t.Run(".claude.json", func(t *testing.T) {
 		f, c, _ := configsFixture(t)
-		f.config(`{"configs": {"strict": {"from": "clean", "exact": true}}}`)
+		f.config(`{"configs": {"strict": {"exact": true}}}`)
 		shared := f.profile("shared", "")
 		os.Remove(filepath.Join(shared, ".claude.json"))
 		if err := os.Symlink(filepath.Join(f.home, ".claude.json"), filepath.Join(shared, ".claude.json")); err != nil {
@@ -172,7 +174,7 @@ func TestApplyExactRemovesNothingThroughALink(t *testing.T) {
 		}
 		before := f.desktop()
 		code := f.run("claude-profile", "apply", "--config", "strict", "shared")
-		if code != exitFail || !strings.Contains(f.errb.String(), "MCP server tracker: not removed, ") || !strings.Contains(f.errb.String(), "is a link to a file other profiles use") {
+		if code != exitFail || !strings.Contains(f.errb.String(), "MCP server desk-only: not removed, ") || !strings.Contains(f.errb.String(), "is a link to a file other profiles use") {
 			t.Errorf("exit %d, stderr %s", code, f.errb)
 		}
 		for _, call := range c.calls {
@@ -186,7 +188,7 @@ func TestApplyExactRemovesNothingThroughALink(t *testing.T) {
 	})
 	t.Run("plugins", func(t *testing.T) {
 		f, c, def := configsFixture(t)
-		f.config(`{"configs": {"strict": {"from": "clean", "exact": true}}}`)
+		f.config(`{"configs": {"strict": {"exact": true}}}`)
 		f.write(filepath.Join(def, "plugins", "installed_plugins.json"), `{"version": 2, "plugins": {"review@official": [{"scope": "user"}]}}`, 0o644)
 		work := f.profile("work", "w@example.com")
 		if err := os.Symlink(filepath.Join(def, "plugins"), filepath.Join(work, "plugins")); err != nil {
@@ -211,7 +213,8 @@ func TestApplyExactRemovesNothingThroughALink(t *testing.T) {
 // A server whose definition cannot be kept first is not removed.
 func TestApplyExactKeepsBeforeItRemoves(t *testing.T) {
 	f, c, _ := configsFixture(t)
-	f.config(`{"configs": {"strict": {"from": "default", "exact": true}}}`)
+	f.config(`{"configs": {"strict": {` + baseLinks + `, "exact": true}}}`)
+	f.baseFiles("strict")
 	if code := f.run("claude-profile", "new", "--config", "strict", "fresh"); code != exitOK {
 		t.Fatalf("new: exit %d: %s", code, f.errb)
 	}

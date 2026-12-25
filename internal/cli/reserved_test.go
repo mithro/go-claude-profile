@@ -723,7 +723,7 @@ func TestListAndShowTextSayReserved(t *testing.T) {
 	if code := f.run("claude-profile", "list"); code != exitOK {
 		t.Fatalf("exit %d: %s", code, f.errb)
 	}
-	want := fmt.Sprintf("c@example.com\n  work             %s\nme@example.com\n  default          %s  (reserved for Claude Desktop)\nnot logged in\nconfigs\n  default          from default\n  clean            from clean\n", work, def)
+	want := fmt.Sprintf("c@example.com\n  work             %s\nme@example.com\n  default          %s  (reserved for Claude Desktop)\nnot logged in\nconfigs\n  clean            nothing managed\n", work, def)
 	if f.out.String() != want {
 		t.Errorf("list:\n got %q\nwant %q", f.out.String(), want)
 	}

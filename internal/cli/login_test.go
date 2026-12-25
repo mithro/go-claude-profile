@@ -20,9 +20,19 @@ import (
 // config's MCP servers and plugins are not added, nothing is started, and
 // the error says what finishes the profile.
 
-// wrongLoginConfig gives the configs a wrong login is tried with: from
-// default, so that a finished new would add MCP servers and plugins.
-const wrongLoginConfig = `{"configs": {"fresh": {"from": "default"}, "acct": {"from": "default", "account": "else@example.com"}}%s}`
+// wrongLoginConfig gives the configs a wrong login is tried with.
+const wrongLoginConfig = `{"configs": {"fresh": {}, "acct": {"account": "else@example.com"}}%s}`
+
+// wrongLoginFixture is configsFixture with the files of wrongLoginConfig's
+// configs, so that a finished new would add MCP servers and plugins.
+func wrongLoginFixture(t *testing.T) (*fixture, *fakeClaude, string) {
+	t.Helper()
+	f, c, def := configsFixture(t)
+	for _, name := range []string{"fresh", "acct", "rec"} {
+		f.baseFiles(name)
+	}
+	return f, c, def
+}
 
 // configJSON is config.json as it is on disk, "" when there is none.
 func (f *fixture) configJSON() string {
@@ -73,7 +83,7 @@ func wrongLoginLeft(t *testing.T, f *fixture, c *fakeClaude, name, configName, c
 
 func wrongLoginError(name, configName, dir string) string {
 	return "profile " + name + " logged in as new@example.com, not else@example.com, the account it is for: it is logged out again, " +
-		"nothing is recorded in config.json and its config's MCP servers and plugins are not added; " +
+		"nothing is recorded in config.local.json and its config's MCP servers and plugins are not added; " +
 		dir + " is left as it is: log it in with CLAUDE_CONFIG_DIR=" + dir +
 		" claude auth login --claudeai --email else@example.com, then finish its config with claude-profile apply --config " + configName + " " + name
 }
@@ -90,7 +100,7 @@ func TestNewRefusesALoginIntoAnotherAccount(t *testing.T) {
 		"the config of its name's": {[]string{"new", "acct"}, "", "acct"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f, c, _ := configsFixture(t)
+			f, c, _ := wrongLoginFixture(t)
 			f.config(strings.Replace(wrongLoginConfig, "%s", tc.profiles, 1))
 			conf, desktop := f.configJSON(), f.desktop()
 			profileName := tc.argv[len(tc.argv)-1]
@@ -109,7 +119,7 @@ func TestNewRefusesALoginIntoAnotherAccount(t *testing.T) {
 // The picker's "+ new profile" under an account's group: createProfile's
 // error, which the picker returns as it is (exit 1).
 func TestThePickersNewRefusesALoginIntoAnotherAccount(t *testing.T) {
-	f, c, _ := configsFixture(t)
+	f, c, _ := wrongLoginFixture(t)
 	f.config(strings.Replace(wrongLoginConfig, "%s", "", 1))
 	conf, desktop := f.configJSON(), f.desktop()
 	w, err := load(f.d)
@@ -135,7 +145,7 @@ func TestThePickersNewRefusesALoginIntoAnotherAccount(t *testing.T) {
 // claude-XXX making its profile at a terminal: the same refusal, nothing is
 // started, and the next claude-XXX says what new said.
 func TestALauncherRefusesALoginIntoAnotherAccount(t *testing.T) {
-	f, c, _ := configsFixture(t)
+	f, c, _ := wrongLoginFixture(t)
 	f.config(strings.Replace(wrongLoginConfig, "%s", "", 1))
 	conf, desktop := f.configJSON(), f.desktop()
 	if code := f.terminalRun("claude-acct", "-p", "hi"); code != exitFail {
@@ -154,7 +164,7 @@ func TestALauncherRefusesALoginIntoAnotherAccount(t *testing.T) {
 
 // When the logout fails too, the error says so and how to do it by hand.
 func TestNewRefusesALoginIntoAnotherAccountThatDoesNotLogOut(t *testing.T) {
-	f, c, _ := configsFixture(t)
+	f, c, _ := wrongLoginFixture(t)
 	f.config(strings.Replace(wrongLoginConfig, "%s", "", 1))
 	c.fail["auth logout"] = true
 	conf, desktop := f.configJSON(), f.desktop()
@@ -163,7 +173,7 @@ func TestNewRefusesALoginIntoAnotherAccountThatDoesNotLogOut(t *testing.T) {
 	}
 	dir := filepath.Join(f.home, ".claude-acct")
 	want := "profile acct logged in as new@example.com, not else@example.com, the account it is for: " +
-		"nothing is recorded in config.json and its config's MCP servers and plugins are not added, " +
+		"nothing is recorded in config.local.json and its config's MCP servers and plugins are not added, " +
 		"but logging it out failed (exit status 1): log it out yourself with CLAUDE_CONFIG_DIR=" + dir + " claude auth logout; " +
 		dir + " is left as it is: log it in with CLAUDE_CONFIG_DIR=" + dir +
 		" claude auth login --claudeai --email else@example.com, then finish its config with claude-profile apply --config acct acct"
@@ -173,7 +183,7 @@ func TestNewRefusesALoginIntoAnotherAccountThatDoesNotLogOut(t *testing.T) {
 // The account is compared without case: the login is the right one, and new
 // finishes.
 func TestNewAcceptsTheAccountInAnotherCase(t *testing.T) {
-	f, c, _ := configsFixture(t)
+	f, c, _ := wrongLoginFixture(t)
 	f.config(strings.Replace(wrongLoginConfig, "%s", "", 1))
 	c.account = "Else@Example.COM"
 	if code := f.run("claude-profile", "new", "acct"); code != exitOK {
@@ -194,7 +204,7 @@ func TestNewAcceptsTheAccountInAnotherCase(t *testing.T) {
 // it always had; the logout, as Claude Code's other commands that new and
 // apply run, has the calling session's own variables removed.
 func TestTheLogoutRunsOutsideTheCallingSession(t *testing.T) {
-	f, c, _ := configsFixture(t)
+	f, c, _ := wrongLoginFixture(t)
 	f.config(strings.Replace(wrongLoginConfig, "%s", "", 1))
 	f.d.Env["CLAUDECODE"] = "1"
 	f.d.Env["CLAUDE_CODE_ENTRYPOINT"] = "cli"
@@ -214,7 +224,7 @@ func TestTheLogoutRunsOutsideTheCallingSession(t *testing.T) {
 
 // A logout that exits 0 and leaves the login there is a logout that failed.
 func TestNewRefusesALoginIntoAnotherAccountThatStaysLoggedIn(t *testing.T) {
-	f, c, _ := configsFixture(t)
+	f, c, _ := wrongLoginFixture(t)
 	f.config(strings.Replace(wrongLoginConfig, "%s", "", 1))
 	c.logoutKeeps = true
 	conf, desktop := f.configJSON(), f.desktop()
@@ -223,7 +233,7 @@ func TestNewRefusesALoginIntoAnotherAccountThatStaysLoggedIn(t *testing.T) {
 	}
 	dir := filepath.Join(f.home, ".claude-acct")
 	want := "profile acct logged in as new@example.com, not else@example.com, the account it is for: " +
-		"nothing is recorded in config.json and its config's MCP servers and plugins are not added, " +
+		"nothing is recorded in config.local.json and its config's MCP servers and plugins are not added, " +
 		"but logging it out did not take effect (it is still logged in as new@example.com): log it out yourself with CLAUDE_CONFIG_DIR=" + dir + " claude auth logout; " +
 		dir + " is left as it is: log it in with CLAUDE_CONFIG_DIR=" + dir +
 		" claude auth login --claudeai --email else@example.com, then finish its config with claude-profile apply --config acct acct"
@@ -241,7 +251,7 @@ func relogin(dir, configName, name string) string {
 func TestALauncherSaysItsProfileIsInTheWrongAccount(t *testing.T) {
 	for name, logoutKeeps := range map[string]bool{"the logout fails": false, "the logout does not take effect": true} {
 		t.Run(name, func(t *testing.T) {
-			f, c, _ := configsFixture(t)
+			f, c, _ := wrongLoginFixture(t)
 			f.config(strings.Replace(wrongLoginConfig, "%s", "", 1))
 			c.fail["auth logout"] = !logoutKeeps
 			c.logoutKeeps = logoutKeeps
@@ -263,11 +273,11 @@ func TestALauncherSaysItsProfileIsInTheWrongAccount(t *testing.T) {
 	}
 	// Nothing is said of a profile in the right account (in another case),
 	// of one with its config recorded, or of one with no account expected.
-	f, _, _ := configsFixture(t)
+	f, _, _ := wrongLoginFixture(t)
 	f.profile("acct", "ELSE@example.com")
 	f.profile("rec", "new@example.com")
 	f.profile("fresh", "new@example.com")
-	f.config(`{"configs": {"fresh": {"from": "default"}, "acct": {"from": "default", "account": "else@example.com"}, "rec": {"from": "default", "account": "else@example.com"}}, "profiles": {"rec": {"config": "rec"}}}`)
+	f.config(`{"configs": {"fresh": {}, "acct": {"account": "else@example.com"}, "rec": {"account": "else@example.com"}}, "profiles": {"rec": {"config": "rec"}}}`)
 	for _, launcher := range []string{"claude-acct", "claude-rec", "claude-fresh"} {
 		if _, e, stderr := f.lastExec(launcher); e.path == "" || strings.Contains(stderr, "not else@example.com") {
 			t.Errorf("%s: exec %+v, stderr %s", launcher, e, stderr)
@@ -280,7 +290,7 @@ func TestALauncherSaysItsProfileIsInTheWrongAccount(t *testing.T) {
 // compares the login with the account new would have asked for, and
 // records that account as new would have.
 func TestApplyFinishesAProfileOnlyInTheRightAccount(t *testing.T) {
-	f, c, _ := configsFixture(t)
+	f, c, _ := wrongLoginFixture(t)
 	f.config(strings.Replace(wrongLoginConfig, "%s", "", 1))
 	if code := f.run("claude-profile", "new", "acct"); code != exitFail {
 		t.Fatalf("exit %d: %s", code, f.errb)
@@ -332,7 +342,7 @@ func TestApplyFinishesAProfileOnlyInTheRightAccount(t *testing.T) {
 	// profiles.<name>.account comes before the config's, and is not
 	// rewritten.
 	g, _, _ := configsFixture(t)
-	g.config(`{"configs": {"acct": {"from": "clean", "account": "else@example.com"}}, "profiles": {"acct": {"account": "mine@example.com"}}}`)
+	g.config(`{"configs": {"acct": {"account": "else@example.com"}}, "profiles": {"acct": {"account": "mine@example.com"}}}`)
 	g.profile("acct", "else@example.com")
 	if code := g.run("claude-profile", "apply", "--config", "acct", "acct"); code != exitFail || !strings.Contains(g.errb.String(), "logged in as else@example.com, not mine@example.com") {
 		t.Errorf("apply against profiles.acct.account: exit %d, stderr %s", code, g.errb)

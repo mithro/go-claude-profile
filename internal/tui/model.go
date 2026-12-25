@@ -305,8 +305,9 @@ type Model struct {
 	// StartConfig is the config a new profile called name, for account
 	// ("" for none), starts with when none is chosen: where the chooser
 	// starts, and what the row of an account's own profile with no profile yet
-	// says it will use. nil: the config with the profile's name, else the
-	// first.
+	// says it will use. "" when there is none: the chooser then starts on
+	// the first, and that row asks for one too. nil: the config with the
+	// profile's name, else the first.
 	StartConfig func(name, account string) string
 
 	W, H int
@@ -1012,8 +1013,8 @@ func (m *Model) keyMain(k term.Key) Action {
 
 // makeOwn is Enter on an account's own profile with no profile yet: create it,
 // named as the account, for the account, with the config it starts with
-// when none is chosen, and launch in it. No name is asked, and no config:
-// as claude-NAME does at a terminal.
+// when none is chosen, and launch in it. No name is asked, and no config
+// unless there is none it starts with: as claude-NAME does at a terminal.
 func (m *Model) makeOwn(r Row) Action {
 	if m.CheckName != nil {
 		if wrong := m.CheckName(r.Profile); wrong != "" {
@@ -1021,12 +1022,18 @@ func (m *Model) makeOwn(r Row) Action {
 			return Action{}
 		}
 	}
-	return Action{Kind: ActNewProfile, Account: r.Account, Name: r.Profile, Config: m.startConfig(r.Profile, r.Account),
+	config := m.startConfig(r.Profile, r.Account)
+	if config == "" && len(m.Configs) > 0 {
+		// Nothing says which one it starts with: it is chosen here.
+		m.newName, m.mode, m.ssel = r.Profile, modeConfig, 0
+		return Action{}
+	}
+	return Action{Kind: ActNewProfile, Account: r.Account, Name: r.Profile, Config: config,
 		Window: m.Window, WindowChoice: m.Window}
 }
 
 // startConfig is the config a new profile starts with when none is chosen
-// (StartConfig); "" when there are no configs to choose from.
+// (StartConfig); "" when there is none, or no configs to choose from.
 func (m *Model) startConfig(name, account string) string {
 	switch {
 	case len(m.Configs) == 0:
@@ -1151,6 +1158,9 @@ func (m *Model) keyConfig(k term.Key) Action {
 	switch k.Type {
 	case term.KeyEsc, term.KeyLeft:
 		m.mode = modeName
+		if m.row().Kind == RowMake {
+			m.mode = modeMain // no name was asked for (makeOwn)
+		}
 	case term.KeyUp:
 		m.ssel--
 	case term.KeyDown:

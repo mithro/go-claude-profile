@@ -22,7 +22,7 @@ func firstRunFixture(t *testing.T) (f *fixture, local string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.config(`{"configs": {"work": {"from": "clean", "trusted_folders": ["~/local"]}}}`)
+	f.config(`{"configs": {"work": {"trusted_folders": ["~/local"]}}}`)
 	return f, local
 }
 
@@ -69,7 +69,7 @@ func TestNewMarksTheFirstRunAndTrust(t *testing.T) {
 
 // Where the default profile has not been through the screens, the new one
 // shows them.
-func TestNewLeavesTheFirstRunWhereTheBaseHasNotHadIt(t *testing.T) {
+func TestNewLeavesTheFirstRunWhereTheDefaultProfileHasNotHadIt(t *testing.T) {
 	f, _, _ := configsFixture(t)
 	if code := f.run("claude-profile", "new", "clean"); code != exitOK {
 		t.Fatalf("exit %d: %s", code, f.errb)
@@ -84,13 +84,12 @@ func TestNewLeavesTheFirstRunWhereTheBaseHasNotHadIt(t *testing.T) {
 func TestApplyMendsTheFirstRunAndTrust(t *testing.T) {
 	f, local := firstRunFixture(t)
 	global := filepath.Join(f.profile("work", "w@example.com"), ".claude.json")
-	f.write(filepath.Join(filepath.Dir(global), "settings.json"), `{"statusLine": {"type": "command", "command": "~/.claude/bin/statusline.py"}}`, 0o644)
 	before := `{"oauthAccount": {"emailAddress": "w@example.com", "secret": "sekrit"}, "big": 12345678901234567890123, "projects": {"/own": {"hasTrustDialogAccepted": true}}}`
 	f.write(global, before, 0o600)
 	if err := os.Chmod(global, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f.config(`{"configs": {"work": {"from": "clean", "exact": true, "trusted_folders": ["~/local", "~/gone"]}}, "profiles": {"work": {"config": "work"}}}`)
+	f.config(`{"configs": {"work": {"exact": true, "trusted_folders": ["~/local", "~/gone"]}}, "profiles": {"work": {"config": "work"}}}`)
 
 	// ~/gone is not there, and is looked up and recorded like the other.
 	gone := filepath.Join(filepath.Dir(local), "gone")
@@ -172,7 +171,7 @@ func TestApplyDoesNotMarkALinkedGlobalFile(t *testing.T) {
 func TestALaunchDoesNotMarkAnything(t *testing.T) {
 	f, _ := firstRunFixture(t)
 	global := filepath.Join(f.profile("work", "w@example.com"), ".claude.json")
-	f.config(`{"configs": {"work": {"from": "clean", "trusted_folders": ["~/local"]}}, "profiles": {"work": {"config": "work"}}}`)
+	f.config(`{"configs": {"work": {"trusted_folders": ["~/local"]}}, "profiles": {"work": {"config": "work"}}}`)
 	before, err := os.Stat(global)
 	if err != nil {
 		t.Fatal(err)

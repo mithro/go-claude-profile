@@ -57,7 +57,7 @@ func TestNewAndApplyWriteTheComment(t *testing.T) {
 	if code := f.run("claude-profile", "new", "fresh"); code != exitOK {
 		t.Fatalf("new: exit %d: %s", code, f.errb)
 	}
-	if got := f.recordedConfig("fresh"); got != "default" || !f.commentFirst() {
+	if got := f.recordedConfig("fresh"); got != "base" || !f.commentFirst() {
 		data, _ := os.ReadFile(path)
 		t.Errorf("after new (config %q):\n%s", got, data)
 	}
@@ -65,7 +65,7 @@ func TestNewAndApplyWriteTheComment(t *testing.T) {
 	// apply, on a file written by hand without the comment.
 	work := f.profile("work", "w@example.com")
 	f.write(filepath.Join(work, "settings.json"), `{}`, 0o644)
-	f.config(`{"profiles": {"fresh": {"config": "default"}}}`)
+	f.config(`{"profiles": {"fresh": {"config": "base"}}}`)
 	if code := f.run("claude-profile", "apply", "--config", "clean", "work"); code != exitOK {
 		t.Fatalf("apply: exit %d: %s", code, f.errb)
 	}

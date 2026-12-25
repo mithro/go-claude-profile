@@ -124,6 +124,9 @@ func cmdDoctor(args []string, d Deps) int {
 			w.tilde(f.Dir), f.Reason)
 	}
 	noteOldVersions(d, w)
+	if old := w.cfg.OldFile; old != "" {
+		check(old+" is no longer read", errors.New("move what it holds into config.local.json and settings files (see Configs in the README), then remove it"))
+	}
 	if doctorConfigs(d, w, *configsMode) {
 		failed = true
 	}

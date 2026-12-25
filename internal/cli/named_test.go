@@ -131,14 +131,14 @@ func TestALauncherNamedAfterNoProfile(t *testing.T) {
 		"a dotted chrome": {"claude-chrome.x", []string{
 			"run as claude-chrome.x: no profile chrome.x and no config chrome.x"}},
 		"neither a profile nor a config": {"claude-nosuch", []string{
-			"run as claude-nosuch: no profile nosuch and no config nosuch (profiles: home, me@example.com, work; configs: default, clean, old, proj). Make the profile with claude-profile new nosuch"}},
+			"run as claude-nosuch: no profile nosuch and no config nosuch (profiles: home, me@example.com, work; configs: clean, old, proj). Make the profile with claude-profile new nosuch"}},
 		// As run --profile says of one: it is not a profile.
-		"an ignored profile": {"claude-old", []string{`run as claude-old: profile "old" is in ignore_profiles in config.json`}},
+		"an ignored profile": {"claude-old", []string{`run as claude-old: profile "old" is in ignore_profiles`}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := namedFixture(t)
 			f.profile("old", "o@example.com")
-			f.config(`{"ignore_profiles": ["old"], "configs": {"proj": {"from": "clean"}, "old": {"from": "clean"}}}`)
+			f.config(`{"ignore_profiles": ["old"], "configs": {"proj": {}, "old": {}}}`)
 			before := treeOf(t, f.home)
 			for _, args := range [][]string{nil, {"-p", "hi"}, {"--version"}} {
 				code, e, stderr := f.lastExec(tc.argv0, args...)
@@ -191,13 +191,23 @@ func treeOf(t *testing.T, dir string) []string {
 	return out
 }
 
-const newConfigFile = `{"configs": {"new": {"from": "clean", "account": "new@example.com", "settings": {"model": "opus"}}, "full": {"from": "default"}}}`
+const newConfigFile = `{"configs": {"new": {"account": "new@example.com"}, "full": {}}}`
+
+// newConfigFixture is configsFixture with newConfigFile and its configs'
+// files: new sets a model, and full has all that base has.
+func newConfigFixture(t *testing.T) (*fixture, *fakeClaude, string) {
+	t.Helper()
+	f, c, def := configsFixture(t)
+	f.config(newConfigFile)
+	f.layer("configs/new/settings.base.json", `{"model": "opus"}`)
+	f.baseFiles("full")
+	return f, c, def
+}
 
 // claude-XXX with no profile XXX and a config XXX, typed at a terminal:
 // one line says so, the profile is made as claude-profile new XXX makes it
 // (logged in with the config's account, given the config, both recorded),
-// and Claude is started in it with the arguments given. The default
-// profile, which the config is worked out from, is only read.
+// and Claude is started in it with the arguments given.
 func TestALauncherMakesItsMissingProfileFromTheConfigOfItsName(t *testing.T) {
 	for name, tc := range map[string]struct {
 		login string
@@ -207,8 +217,7 @@ func TestALauncherMakesItsMissingProfileFromTheConfigOfItsName(t *testing.T) {
 		"clean": {"auth login --claudeai", nil}, // the built-in config
 	} {
 		t.Run(name, func(t *testing.T) {
-			f, c, _ := configsFixture(t)
-			f.config(newConfigFile)
+			f, c, _ := newConfigFixture(t)
 			before := f.desktop()
 			args := []string{"--model", "sonnet", "-p", "fix the bug"}
 			f.terminalRun(filepath.Join(f.home, "bin", "claude-"+name), args...)
@@ -282,8 +291,7 @@ func TestALauncherMakesNoProfileWithoutATerminal(t *testing.T) {
 		}, "TERM is dumb"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f, c, _ := configsFixture(t)
-			f.config(newConfigFile)
+			f, c, _ := newConfigFixture(t)
 			f.d.Env["TERM"] = "xterm-256color"
 			tc.where(f, openTerminal(t))
 			before := treeOf(t, f.home)
@@ -332,8 +340,7 @@ func TestALauncherMakesNoProfileWhenItsOutputIsNotATerminal(t *testing.T) {
 		"stderr is a pipe": {func(d *Deps) { d.StderrTTY = func() bool { return false } }, "stderr is not a terminal"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f, c, _ := configsFixture(t)
-			f.config(newConfigFile)
+			f, c, _ := newConfigFixture(t)
 			before := treeOf(t, f.home)
 			code := f.terminalRunWith(tc.change, "claude-new", "-p", "hi")
 			want := "claude-profile: run as claude-new: no profile new. It is made from the config new only at a terminal (" + tc.why + "): make it with claude-profile new new\n"
@@ -362,8 +369,7 @@ func TestAHelpOrVersionRequestMakesNoProfile(t *testing.T) {
 	for _, args := range [][]string{{"--version"}, {"-v"}, {"--help"}, {"-h"}, {"-p", "hi", "--version"}} {
 		for _, launcher := range []string{"claude-new", "claude-clean"} {
 			t.Run(launcher+" "+strings.Join(args, " "), func(t *testing.T) {
-				f, c, _ := configsFixture(t)
-				f.config(newConfigFile)
+				f, c, _ := newConfigFixture(t)
 				before := treeOf(t, f.home)
 				name := strings.TrimPrefix(launcher, "claude-")
 				want := "claude-profile: run as " + launcher + ": no profile " + name + ", and a help or version request makes none: make it with claude-profile new " + name + "\n"
@@ -385,8 +391,7 @@ func TestAHelpOrVersionRequestMakesNoProfile(t *testing.T) {
 		}
 	}
 	// After --, --version is a prompt: the profile is made.
-	f, c, _ := configsFixture(t)
-	f.config(newConfigFile)
+	f, c, _ := newConfigFixture(t)
 	if f.terminalRun("claude-new", "--", "--version"); len(f.execs) != 1 || len(c.calls) == 0 {
 		t.Errorf("claude-new -- --version: %d execs, claude ran %q; stderr %s", len(f.execs), c.calls, f.errb)
 	}
@@ -403,8 +408,7 @@ func TestALauncherStartsNothingWhenItsProfileIsNotMade(t *testing.T) {
 		"a step of the config fails":      {"full", "plugin install", true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f, c, _ := configsFixture(t)
-			f.config(newConfigFile)
+			f, c, _ := newConfigFixture(t)
 			c.fail[tc.fail] = true
 			before := f.desktop()
 			code := f.terminalRun("claude-"+tc.launcher, "-p", "hi")
@@ -420,8 +424,7 @@ func TestALauncherStartsNothingWhenItsProfileIsNotMade(t *testing.T) {
 				t.Errorf("the default profile changed")
 			}
 			// The same failure of new, in a fixture of its own.
-			g, gc, _ := configsFixture(t)
-			g.config(newConfigFile)
+			g, gc, _ := newConfigFixture(t)
 			gc.fail[tc.fail] = true
 			if want := g.run("claude-profile", "new", tc.launcher); code != want || code == exitOK {
 				t.Errorf("exit %d, new's is %d; stderr %s", code, want, stderr)
@@ -435,8 +438,7 @@ func TestALauncherStartsNothingWhenItsProfileIsNotMade(t *testing.T) {
 // launcher starts Claude in it the next time, and says first what new
 // said when it left it: how to finish it.
 func TestALauncherSaysItsProfileLooksUnfinished(t *testing.T) {
-	f, c, _ := configsFixture(t)
-	f.config(newConfigFile)
+	f, c, _ := newConfigFixture(t)
 	dir := filepath.Join(f.home, ".claude-new")
 	// The config new names the account the login is for.
 	finish := "log it in with CLAUDE_CONFIG_DIR=" + dir + " claude auth login --claudeai --email new@example.com, then finish its config with claude-profile apply --config new new"
@@ -465,7 +467,7 @@ func TestALauncherSaysItsProfileLooksUnfinished(t *testing.T) {
 			t.Fatalf("%s: execs %+v; stderr %s", where, f.execs, f.errb)
 		}
 		want := "claude-profile: warning: profile new looks unfinished (it is not logged in, and no config is recorded for it): " + finish +
-			" (which records profiles.new.config in config.json; recording it there by hand also stops this warning)\n"
+			" (which records profiles.new.config in config.local.json; recording it there by hand also stops this warning)\n"
 		if !strings.HasPrefix(f.errb.String(), want) {
 			t.Errorf("%s: stderr does not start with %q:\n%s", where, want, f.errb)
 		}
@@ -490,7 +492,7 @@ func TestALauncherSaysItsProfileLooksUnfinished(t *testing.T) {
 	f.profile("plain", "")
 	f.profile("full", "")
 	f.write(filepath.Join(f.home, ".claude-broken", ".claude.json"), "{", 0o600)
-	f.config(`{"configs": {"new": {"from": "clean"}, "full": {"from": "default"}, "broken": {"from": "clean"}}, "profiles": {"full": {"config": "full"}}}`)
+	f.config(`{"configs": {"new": {}, "full": {}, "broken": {}}, "profiles": {"full": {"config": "full"}}}`)
 	for _, launcher := range []string{"claude-new", "claude-plain", "claude-full", "claude-broken"} {
 		if _, e, stderr := f.lastExec(launcher); e.path == "" || strings.Contains(stderr, "unfinished") {
 			t.Errorf("%s: exec %+v, stderr %s", launcher, e, stderr)
@@ -505,7 +507,7 @@ func TestALauncherDoesNotMakeWhatNewRefuses(t *testing.T) {
 	for name, tc := range map[string]struct {
 		launcher, want string
 	}{
-		"default":                {"claude-default", `no profile default, and none can be made from the config default: profile name "default" is reserved`},
+		"default":                {"claude-default", `no profile default and no config default`},
 		"a directory in the way": {"claude-new", ".claude-new already exists and is not a profile (a claude-profile new that was interrupted during the login leaves such a directory): remove it if nothing in it is to be kept, then run claude-profile new new\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
