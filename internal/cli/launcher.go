@@ -99,7 +99,7 @@ func runLauncher(name string, args []string, d Deps) int {
 		// given one (--account, the picker's group), which is not recorded:
 		// profiles.<name>.account under either spelling of the name.
 		account := cmp.Or(w.cfg.ProfileConf(xxx).Account, tmpl.Account)
-		configName := w.cfg.ConfigKey(xxx) // as config.json spells it
+		configName := w.cfg.ConfigKey(xxx) // as the configuration spells it
 		if p.Account == "" {
 			// What making it leaves when the login fails after Claude
 			// wrote its own files: a profile nobody is logged in to, with
@@ -661,7 +661,7 @@ func cmdNew(args []string, d Deps) int {
 		return fail(d, err)
 	}
 	// The picker's "+ new profile" is not checked: its account is one
-	// config.json names, in whatever form it has there.
+	// the configuration names, in whatever form it has there.
 	if *account != "" && !config.ValidAddress(*account) {
 		return fail(d, usage.Errorf("%q is not an email address (--account EMAIL)", *account))
 	}

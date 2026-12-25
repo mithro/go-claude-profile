@@ -41,7 +41,7 @@ func (w *world) accountOf(email string) accountOut {
 }
 
 // accountEmails is every account: the ones profiles are logged into, as
-// the profiles spell them, then the others of config.json's accounts;
+// the profiles spell them, then the others of the configuration's accounts;
 // sorted without case.
 func (w *world) accountEmails() []string {
 	out := []string{}
