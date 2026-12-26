@@ -300,6 +300,16 @@ type Row struct {
 	Session *Session
 }
 
+// MarkCell is the row's mark, and the code to show it with (see Seg).
+func (r Row) MarkCell() (text, code string) { return r.Mark.text, r.Mark.code }
+
+// Cell is the row's cell of the column id, and the code to show it with;
+// both "" for a column the row has nothing in.
+func (r Row) Cell(id string) (text, code string) {
+	c := r.Cells[id]
+	return c.text, c.code
+}
+
 // Line lays a row out in v: the pieces of exactly v.Width columns (or
 // MinWidth, if that is more).
 func (r Row) Line(v View) []Seg {

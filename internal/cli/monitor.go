@@ -18,7 +18,7 @@ import (
 )
 
 func init() {
-	register(command{"monitor", "what every running session uses, against its limits, read again every 5 s while looked at: monitor [--once | --json] [--sample DURATION]", cmdMonitor})
+	register(command{"monitor", "what every running session uses, against its limits, read again every 5 s while looked at: monitor [--once | --json | --html [--output FILE] | --serve [--listen ADDR]] [--no-open] [--sample DURATION]", cmdMonitor})
 }
 
 // How often the screen is read again: while its terminal has the focus,
@@ -45,15 +45,36 @@ func cmdMonitor(args []string, d Deps) int {
 	fs.SetOutput(d.Stderr)
 	asJSON := fs.Bool("json", false, "print one reading as JSON")
 	once := fs.Bool("once", false, "print one reading as a table")
-	sample := fs.Duration("sample", time.Second, "how long to measure CPU rates over for --once and --json (0 for one reading and no rates)")
+	asHTML := fs.Bool("html", false, "write one reading as an HTML page and open it in the browser")
+	serve := fs.Bool("serve", false, "serve the page on this machine, read again every 5 s while it is looked at")
+	output := fs.String("output", "", "with --html: the `file` to write (- for standard output); monitor.html in the state directory when not given")
+	listen := fs.String("listen", "127.0.0.1:0", "with --serve: the loopback `address` to listen on (port 0 for a free one)")
+	noOpen := fs.Bool("no-open", false, "with --html or --serve: do not open the page in the browser")
+	sample := fs.Duration("sample", time.Second, "how long to measure CPU rates over for --once, --json and --html (0 for one reading and no rates)")
 	if code, ok := parseFlags(fs, args); !ok {
 		return code
+	}
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	modes := 0
+	for _, on := range []bool{*asJSON, *once, *asHTML, *serve} {
+		if on {
+			modes++
+		}
 	}
 	switch {
 	case fs.NArg() != 0:
 		return fail(d, usage.Errorf("monitor takes no arguments"))
-	case *asJSON && *once:
-		return fail(d, usage.Errorf("--json and --once are two ways to print one reading: give one"))
+	case modes > 1:
+		return fail(d, usage.Errorf("--once, --json, --html and --serve are four ways to show readings: give one"))
+	case given["output"] && !*asHTML:
+		return fail(d, usage.Errorf("--output goes with --html"))
+	case given["listen"] && !*serve:
+		return fail(d, usage.Errorf("--listen goes with --serve"))
+	case *noOpen && !*asHTML && !*serve:
+		return fail(d, usage.Errorf("--no-open goes with --html or --serve"))
+	case given["sample"] && *serve:
+		return fail(d, usage.Errorf("--sample does not go with --serve: its rates are over the time between two readings"))
 	case *sample < 0:
 		return fail(d, usage.Errorf("--sample must not be negative"))
 	}
@@ -70,7 +91,10 @@ func cmdMonitor(args []string, d Deps) int {
 			Home: w.home, Installed: extra.installed(), Grants: extra.grants, Chromes: extra.chromes, ChromeRoots: extra.chromeRoots})
 	}
 	statePath := monitorStatePath(d.Env, w.home)
-	if !*asJSON && !*once {
+	if *serve {
+		return monitorServe(d, w, read, statePath, *listen, *noOpen)
+	}
+	if !*asJSON && !*once && !*asHTML {
 		return monitorScreen(d, w, read, statePath)
 	}
 	// The first of two readings is only for the rates, and is made
@@ -83,6 +107,9 @@ func cmdMonitor(args []string, d Deps) int {
 		monitorSleep(*sample)
 	}
 	snap = read(false)
+	if *asHTML {
+		return monitorHTML(d, w, snap, shownColumns(loadMonitorColumns(statePath)), *output, *noOpen)
+	}
 	if *asJSON {
 		data, err := json.MarshalIndent(monitorOutput{Snapshot: snap, SampleMS: sample.Milliseconds()}, "", "  ")
 		if err != nil {

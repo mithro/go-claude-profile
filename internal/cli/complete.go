@@ -233,7 +233,8 @@ func profileTable() completion.Cmd {
 		{Name: "list", FlagsFirst: true, Flags: []completion.Flag{boolFlag("--json")}},
 		{Name: "migrate", FlagsFirst: true, Flags: append([]completion.Flag{boolFlag("--move"), boolFlag("--copy")}, migrateFlags()...), Args: argsOf(S)},
 		{Name: "move", FlagsFirst: true, Flags: migrateFlags(), Args: argsOf(S)},
-		{Name: "monitor", FlagsFirst: true, Flags: []completion.Flag{boolFlag("--once"), boolFlag("--json"), valueFlag(N, "--sample")}},
+		{Name: "monitor", FlagsFirst: true, Flags: []completion.Flag{boolFlag("--once"), boolFlag("--json"), boolFlag("--html"), boolFlag("--serve"),
+			valueFlag(completion.File, "--output"), valueFlag(N, "--listen"), boolFlag("--no-open"), valueFlag(N, "--sample")}},
 		{Name: "new", Flags: []completion.Flag{valueFlag(A, "--account"), valueFlag(C, "--config")}, Args: argsOf(N)},
 		{Name: "plugins", Subs: []completion.Cmd{
 			{Name: "update", FlagsFirst: true, Flags: []completion.Flag{boolFlag("--dry-run"), boolFlag("-v")}, Rest: restOf(P)}}},

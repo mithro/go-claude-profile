@@ -1,0 +1,143 @@
+{{define "reading"}}<div id="reading" data-taken="{{.Taken}}"{{if .Now}} data-now="{{.Now}}"{{end}} data-title="{{.Title}}">
+<p class="figures"><strong>claude-profile monitor</strong>
+{{- if .Installed}} <span>claude {{.Installed}}</span>{{end}}
+ <span>{{.Totals.Running}} running, {{.Totals.Busy}} busy{{if .Totals.Waiting}}, <b class="red">{{.Totals.Waiting}} waiting</b>{{end}}{{if .Totals.Suspended}}, {{.Totals.Suspended}} suspended{{end}}</span>
+ <span>{{.CPU}} CPU, {{.Memory}}</span>
+{{- if .Outdated}} <span class="yellow">{{.Outdated}} outdated: /restart</span>{{end}}
+{{- if not .Full}} <span class="dim">reading transcripts…</span>{{end}}
+{{- if .Taken}} <span>read <time datetime="{{.Taken}}">{{.TakenText}}</time></span> <span id="age" class="dim"></span>{{end}}</p>
+<div class="scroll"><table style="{{.TableStyle}}">
+<thead><tr><th class="frozen"><span class="mark"></span><span class="where">WHERE</span>NAME</th>{{range .Heads}}<th{{if .Class}} class="{{.Class}}"{{end}} title="{{.About}}">{{.Head}}</th>{{end}}</tr></thead>
+<tbody>
+{{range .Rows}}<tr class="{{.Class}}"><td class="frozen"{{if gt .Span 1}} colspan="{{.Span}}"{{end}}{{if .Style}} style="{{.Style}}"{{end}}>{{if .Session}}<span class="mark{{if .MarkClass}} {{.MarkClass}}{{end}}">{{.Mark}}</span><span class="where">{{.Where}}</span>{{end}}<span class="name">{{.Name}}</span></td>{{range .Cells}}<td{{if .Class}} class="{{.Class}}"{{end}}>{{.Text}}</td>{{end}}</tr>
+{{end}}</tbody>
+</table></div>
+{{- if .Note}}
+<p class="note">{{.Note}}.</p>{{end}}
+</div>{{end}}
+{{- define "page"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+{{- if .Served}}
+<noscript><meta http-equiv="refresh" content="{{.PeriodSeconds}}"></noscript>{{end}}
+<title>{{.Title}}</title>
+<style>
+:root { color-scheme: light dark; --bg: #ffffff; --fg: #1c1c1c; --faint: #6b6b6b; --line: #d8d8d8; --green: #1a7f37; --yellow: #8a6100; --cyan: #0b6e82; --magenta: #9c36b5; --red: #c4221a; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #15171a; --fg: #e4e4e4; --faint: #8e9298; --line: #33373c; --green: #4cc76a; --yellow: #e0b341; --cyan: #56c8dc; --magenta: #d68cf0; --red: #ff6b61; }
+}
+body { margin: 1rem; background: var(--bg); color: var(--fg); font: 13px/1.5 ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, monospace; }
+p { margin: 0 0 .6rem; }
+.figures span, .figures strong { margin-right: 2ch; white-space: nowrap; display: inline-block; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; white-space: pre; }
+th, td { padding: 0 1ch; text-align: left; font-weight: normal; }
+th { color: var(--faint); border-bottom: 1px solid var(--line); }
+.frozen { position: sticky; left: 0; background: var(--bg); }
+.r { text-align: right; }
+.c { text-align: center; }
+.mark { display: inline-block; width: 2ch; }
+.where { display: inline-block; width: calc(var(--where, 8ch) + 1ch); }
+tr.account td { padding-top: .9rem; font-weight: bold; color: var(--light, inherit); }
+@media (prefers-color-scheme: dark) { tr.account td { color: var(--dark, inherit); } }
+tr.profile td { font-weight: bold; }
+tr.profile td.frozen, tr.chrome td.frozen { padding-left: 3ch; }
+tr.tmux td.frozen { padding-left: 5ch; }
+tr.session td.frozen, th.frozen { padding-left: 7ch; }
+tr.idle, tr.note, tr.tmux { color: var(--faint); }
+tr.dim { color: var(--faint); opacity: .7; }
+tr.alert, tr.alert td, tr.alert span { color: var(--red); font-weight: bold; }
+.red { color: var(--red); }
+.magenta { color: var(--magenta); }
+.bold { font-weight: bold; }
+.dim { color: var(--faint); }
+.green { color: var(--green); }
+.yellow { color: var(--yellow); }
+.cyan { color: var(--cyan); }
+tbody tr:hover td { background: color-mix(in srgb, var(--fg) 7%, var(--bg)); }
+.note { margin-top: .9rem; color: var(--faint); }
+#lost { color: var(--red); font-weight: bold; }
+#stale { display: none; color: var(--red); }
+body.stale #stale { display: block; }
+body.stale #reading table { opacity: .45; }
+</style>
+</head>
+<body data-stale="{{.StaleMS}}"{{if .Served}} data-period="{{.PeriodMS}}"{{end}}>
+<p id="stale">This reading is old: what it shows may no longer be so.</p>
+<p id="lost" hidden></p>
+{{template "reading" .}}
+<script>
+(function () {
+  var body = document.body, stale = +body.dataset.stale, served = !!body.dataset.period;
+  window.monitorLost = 0;
+  window.monitorFetched = Date.now();
+  function ago(ms) {
+    var s = Math.max(0, Math.round(ms / 1000));
+    if (s < 90) return s + " s";
+    var m = Math.round(s / 60);
+    if (m < 90) return m + " min";
+    var h = Math.round(m / 60);
+    if (h < 48) return h + " h";
+    return Math.round(h / 24) + " days";
+  }
+  window.monitorTick = function () {
+    var r = document.getElementById("reading");
+    var t = r ? Date.parse(r.dataset.taken) : NaN;
+    if (isNaN(t)) return;
+    var age = Date.now() - t, old = age, a = document.getElementById("age");
+    if (served) {
+      // How old the reading was by its server's clock when it was sent,
+      // and how long this page has had it: the two clocks are never
+      // compared. It is stale when no answer came, whatever its age.
+      var now = Date.parse(r.dataset.now);
+      old = Date.now() - window.monitorFetched;
+      age = isNaN(now) ? old : now - t + old;
+    }
+    if (a) a.textContent = "(" + ago(age) + " ago)";
+    body.classList.toggle("stale", old > stale || window.monitorLost > 0);
+  };
+  window.monitorTick();
+  setInterval(window.monitorTick, 1000);
+})();
+</script>
+{{- if .Served}}
+<script>
+(function () {
+  var period = +document.body.dataset.period, lost = document.getElementById("lost");
+  function two(n) { return (n < 10 ? "0" : "") + n; }
+  function failed() {
+    if (!window.monitorLost) window.monitorLost = Date.now();
+    var d = new Date(window.monitorLost);
+    lost.textContent = "No answer from claude-profile since " + two(d.getHours()) + ":" + two(d.getMinutes()) + ":" + two(d.getSeconds()) +
+      ". Still trying; if it was started again, open the new address it printed.";
+    lost.hidden = false;
+    window.monitorTick();
+  }
+  function load() {
+    if (document.visibilityState !== "visible") return;
+    fetch("table", {cache: "no-store"}).then(function (r) {
+      if (!r.ok) throw new Error("status " + r.status);
+      return r.text();
+    }).then(function (html) {
+      var t = document.createElement("template");
+      t.innerHTML = html;
+      var next = t.content.firstElementChild;
+      if (!next || next.id !== "reading") throw new Error("not a reading");
+      document.getElementById("reading").replaceWith(next);
+      if (next.dataset.title) document.title = next.dataset.title;
+      window.monitorLost = 0;
+      window.monitorFetched = Date.now();
+      lost.hidden = true;
+      window.monitorTick();
+    }).catch(failed);
+  }
+  setInterval(load, period);
+  document.addEventListener("visibilitychange", load);
+})();
+</script>{{end}}
+</body>
+</html>
+{{end}}

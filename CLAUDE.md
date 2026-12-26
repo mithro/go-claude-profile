@@ -266,8 +266,9 @@ and removes nothing through a directory of the profile that is a link
 base's. Keep the tests that compare the base before and after.
 
 The monitor is beside the pipeline as well, and reads: it writes only
-the order of its columns (`monitor.json` in the state directory) and, in
-tmux, names its window. `internal/monitor` makes a reading (`Take`):
+the order of its columns (`monitor.json` in the state directory), the
+pages of `--html` and `--serve` beside it (`monitor.html`,
+`monitor-open-<pid>.html`, both 0600) and, in tmux, names its window. `internal/monitor` makes a reading (`Take`):
 each running session's CPU, memory and tasks from its scope's cgroup, or
 from its processes when it has no scope of its own, its version, remote
 control and Chrome grant, each Chrome `config.json` names, and its
@@ -280,6 +281,18 @@ reports the focus, every 15 minutes while it does not. Its table's left
 part (mark, where, name) never scrolls; the other columns do (`View`).
 Try it by hand only in a private tmux server with `XDG_STATE_HOME` set to
 a scratch directory: its settings write the real columns file otherwise.
+`monitor.Rows` is the one place that decides what a cell says, and it
+has three painters: the screen, `--once`, and the HTML page
+(`internal/monitor/page`, a template that reads nothing and knows no
+HTTP; a test fails when a row carries a colour code the page has no
+class for). `monitor --serve` (`internal/cli/monitorserve.go`) is the
+one TCP listener in claude-profile: loopback only, GET only, behind a
+token that is new each run and is printed on standard output and nowhere
+else, never on a command line (the browser is opened on a 0600 file that
+leads to the address, by an `xdg-open` run through `Deps.RunDetached`,
+in a session of its own, so that Ctrl-C at the server does not end a
+browser it started). A change that loosens one of these needs the spec
+changed first (`docs/superpowers/specs/2026-12-25-monitor-html-design.md`).
 
 `remote` is beside the pipeline too, and is for timers: it looks after a
 Remote Control server (`claude remote-control`) that a systemd user unit
@@ -338,9 +351,10 @@ asks a numbered question.
   the status.
 - **The guard fails closed** (exit 1 with the error on stderr; the hook
   entries use `onFailure: block`), unlike most hooks.
-- **Security checks are the design, not decoration.** No TCP port anywhere
-  (CDP on `--remote-debugging-pipe` behind a 0600 socket, VNC on a 0600 Unix
-  socket); socket owners checked with `SO_PEERCRED`; cookies and passwords
+- **Security checks are the design, not decoration.** No TCP port in
+  claude-chrome (CDP on `--remote-debugging-pipe` behind a 0600 socket,
+  VNC on a 0600 Unix socket), and one in claude-profile, `monitor
+  --serve`'s, on loopback behind a token (see the monitor, above); socket owners checked with `SO_PEERCRED`; cookies and passwords
   written to 0600 files and never put on a command line or printed; the
   broker allows only the CDP methods `tabs` and `eval` need. A change that
   loosens one of these needs the spec changed first.
@@ -367,7 +381,7 @@ asks a numbered question.
   refusal) updates it in the same branch.
 - `docs/superpowers/specs/` holds the design documents (`claude-profile`,
   `claude-chrome`, `claude-profile migrate`, the picker with the
-  session commands, configs, and names and configs); they are kept current as the design changes, not left
+  session commands, configs, names and configs, and the monitor's HTML page); they are kept current as the design changes, not left
   as history.
 - `docs/superpowers/plans/*-test-checklist.md` map each behaviour of
   claude-chrome (including each one inherited from the Python) to the test

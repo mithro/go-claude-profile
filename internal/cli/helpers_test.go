@@ -34,7 +34,9 @@ type fixture struct {
 	// through Deps.Run prints, by the first words of its command line.
 	chdirs []string
 	runOut map[string]string
-	tty    string // what OpenTTY gives to read, which is no terminal; "" means it fails
+	// detached are the programs started through Deps.RunDetached.
+	detached [][]string
+	tty      string // what OpenTTY gives to read, which is no terminal; "" means it fails
 }
 
 var errExecRecorded = errors.New("exec recorded")
@@ -87,6 +89,12 @@ func newFixture(t *testing.T) *fixture {
 			defer f.runMu.Unlock()
 			f.runs = append(f.runs, argv)
 			return f.ran(argv, stdout)
+		},
+		RunDetached: func(argv, env []string) error {
+			f.runMu.Lock()
+			defer f.runMu.Unlock()
+			f.detached = append(f.detached, argv)
+			return nil
 		},
 		LookPath: func(name string) (string, error) { return "/usr/bin/" + name, nil },
 		// Stdin is not a terminal, as under go test: see pickerRun.
