@@ -662,10 +662,11 @@ func TestLinkLineTooLong(t *testing.T) {
 	r := w.started()
 	r.hello(t, "big")
 	r.asked(t)
+	out := r.out // r is the next program by the time this ends
 	go func() {
 		chunk := strings.Repeat("x", 64<<10)
 		for i := 0; i < 64; i++ { // 4 MiB and no newline
-			if _, err := io.WriteString(r.out, chunk); err != nil {
+			if _, err := io.WriteString(out, chunk); err != nil {
 				return
 			}
 		}
