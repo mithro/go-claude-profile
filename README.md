@@ -1038,8 +1038,11 @@ machine's name is a usage error that says so.
   name here: it is shown as `x1c (ssh other.example.net)`. So a name is
   in the table, and in `--json`, once. Two names are one machine's when they are the same, or,
   where either has no domain, when their first labels are (`x1c` and
-  `x1c.example.net`; `dev.site-a` and `dev.site-b` are two). With
-  `--no-local` nothing is taken for this machine.
+  `x1c.example.net`; `dev.site-a` and `dev.site-b` are two). Only the
+  machine's name is compared, not the user: `other@localhost` is taken
+  for this machine too, though it would show another user's sessions.
+  With `--no-local` nothing is taken for this machine, so that is how
+  to read it.
 - **machines.json** is a file of its own, beside the
   [configuration files](#configuration), and is only read:
 

@@ -29,8 +29,6 @@ type MsgMonitor struct {
 	Full bool
 }
 
-// Monitor is the monitor's screen: the table of a reading, with a cursor
-// row, scrolled down and across. The mark, where a session is and its name
 // MsgMachines is a reading of several machines, for global-monitor's
 // screen: this machine's, when it is shown, and each other one's as its
 // link has it. At is when it was put together; Full, whether every
@@ -41,6 +39,8 @@ type MsgMachines struct {
 	Full     bool
 }
 
+// Monitor is the monitor's screen: the table of a reading, with a cursor
+// row, scrolled down and across. The mark, where a session is and its name
 // stay on the left; the other columns scroll. Like the picker's Model it
 // reads nothing itself.
 type Monitor struct {
