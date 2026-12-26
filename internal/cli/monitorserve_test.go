@@ -387,13 +387,19 @@ func TestNewToken(t *testing.T) {
 // printed to with, and ends it.
 func serving(t *testing.T, f *fixture, with func(url string), args ...string) int {
 	t.Helper()
+	return servingCommand(t, f, "monitor", with, args...)
+}
+
+// servingCommand is serving, of monitor or of global-monitor.
+func servingCommand(t *testing.T, f *fixture, command string, with func(url string), args ...string) int {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	oldCtx, oldServing, oldWait := monitorServeContext, monitorServing, openWait
 	monitorServeContext = func() (context.Context, context.CancelFunc) { return ctx, cancel }
 	monitorServing = func(url string) { with(url); cancel() }
 	openWait = 2 * time.Second
 	t.Cleanup(func() { monitorServeContext, monitorServing, openWait = oldCtx, oldServing, oldWait; cancel() })
-	return f.run("claude-profile", append([]string{"monitor", "--serve"}, args...)...)
+	return f.run("claude-profile", append([]string{command, "--serve"}, args...)...)
 }
 
 // monitor --serve prints the page's address, with its token, and gives

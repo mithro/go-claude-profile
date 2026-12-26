@@ -22,6 +22,7 @@ import (
 
 	"github.com/mithro/go-claude-profile/internal/config"
 	"github.com/mithro/go-claude-profile/internal/launch"
+	"github.com/mithro/go-claude-profile/internal/machines"
 	"github.com/mithro/go-claude-profile/internal/profile"
 	"github.com/mithro/go-claude-profile/internal/term"
 	"github.com/mithro/go-claude-profile/internal/tmpdir"
@@ -64,6 +65,11 @@ type Deps struct {
 	// this one (the browser xdg-open starts), which a Ctrl-C typed at
 	// this one must not end.
 	RunDetached func(argv, env []string) error
+	// Pipe starts a program with pipes to its input and from its output
+	// and standard error, in a process group of its own: the ssh of a
+	// global-monitor link. Hostname is this machine's name for itself.
+	Pipe     machines.Start
+	Hostname func() string
 	// RunCtx is Run in a process group of its own, which is stopped when
 	// ctx is done: SIGTERM to the group, then SIGKILL to what is left of
 	// it loginKillWait later, or at once when kill is closed. It is the
@@ -136,6 +142,11 @@ func OSDeps() Deps {
 			cmd.Env = env
 			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 			return cmd.Run()
+		},
+		Pipe: pipeProgram,
+		Hostname: func() string {
+			name, _ := os.Hostname()
+			return name
 		},
 		RunCtx:       runGroup,
 		LoginSignals: notifyLoginSignals,

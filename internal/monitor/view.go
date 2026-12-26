@@ -279,7 +279,11 @@ const AlertAt = 0.9
 
 // Row is one row of the table and what it is, for whoever colours it.
 type Row struct {
-	Kind string // "blank", "account", "profile", "chrome", "tmux", "session" or "note"
+	// Kind is "blank", "account", "profile", "chrome", "tmux", "session"
+	// or "note"; and "machine", a machine's heading, in MachineRows'.
+	Kind string
+	// Machine is the machine the row is of, in MachineRows'; "" in Rows'.
+	Machine string
 	// Key names what the row is about, the same from one reading to the
 	// next: a session's ID (and its PID when it runs: one session open in
 	// two terminals is two rows), a profile's or a Chrome's name.
@@ -317,7 +321,7 @@ func (r Row) Line(v View) []Seg {
 	switch r.Kind {
 	case "blank":
 		return []Seg{{Text: strings.Repeat(" ", width)}}
-	case "account", "note":
+	case "account", "note", "machine":
 		return []Seg{{Text: term.Fit(" "+r.Name, width)}}
 	}
 	name, cols := v.fits()

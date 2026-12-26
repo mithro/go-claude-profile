@@ -29,6 +29,16 @@ type MsgMonitor struct {
 	Full bool
 }
 
+// MsgMachines is a reading of several machines, for global-monitor's
+// screen: this machine's, when it is shown, and each other one's as its
+// link has it. At is when it was put together; Full, whether every
+// reading that is current has what the transcripts say.
+type MsgMachines struct {
+	Machines []monitor.Machine
+	At       time.Time
+	Full     bool
+}
+
 // Monitor is the monitor's screen: the table of a reading, with a cursor
 // row, scrolled down and across. The mark, where a session is and its name
 // stay on the left; the other columns scroll. Like the picker's Model it
@@ -45,6 +55,16 @@ type Monitor struct {
 	// reads it; it starts true, and stays so on a terminal that never
 	// says.
 	Viewed *atomic.Bool
+
+	// Local is this machine's name among the machines of global-monitor:
+	// its sessions are acted on as in the monitor, and every other
+	// machine's are looked at only. "" when this machine is not shown.
+	Local string
+	// machines are global-monitor's, and global says the screen is its:
+	// the table is then the machines' rows, and snap this machine's
+	// reading (an empty one when it is not shown).
+	machines []monitor.Machine
+	global   bool
 
 	snap   *monitor.Snapshot
 	full   bool
@@ -143,10 +163,26 @@ const minMonitorRows = 4
 func (m *Monitor) room() int { return max(m.H-3, 0) }
 
 func (m *Monitor) rows() []monitor.Row {
+	if m.global {
+		return monitor.MachineRows(m.machines)
+	}
 	if m.snap == nil {
 		return nil
 	}
 	return monitor.Rows(*m.snap)
+}
+
+// remote is the machine of the cursor's row when that is a session of
+// another machine than this one, which is looked at only; "" otherwise.
+func (m *Monitor) remote() string {
+	rows := m.rows()
+	if !m.global || m.cur < 0 || m.cur >= len(rows) {
+		return ""
+	}
+	if r := rows[m.cur]; r.Kind == "session" && r.Machine != m.Local {
+		return r.Machine
+	}
+	return ""
 }
 
 // Update applies one message. While an action runs, nothing leaves the
@@ -187,51 +223,32 @@ func (m *Monitor) update(msg any) Action {
 		if t.W > 0 && t.H > 0 {
 			m.W, m.H = t.W, t.H
 		}
+	case MsgMachines:
+		m.took(func() {
+			m.machines, m.global, m.full = t.Machines, true, t.Full
+			// This machine's reading is what its sessions are acted on
+			// from; with none, there is nothing to act on.
+			m.snap = &monitor.Snapshot{TakenAt: t.At}
+			for _, mc := range t.Machines {
+				if mc.Name == m.Local && mc.Local() && mc.Snap != nil {
+					local := *mc.Snap
+					local.TakenAt = t.At
+					m.snap = &local
+				}
+				// An account's colour is its machine's, where this one
+				// has none for it.
+				for account, c := range mc.Colours {
+					if _, ok := m.Xterm[account]; !ok && c.Xterm > 0 {
+						m.Xterm[account] = c.Xterm
+					}
+				}
+			}
+		})
 	case MsgMonitor:
 		// A reading without transcripts does not take the place of one
 		// with: the numbers it lacks would blink out.
 		if t.Full || !m.full {
-			// The cursor stays on what it was on (a session that has
-			// ended takes it to the row now in its place).
-			key := ""
-			if rows := m.rows(); m.cur < len(rows) {
-				key = rows[m.cur].Key
-			}
-			m.snap, m.full = &t.Snap, t.Full
-			for i, r := range m.rows() {
-				if key != "" && r.Key == key {
-					m.cur = i
-					break
-				}
-			}
-			if m.menu != nil {
-				// What the menu was about has gone or changed: nothing is
-				// done on whichever row is now under the cursor.
-				if s := m.sessionOf(m.menuFor.Session); s == nil {
-					m.menu, m.note = nil, "That session has ended."
-					if other := m.anyWithID(m.menuID); other != nil {
-						// Another process with its ID: said, never acted on.
-						m.note = "That session is now " + other.State + "; open its menu again."
-					}
-				} else if s.State != m.menuFor.State || !samePane(s.Session, m.menuFor.Session) {
-					m.menu, m.note = nil, "That session is now "+s.State+"; open its menu again."
-				}
-			}
-			if m.limits != nil {
-				// The same for the form, which ends its action.
-				var now *sessions.Session
-				if s := m.sessionOf(m.limits.Session); s != nil {
-					now = &s.Session
-				}
-				if note := staleNote(now, m.limits.Session); note != "" {
-					m.limits, m.running, m.note = nil, "", note
-				}
-			}
-			if m.move != nil {
-				if note := staleNote(m.sessionNow(m.move.Session), m.move.Session); note != "" {
-					m.move, m.note = nil, note
-				}
-			}
+			m.took(func() { m.snap, m.full = &t.Snap, t.Full })
 		}
 	case term.Key:
 		// What is pasted is text for the limits form's value, and no key
@@ -278,6 +295,10 @@ func (m *Monitor) update(msg any) Action {
 			m.help = true
 		case t.Type == term.KeyRune && (t.Rune == 's' || t.Rune == 'c'):
 			m.note = "Columns: o."
+		case m.remote() != "" && (t.Type == term.KeyEnter || t.Type == term.KeyRune && strings.ContainsRune("wzRrLm", t.Rune)):
+			// What acts on a session, on one of another machine: said,
+			// and nothing done.
+			m.note = "on " + m.remote() + ": this screen only looks; act on it there"
 		case t.Type == term.KeyEnter:
 			// Only a session has a menu; on any other row Enter does nothing.
 			if s := m.cursorSession(); s != nil {
@@ -314,6 +335,52 @@ func (m *Monitor) update(msg any) Action {
 	}
 	m.clamp()
 	return Action{}
+}
+
+// took puts a reading in place (set does) and keeps what is on the screen
+// about what it was about: the cursor stays on its row (a session that
+// has ended takes it to the row now in its place), and a menu or a form
+// whose session has gone or changed is closed, with a note.
+func (m *Monitor) took(set func()) {
+	key := ""
+	if rows := m.rows(); m.cur >= 0 && m.cur < len(rows) {
+		key = rows[m.cur].Key
+	}
+	set()
+	for i, r := range m.rows() {
+		if key != "" && r.Key == key {
+			m.cur = i
+			break
+		}
+	}
+	if m.menu != nil {
+		// What the menu was about has gone or changed: nothing is
+		// done on whichever row is now under the cursor.
+		if s := m.sessionOf(m.menuFor.Session); s == nil {
+			m.menu, m.note = nil, "That session has ended."
+			if other := m.anyWithID(m.menuID); other != nil {
+				// Another process with its ID: said, never acted on.
+				m.note = "That session is now " + other.State + "; open its menu again."
+			}
+		} else if s.State != m.menuFor.State || !samePane(s.Session, m.menuFor.Session) {
+			m.menu, m.note = nil, "That session is now "+s.State+"; open its menu again."
+		}
+	}
+	if m.limits != nil {
+		// The same for the form, which ends its action.
+		var now *sessions.Session
+		if s := m.sessionOf(m.limits.Session); s != nil {
+			now = &s.Session
+		}
+		if note := staleNote(now, m.limits.Session); note != "" {
+			m.limits, m.running, m.note = nil, "", note
+		}
+	}
+	if m.move != nil {
+		if note := staleNote(m.sessionNow(m.move.Session), m.move.Session); note != "" {
+			m.move, m.note = nil, note
+		}
+	}
 }
 
 // clamp keeps the cursor on a row, the rows shown around it, and the
@@ -356,6 +423,11 @@ func (m *Monitor) clamp() {
 func (m *Monitor) cursorSession() *monitor.Session {
 	rows := m.rows()
 	if m.cur < 0 || m.cur >= len(rows) {
+		return nil
+	}
+	// In global-monitor only this machine's sessions are acted on: a row
+	// of another machine has no session to act on.
+	if m.global && rows[m.cur].Machine != m.Local {
 		return nil
 	}
 	return rows[m.cur].Session
@@ -470,12 +542,18 @@ func (m *Monitor) totals() (running, busy, waiting, suspended int, cpu float64, 
 		return
 	}
 	t := m.snap.Totals()
+	if m.global {
+		t, _, _ = monitor.MachineTotals(m.machines)
+	}
 	return t.Running, t.Busy, t.Waiting, t.Suspended, t.CPU, t.Memory
 }
 
 // Title is the terminal's title while the monitor is shown: its figures,
 // for a window or tab that is not the one looked at.
 func (m *Monitor) Title() string {
+	if m.global {
+		return monitor.MachinesTitle(m.machines)
+	}
 	if m.snap == nil {
 		return "claude monitor"
 	}
@@ -493,6 +571,13 @@ func (m *Monitor) line(r monitor.Row, v monitor.View, cursor bool) string {
 		}
 	case "profile":
 		base = "1"
+	case "machine":
+		// A machine's heading: bold and underlined, faint when what is
+		// under it is old.
+		base = "1;4"
+		if r.Dim {
+			base = "2;4"
+		}
 	case "chrome":
 		if r.Dim {
 			base = "2"
@@ -672,6 +757,9 @@ func (m *Monitor) titleLine() string {
 		every, seen = m.Slow, "not viewed"
 	}
 	title, right := " claude-profile monitor", "starting "
+	if m.global {
+		title = " claude-profile global-monitor"
+	}
 	if m.snap != nil {
 		running, busy, _, _, _, _ := m.totals()
 		installed := ""
@@ -691,10 +779,25 @@ func (m *Monitor) titleLine() string {
 		// only when there are some, and is the first to go when the
 		// line is short of it, so it moves nothing else.
 		old := ""
-		if n, _ := m.snap.OldVersions(); n > 0 {
+		n, _ := m.snap.OldVersions()
+		// How many machines answer, of how many: a part of its own, as
+		// wide whatever it says.
+		machines := ""
+		if m.global {
+			n = 0
+			for _, mc := range m.machines {
+				if mc.Current() {
+					outdated, _ := mc.Snap.OldVersions()
+					n += outdated
+				}
+			}
+			_, all, answering := monitor.MachineTotals(m.machines)
+			machines = fmt.Sprintf("%2d/%2d machines   ", answering, all)
+		}
+		if n > 0 {
 			old = fmt.Sprintf("%3d outdated: /restart   ", n)
 		}
-		parts := []string{old, reading, installed, fmt.Sprintf("%3d running, %3d busy   ", running, busy),
+		parts := []string{old, reading, installed, machines, fmt.Sprintf("%3d running, %3d busy   ", running, busy),
 			m.snap.TakenAt.Format("15:04:05") + "   ", "every " + term.Fit(shortDuration(every)+" ("+seen+")", 16) + " "}
 		for len(parts) > 1 && term.Width(title)+1+term.Width(strings.Join(parts, "")) > w {
 			parts = parts[1:]

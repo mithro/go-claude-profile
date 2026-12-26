@@ -1,5 +1,6 @@
 {{define "reading"}}<div id="reading" data-taken="{{.Taken}}"{{if .Now}} data-now="{{.Now}}"{{end}} data-title="{{.Title}}">
-<p class="figures"><strong>claude-profile monitor</strong>
+<p class="figures"><strong>{{.Heading}}</strong>
+{{- if .Machines}} <span>{{.Machines}}</span>{{end}}
 {{- if .Installed}} <span>claude {{.Installed}}</span>{{end}}
  <span>{{.Totals.Running}} running, {{.Totals.Busy}} busy{{if .Totals.Waiting}}, <b class="red">{{.Totals.Waiting}} waiting</b>{{end}}{{if .Totals.Suspended}}, {{.Totals.Suspended}} suspended{{end}}</span>
  <span>{{.CPU}} CPU, {{.Memory}}</span>
@@ -43,6 +44,7 @@ th { color: var(--faint); border-bottom: 1px solid var(--line); }
 .where { display: inline-block; width: calc(var(--where, 8ch) + 1ch); }
 tr.account td { padding-top: .9rem; font-weight: bold; color: var(--light, inherit); }
 @media (prefers-color-scheme: dark) { tr.account td { color: var(--dark, inherit); } }
+tr.machine td { padding-top: 1.4rem; font-weight: bold; font-size: 110%; border-bottom: 1px solid var(--line); }
 tr.profile td { font-weight: bold; }
 tr.profile td.frozen, tr.chrome td.frozen { padding-left: 3ch; }
 tr.tmux td.frozen { padding-left: 5ch; }

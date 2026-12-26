@@ -96,6 +96,7 @@ func newFixture(t *testing.T) *fixture {
 			f.detached = append(f.detached, argv)
 			return nil
 		},
+		Hostname: func() string { return "testhost" },
 		LookPath: func(name string) (string, error) { return "/usr/bin/" + name, nil },
 		// Stdin is not a terminal, as under go test: see pickerRun.
 		StdinTTY:  func() bool { return false },

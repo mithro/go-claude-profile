@@ -82,14 +82,7 @@ func cmdMonitor(args []string, d Deps) int {
 	if err != nil {
 		return fail(d, err)
 	}
-	m := monitor.New()
-	extra := newMonitorInputs(d, w)
-	read := func(noTranscripts bool) monitor.Snapshot {
-		scan := sessions.Scan(w.profiles, d.ProcRoot, d.panes())
-		return m.Take(monitor.Input{Profiles: w.profiles, Ignores: w.cfg.Ignores, Live: scan.Live, Suspended: scan.Suspended,
-			ProcRoot: d.ProcRoot, CgroupRoot: d.CgroupRoot, UID: d.UID, Now: time.Now(), NoTranscripts: noTranscripts,
-			Home: w.home, Installed: extra.installed(), Grants: extra.grants, Chromes: extra.chromes, ChromeRoots: extra.chromeRoots})
-	}
+	read := monitorReader(d, w)
 	statePath := monitorStatePath(d.Env, w.home)
 	if *serve {
 		return monitorServe(d, w, read, statePath, *listen, *noOpen)
@@ -118,9 +111,17 @@ func cmdMonitor(args []string, d Deps) int {
 		fmt.Fprintln(d.Stdout, string(data))
 		return exitOK
 	}
-	// The columns the screen was left with: as many as fit a terminal,
-	// and all of them when not on one (a pipe, a file).
-	rows := monitor.Rows(snap)
+	printTable(d, monitor.Rows(snap), statePath)
+	if note := snap.RestartNote(); note != "" {
+		fmt.Fprintln(d.Stdout, "\n"+note+".")
+	}
+	return exitOK
+}
+
+// printTable prints rows as a table: the heading, then a line each. The
+// columns are the ones the screen was left with: as many as fit a
+// terminal, and all of them when not on one (a pipe, a file).
+func printTable(d Deps, rows []monitor.Row, statePath string) {
 	v := monitor.View{Order: shownColumns(loadMonitorColumns(statePath)), Where: monitor.WhereWidth(rows)}
 	v.Width = v.FullWidth()
 	if f, ok := d.Stdout.(interface{ Fd() uintptr }); ok {
@@ -132,10 +133,19 @@ func cmdMonitor(args []string, d Deps) int {
 	for _, row := range rows {
 		fmt.Fprintln(d.Stdout, strings.TrimRight(row.Text(v), " "))
 	}
-	if note := snap.RestartNote(); note != "" {
-		fmt.Fprintln(d.Stdout, "\n"+note+".")
+}
+
+// monitorReader is what makes this machine's readings, each one's rates
+// worked out from the one before. It is not to be called twice at once.
+func monitorReader(d Deps, w *world) func(noTranscripts bool) monitor.Snapshot {
+	m := monitor.New()
+	extra := newMonitorInputs(d, w)
+	return func(noTranscripts bool) monitor.Snapshot {
+		scan := sessions.Scan(w.profiles, d.ProcRoot, d.panes())
+		return m.Take(monitor.Input{Profiles: w.profiles, Ignores: w.cfg.Ignores, Live: scan.Live, Suspended: scan.Suspended,
+			ProcRoot: d.ProcRoot, CgroupRoot: d.CgroupRoot, UID: d.UID, Now: time.Now(), NoTranscripts: noTranscripts,
+			Home: w.home, Installed: extra.installed(), Grants: extra.grants, Chromes: extra.chromes, ChromeRoots: extra.chromeRoots})
 	}
-	return exitOK
 }
 
 // monitorScreen shows the readings on the terminal until q. A reading is
@@ -143,12 +153,40 @@ func cmdMonitor(args []string, d Deps) int {
 // monitorSlow while it has not, and at once when it gets the focus back
 // or r is pressed.
 func monitorScreen(d Deps, w *world, read func(noTranscripts bool) monitor.Snapshot, statePath string) int {
+	return runMonitorScreen(d, w, statePath, screenFeed{command: "monitor",
+		reading: func(noTranscripts bool) any { return tui.MsgMonitor{Snap: read(noTranscripts), Full: !noTranscripts} }})
+}
+
+// screenFeed is what the monitor's screen shows: monitor's readings of
+// this machine, or global-monitor's of several.
+type screenFeed struct {
+	// command is the command whose screen it is, for what is said where
+	// the screen cannot open.
+	command string
+	// reading makes a reading and returns the message that shows it. It
+	// is never called twice at once.
+	reading func(noTranscripts bool) any
+	// setup is called with the screen before it is shown, and returns
+	// what is to be done when it has gone; nil for nothing.
+	setup func(m *tui.Monitor) (after func())
+	// also, when not nil, runs beside the readings until done is closed,
+	// and sends what else there is to show.
+	also func(send func(msg any) bool, done <-chan struct{})
+}
+
+// runMonitorScreen is the screen and its timer, for whatever feeds it.
+func runMonitorScreen(d Deps, w *world, statePath string, feed screenFeed) int {
 	tty, why := pickerTerminal(d)
 	if tty == nil {
-		return fail(d, usage.Errorf("the monitor's screen cannot open (%s): use %s monitor --once for one reading as a table, or --json", why, toolName))
+		return fail(d, usage.Errorf("the monitor's screen cannot open (%s): use %s %s --once for one reading as a table, or --json", why, toolName, feed.command))
 	}
 	defer tty.Close()
 	m := tui.NewMonitor()
+	if feed.setup != nil {
+		if after := feed.setup(m); after != nil {
+			defer after()
+		}
+	}
 	m.Can = abilities(d)
 	m.MoveTo = migrateProfiles(w)
 	saved := loadMonitorColumns(statePath)
@@ -172,11 +210,11 @@ func monitorScreen(d Deps, w *world, read func(noTranscripts bool) monitor.Snaps
 	go func() {
 		// Something to look at straight away: the first reading of many
 		// long transcripts takes seconds.
-		if !send(tui.MsgMonitor{Snap: read(true)}) {
+		if !send(feed.reading(true)) {
 			return
 		}
 		for {
-			if !send(tui.MsgMonitor{Snap: read(false), Full: true}) {
+			if !send(feed.reading(false)) {
 				return
 			}
 			// The wait is looked at again every second: losing the focus
@@ -204,6 +242,9 @@ func monitorScreen(d Deps, w *world, read func(noTranscripts bool) monitor.Snaps
 			}
 		}
 	}()
+	if feed.also != nil {
+		go feed.also(send, done)
+	}
 	var bg backgroundActions
 	var saveErr error
 	stay := func(a tui.Action) {
