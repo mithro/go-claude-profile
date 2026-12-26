@@ -1032,9 +1032,11 @@ machine's name is a usage error that says so.
   it is x1c.example.net: not read twice)` for one found by its answer,
   and is counted in nothing, so one taken for this machine by mistake
   can be seen. An entry named exactly as this machine's own row is that
-  row, and gets no second one; one of that name that ssh would reach as
-  another machine is a usage error that says to give it another name or
-  to use `--no-local`. So a name is in the table, and in `--json`, once. Two names are one machine's when they are the same, or,
+  row, and gets no second one, also when it is reached by another name
+  than the host name (an address, an alias) and answers as this
+  machine. Should it answer as another machine, two machines have one
+  name here: it is shown as `x1c (ssh other.example.net)`. So a name is
+  in the table, and in `--json`, once. Two names are one machine's when they are the same, or,
   where either has no domain, when their first labels are (`x1c` and
   `x1c.example.net`; `dev.site-a` and `dev.site-b` are two). With
   `--no-local` nothing is taken for this machine.

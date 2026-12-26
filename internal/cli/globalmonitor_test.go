@@ -458,18 +458,56 @@ func TestGlobalMonitorServe(t *testing.T) {
 	}
 }
 
-// A machine named as this machine's own row is, and reached as another
-// machine, would be a second row of one name: refused, with what to do.
-// Without this machine's row there is no clash.
+// An entry named as this machine's own row is. Reached by another name
+// (an address, an alias) it is still this machine when it answers as it:
+// then it is this machine's row and no second one, and a machines.json
+// shared between machines works on the machine it names. When it answers
+// as another machine, two machines have one name here: it is shown, under
+// its name with what ssh is given, so that no name is there twice.
 func TestGlobalMonitorNameOfThisMachine(t *testing.T) {
+	names := func(f *fixture) []string {
+		t.Helper()
+		if code := f.run("claude-profile", "global-monitor", "--json", "--sample", "0"); code != exitOK {
+			t.Fatalf("exit %d: %s", code, f.errb)
+		}
+		var out struct {
+			Machines []struct {
+				Name, State string
+			}
+		}
+		if err := json.Unmarshal(f.out.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, m := range out.Machines {
+			got = append(got, m.Name+"="+m.State)
+		}
+		return got
+	}
+	// This machine by an address.
 	f := monitorWorld(t)
+	withSSH(t, f, map[string]any{"10.0.0.7": otherMachine(t, "testhost", "myself-again"), "big": otherMachine(t, "big", "remote-one")})
+	f.write(filepath.Join(f.home, ".config", "claude-profile", "machines.json"), `{"machines": [{"name": "testhost", "ssh": "10.0.0.7"}, "big"]}`, 0o644)
+	if got := strings.Join(names(f), " "); got != "testhost=local big=connected" {
+		t.Errorf("this machine by an address: %s", got)
+	}
+	if code := f.run("claude-profile", "global-monitor", "--once", "--sample", "0"); code != exitOK || strings.Contains(f.out.String(), "myself-again") ||
+		strings.Count(f.out.String(), " testhost") != 1 || !strings.Contains(f.out.String(), "remote-one") {
+		t.Errorf("exit %d, stderr %q\n%s", code, f.errb, f.out)
+	}
+	// Another machine under this machine's name.
+	f = monitorWorld(t)
 	withSSH(t, f, map[string]any{"elsewhere.example.net": otherMachine(t, "elsewhere", "remote-one")})
 	f.write(filepath.Join(f.home, ".config", "claude-profile", "machines.json"), `{"machines": [{"name": "testhost", "ssh": "elsewhere.example.net"}]}`, 0o644)
-	if code := f.run("claude-profile", "global-monitor", "--once", "--sample", "0"); code != exitUsage ||
-		!strings.Contains(f.errb.String(), `the machine "testhost" (ssh elsewhere.example.net) has this machine's name`) || !strings.Contains(f.errb.String(), "--no-local") {
-		t.Errorf("exit %d, stderr %q", code, f.errb)
+	if got := strings.Join(names(f), " "); got != "testhost=local testhost (ssh elsewhere.example.net)=connected" {
+		t.Errorf("another machine of this machine's name: %s", got)
 	}
-	if code := f.run("claude-profile", "global-monitor", "--once", "--sample", "0", "--no-local"); code != exitOK || !strings.Contains(f.out.String(), " testhost  (1 running") || !strings.Contains(f.out.String(), "remote-one") {
+	if code := f.run("claude-profile", "global-monitor", "--once", "--sample", "0"); code != exitOK || !strings.Contains(f.out.String(), " testhost  (1 running") ||
+		!strings.Contains(f.out.String(), " testhost (ssh elsewhere.example.net)  (1 running") || !strings.Contains(f.out.String(), "remote-one") {
+		t.Errorf("exit %d, stderr %q\n%s", code, f.errb, f.out)
+	}
+	// Without this machine's row there is no clash, and nothing is added.
+	if code := f.run("claude-profile", "global-monitor", "--once", "--sample", "0", "--no-local"); code != exitOK || !strings.Contains(f.out.String(), " testhost  (1 running") || strings.Contains(f.out.String(), "(ssh ") {
 		t.Errorf("--no-local: exit %d, stderr %q\n%s", code, f.errb, f.out)
 	}
 }

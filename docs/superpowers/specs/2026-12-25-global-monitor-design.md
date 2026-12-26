@@ -121,9 +121,11 @@ claude-profile global-monitor --report
   when their first labels are. Each such machine is a row that says so
   (`this machine: not read twice`), with the state `self`, and is
   counted in nothing (an entry named exactly as this machine's own row
-  is that row, and gets no second; one of that name whose `ssh` is
-  another machine is a usage error, since a name is in the table
-  once): it is not left out without a word, because two
+  is that row, and gets no second, also when it is reached by another
+  name and its hello says it is this machine; should its hello say it
+  is another machine, it is shown as `<name> (ssh <ssh>)`, since a name
+  is in the table once, and a shared `machines.json` that reaches each
+  machine by an address must work on the machine it names): it is not left out without a word, because two
   machines can have one name, and one taken for this machine by mistake
   must be seen. *(After the review: the first version compared first
   labels only, matched on `name` too, and showed nothing.)* With `--no-local` nothing is

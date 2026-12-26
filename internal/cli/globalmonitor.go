@@ -297,7 +297,20 @@ func (f *fleet) list(local *monitor.Machine) (ms []monitor.Machine, ssh []string
 		ms, ssh = append(ms, monitor.Machine{Name: e.Name, State: monitor.MachineSelf}), append(ssh, e.SSH)
 	}
 	for i, l := range f.links {
-		ms, ssh = append(ms, l.Machine()), append(ssh, f.entries[i].SSH)
+		m, e := l.Machine(), f.entries[i]
+		if f.local && e.Name == f.name() {
+			// Named as this machine's row is, and reached by another name
+			// than its host name. When it answers as this machine it is
+			// that row, and no second one: a machines.json shared between
+			// machines may reach each by an address. Until then, and when
+			// it answers as another machine, what ssh is given is said
+			// with its name, so that no name is in the table twice.
+			if l.Self() {
+				continue
+			}
+			m.Name = e.Name + " (ssh " + e.SSH + ")"
+		}
+		ms, ssh = append(ms, m), append(ssh, e.SSH)
 	}
 	return ms, ssh
 }
@@ -491,20 +504,6 @@ func globalMonitor(d Deps, g globalFlags) int {
 	entries, err := machines.Pick(file, g.machines)
 	if err != nil {
 		return fail(d, usage.Errorf("%v", err))
-	}
-	if !g.noLocal {
-		// A name is in the table once. An entry named as this machine's
-		// row is that row when ssh would reach this machine by it; one
-		// reached as another machine would be a second row of one name.
-		host := ""
-		if d.Hostname != nil {
-			host = d.Hostname()
-		}
-		for _, e := range entries {
-			if host != "" && e.Name == host && !machines.IsThisMachine(e, host) {
-				return fail(d, usage.Errorf("the machine %q (ssh %s) has this machine's name, under which this machine is shown: give it another name, or leave this machine out with --no-local", e.Name, e.SSH))
-			}
-		}
 	}
 	if g.noLocal && len(entries) == 0 {
 		return fail(d, usage.Errorf("--no-local leaves no machine to show: name one, or list them in %s", path))
