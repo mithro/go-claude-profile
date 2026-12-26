@@ -29,7 +29,8 @@ import (
 // reading changes, to whoever has the token. It answers GET only: the
 // page shows, and does nothing to a session.
 //
-// A reading is made when one is asked for and the last is a period old,
+// A reading is made when one is asked for and the last was begun a
+// period ago (see reading),
 // so a page nobody looks at costs nothing: the page asks only while it is
 // visible. The first is made without the transcripts and answered at
 // once; the full one is made behind it.
@@ -49,7 +50,7 @@ type monitorServer struct {
 	have bool // there is a reading
 	snap monitor.Snapshot
 	full bool      // it was made with the transcripts
-	at   time.Time // when the last full one was made
+	at   time.Time // when the last full one was begun
 	busy bool      // a full one is being made
 }
 
@@ -150,9 +151,14 @@ func (s *monitorServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // reading is the reading to show now, and whether it has the
-// transcripts: a new one when the last is a period old and none is being
-// made, else the last. A reading that panics takes its request with it
-// and leaves the server as it was: the next request makes one.
+// transcripts: a new one when the last was begun a period ago and none
+// is being made, else the last. The period is counted from when a
+// reading was begun, not from when it was done, and is a tenth short: a
+// page asks once a period, on a timer that is a little early now and
+// then, and would otherwise be given every second reading twice. A
+// reading that panics takes its request with it, or nothing when it was
+// made in the background, and leaves the server as it was: the next
+// request makes one.
 func (s *monitorServer) reading() (monitor.Snapshot, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -165,8 +171,13 @@ func (s *monitorServer) reading() (monitor.Snapshot, bool) {
 		if spawn == nil {
 			spawn = func(f func()) { go f() }
 		}
-		spawn(s.fill)
-	case !s.busy && s.now().Sub(s.at) >= s.period:
+		spawn(func() {
+			// In a goroutine of its own, a panic nobody catches
+			// would end the server.
+			defer func() { recover() }()
+			s.fill()
+		})
+	case !s.busy && s.now().Sub(s.at) >= s.period-s.period/10:
 		s.busy = true
 		s.mu.Unlock()
 		// Locked again whatever fill does: the deferred Unlock needs it.
@@ -189,10 +200,11 @@ func (s *monitorServer) fill() {
 			s.mu.Unlock()
 		}
 	}()
+	begun := s.now()
 	snap := s.read(false)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.snap, s.full, s.at, s.busy, done = snap, true, s.now(), false, true
+	s.snap, s.full, s.at, s.busy, done = snap, true, begun, false, true
 }
 
 // loopbackAddr reports whether a is a TCP address on loopback.

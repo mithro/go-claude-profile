@@ -232,6 +232,43 @@ func TestServeReadsOncePerPeriod(t *testing.T) {
 	}
 }
 
+// A page that asks every period gets a new reading every time, though a
+// reading takes a while to make and the page's timer is a little early
+// now and then: the period is counted from when a reading was begun, and
+// a tenth of it is given to the timer.
+func TestServeReadsEveryPeriodThoughAReadingTakesTime(t *testing.T) {
+	s := newServed(t)
+	read := s.read
+	s.read = func(noTranscripts bool) monitor.Snapshot {
+		snap := read(noTranscripts)
+		s.later(time.Second)
+		return snap
+	}
+	s.get("/" + testToken + "/")
+	s.background()
+	if len(s.reads) != 2 {
+		t.Fatalf("readings: %v", s.reads)
+	}
+	// Each reading took a second, so it was begun a second ago. The
+	// page asks 5 s after it asked last, then 4.9 s after that, then
+	// 5 s again.
+	for i, wait := range []time.Duration{5 * time.Second, 4900 * time.Millisecond, 5 * time.Second, 5 * time.Second} {
+		s.later(wait - time.Second)
+		before := len(s.reads)
+		s.get("/" + testToken + "/table")
+		if len(s.reads) != before+1 {
+			t.Fatalf("fetch %d, %v after the reading before it was begun: %d readings more", i+1, wait, len(s.reads)-before)
+		}
+	}
+	// And one that asks 4 s after a reading was begun gets no new one.
+	s.later(3 * time.Second)
+	before := len(s.reads)
+	s.get("/" + testToken + "/table")
+	if len(s.reads) != before {
+		t.Errorf("4 s after a reading was begun: %d readings more", len(s.reads)-before)
+	}
+}
+
 // A reading that panics fails the request that asked for it, and nothing
 // more: the next request makes a reading.
 func TestServeGoesOnAfterAReadingPanics(t *testing.T) {
@@ -286,8 +323,15 @@ func TestServeGoesOnAfterAReadingPanics(t *testing.T) {
 	}
 	panics = true
 	s2.get("/" + testToken + "/")
+	// What the server started is run as the server runs it, in a
+	// goroutine of its own, where a panic nobody catches ends the
+	// process: so it must not come out of it.
 	func() {
-		defer func() { recover() }()
+		defer func() {
+			if r := recover(); r != nil {
+				t.Fatalf("the background reading's panic came out of what the server started: %v", r)
+			}
+		}()
 		s2.background()
 	}()
 	panics = false
