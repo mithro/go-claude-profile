@@ -1040,8 +1040,8 @@ machine's name is a usage error that says so.
   where either has no domain, when their first labels are (`x1c` and
   `x1c.example.net`; `dev.site-a` and `dev.site-b` are two). With
   `--no-local` nothing is taken for this machine.
-- **machines.json** is a file of its own, beside `config.json`, and is
-  only read:
+- **machines.json** is a file of its own, beside the
+  [configuration files](#configuration), and is only read:
 
   ```json
   {"machines": ["x1c-work",
@@ -1055,9 +1055,9 @@ machine's name is a usage error that says so.
   unknown key, a name twice, and a name or `ssh` with a space in it or
   starting with `-` are errors that name the file. A machine named on
   the command line that the file has by `name` is reached as the file
-  says. It is not a key of `config.json` because an older claude-profile
-  refuses a config with a key it does not know, and these machines may
-  share one config and differ in version.
+  says. It is not a key of the configuration files because an older
+  claude-profile refuses a key it does not know, and these machines may
+  share `config.base.json` and differ in version.
 - **How a machine is read.** One connection each, kept open:
   `ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15
   -o ServerAliveCountMax=3 -- MACHINE claude-profile global-monitor

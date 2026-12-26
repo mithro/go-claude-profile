@@ -29,9 +29,10 @@ type Entry struct {
 	Command string
 }
 
-// Path is machines.json, beside config.json. It is a file of its own
-// because config.json takes no key an older claude-profile does not know,
-// and the machines this is for may share one config and differ in version.
+// Path is machines.json, beside the configuration files (config.Dir). It
+// is a file of its own because those take no key an older claude-profile
+// does not know, and the machines this is for may share config.base.json
+// and differ in version.
 func Path(env map[string]string, home string) string {
 	return filepath.Join(xdg.Dir(env, "XDG_CONFIG_HOME", filepath.Join(home, ".config")), "claude-profile", "machines.json")
 }

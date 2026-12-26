@@ -312,7 +312,7 @@ between versions (`monitor.ReportProtocol`): a reader passes over what
 it does not know. ssh is given an argument vector, the machine after
 `--` (`machines.SSHArgv`), never a shell's line, and `BatchMode` so that
 nothing is asked on the screen. The machines are `machines.json`'s, a
-file of its own because `config.json` takes no new key. A session of
+file of its own because the configuration files take no new key. A session of
 another machine is looked at only (`tui.Monitor.remote`). Tests run no
 ssh: `Deps.Pipe` is the seam, and the tests' one runs the real reporter
 over another fixture in the test process (`fakeSSH`).

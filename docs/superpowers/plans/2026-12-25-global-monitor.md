@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - No dependency outside the standard library.
-- `monitor --json`'s output does not change by a byte; `config.json` gets no key.
+- `monitor --json`'s output does not change by a byte; the configuration files get no key.
 - No shell on this side: ssh is run with an argument vector, the machine's name after `--`.
 - `ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -- <ssh> <command>`.
 - Backoff 1, 2, 4 … 60 s; back to 1 s after a reading. A `read` unanswered for 15 s makes the reading old; for 60 s ends the link.

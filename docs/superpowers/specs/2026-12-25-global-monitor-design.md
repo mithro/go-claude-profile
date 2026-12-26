@@ -57,9 +57,10 @@ are to work for it.
 
 - Standard library only; `ssh` is the system's, run as a program.
 - `monitor --json`'s keys and behaviour do not change.
-- `config.json` gets no new key: an older claude-profile refuses a
-  config with a key it does not know, and the machines this is for are
-  the ones most likely to share one config file and to be on different
+- The configuration files (`config.base.json`, `config.host.json`,
+  `config.local.json`) get no new key: an older claude-profile refuses
+  a key it does not know, and the machines this is for are the ones
+  most likely to share `config.base.json` and to be on different
   versions.
 - New commands and flags go into tab completion's table and the README.
 - The account-quota work (branch `account-quota`, issue #125) adds
@@ -156,7 +157,8 @@ claude-profile global-monitor --report
 
 ### machines.json
 
-`~/.config/claude-profile/machines.json`, beside `config.json`:
+`~/.config/claude-profile/machines.json`, beside the configuration
+files:
 
 ```json
 {"machines": ["x1c-work", {"name": "big", "ssh": "big.example.net", "command": "/opt/bin/claude-profile global-monitor --report"}]}
@@ -166,7 +168,7 @@ claude-profile global-monitor --report
   an object: `name` (shown; required), `ssh` (what ssh is given; the
   name when not set), `command` (what is run there; `claude-profile
   global-monitor --report` when not set).
-- Unknown keys are an error, as in `config.json`; so is a name twice,
+- Unknown keys are an error, as in the configuration files; so is a name twice,
   an empty one, and an `ssh` that starts with `-`.
 - A missing file is no machines. The file is only read.
 - Machines given on the command line take the file's place; one that
