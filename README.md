@@ -927,7 +927,7 @@ claude-profile monitor --serve [--listen ADDR] [--no-open]
   systemd user unit can run it. The page fetches its table again every
   5 s **while its tab is visible**, and at once when it becomes visible
   again; the server makes a reading only when one is asked for and the
-  last is 5 s old. So several tabs share readings, and a page nobody
+  last was begun about 5 s ago (4.5 s or more). So several tabs share readings, and a page nobody
   looks at costs nothing. The first page comes at once, without what the
   transcripts say (`reading transcripts…`), as on the screen. When the
   server stops answering, the page keeps what it has, says since when it

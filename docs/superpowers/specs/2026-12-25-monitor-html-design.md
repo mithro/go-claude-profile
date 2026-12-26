@@ -192,7 +192,7 @@ One HTML document, the same template for both modes.
 - Colours: each SGR code the rows use maps to a class (`32` green, `33`
   yellow, `31;1` bold red, `36` cyan, `2` and `90` dim, `1` bold). An
   account's heading has the account's colour, from the same source as
-  the terminal's (`world.xterm`), as a CSS colour. A code with no class
+  the terminal's (the configuration's `ColourFor`), as a CSS colour. A code with no class
   is drawn plain, and a test fails when `Rows` produces one that has
   none.
 - Light and dark by `prefers-color-scheme`. Monospace for the cells so
@@ -222,8 +222,14 @@ One HTML document, the same template for both modes.
   visible** (`document.visibilityState`), and at once when it becomes
   visible again, and swaps the fragment in. That is the terminal's
   "viewed" rule: a hidden tab asks for nothing.
-- The server makes a reading only when asked, and at most one every 5 s:
-  a request within 5 s of the last reading gets that reading again. Two
+- The server makes a reading only when asked, and about one every 5 s
+  at most: a request gets the last reading again unless that one was
+  begun 4.5 s ago or more. The time is counted from when a reading was
+  begun, not from when it was done, and is a tenth short of the page's
+  5 s, because the page asks 5 s after it asked last, on a timer that
+  is a little early now and then: counted otherwise, every second
+  request would get the reading before it again. A reading made in the
+  background that panics is caught there, and ends nothing. Two
   tabs, or two browsers, share readings. So nobody looking means no
   reading, with no timer in the server.
 - CPU rates are over the time between two readings, as in the terminal
@@ -261,12 +267,15 @@ One HTML document, the same template for both modes.
   made in `internal/monitor` from several readings, and this package then
   paints them with one more class. No endpoint here is for
   `global-monitor` to read: it reads readings over ssh, not pages.
-- `internal/cli/monitorhtml.go` (new): the two modes. The server is an
-  `http.Handler` made from a function that returns a reading, the token
-  and the allowed host, so tests drive it with `httptest` and no real
-  port; the listener, the signal and opening the browser are around it.
-  Opening goes through `Deps.LookPath` and `Deps.Run` (`xdg-open`), so
-  tests record it and open nothing.
+- `internal/cli/monitorhtml.go` (new): the one-shot page, and what the
+  two modes share (the page of a reading, the private file, opening the
+  browser). `internal/cli/monitorserve.go` (new): the server, an
+  `http.Handler` made from a function that returns a reading, a clock
+  and the token, so tests drive it with `httptest` and no real port;
+  the listener, the signal and opening the browser are around it.
+  Opening goes through `Deps.LookPath` and `Deps.RunDetached`
+  (`xdg-open`, in a session of its own), so tests record it and open
+  nothing.
 - `internal/cli/monitor.go`: the flags and their refusals.
 - `internal/cli/complete.go`: the new flags.
 - `README.md`: the command table, "The monitor" (a part on the page and
