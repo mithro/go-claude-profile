@@ -35,9 +35,9 @@ const (
 	// remoteProbeWait is how long that connection may take.
 	remoteProbeWait = 10 * time.Second
 	// remoteStrikes is how many runs of the watchdog in a row must find
-	// the server without a connection before it is restarted: one run can
-	// fall between two of the server's own requests, or just after its
-	// start.
+	// the server without a connection, or without the session it recorded,
+	// before it is restarted: one run can fall between two of the server's
+	// own requests, or just after its start.
 	remoteStrikes = 2
 	// remoteForceAfter is how long a server on an old Claude Code waits
 	// for its sessions to be idle before it is restarted anyway.
@@ -69,7 +69,7 @@ func cmdRemote(args []string, d Deps) int {
 	case "status":
 		asJSON = fs.Bool("json", false, "print JSON")
 	case "watchdog":
-		strikes = fs.Int("strikes", remoteStrikes, "runs in a row without a connection before the unit is restarted")
+		strikes = fs.Int("strikes", remoteStrikes, "runs in a row without a connection, or without its session, before the unit is restarted")
 		probe = fs.String("probe", remoteProbe, "HOST:PORT a TCP connection to which says the network is up")
 	case "refresh":
 		forceAfter = fs.Duration("force-after", remoteForceAfter, "how long a server on an old Claude Code waits for idle sessions before it is restarted anyway")
@@ -154,6 +154,11 @@ type remoteReading struct {
 	// Active how many of them are not idle.
 	Sessions int `json:"sessions"`
 	Active   int `json:"active_sessions"`
+	// Session is the session this server process recorded that it holds
+	// (serverSession); "" when it recorded none. SessionLost: it recorded
+	// one and runs no session, so nothing answers for the one it names.
+	Session     string `json:"session"`
+	SessionLost bool   `json:"session_lost"`
 }
 
 // idle reports whether a restart would interrupt nothing: every session
@@ -223,7 +228,41 @@ func (r *remoteServer) read() remoteReading {
 			out.Active++
 		}
 	}
+	out.Session = r.serverSession(out.PID)
+	out.SessionLost = out.Session != "" && out.Sessions == 0
 	return out
+}
+
+// serverSession is the session that the server process pid recorded that
+// it holds: the sessionId of bridge-pointer.json in the profile's project
+// directory for the directory the server runs in, when the pid and start
+// time in it are this process's. Claude Code writes that record when the
+// server takes a session up, and was seen (2.1.358) to keep and renew it
+// after the session's process ended. "" when there is no such record, it
+// cannot be read, or another process wrote it (a server before this one):
+// such a record says nothing of this server.
+func (r *remoteServer) serverSession(pid int) string {
+	start, _ := sessions.StartTime(r.d.ProcRoot, pid)
+	cwd, err := os.Readlink(filepath.Join(r.d.ProcRoot, strconv.Itoa(pid), "cwd"))
+	if err != nil || start == "" {
+		return ""
+	}
+	// A directory whose name Claude Code cuts and hashes (sessions.Munge)
+	// is not found here, and reads as no record.
+	data, err := os.ReadFile(filepath.Join(r.p.Dir, "projects", sessions.Munge(cwd), "bridge-pointer.json"))
+	if err != nil {
+		return ""
+	}
+	var rec struct {
+		SessionID string `json:"sessionId"`
+		PID       int    `json:"pid"`
+		// A string as 2.1.358 writes it; a number is read too.
+		ProcStart json.RawMessage `json:"procStart"`
+	}
+	if json.Unmarshal(data, &rec) != nil || rec.PID != pid || strings.Trim(string(rec.ProcStart), `"`) != start {
+		return ""
+	}
+	return rec.SessionID
 }
 
 func (r *remoteServer) status(asJSON bool) int {
@@ -270,7 +309,11 @@ func (r *remoteServer) status(asJSON bool) int {
 	} else {
 		say("connection   not connected")
 	}
-	say("sessions     %d running, %d not idle", st.Sessions, st.Active)
+	lost := ""
+	if st.SessionLost {
+		lost = fmt.Sprintf(" (%s is lost: the server's record names it, and the server runs no session)", st.Session)
+	}
+	say("sessions     %d running, %d not idle%s", st.Sessions, st.Active, lost)
 	return exitOK
 }
 
@@ -283,8 +326,11 @@ type remoteRecord struct {
 	// PID with another start time is another process.
 	ProcStart string `json:"proc_start"`
 	// Strikes is how many runs of the watchdog in a row found it without
-	// a connection while the network was up.
-	Strikes int `json:"strikes,omitempty"`
+	// a connection while the network was up, and SessionStrikes how many
+	// in a row found it connected without the session it recorded. A run
+	// that adds to one clears the other.
+	Strikes        int `json:"strikes,omitempty"`
+	SessionStrikes int `json:"session_strikes,omitempty"`
 	// OutdatedSince is when refresh first found it on an old Claude Code.
 	OutdatedSince time.Time `json:"outdated_since,omitzero"`
 
@@ -293,8 +339,8 @@ type remoteRecord struct {
 	// help from being made again and again.
 
 	// Restarts is how many times in a row the watchdog restarted the unit
-	// without a run in between that found it connected, and LastRestart
-	// when it last did.
+	// without a run in between that found it connected and with the
+	// session it recorded, and LastRestart when it last did.
 	Restarts    int       `json:"watchdog_restarts,omitempty"`
 	LastRestart time.Time `json:"last_watchdog_restart,omitzero"`
 	// RefreshedFor is the installed Claude Code that refresh last
@@ -304,7 +350,7 @@ type remoteRecord struct {
 
 // remoteBackoff is how long after its last restart of the unit the
 // watchdog leaves it alone, when that was its restarts-th in a row that
-// did not get the server connected: 20 minutes after the first, twice as
+// did not get the server working: 20 minutes after the first, twice as
 // long after each one more, and never more than 6 hours.
 func remoteBackoff(restarts int) time.Duration {
 	wait := 10 * time.Minute
@@ -428,13 +474,18 @@ func (d Deps) now() time.Time {
 	return time.Now()
 }
 
-// watchdog makes sure the server is connected while the network is up. It
-// starts a unit that is enabled and has stopped, and restarts one whose
-// server has held no connection for `strikes` runs in a row. It leaves
-// alone a profile that is not logged in, a unit that is not enabled (it
-// was not asked for on this machine, or was switched off by hand), and
-// everything while the network is down: a restart would not help, and the
-// server finds its way back by itself.
+// watchdog makes sure the server is connected while the network is up, and
+// still has the session it took up. It starts a unit that is enabled and
+// has stopped, and restarts one whose server has held no connection for
+// `strikes` runs in a row, or has for as many been connected without the
+// session its own record names (remoteReading.SessionLost: the session's
+// process ended, which the server does not put right by itself, and a
+// restart takes the session up again; it also ends whatever that session
+// left running in the unit). It leaves alone a profile that is
+// not logged in, a unit that is not enabled (it was not asked for on this
+// machine, or was switched off by hand), and everything while the network
+// is down: a restart would not help, and the server finds its way back by
+// itself.
 func (r *remoteServer) watchdog(strikes int, probe string) int {
 	if !r.loggedIn() {
 		return exitOK
@@ -469,9 +520,9 @@ func (r *remoteServer) watchdog(strikes int, probe string) int {
 		return exitOK
 	}
 	rec := r.record(st.PID)
-	if st.Connected {
-		if rec.Strikes != 0 || rec.Restarts != 0 {
-			rec.Strikes, rec.Restarts, rec.LastRestart = 0, 0, time.Time{}
+	if st.Connected && !st.SessionLost {
+		if rec.Strikes != 0 || rec.SessionStrikes != 0 || rec.Restarts != 0 {
+			rec.Strikes, rec.SessionStrikes, rec.Restarts, rec.LastRestart = 0, 0, 0, time.Time{}
 			if err := r.save(rec); err != nil {
 				return fail(r.d, err)
 			}
@@ -479,34 +530,62 @@ func (r *remoteServer) watchdog(strikes int, probe string) int {
 		r.note("%s is connected (%s)", r.unit, countOf(st.Connections, "connection"))
 		return exitOK
 	}
-	if st.ConnectionsError != "" {
+	if !st.Connected && st.ConnectionsError != "" {
 		// Not known is not "none": no strike, and a failure to be seen.
 		return fail(r.d, fmt.Errorf("the connections of %s (PID %d) cannot be read: %s", r.unit, st.PID, st.ConnectionsError))
 	}
+	// A server that reads as connected is asked about too: a connection
+	// whose other end went away without a word still counts for a while,
+	// and a restart made while the network is down gets nothing back.
 	if !r.online(probe) {
-		r.note("%s is not connected and %s cannot be reached: the network is down, nothing is restarted", r.unit, probe)
+		if st.Connected {
+			r.note("%s runs no session, though its server's record names %s, and %s cannot be reached: the network is down, nothing is restarted", r.unit, st.Session, probe)
+		} else {
+			r.note("%s is not connected and %s cannot be reached: the network is down, nothing is restarted", r.unit, probe)
+		}
 		// Strikes are runs in a row: one before the network went down
 		// does not count with one after it came back.
-		if rec.Strikes != 0 {
-			rec.Strikes = 0
+		if rec.Strikes != 0 || rec.SessionStrikes != 0 {
+			rec.Strikes, rec.SessionStrikes = 0, 0
 			if err := r.save(rec); err != nil {
 				return fail(r.d, err)
 			}
 		}
 		return exitOK
 	}
-	rec.Strikes++
-	if rec.Strikes < strikes {
-		r.note("%s is not connected while %s can be reached (%d of %d before a restart)", r.unit, probe, rec.Strikes, strikes)
+	// What is wrong, for the line of a strike; why, for the line of a
+	// restart; and for the failure of a restart held back, what is still
+	// wrong, while what, and what to look at.
+	var count int
+	var wrong, why, still, while, hint string
+	if st.Connected {
+		rec.Strikes = 0
+		rec.SessionStrikes++
+		count = rec.SessionStrikes
+		wrong = fmt.Sprintf("%s is connected but runs no session, though its server's record names %s", r.unit, st.Session)
+		why = fmt.Sprintf("its server ran no session in %s, though its record names %s", countOf(count, "check"), st.Session)
+		still, hint = "still runs no session", "try: journalctl --user -u "+r.unit
+	} else {
+		rec.SessionStrikes = 0
+		rec.Strikes++
+		count = rec.Strikes
+		wrong = fmt.Sprintf("%s is not connected while %s can be reached", r.unit, probe)
+		why = fmt.Sprintf("its server held no connection in %s while %s could be reached", countOf(count, "check"), probe)
+		still, while = "is still not connected", ", while "+probe+" can be reached"
+		hint = fmt.Sprintf("is profile %s's login still good? try: journalctl --user -u %s", r.p.Name, r.unit)
+	}
+	if count < strikes {
+		r.note("%s (%d of %d before a restart)", wrong, count, strikes)
 		if err := r.save(rec); err != nil {
 			return fail(r.d, err)
 		}
 		return exitOK
 	}
-	// A restart that did not get it connected is not made again at once:
-	// a login that has lapsed, or a proxy on this machine (whose
-	// connections do not count), is not put right by another one, and
-	// each one ends the sessions. It is a failure, so that it is seen.
+	// A restart that did not get it working is not made again at once:
+	// a login that has lapsed, a proxy on this machine (whose connections
+	// do not count), or a session that ends each time it is taken up, is
+	// not put right by another one, and each one ends the sessions. It is
+	// a failure, so that it is seen.
 	now := r.d.now()
 	// A last restart in the future (the clock was set back) was just now,
 	// and is kept as that: the wait is then no longer than it should be.
@@ -517,17 +596,16 @@ func (r *remoteServer) watchdog(strikes int, probe string) int {
 		if err := r.save(rec); err != nil {
 			return fail(r.d, err)
 		}
-		return fail(r.d, fmt.Errorf("%s is still not connected after %s by the watchdog, while %s can be reached: it is not restarted again for %s (is profile %s's login still good? try: journalctl --user -u %s)",
-			r.unit, countOf(rec.Restarts, "restart"), probe, wait.Round(time.Minute), r.p.Name, r.unit))
+		return fail(r.d, fmt.Errorf("%s %s after %s by the watchdog%s: it is not restarted again for %s (%s)",
+			r.unit, still, countOf(rec.Restarts, "restart"), while, wait.Round(time.Minute), hint))
 	}
-	why := fmt.Sprintf("its server held no connection in %s while %s could be reached", countOf(rec.Strikes, "check"), probe)
 	if st.Active > 0 {
 		why += fmt.Sprintf("; %s not idle ends with it", countOf(st.Active, "session"))
 	}
 	// Written before the restart: afterwards the server is another
 	// process, and a run that follows at once must find the count.
 	before := rec
-	rec.Strikes, rec.Restarts, rec.LastRestart = 0, rec.Restarts+1, now.UTC().Truncate(time.Second)
+	rec.Strikes, rec.SessionStrikes, rec.Restarts, rec.LastRestart = 0, 0, rec.Restarts+1, now.UTC().Truncate(time.Second)
 	if err := r.save(rec); err != nil {
 		return fail(r.d, err)
 	}
