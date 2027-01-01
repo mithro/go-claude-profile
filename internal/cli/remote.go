@@ -35,9 +35,9 @@ const (
 	// remoteProbeWait is how long that connection may take.
 	remoteProbeWait = 10 * time.Second
 	// remoteStrikes is how many runs of the watchdog in a row must find
-	// the server without a connection before it is restarted: one run can
-	// fall between two of the server's own requests, or just after its
-	// start.
+	// the server without a connection, or without the session it recorded,
+	// before it is restarted: one run can fall between two of the server's
+	// own requests, or just after its start.
 	remoteStrikes = 2
 	// remoteForceAfter is how long a server on an old Claude Code waits
 	// for its sessions to be idle before it is restarted anyway.
@@ -69,7 +69,7 @@ func cmdRemote(args []string, d Deps) int {
 	case "status":
 		asJSON = fs.Bool("json", false, "print JSON")
 	case "watchdog":
-		strikes = fs.Int("strikes", remoteStrikes, "runs in a row without a connection before the unit is restarted")
+		strikes = fs.Int("strikes", remoteStrikes, "runs in a row without a connection, or without its session, before the unit is restarted")
 		probe = fs.String("probe", remoteProbe, "HOST:PORT a TCP connection to which says the network is up")
 	case "refresh":
 		forceAfter = fs.Duration("force-after", remoteForceAfter, "how long a server on an old Claude Code waits for idle sessions before it is restarted anyway")
@@ -480,7 +480,8 @@ func (d Deps) now() time.Time {
 // `strikes` runs in a row, or has for as many been connected without the
 // session its own record names (remoteReading.SessionLost: the session's
 // process ended, which the server does not put right by itself, and a
-// restart takes the session up again). It leaves alone a profile that is
+// restart takes the session up again; it also ends whatever that session
+// left running in the unit). It leaves alone a profile that is
 // not logged in, a unit that is not enabled (it was not asked for on this
 // machine, or was switched off by hand), and everything while the network
 // is down: a restart would not help, and the server finds its way back by
@@ -529,13 +530,35 @@ func (r *remoteServer) watchdog(strikes int, probe string) int {
 		r.note("%s is connected (%s)", r.unit, countOf(st.Connections, "connection"))
 		return exitOK
 	}
+	if !st.Connected && st.ConnectionsError != "" {
+		// Not known is not "none": no strike, and a failure to be seen.
+		return fail(r.d, fmt.Errorf("the connections of %s (PID %d) cannot be read: %s", r.unit, st.PID, st.ConnectionsError))
+	}
+	// A server that reads as connected is asked about too: a connection
+	// whose other end went away without a word still counts for a while,
+	// and a restart made while the network is down gets nothing back.
+	if !r.online(probe) {
+		if st.Connected {
+			r.note("%s runs no session, though its server's record names %s, and %s cannot be reached: the network is down, nothing is restarted", r.unit, st.Session, probe)
+		} else {
+			r.note("%s is not connected and %s cannot be reached: the network is down, nothing is restarted", r.unit, probe)
+		}
+		// Strikes are runs in a row: one before the network went down
+		// does not count with one after it came back.
+		if rec.Strikes != 0 || rec.SessionStrikes != 0 {
+			rec.Strikes, rec.SessionStrikes = 0, 0
+			if err := r.save(rec); err != nil {
+				return fail(r.d, err)
+			}
+		}
+		return exitOK
+	}
 	// What is wrong, for the line of a strike; why, for the line of a
 	// restart; and for the failure of a restart held back, what is still
 	// wrong, while what, and what to look at.
 	var count int
 	var wrong, why, still, while, hint string
 	if st.Connected {
-		// Connected, so the network is up: it is not asked about.
 		rec.Strikes = 0
 		rec.SessionStrikes++
 		count = rec.SessionStrikes
@@ -543,22 +566,6 @@ func (r *remoteServer) watchdog(strikes int, probe string) int {
 		why = fmt.Sprintf("its server ran no session in %s, though its record names %s", countOf(count, "check"), st.Session)
 		still, hint = "still runs no session", "try: journalctl --user -u "+r.unit
 	} else {
-		if st.ConnectionsError != "" {
-			// Not known is not "none": no strike, and a failure to be seen.
-			return fail(r.d, fmt.Errorf("the connections of %s (PID %d) cannot be read: %s", r.unit, st.PID, st.ConnectionsError))
-		}
-		if !r.online(probe) {
-			r.note("%s is not connected and %s cannot be reached: the network is down, nothing is restarted", r.unit, probe)
-			// Strikes are runs in a row: one before the network went down
-			// does not count with one after it came back.
-			if rec.Strikes != 0 || rec.SessionStrikes != 0 {
-				rec.Strikes, rec.SessionStrikes = 0, 0
-				if err := r.save(rec); err != nil {
-					return fail(r.d, err)
-				}
-			}
-			return exitOK
-		}
 		rec.SessionStrikes = 0
 		rec.Strikes++
 		count = rec.Strikes

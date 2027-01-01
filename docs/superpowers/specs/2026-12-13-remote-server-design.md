@@ -71,9 +71,10 @@ else.
 or `failed` and network up: start. Unit `active`, not connected, network
 up: a strike; at `--strikes` (2) in a row, restart. Network down: nothing,
 and no strike. The network is up when a TCP connection to `--probe`
-(`api.anthropic.com:443`) is made. Unit `active`, connected, session lost:
-a strike of a second kind, counted apart from the first (a strike of one
-kind clears the other's), and a restart at `--strikes` in a row.
+(`api.anthropic.com:443`) is made. Unit `active`, connected, session lost,
+network up (asked all the same: "connected" is the kernel's view): a strike
+of a second kind, counted apart from the first (a strike of one kind clears
+the other's), and a restart at `--strikes` in a row.
 
 **refresh**: `apply PROFILE` (when a config is recorded), `plugins update
 PROFILE`, then: unit running and out of date (as `doctor`'s old-version
@@ -106,18 +107,25 @@ What tells this from a server that simply has no session is the server's
 own record, `bridge-pointer.json` in the profile's project directory for
 the server's working directory (`/proc/PID/cwd`, named as
 `sessions.Munge` names it). It holds the session's id and the PID and
-start time of the server that took it up, and the server kept and renewed
-it through the three days. So: **lost** is a record whose PID and start
+start time of the server that took it up, and the server kept it through
+the three days (with a modification time of the evening of 1 January: it
+was still being rewritten). So: **lost** is a record whose PID and start
 time are the running server's, and no session below that server (a Claude
 Code it started that has no registry entry yet counts as a session, as
 everywhere here). A record of an earlier server process, none, or one
 that does not parse, says nothing, and nothing is restarted for it. The
 record holds no secret, and the login is still never read.
 
-The restart ends nothing (the server runs no session), so only the
-strikes stand between a wrong reading and a restart; they are there for
-the moment between a session's process ending and the server starting
-another, should a later Claude Code do that.
+The restart ends no session (the server runs none), though it does end
+whatever the lost session left running in the unit's control group. So
+little stands between a wrong reading and a restart: the strikes, which
+are there for the moment between a session's process ending and the
+server starting another, should a later Claude Code do that.
+
+Not known: whether the record is also kept when a session is ended on
+purpose (archived on claude.ai). If it is, the watchdog takes that
+session up again some ten minutes later. To be looked at the first time
+it happens.
 
 ## Restarts that do not help
 

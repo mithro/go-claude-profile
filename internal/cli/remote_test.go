@@ -946,7 +946,7 @@ func (w *remoteWorld) sessionRuns(yes bool) {
 // A server that is connected and runs no session, while its own record
 // names one, has lost it (the session's process ended, and the server
 // starts no other): it is restarted after the strikes, as one without a
-// connection is, and the network is not asked about.
+// connection is.
 func TestRemoteWatchdogRestartsForALostSession(t *testing.T) {
 	w := newRemoteWorld(t, "2.1.346", "2.1.346", "idle")
 	w.holdsSession(900, "9000")
@@ -969,8 +969,79 @@ func TestRemoteWatchdogRestartsForALostSession(t *testing.T) {
 	if out := w.out.String(); !strings.Contains(out, "its server ran no session in 2 checks, though its record names session_01abc") {
 		t.Errorf("output: %s", out)
 	}
-	if w.dials != nil {
+	// The network is asked about, connected as the server reads.
+	if !slices.Equal(w.dials, []string{remoteProbe, remoteProbe}) {
 		t.Errorf("dialled %q", w.dials)
+	}
+}
+
+// A connection whose other end went away without a word still counts for
+// a while: a server that reads as connected, without its session, is not
+// restarted while the network is down, and those runs are no strikes.
+func TestRemoteWatchdogLostSessionOffline(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.346", "idle")
+	w.holdsSession(900, "9000")
+	w.sessionRuns(false)
+	w.remote("watchdog", "--unit", remoteUnit, "rc") // a strike
+	w.up = false
+	for range 3 {
+		if code := w.remote("watchdog", "--unit", remoteUnit, "rc"); code != exitOK {
+			t.Fatalf("exit %d: %s", code, w.errb)
+		}
+		if got := w.systemctls(); got != nil {
+			t.Fatalf("offline: ran %q", got)
+		}
+	}
+	if !strings.Contains(w.out.String(), "runs no session, though its server's record names session_01abc, and "+remoteProbe+" cannot be reached: the network is down, nothing is restarted") {
+		t.Errorf("output: %s", w.out)
+	}
+	w.up = true
+	w.remote("watchdog", "--unit", remoteUnit, "rc")
+	if got := w.systemctls(); got != nil {
+		t.Errorf("first run after the network came back: ran %q", got)
+	}
+	if !strings.Contains(w.out.String(), "(1 of 2 before a restart)") {
+		t.Errorf("output: %s", w.out)
+	}
+}
+
+// A strike for a lost session clears those for no connection, as one for
+// no connection clears those for a lost session.
+func TestRemoteWatchdogLostSessionClearsConnectionStrikes(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.346", "idle")
+	w.holdsSession(900, "9000")
+	w.connected(false)
+	w.remote("watchdog", "--unit", remoteUnit, "rc")
+	w.connected(true)
+	w.sessionRuns(false)
+	w.remote("watchdog", "--unit", remoteUnit, "rc")
+	w.sessionRuns(true)
+	w.connected(false)
+	if code := w.remote("watchdog", "--unit", remoteUnit, "rc"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, w.errb)
+	}
+	if got := w.systemctls(); got != nil {
+		t.Errorf("no connection, a lost session, no connection: ran %q", got)
+	}
+	if !strings.Contains(w.out.String(), "is not connected while "+remoteProbe+" can be reached (1 of 2 before a restart)") {
+		t.Errorf("output: %s", w.out)
+	}
+}
+
+// The start time in the record is read as a number too.
+func TestRemoteStatusSessionRecordWithANumber(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.346", "idle")
+	w.holdsSession(900, "9000")
+	path := filepath.Join(w.dir, "projects", sessions.Munge(filepath.Join(w.home, "claude-rc")), "bridge-pointer.json")
+	w.write(path, `{"sessionId":"session_01abc","pid":900,"procStart":9000}`, 0o644)
+	w.sessionRuns(false)
+	w.remote("status", "--json", "--unit", remoteUnit, "rc")
+	var got remoteReading
+	if err := json.Unmarshal(w.out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Session != "session_01abc" || !got.SessionLost {
+		t.Errorf("session %q, lost %v", got.Session, got.SessionLost)
 	}
 }
 
@@ -1020,9 +1091,14 @@ func TestRemoteWatchdogSessionStartingIsNotLost(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 3 {
-		w.remote("watchdog", "--unit", remoteUnit, "rc")
+		if code := w.remote("watchdog", "--unit", remoteUnit, "rc"); code != exitOK {
+			t.Fatalf("exit %d: %s", code, w.errb)
+		}
 		if got := w.systemctls(); got != nil {
 			t.Fatalf("a session starting: ran %q", got)
+		}
+		if !strings.Contains(w.out.String(), "is connected (1 connection)") {
+			t.Errorf("output: %s", w.out)
 		}
 	}
 }

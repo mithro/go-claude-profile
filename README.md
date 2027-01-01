@@ -2681,10 +2681,12 @@ network is up, and has not lost its session. Run it every few minutes.
   and a run that finds it connected, or the network down, clears them.
 - A unit that is `active` and whose server is connected but has [lost
   its session](#a-remote-control-server) gets a strike of another kind,
-  and is restarted at `--strikes` of those in a row: the restart ends no
-  session, since the server runs none. The network is not asked about (a
-  connected server says it is up). The two kinds are not added up: a
-  strike of one clears those of the other.
+  and is restarted at `--strikes` of those in a row. The restart ends no
+  session, since the server runs none, but it does end whatever the lost
+  session left running in the unit. The network is asked about here too
+  (a connection whose other end went away still counts for a while), and
+  while it is down nothing is restarted or counted. The two kinds are not
+  added up: a strike of one clears those of the other.
 - A restart that does not get the server connected and with its session
   is not made again at once. After the watchdog's first restart the next
   is at least 20 minutes later, the one after that 40 minutes, doubling
