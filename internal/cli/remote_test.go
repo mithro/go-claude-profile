@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/mithro/go-claude-profile/internal/sessions"
 )
 
 const remoteUnit = "claude-remote-control@host.service"
@@ -126,7 +128,7 @@ func TestRemoteStatus(t *testing.T) {
 	var keys map[string]any
 	json.Unmarshal(w.out.Bytes(), &keys)
 	for _, k := range []string{"profile", "unit", "logged_in", "active_state", "enabled", "pid", "version", "installed_version",
-		"outdated", "binary_deleted", "connections", "connected", "connections_error", "sessions", "active_sessions"} {
+		"outdated", "binary_deleted", "connections", "connected", "connections_error", "sessions", "active_sessions", "session", "session_lost"} {
 		if _, ok := keys[k]; !ok {
 			t.Errorf("no key %q in %s", k, w.out)
 		}
@@ -906,5 +908,255 @@ func TestRemoteSessionRecordedInAnotherProfile(t *testing.T) {
 	json.Unmarshal(w.out.Bytes(), &got)
 	if got.Sessions != 2 || got.Active != 0 {
 		t.Errorf("status: %d sessions, %d not idle; want 2 and 0", got.Sessions, got.Active)
+	}
+}
+
+// holdsSession writes the server's own record of the session it holds
+// (bridge-pointer.json, in the profile's project directory for the
+// directory the server runs in), as the server process pid started at start
+// writes it.
+func (w *remoteWorld) holdsSession(pid int, start string) {
+	w.t.Helper()
+	cwd := filepath.Join(w.home, "claude-rc")
+	link := filepath.Join(w.d.ProcRoot, "900", "cwd")
+	os.Remove(link)
+	if err := os.Symlink(cwd, link); err != nil {
+		w.t.Fatal(err)
+	}
+	w.write(filepath.Join(w.dir, "projects", sessions.Munge(cwd), "bridge-pointer.json"),
+		`{"sessionId":"session_01abc","environmentId":"env_01def","source":"standalone","pid":`+itoa(pid)+
+			`,"procStart":"`+start+`","dir":"`+cwd+`"}`, 0o644)
+}
+
+// sessionRuns starts or ends the one session the server started (PID 901).
+func (w *remoteWorld) sessionRuns(yes bool) {
+	w.t.Helper()
+	record := filepath.Join(w.dir, "sessions", "901.json")
+	if !yes {
+		w.processGone(901)
+		if err := os.Remove(record); err != nil {
+			w.t.Fatal(err)
+		}
+		return
+	}
+	w.process(901, 900, "9010", "2.1.346 --print --sdk-url https://example.org/session")
+	w.write(record, `{"pid":901,"sessionId":"8704bb56-d08c-51f0-bfe3-047380097b14","procStart":"9010","status":"idle"}`, 0o644)
+}
+
+// A server that is connected and runs no session, while its own record
+// names one, has lost it (the session's process ended, and the server
+// starts no other): it is restarted after the strikes, as one without a
+// connection is, and the network is not asked about.
+func TestRemoteWatchdogRestartsForALostSession(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.346", "idle")
+	w.holdsSession(900, "9000")
+	w.sessionRuns(false)
+	if code := w.remote("watchdog", "--unit", remoteUnit, "rc"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, w.errb)
+	}
+	if got := w.systemctls(); got != nil {
+		t.Fatalf("first run without a session: ran %q", got)
+	}
+	if out := w.out.String(); !strings.Contains(out, "is connected but runs no session, though its server's record names session_01abc (1 of 2 before a restart)") {
+		t.Errorf("output: %s", out)
+	}
+	if code := w.remote("watchdog", "--unit", remoteUnit, "rc"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, w.errb)
+	}
+	if got := w.systemctls(); !slices.Equal(got, []string{"restart " + remoteUnit}) {
+		t.Fatalf("second run without a session: ran %q", got)
+	}
+	if out := w.out.String(); !strings.Contains(out, "its server ran no session in 2 checks, though its record names session_01abc") {
+		t.Errorf("output: %s", out)
+	}
+	if w.dials != nil {
+		t.Errorf("dialled %q", w.dials)
+	}
+}
+
+// Only a record that this very server process wrote says it holds a
+// session: with a session running, with no record, with one that another
+// process wrote, or with one that cannot be read, nothing is lost.
+func TestRemoteWatchdogSessionNotLost(t *testing.T) {
+	running := newRemoteWorld(t, "2.1.346", "2.1.346", "idle")
+	running.holdsSession(900, "9000")
+	noRecord := newRemoteWorld(t, "2.1.346", "2.1.346", "idle")
+	noRecord.sessionRuns(false)
+	olderServer := newRemoteWorld(t, "2.1.346", "2.1.346", "idle")
+	olderServer.holdsSession(900, "8000")
+	olderServer.sessionRuns(false)
+	otherPID := newRemoteWorld(t, "2.1.346", "2.1.346", "idle")
+	otherPID.holdsSession(800, "9000")
+	otherPID.sessionRuns(false)
+	broken := newRemoteWorld(t, "2.1.346", "2.1.346", "idle")
+	broken.holdsSession(900, "9000")
+	broken.sessionRuns(false)
+	broken.write(filepath.Join(broken.dir, "projects", sessions.Munge(filepath.Join(broken.home, "claude-rc")), "bridge-pointer.json"), `{"sessionId":`, 0o644)
+	for name, w := range map[string]*remoteWorld{"a session running": running, "no record": noRecord,
+		"an older server's record": olderServer, "another process's record": otherPID, "a broken record": broken} {
+		for range 3 {
+			if code := w.remote("watchdog", "--unit", remoteUnit, "rc"); code != exitOK {
+				t.Fatalf("%s: exit %d: %s", name, code, w.errb)
+			}
+			if got := w.systemctls(); got != nil {
+				t.Fatalf("%s: ran %q", name, got)
+			}
+			if !strings.Contains(w.out.String(), "is connected (1 connection)") {
+				t.Errorf("%s: output: %s", name, w.out)
+			}
+		}
+	}
+}
+
+// A Claude Code the server started that has written no record yet is a
+// session starting: nothing is lost.
+func TestRemoteWatchdogSessionStartingIsNotLost(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.346", "idle")
+	w.holdsSession(900, "9000")
+	w.sessionRuns(false)
+	versions := filepath.Join(w.home, ".local", "share", "claude", "versions")
+	w.process(902, 900, "9020", "2.1.346 --print --sdk-url https://example.org/session")
+	if err := os.Symlink(filepath.Join(versions, "2.1.346"), filepath.Join(w.d.ProcRoot, "902", "exe")); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		w.remote("watchdog", "--unit", remoteUnit, "rc")
+		if got := w.systemctls(); got != nil {
+			t.Fatalf("a session starting: ran %q", got)
+		}
+	}
+}
+
+// The strikes for a lost session are runs in a row, and are not added to
+// the strikes for no connection.
+func TestRemoteWatchdogSessionStrikesAreInARow(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.346", "idle")
+	w.holdsSession(900, "9000")
+	w.sessionRuns(false)
+	w.remote("watchdog", "--unit", remoteUnit, "rc")
+	w.sessionRuns(true)
+	w.remote("watchdog", "--unit", remoteUnit, "rc")
+	w.sessionRuns(false)
+	w.remote("watchdog", "--unit", remoteUnit, "rc")
+	if got := w.systemctls(); got != nil {
+		t.Errorf("one run without a session after one with: ran %q", got)
+	}
+	// Then one run without a connection: one strike of each kind.
+	w.connected(false)
+	if code := w.remote("watchdog", "--unit", remoteUnit, "rc"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, w.errb)
+	}
+	if got := w.systemctls(); got != nil {
+		t.Errorf("one strike of each kind: ran %q", got)
+	}
+	// And back: the strike for no connection cleared the other.
+	w.connected(true)
+	w.remote("watchdog", "--unit", remoteUnit, "rc")
+	if got := w.systemctls(); got != nil {
+		t.Errorf("one strike of each kind, and one more of the first: ran %q", got)
+	}
+	if !strings.Contains(w.out.String(), "(1 of 2 before a restart)") {
+		t.Errorf("output: %s", w.out)
+	}
+}
+
+// A restart that did not bring the session back is not made again at once,
+// and the count ends with a run that finds the server with its session.
+func TestRemoteWatchdogLostSessionBacksOff(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.346", "idle")
+	w.holdsSession(900, "9000")
+	w.sessionRuns(false)
+	start := w.now
+	at := func(minutes int) (code int, ran []string) {
+		w.now = start.Add(time.Duration(minutes) * time.Minute)
+		code = w.remote("watchdog", "--unit", remoteUnit, "rc")
+		return code, w.systemctls()
+	}
+	restart := []string{"restart " + remoteUnit}
+	at(0)
+	if code, ran := at(5); code != exitOK || !slices.Equal(ran, restart) {
+		t.Fatalf("second strike: exit %d, ran %q (%s)", code, ran, w.errb)
+	}
+	// The new server takes the session up and loses it again.
+	w.process(900, 1, "10001", "claude remote-control --name host")
+	w.holdsSession(900, "10001")
+	if code, ran := at(10); code != exitOK || ran != nil {
+		t.Fatalf("the new server's first strike: exit %d, ran %q", code, ran)
+	}
+	code, ran := at(15)
+	if code != exitFail || ran != nil {
+		t.Fatalf("10 minutes after a restart that did not help: exit %d, ran %q", code, ran)
+	}
+	if !strings.Contains(w.errb.String(), "still runs no session after 1 restart by the watchdog") ||
+		!strings.Contains(w.errb.String(), "not restarted again for 10m0s") {
+		t.Errorf("stderr: %s", w.errb)
+	}
+	if code, ran := at(25); code != exitOK || !slices.Equal(ran, restart) {
+		t.Fatalf("20 minutes after: exit %d, ran %q (%s)", code, ran, w.errb)
+	}
+	w.process(900, 1, "10002", "claude remote-control --name host")
+	w.holdsSession(900, "10002")
+	w.sessionRuns(true)
+	if code, ran := at(30); code != exitOK || ran != nil {
+		t.Fatalf("with its session: exit %d, ran %q", code, ran)
+	}
+	// Lost again after a run that found it: two strikes, no wait.
+	w.sessionRuns(false)
+	at(35)
+	if code, ran := at(40); code != exitOK || !slices.Equal(ran, restart) {
+		t.Fatalf("lost again: exit %d, ran %q (%s)", code, ran, w.errb)
+	}
+}
+
+// A server that is connected without its session is not yet one that a
+// restart by the watchdog got working: the count of restarts is kept.
+func TestRemoteWatchdogLostSessionKeepsTheBackoff(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.346", "idle")
+	w.connected(false)
+	w.remote("watchdog", "--unit", remoteUnit, "rc")
+	w.remote("watchdog", "--unit", remoteUnit, "rc") // the restart
+	w.process(900, 1, "10001", "claude remote-control --name host")
+	w.holdsSession(900, "10001")
+	w.sessionRuns(false)
+	w.connected(true)
+	w.now = w.now.Add(5 * time.Minute)
+	w.remote("watchdog", "--unit", remoteUnit, "rc")
+	w.now = w.now.Add(5 * time.Minute)
+	if code := w.remote("watchdog", "--unit", remoteUnit, "rc"); code != exitFail {
+		t.Fatalf("10 minutes after a restart: exit %d: %s", code, w.errb)
+	}
+	if got := w.systemctls(); got != nil {
+		t.Errorf("ran %q", got)
+	}
+}
+
+func TestRemoteStatusLostSession(t *testing.T) {
+	w := newRemoteWorld(t, "2.1.346", "2.1.346", "idle")
+	w.holdsSession(900, "9000")
+	read := func() remoteReading {
+		t.Helper()
+		if code := w.remote("status", "--json", "--unit", remoteUnit, "rc"); code != exitOK {
+			t.Fatalf("exit %d: %s", code, w.errb)
+		}
+		var got remoteReading
+		if err := json.Unmarshal(w.out.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := read(); got.Session != "session_01abc" || got.SessionLost {
+		t.Errorf("with its session: session %q, lost %v", got.Session, got.SessionLost)
+	}
+	w.remote("status", "--unit", remoteUnit, "rc")
+	if out := w.out.String(); !strings.Contains(out, "sessions     1 running, 0 not idle\n") || strings.Contains(out, "lost") {
+		t.Errorf("with its session:\n%s", out)
+	}
+	w.sessionRuns(false)
+	if got := read(); got.Session != "session_01abc" || !got.SessionLost {
+		t.Errorf("without: session %q, lost %v", got.Session, got.SessionLost)
+	}
+	w.remote("status", "--unit", remoteUnit, "rc")
+	if out := w.out.String(); !strings.Contains(out, "sessions     0 running, 0 not idle (session_01abc is lost: the server's record names it, and the server runs no session)\n") {
+		t.Errorf("without:\n%s", out)
 	}
 }
