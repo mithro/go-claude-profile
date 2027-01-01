@@ -284,7 +284,7 @@ make build      # ./claude-profile and ./claude-chrome
 | `claude-profile apply [--config NAME] [--dry-run] PROFILE` | Set what a profile's settings files and config give, and change no other setting; with `--config NAME`, those of that config, which is then recorded for it. `--dry-run` prints what would change, with the diffs, and changes nothing (exit 1 when there is something to do). A profile with no config recorded is changed only when it is logged in to the account it is for (exit 1 otherwise). See [Setting the managed keys](#setting-the-managed-keys-apply). |
 | `claude-profile import [--file PATH] [--for PROFILE] [--drift] PROFILE [KEY...]` | Copy the values PROFILE has now of the KEYs (`settings:model`, `global:mcpServers.NAME`), or with `--drift` of every managed key it has otherwise than its settings files say, into the last of its settings files, or the listed one `--file` names; with `--for`, into another profile's. Prints the file and the keys, never a value. See [Copying a value into the files](#copying-a-value-into-the-files-import). |
 | `claude-profile plugins update [--dry-run] [-v] [PROFILE...]` | Update the plugins of the profiles named, or of every profile but `~/.claude`: refresh the marketplaces, compare each plugin's copy with the marketplace's, update one with a new version, and reinstall one whose files changed without a new version. One line per plugin changed; `-v` also lists the ones left as they are, and why. `--dry-run` compares with the marketplaces as last fetched, and fetches and changes nothing. Exit 1 when anything failed. See [Updating plugins](#updating-plugins). |
-| `claude-profile remote status [--json] --unit UNIT PROFILE`<br>`claude-profile remote watchdog --unit UNIT [--strikes N] [--probe HOST:PORT] PROFILE`<br>`claude-profile remote refresh --unit UNIT [--force-after DURATION] PROFILE` | Look after the Remote Control server (`claude remote-control`) that the systemd user unit UNIT runs in PROFILE: say what it is doing, restart it when it holds no connection while the network is up, and bring its profile and its Claude Code up to date. For timers; claude-profile installs neither them nor the unit. See [A Remote Control server](#a-remote-control-server). |
+| `claude-profile remote status [--json] --unit UNIT PROFILE`<br>`claude-profile remote watchdog --unit UNIT [--strikes N] [--probe HOST:PORT] PROFILE`<br>`claude-profile remote refresh --unit UNIT [--force-after DURATION] PROFILE` | Look after the Remote Control server (`claude remote-control`) that the systemd user unit UNIT runs in PROFILE: say what it is doing, restart it when it holds no connection while the network is up or has lost its session, and bring its profile and its Claude Code up to date. For timers; claude-profile installs neither them nor the unit. See [A Remote Control server](#a-remote-control-server). |
 | `claude-profile setup install \| status \| uninstall` | Per-user files: slice units, the plugins update timer, the temp-dir cleanup rule, one `claude-XXX` launcher symlink per profile and per config in `link_dir`, and a bash completion file for each link (see [Once per user on each host](#once-per-user-on-each-host)). |
 | `claude-profile completion bash` | Print the bash completion script (see [Tab completion](#tab-completion)). Not listed by `help`. |
 | `claude-profile doctor [--configs=fail\|warn\|skip]` | Check that launching will work, that each profile matches its config and settings files (see [Checking](#checking-doctor); `--configs=warn` reports a difference without failing, `skip` leaves the check out), that the configuration loads and no `config.json` of an older version is left, that `setup install`'s files are there and current ("not set up" or "out of date"), that the plugins update timer runs (a note, only when a profile has plugins), the plugins whose reinstall failed (a note), that `claude` runs claude-profile (see [above](#make-claude-run-claude-profile)), and that each account Chrome matches its profiles' accounts (a purpose Chrome of another account is a note: it names the purpose; with a warning for a Chrome whose account is neither in `accounts` nor logged in to any profile); it notes each running session on an old or deleted Claude Code (see [Sessions on an old Claude Code](#sessions-on-an-old-claude-code)). |
@@ -2609,8 +2609,9 @@ WantedBy=default.target
 The server is the unit's main process: the unit must start `claude`
 itself, not a shell or another program that starts it (the version and
 the connections read would be that program's). What is said of it is read from
-systemd (`systemctl --user show`) and from `/proc`; no request is made in
-the account's name, and the profile's login is never read.
+systemd (`systemctl --user show`), from `/proc` and from the server's own
+record of its session; no request is made in the account's name, and the
+profile's login is never read.
 
 - **Connected** means the server process itself holds at least one TCP
   connection that is established and whose other end is not this machine
@@ -2628,6 +2629,18 @@ the account's name, and the profile's login is never read.
   A session is **idle** when Claude Code's own record says `idle`; busy,
   waiting for an answer, and just started all count as not idle, and so
   does a Claude Code the server started that has written no record yet.
+- **Its session is lost** when the server's own record names a session
+  and the server runs none. The record is `bridge-pointer.json` in the
+  profile's project directory for the directory the server runs in
+  (`PROFILE/projects/-home-me-claude-rc/`), and counts only when the PID
+  and start time in it are this server process's: Claude Code writes it
+  when the server takes a session up, and keeps it after the session's
+  process has ended. The server starts no other process for that session
+  (seen on 2.1.358, after a token refresh failed just after a resume from
+  sleep): it stays connected, and the session is offline on claude.ai
+  until the server is restarted, which takes the session up again. A
+  server with no such record, or with one that another process wrote, has
+  lost nothing, however few sessions it runs.
 - **Out of date** means it runs another Claude Code than the installed
   one, or one whose file an update has deleted (see [Sessions on an old
   Claude Code](#sessions-on-an-old-claude-code)).
@@ -2652,8 +2665,12 @@ connection   connected (2 connections)
 sessions     1 running, 0 not idle
 ```
 
+A lost session is said on the last line: `sessions     0 running, 0 not
+idle (session_01… is lost: the server's record names it, and the server
+runs no session)`.
+
 **`remote watchdog`** makes sure the server is connected while the
-network is up. Run it every few minutes.
+network is up, and has not lost its session. Run it every few minutes.
 
 - A unit that is `inactive` or `failed` is started, when the network is
   up.
@@ -2662,12 +2679,20 @@ network is up. Run it every few minutes.
   the unit is restarted. One strike is not enough: a run can fall just
   after the server's start. Strikes are counted for one server process,
   and a run that finds it connected, or the network down, clears them.
-- A restart that does not get the server connected is not made again at
-  once. After the watchdog's first restart the next is at least 20
-  minutes later, the one after that 40 minutes, doubling up to 6 hours,
-  until a run finds the server connected. The runs in between exit 1
-  and say so (`still not connected after 2 restarts by the watchdog …`):
-  a login that has lapsed looks like this, and no restart puts it right.
+- A unit that is `active` and whose server is connected but has [lost
+  its session](#a-remote-control-server) gets a strike of another kind,
+  and is restarted at `--strikes` of those in a row: the restart ends no
+  session, since the server runs none. The network is not asked about (a
+  connected server says it is up). The two kinds are not added up: a
+  strike of one clears those of the other.
+- A restart that does not get the server connected and with its session
+  is not made again at once. After the watchdog's first restart the next
+  is at least 20 minutes later, the one after that 40 minutes, doubling
+  up to 6 hours, until a run finds the server connected and with nothing
+  lost. The runs in between exit 1 and say so (`still not connected
+  after 2 restarts by the watchdog …`, `still runs no session after
+  …`): a login that has lapsed looks like the first, and no restart puts
+  it right.
 - **The network is up** when a TCP connection to `--probe`
   (`api.anthropic.com:443`) is made within 10 seconds, directly: a
   machine that reaches the internet only through a proxy is always
@@ -2714,7 +2739,7 @@ that is running is brought up to date.
 
 Both keep one small record per profile,
 `~/.local/state/claude-profile/remote-PROFILE.json` (the server process
-it is about, its strikes, since when it is out of date, the watchdog's
+it is about, its strikes of both kinds, since when it is out of date, the watchdog's
 restarts in a row and the version refresh last restarted for), and take
 a lock beside it while they look at the server and restart it, so the
 two never decide at the same time. (`refresh` applies the config and
@@ -3636,7 +3661,9 @@ So change them as you copy them over:
   `installed_version` (`""` when unknown), `outdated`, `binary_deleted`,
   `connections` and `connected`, `connections_error` (`""`, or why the
   connections could not be read: the two before it then say nothing),
-  `sessions` and `active_sessions` (those not idle). See [A Remote Control server](#a-remote-control-server).
+  `sessions` and `active_sessions` (those not idle), `session` (the
+  session the server process recorded that it holds; `""` for none) and
+  `session_lost` (it recorded one and runs no session). See [A Remote Control server](#a-remote-control-server).
 - `claude-profile migrate --json …` (and `move --json …`, `copy --json …`)
   prints one object: `action` (`move` or
   `copy`), `dry_run`, `from` and `to` (profile names), `source_session_id`,

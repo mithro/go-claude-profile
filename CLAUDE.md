@@ -285,8 +285,10 @@ a scratch directory: its settings write the real columns file otherwise.
 Remote Control server (`claude remote-control`) that a systemd user unit
 runs in a profile. `internal/remote` reads `/proc` only (the server's own
 established TCP connections to another machine, and which processes it
-started); `internal/cli/remote.go` asks systemd for the unit, and is the
-only place that restarts one. claude-profile writes neither that unit nor
+started); `internal/cli/remote.go` asks systemd for the unit, reads the
+server's record of its session (`bridge-pointer.json`: a server that
+names one and runs none has lost it), and is the only place that restarts
+one. claude-profile writes neither that unit nor
 its timers (rcfiles does): `--unit` names it. Both exit 0 for a profile
 that is not logged in, and `watchdog` also for a unit that is not enabled
 and while offline, since a timer's failed run is an alarm (`refresh`'s

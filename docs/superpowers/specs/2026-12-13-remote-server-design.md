@@ -5,8 +5,9 @@
 The always-on machines each run `claude remote-control` (Claude Code's
 server mode) in a profile of its own, from a systemd user unit, so that
 sessions can be started on them from claude.ai. Left to itself such a
-server has two faults: it can sit running but not connected (seen after
-network trouble and after a login lapsed), and it keeps the Claude Code it
+server has three faults: it can sit running but not connected (seen after
+network trouble and after a login lapsed), it can sit connected without
+its session (below: "A lost session"), and it keeps the Claude Code it
 was started with for as long as it runs (five days on 2.1.339 with 2.1.346
 installed, when this was written). Its profile also drifts from its
 config, because nothing applies the config after the day it was made.
@@ -14,7 +15,8 @@ config, because nothing applies the config after the day it was made.
 ## Goals
 
 - A timer can ask "is the server connected, and if the network is up and
-  it is not, restart it".
+  it is not, restart it", and the same of a server that has lost its
+  session.
 - A timer can bring the profile to its config, update its plugins, and
   move the server to the installed Claude Code: when nothing is using it,
   and after a day whatever is.
@@ -69,7 +71,9 @@ else.
 or `failed` and network up: start. Unit `active`, not connected, network
 up: a strike; at `--strikes` (2) in a row, restart. Network down: nothing,
 and no strike. The network is up when a TCP connection to `--probe`
-(`api.anthropic.com:443`) is made.
+(`api.anthropic.com:443`) is made. Unit `active`, connected, session lost:
+a strike of a second kind, counted apart from the first (a strike of one
+kind clears the other's), and a restart at `--strikes` in a row.
 
 **refresh**: `apply PROFILE` (when a config is recorded), `plugins update
 PROFILE`, then: unit running and out of date (as `doctor`'s old-version
@@ -77,7 +81,7 @@ note decides it): restart when idle, or when it has been out of date for
 `--force-after` (24h) since the first refresh that found this process so.
 
 **State**: `~/.local/state/claude-profile/remote-PROFILE.json` holds the
-PID and start time it is about, the strikes and `outdated_since`; that
+PID and start time it is about, the strikes of both kinds and `outdated_since`; that
 part of a record for another process is ignored (the unit's part, below,
 is kept). A lock file beside it serialises the two
 commands for a profile.
@@ -86,6 +90,35 @@ commands for a profile.
 a session left running. The line printed for a restart says how many
 sessions were not idle.
 
+## A lost session
+
+Seen on 30 December 2026, on a laptop, with Claude Code 2.1.358. The
+machine woke from sleep; in the same second, before the network was back,
+the server tried to refresh its session's token, and the name did not
+resolve (`Failed to refresh session … token · getaddrinfo EAI_AGAIN`).
+The server's own connection came back 15 seconds later, and 4 seconds
+after that the session's process ended (`Session failed …: Process exited
+with error`). The server said `Ready` and stayed connected for three
+days, running no session; the session was offline on claude.ai. A restart
+of the unit took the same session up again at once.
+
+What tells this from a server that simply has no session is the server's
+own record, `bridge-pointer.json` in the profile's project directory for
+the server's working directory (`/proc/PID/cwd`, named as
+`sessions.Munge` names it). It holds the session's id and the PID and
+start time of the server that took it up, and the server kept and renewed
+it through the three days. So: **lost** is a record whose PID and start
+time are the running server's, and no session below that server (a Claude
+Code it started that has no registry entry yet counts as a session, as
+everywhere here). A record of an earlier server process, none, or one
+that does not parse, says nothing, and nothing is restarted for it. The
+record holds no secret, and the login is still never read.
+
+The restart ends nothing (the server runs no session), so only the
+strikes stand between a wrong reading and a restart; they are there for
+the moment between a session's process ending and the server starting
+another, should a later Claude Code do that.
+
 ## Restarts that do not help
 
 Two loops are possible and both are closed in the record's part that is
@@ -93,9 +126,10 @@ kept across server processes:
 
 - **A server that never connects** (a lapsed login, a proxy on loopback).
   The watchdog counts its own restarts in a row (`watchdog_restarts`,
-  cleared by a run that finds the server connected) and leaves at least
-  20 minutes, then 40, doubling to 6 hours, between them. The runs it
-  holds back exit 1.
+  cleared by a run that finds the server connected and with nothing
+  lost) and leaves at least 20 minutes, then 40, doubling to 6 hours,
+  between them. The runs it holds back exit 1. A session that is lost
+  again after each restart is held back by the same count.
 - **A unit that does not start the installed Claude Code.** refresh
   records the installed version it restarted for (`refreshed_for`) and
   does not restart for that version again; it exits 1 instead.
